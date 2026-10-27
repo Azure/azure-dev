@@ -227,6 +227,21 @@ The Projects extension owns `microsoft.foundry`. Its `Deploy` and `Preview` meth
 
 Provider initialization, infrastructure state and parameter queries, synthesis, lifecycle hooks, and Bicep eject do not check the BYO AKS switch. BYO AKS infrastructure uses the standard Foundry `azd down` path without requiring the switch, including its confirmation, `--force` behavior, and target resource-group deletion.
 
+### Tasks inspection policy
+
+`tasks list` and `tasks show <task-id>` reuse `LongRunning`; no new feature ID,
+environment variable, or CLI opt-in flag is introduced. The `tasks` command carries
+`previewCommand`, so it and its children are hidden from discovery while off and
+actual operations require the switch even when called directly. Direct help remains
+available without authentication. Pure local argument validation runs before a
+disabled-feature error; the gate runs before target resolution and service access.
+
+This is an exception to the retained-access rule for existing read commands.
+`invocations show/follow/cancel` remain executable while the switch is off, but
+Tasks inspection requires it. Tasks are read-only service resources, not aliases
+for Responses invocations or invocation lifecycle commands. CLI enablement does not
+grant service-side preview access, permissions, or protocol support.
+
 ### A2A compatibility policy
 
 Init offers `a2a` only with this preview on. Explicit parsed selections, including
@@ -333,8 +348,9 @@ Extension metadata and shell completion are built from the complete static tree.
 
 An explicit HTTP `--agent-endpoint` carries no kind or harness information. It remains unclassified, with no additional authenticated definition lookup, so managed-harness enforcement cannot cover that route. Text invoke does not accept voice WebSocket endpoints.
 
-Read, show, endpoint discovery, invocation show/follow/cancel, delete, and down
-retain access when agent-kind opt-ins are disabled. BYO AKS infrastructure
+Existing read, show, endpoint discovery, invocation show/follow/cancel, delete, and down
+retain access when agent-kind opt-ins are disabled. The new `tasks list/show`
+inspection commands are explicitly gated by `LongRunning`. BYO AKS infrastructure
 state and parameter queries, Bicep eject, and teardown do not require its
 switch; teardown follows the standard Foundry
 `azd down` path and deletes the target resource group with all resources inside

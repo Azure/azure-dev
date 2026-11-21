@@ -227,6 +227,8 @@ for registration and provider requirements.
 
 Microsoft-authored extensions live in `cli/azd/extensions/` and are published through the dev or main registry. Community-authored and organization-internal extensions use their own registry; see [creating an extension](../guides/creating-an-extension.md#5-publish-and-share).
 
+The alpha [Azure Emulators extension](../../cli/azd/extensions/microsoft.azd.emulators/README.md) uses `azd add` to declare local emulators in an infrastructure layer. Its provisioning provider starts them during `azd up`, using the same Docker Compose lifecycle manager as its standalone commands. It is currently built and installed locally, not published in the registry.
+
 ## Detailed Reference
 
 - [Extension Framework Guide](../../cli/azd/docs/extensions/extension-framework.md) — Getting started

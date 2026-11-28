@@ -6,6 +6,7 @@ package azdo
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
@@ -278,4 +279,66 @@ func TestCreateServiceConnection_SdkCallErrorPath(t *testing.T) {
 	ep, err := CreateServiceConnection(t.Context(), conn, "proj-id", "proj-name", env, creds, mockConsole)
 	require.Error(t, err)
 	assert.Nil(t, ep)
+}
+
+// Azure DevOps rejects a queue request with the generic message below and puts the reason in customProperties.
+func TestQueueBuild_IncludesValidationResults(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		wantContain []string
+		wantMissing []string
+	}{
+		{
+			name: "validation results are appended",
+			body: `{"$id":"1","message":"Could not queue the build because there were validation errors or warnings.",` +
+				`"typeKey":"BuildRequestValidationFailedException","customProperties":{"ValidationResults":[` +
+				`{"result":"error","message":"/azure-dev.yml (Line: 40, Col: 7): A task is missing. ` +
+				`The pipeline references a task called 'setup-azd'."}]}}`,
+			wantContain: []string{"Could not queue the build", "task called 'setup-azd'"},
+		},
+		{
+			name:        "no details keeps the original error",
+			body:        `{"$id":"1","message":"Could not queue the build because there were validation errors or warnings."}`,
+			wantContain: []string{"Could not queue the build"},
+			wantMissing: []string{": "},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodOptions {
+					// Register the "queue build" location so the SDK sends the POST.
+					_, _ = w.Write([]byte(`{"count":2,"value":[{"id":"e81700f7-3be2-46de-8624-2eb35882fcaa","area":"Location",` +
+						`"resourceName":"ResourceAreas","routeTemplate":"_apis/{resource}/{areaId}",` +
+						`"resourceVersion":1,"minVersion":"1.0","maxVersion":"7.1","releasedVersion":"7.1"},` +
+						`{"id":"0cd358e1-9217-4d94-8269-1c1ee6f93dcf",` +
+						`"area":"build","resourceName":"builds","routeTemplate":"{project}/_apis/{area}/{resource}/{buildId}",` +
+						`"resourceVersion":7,"minVersion":"1.0","maxVersion":"7.1","releasedVersion":"7.1"}]}`))
+					return
+				}
+				if r.Method == http.MethodGet {
+					_, _ = w.Write([]byte(`{"count":0,"value":[]}`))
+					return
+				}
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			t.Cleanup(server.Close)
+			conn := azuredevops.NewPatConnection(server.URL+"/queue-validation-"+strings.ReplaceAll(tt.name, " ", "-"), "pat")
+
+			id := 1
+			err := QueueBuild(t.Context(), conn, "proj", &build.BuildDefinition{Id: &id}, "main")
+
+			require.Error(t, err)
+			for _, want := range tt.wantContain {
+				assert.Contains(t, err.Error(), want)
+			}
+			for _, missing := range tt.wantMissing {
+				assert.NotContains(t, err.Error(), missing)
+			}
+		})
+	}
 }

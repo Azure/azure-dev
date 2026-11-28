@@ -608,6 +608,16 @@ func gitInsteadOfConfig(
 	return remoteAndPatUrl, originalUrl
 }
 
+// postPushError marks a failure that happens after `git push` has already succeeded. pushGitRepo does not retry it,
+// because retrying would push again and could report the commit as local-only.
+type postPushError struct {
+	err error
+}
+
+func (e *postPushError) Error() string { return e.err.Error() }
+
+func (e *postPushError) Unwrap() error { return e.err }
+
 // Push code and queue pipeline
 func (p *AzdoScmProvider) GitPush(
 	ctx context.Context,
@@ -651,7 +661,7 @@ func (p *AzdoScmProvider) GitPush(
 	// *** Queue pipeline
 	connection, err := p.getAzdoConnection(ctx)
 	if err != nil {
-		return err
+		return &postPushError{err: err}
 	}
 	err = azdo.CreateBuildPolicy(
 		ctx,
@@ -662,20 +672,22 @@ func (p *AzdoScmProvider) GitPush(
 		p.env,
 	)
 	if err != nil {
-		return err
+		return &postPushError{err: err}
 	}
 
 	err = azdo.QueueBuild(
 		ctx, connection, p.repoDetails.projectId, p.repoDetails.buildDefinition, branchName)
 	if err != nil {
 		// The push has already succeeded here: say that the run could not be queued, and keep Azure DevOps' reason.
-		return &errorhandler.ErrorWithSuggestion{
+		return &postPushError{err: &errorhandler.ErrorWithSuggestion{
 			Err:     fmt.Errorf("queuing the pipeline run: %w", err),
 			Message: fmt.Sprintf("The changes were pushed, but Azure DevOps could not queue the pipeline run: %v", err),
 			Suggestion: "If the message says the 'setup-azd' task is missing, " +
-				"install the Azure Developer CLI extension in your Azure DevOps organization, " +
-				"or switch to the commented-out Bash install step in .azdo/pipelines/azure-dev.yml.",
-		}
+				"install the Azure Developer CLI extension in your Azure DevOps organization. " +
+				"Alternatively, edit the pipeline YAML your Azure DevOps pipeline uses and replace the 'setup-azd' step " +
+				"with the Bash install step; azd generates that step commented out in .azdo/pipelines/azure-dev.yml " +
+				"for new projects, so an existing pipeline may not have it.",
+		}}
 	}
 
 	return nil

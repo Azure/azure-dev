@@ -3364,6 +3364,70 @@ func Test_pushGitRepo_cov3(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "adding files")
 	})
+
+	t.Run("failure after the push is not retried", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		azdCtx := azdcontext.NewAzdContextWithDirectory(t.TempDir())
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return strings.Contains(command, "add") || strings.Contains(command, "commit")
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		calls := 0
+		queueErr := errors.New("could not queue")
+		scm := &mockScmProvider{
+			gitPushFn: func(
+				ctx context.Context, repoDetails *gitRepositoryDetails, remoteName string, branchName string,
+			) error {
+				calls++
+				return &postPushError{err: queueErr}
+			},
+		}
+		pm := &PipelineManager{
+			azdCtx:      azdCtx,
+			gitCli:      git.NewCli(mockContext.CommandRunner),
+			scmProvider: scm,
+			args:        &PipelineManagerArgs{PipelineRemoteName: "origin"},
+		}
+
+		err := pm.pushGitRepo(*mockContext.Context, &gitRepositoryDetails{}, "main")
+
+		require.ErrorIs(t, err, queueErr)
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("failed push is still retried", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		azdCtx := azdcontext.NewAzdContextWithDirectory(t.TempDir())
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return strings.Contains(command, "add") || strings.Contains(command, "commit")
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		calls := 0
+		scm := &mockScmProvider{
+			gitPushFn: func(
+				ctx context.Context, repoDetails *gitRepositoryDetails, remoteName string, branchName string,
+			) error {
+				calls++
+				if calls == 1 {
+					return errors.New("credentials rotated")
+				}
+				return nil
+			},
+		}
+		pm := &PipelineManager{
+			azdCtx:      azdCtx,
+			gitCli:      git.NewCli(mockContext.CommandRunner),
+			scmProvider: scm,
+			args:        &PipelineManagerArgs{PipelineRemoteName: "origin"},
+		}
+
+		require.NoError(t, pm.pushGitRepo(*mockContext.Context, &gitRepositoryDetails{}, "main"))
+		assert.Equal(t, 2, calls)
+	})
 }
 
 // =====================================================================

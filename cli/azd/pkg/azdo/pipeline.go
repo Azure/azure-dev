@@ -5,6 +5,7 @@ package azdo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -349,8 +350,47 @@ func QueueBuild(
 
 	_, err = client.QueueBuild(ctx, queueBuildArgs)
 	if err != nil {
-		return err
+		return withQueueValidationDetails(err)
 	}
 
 	return nil
+}
+
+// withQueueValidationDetails appends the validation messages Azure DevOps returns with a rejected queue request.
+// The top-level message only says there were validation errors; the reason (for example a missing task) is in the
+// "ValidationResults" custom property. When the response has no such details, err is returned unchanged.
+func withQueueValidationDetails(err error) error {
+	var wrapped *azuredevops.WrappedError
+	if value, ok := errors.AsType[azuredevops.WrappedError](err); ok {
+		wrapped = &value
+	} else if ptr, ok := errors.AsType[*azuredevops.WrappedError](err); ok {
+		wrapped = ptr
+	}
+	if wrapped == nil || wrapped.CustomProperties == nil {
+		return err
+	}
+
+	var results []any
+	for key, value := range *wrapped.CustomProperties {
+		if strings.EqualFold(key, "ValidationResults") {
+			results, _ = value.([]any)
+		}
+	}
+
+	var messages []string
+	for _, result := range results {
+		entry, ok := result.(map[string]any)
+		if !ok {
+			continue
+		}
+		message, _ := entry["message"].(string)
+		if message = strings.TrimSpace(message); message != "" {
+			messages = append(messages, message)
+		}
+	}
+	if len(messages) == 0 {
+		return err
+	}
+
+	return fmt.Errorf("%w: %s", err, strings.Join(messages, "; "))
 }

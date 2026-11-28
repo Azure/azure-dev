@@ -987,6 +987,10 @@ func (pm *PipelineManager) pushGitRepo(ctx context.Context, gitRepoInfo *gitRepo
 			gitRepoInfo,
 			pm.args.PipelineRemoteName,
 			currentBranch); err != nil {
+			// The push already succeeded and a later step failed: pushing again cannot fix it.
+			if _, afterPush := errors.AsType[*postPushError](err); afterPush {
+				return err
+			}
 			return retry.RetryableError(fmt.Errorf("pushing changes: %w", err))
 		}
 		return nil

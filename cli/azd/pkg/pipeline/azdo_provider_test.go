@@ -4,15 +4,19 @@
 package pipeline
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdo"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
+	"github.com/azure/azure-dev/cli/azd/pkg/errorhandler"
+	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
 	"github.com/azure/azure-dev/cli/azd/test/mocks"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockenv"
+	"github.com/azure/azure-dev/cli/azd/test/mocks/mockexec"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
 	"github.com/azure/azure-dev/cli/azd/test/ostest"
 	"github.com/stretchr/testify/mock"
@@ -195,6 +199,33 @@ func Test_saveEnvironmentConfig(t *testing.T) {
 		envManager.AssertCalled(t, "Save", mock.Anything, env)
 	})
 
+}
+
+func Test_azdo_provider_GitPush(t *testing.T) {
+	t.Run("rejected push stops before queuing", func(t *testing.T) {
+		t.Setenv(azdo.AzDoPatName, "test-pat")
+		console := mockinput.NewMockConsole()
+		runner := mockexec.NewMockCommandRunner()
+		runner.When(func(args exec.RunArgs, command string) bool {
+			return args.Cmd == "git" && strings.Contains(command, "push")
+		}).SetError(errors.New("exit code: 1"))
+		provider := getAzdoScmProviderTestHarness(console)
+		provider.commandRunner = runner
+		gitRepo := &gitRepositoryDetails{
+			gitProjectPath: t.TempDir(),
+			details:        &AzdoRepositoryDetails{orgName: "fake_org"},
+		}
+
+		// repoDetails is not set: a push error must return before the policy and queue calls that use it
+		err := provider.GitPush(t.Context(), gitRepo, "origin", "main")
+
+		require.Error(t, err)
+		suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+		require.True(t, ok)
+		require.Contains(t, suggestion.Message, "push to Azure DevOps failed")
+		require.Contains(t, suggestion.Err.Error(), "git push origin main")
+		require.Contains(t, suggestion.Suggestion, "pull request")
+	})
 }
 
 func getEmptyAzdoScmProviderTestHarness(envManager environment.Manager, console input.Console) *AzdoScmProvider {

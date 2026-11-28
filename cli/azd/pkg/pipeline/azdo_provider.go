@@ -14,6 +14,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/entraid"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
+	"github.com/azure/azure-dev/cli/azd/pkg/errorhandler"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/graphsdk"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
@@ -636,8 +637,15 @@ func (p *AzdoScmProvider) GitPush(
 		},
 	).WithInteractive(true)
 	if _, err := p.commandRunner.Run(ctx, runArgs); err != nil {
-		// this error should not fail the operation
-		log.Printf("Error setting git config: insteadOf url: %v", err)
+		// Queuing the pipeline after a failed push would run the old code and report success.
+		return &errorhandler.ErrorWithSuggestion{
+			Err: fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
+			Message: "The push to Azure DevOps failed, so the pipeline was not queued. " +
+				"The new commit is only on your machine.",
+			Suggestion: fmt.Sprintf(
+				"Read the git output above. If a branch policy requires a pull request, "+
+					"push the change to another branch and open a pull request into '%s'.", branchName),
+		}
 	}
 
 	// *** Queue pipeline
@@ -660,7 +668,14 @@ func (p *AzdoScmProvider) GitPush(
 	err = azdo.QueueBuild(
 		ctx, connection, p.repoDetails.projectId, p.repoDetails.buildDefinition, branchName)
 	if err != nil {
-		return err
+		// The push has already succeeded here: say that the run could not be queued, and keep Azure DevOps' reason.
+		return &errorhandler.ErrorWithSuggestion{
+			Err:     fmt.Errorf("queuing the pipeline run: %w", err),
+			Message: fmt.Sprintf("The changes were pushed, but Azure DevOps could not queue the pipeline run: %v", err),
+			Suggestion: "If the message says the 'setup-azd' task is missing, " +
+				"install the Azure Developer CLI extension in your Azure DevOps organization, " +
+				"or switch to the commented-out Bash install step in .azdo/pipelines/azure-dev.yml.",
+		}
 	}
 
 	return nil

@@ -197,11 +197,9 @@ resource deletion. Cleanup failure keeps recovery state and prevents a ready
 marker. Readiness (`SPRING_DATABASE_ACCESS_CONFIGURED`) is set to `pending`
 before bootstrap/recovery, including repeat provisioning, and is updated with
 extension-owned selection and access fingerprints
-(`SPRING_DATABASE_PROVISIONED_TYPE`, `SPRING_DATABASE_PROVISIONED_ACCESS`,
-per-service `SERVICE_<KEY>_SPRING_DATABASE_PROVISIONED_ACCESS`, and discovered
-`SPRING_DATABASE_TYPE`, `SPRING_DATABASE_AUTHENTICATION`,
-`SPRING_DATABASE_NAME`, and `SPRING_DATABASE_USERNAME`) only after SQL, runtime
-firewall verification, and cleanup all succeed.
+(`SPRING_DATABASE_PROVISIONED_TYPE`, `SPRING_DATABASE_PROVISIONED_ACCESS`, and
+per-service `SERVICE_<KEY>_SPRING_DATABASE_PROVISIONED_ACCESS`) only after SQL,
+runtime firewall verification, and cleanup all succeed.
 
 `predeploy` verifies the successful provisioning marker and fingerprint,
 current root deployment, datasource binding and runtime network policy. It
@@ -210,11 +208,8 @@ The extension does not register a postdeploy SQL handler. Consequently,
 post-startup SQL ownership/effective-privilege drift is no longer audited
 immediately; running provisioning again reconciles it.
 
-Legacy automatic deployments may still contain the exact template-authored
-`bootstrap-local-ip` rule. The extension deletes it only when current deployment
-evidence proves ownership and the range remains unrestricted. Unknown, changed,
-or unowned rules are never deleted. New templates must provision only the exact
-Container Apps outbound rules. PostgreSQL remains on a public endpoint; this
+Templates must provision only the exact Container Apps outbound rules, never a
+persistent broad bootstrap rule. PostgreSQL remains on a public endpoint; this
 design removes persistent broad bootstrap exposure but does not provide private
 networking.
 

@@ -141,7 +141,6 @@ func (r *Runtime) bindAutomaticProject(
 		(binding.App != nil && binding.App.ID == nil) {
 		return ctx, values, configurationError("the current root deployment did not establish the application configuration")
 	}
-	binding.Automatic = true
 	return context.WithValue(ctx, deploy.DeploymentBindingKey{}, binding), binding.Values, nil
 }
 
@@ -169,9 +168,6 @@ func (r *Runtime) readServiceDatasource(
 	ctx context.Context, project *azdext.ProjectConfig, service *azdext.ServiceConfig,
 	serviceContext *azdext.ServiceContext, requireFinal bool,
 ) (*springmodel.DiscoveredDatasource, error) {
-	if err := packaging.ValidateServiceConfiguration(service); err != nil {
-		return nil, err
-	}
 	root, err := packaging.ServicePath(project, service)
 	if err != nil {
 		return nil, err
@@ -228,7 +224,6 @@ func bindDiscoveredDatasource(
 ) (springmodel.ResolvedDatabase, error) {
 	result := springmodel.ResolvedDatabase{
 		Type: intent.Engine, Authentication: intent.Authentication, Name: intent.Name, Username: intent.Username,
-		Discovered:       true,
 		SelectionPending: intent.SelectionPending,
 	}
 	if intent.Engine == springmodel.DatabaseH2 || intent.Engine == springmodel.DatabaseNone {
@@ -310,9 +305,6 @@ func bindDiscoveredDatasource(
 				ResourceID: identityID,
 			}
 		}
-	}
-	if err := deploy.ValidateProvisionedBindings(result, binding.Values); err != nil {
-		return springmodel.ResolvedDatabase{}, err
 	}
 	return result, nil
 }

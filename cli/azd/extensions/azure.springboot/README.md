@@ -219,10 +219,8 @@ Changed or unowned resources are not deleted.
 `predeploy` checks current provisioning readiness, deployment/datasource
 bindings, and runtime network policy without administrator SQL. There is no
 postdeploy SQL handler or immediate post-startup SQL ownership audit; rerun
-`azd provision` for reconciliation. Legacy deployments containing the exact
-template-authored `bootstrap-local-ip` rule are cleaned up only after deployment
-ownership and the unchanged unrestricted range are verified. New templates must
-not create that broad rule.
+`azd provision` for reconciliation. Templates must provision only the exact
+Container Apps runtime firewall rules, not a persistent broad bootstrap rule.
 
 ## Commands and validation
 

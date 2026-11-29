@@ -99,9 +99,9 @@ func TestProjectLifecycleSkipsProjectsWithoutSpringServices(t *testing.T) {
 	runtime := &Runtime{
 		environments: store,
 		outputs:      outputs,
-		prepareNetwork: func(context.Context, *deploy.DeploymentBinding) (func(context.Context) error, error) {
+		prepareNetwork: func(context.Context, *deploy.DeploymentBinding) error {
 			networkCalls++
-			return nil, errors.New("network must not be prepared")
+			return errors.New("network must not be prepared")
 		},
 	}
 	args := &azdext.ProjectEventArgs{Project: &azdext.ProjectConfig{
@@ -284,7 +284,7 @@ func TestDatabaseFreeLifecycleDoesNotAcquirePostgresRequirements(t *testing.T) {
 	store := &fakeEnvironmentStore{name: "dev", data: map[string]string{}}
 	identities := &fakeDeveloperIdentityResolver{err: errors.New("PostgreSQL identity must not be resolved")}
 	binding := &deploy.DeploymentBinding{
-		App: databaseFreeApplication(), Automatic: true, Values: map[string]string{
+		App: databaseFreeApplication(), Values: map[string]string{
 			springmodel.PostgresServerIDEnv: "unrelated-postgres-output",
 		},
 	}
@@ -359,7 +359,7 @@ func TestMixedProjectKeepsDatabaseFreeServiceIndependent(t *testing.T) {
 				springmodel.ProvisionedDatabaseTypeEnv: "postgresql",
 			}
 			binding := &deploy.DeploymentBinding{
-				Automatic: true, Values: values,
+				Values: values,
 				Resources: map[string]bool{
 					strings.ToLower(server): true, strings.ToLower(server + "/databases/petclinic"): true,
 					strings.ToLower(dbAppID): true, strings.ToLower(*freeApp.ID): true,
@@ -461,9 +461,9 @@ func TestPreProvisionRejectsInvalidInputsOrUnavailableUserWithoutWrites(t *testi
 	}
 }
 
-func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFailureOrCancellation(t *testing.T) {
+func TestAutomaticPostProvisionVerifiesNetworkAndSetsPendingMarkerBeforeAccess(t *testing.T) {
 	scenarios := []string{"success", "repeated-success", "inference-failure", "unresolved-final",
-		"cleanup-failure", "cancellation"}
+		"network-failure", "cancellation"}
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
 			project, service := testutil.AutomaticPostgresProject(t)
@@ -471,10 +471,8 @@ func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFail
 			serverID := root + "Microsoft.DBforPostgreSQL/flexibleServers/pg"
 			appID := root + "Microsoft.App/containerApps/app"
 			identityID := root + "Microsoft.ManagedIdentity/userAssignedIdentities/app"
-			bootstrapID := serverID + "/firewallRules/bootstrap-local-ip"
 			runtimeID := serverID + "/firewallRules/aca-1-2-3-4"
 			binding := &deploy.DeploymentBinding{
-				Automatic: true,
 				Values: map[string]string{
 					springmodel.PostgresServerIDEnv: serverID, springmodel.ContainerAppIDEnv: appID,
 					"DATABASE_OUTBOUND_IPS":                      `["1.2.3.4"]`,
@@ -490,7 +488,7 @@ func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFail
 				},
 				Resources: map[string]bool{
 					strings.ToLower(serverID): true, strings.ToLower(appID): true,
-					strings.ToLower(bootstrapID): true, strings.ToLower(runtimeID): true,
+					strings.ToLower(runtimeID):                         true,
 					strings.ToLower(identityID):                        true,
 					strings.ToLower(serverID + "/databases/petclinic"): true,
 				},
@@ -506,7 +504,7 @@ func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFail
 					},
 				},
 			}
-			if scenario == "repeated-success" || scenario == "cleanup-failure" {
+			if scenario == "repeated-success" || scenario == "network-failure" {
 				binding.Values[springmodel.DatabaseAccessConfiguredEnv] = springmodel.AutomaticMIProvisioningVersion
 			}
 			url := "jdbc:postgresql://actual.example:5432/petclinic"
@@ -524,23 +522,18 @@ func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFail
 			store := &fakeEnvironmentStore{name: "dev", data: binding.Values}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			cleanups, sqlCalls := 0, 0
-			cleanupFailure := errors.New("cleanup failed")
+			networkChecks, sqlCalls := 0, 0
+			networkFailure := errors.New("network check failed")
 			runtime := &Runtime{
 				environments: store, outputs: &fakeDeploymentOutputVerifier{bound: binding},
-				prepareNetwork: func(context.Context, *deploy.DeploymentBinding) (func(context.Context) error, error) {
-					return func(cleanupCtx context.Context) error {
-						cleanups++
-						require.NoError(t, cleanupCtx.Err())
-						_, bounded := cleanupCtx.Deadline()
-						require.True(t, bounded)
-						require.Equal(t, []string{springmodel.DatabaseAccessConfiguredEnv}, store.writes)
-						require.Equal(t, "pending", store.data[springmodel.DatabaseAccessConfiguredEnv])
-						if scenario == "cleanup-failure" {
-							return cleanupFailure
-						}
-						return nil
-					}, nil
+				prepareNetwork: func(context.Context, *deploy.DeploymentBinding) error {
+					networkChecks++
+					require.Equal(t, []string{springmodel.DatabaseAccessConfiguredEnv}, store.writes)
+					require.Equal(t, "pending", store.data[springmodel.DatabaseAccessConfiguredEnv])
+					if scenario == "network-failure" {
+						return networkFailure
+					}
+					return nil
 				},
 				configureAccess: func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) error {
 					sqlCalls++
@@ -553,9 +546,9 @@ func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFail
 			}
 			err := runtime.PostProvision(ctx, &azdext.ProjectEventArgs{Project: project})
 			if scenario == "inference-failure" || scenario == "unresolved-final" {
-				require.Zero(t, cleanups, "invalid datasource selection must not begin network preparation")
+				require.Zero(t, networkChecks, "invalid datasource selection must not begin network preparation")
 			} else {
-				require.Equal(t, 1, cleanups)
+				require.Equal(t, 1, networkChecks)
 			}
 			if scenario == "success" || scenario == "repeated-success" {
 				require.NoError(t, err)
@@ -564,10 +557,8 @@ func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFail
 					t, springmodel.AutomaticMIProvisioningVersion, store.data[springmodel.DatabaseAccessConfiguredEnv],
 				)
 				store.writes = nil
-				runtime.prepareNetwork = func(
-					context.Context, *deploy.DeploymentBinding,
-				) (func(context.Context) error, error) {
-					return nil, nil
+				runtime.prepareNetwork = func(context.Context, *deploy.DeploymentBinding) error {
+					return nil
 				}
 				runtime.configureAccess = func(
 					context.Context, string, springmodel.ResolvedDatabase, map[string]string,
@@ -597,8 +588,8 @@ func TestAutomaticPostProvisionCleanupRunsBeforeCompletionAndSurvivesHandlerFail
 					require.Equal(t, []string{springmodel.DatabaseAccessConfiguredEnv}, store.writes)
 					require.Equal(t, "pending", store.data[springmodel.DatabaseAccessConfiguredEnv])
 				}
-				if scenario == "cleanup-failure" {
-					require.ErrorIs(t, err, cleanupFailure)
+				if scenario == "network-failure" {
+					require.ErrorIs(t, err, networkFailure)
 				}
 			}
 		})

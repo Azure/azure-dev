@@ -6,11 +6,9 @@ package lifecycle
 import (
 	"context"
 	"errors"
-	"sync"
 
 	"azurespringboot/internal/deploy"
 	"azurespringboot/internal/exterrors"
-	"azurespringboot/internal/postgres"
 	"azurespringboot/internal/springmodel"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -39,22 +37,13 @@ func (r *Runtime) EnvironmentStore() springmodel.EnvironmentStore {
 	return r.environments
 }
 
-func (r *Runtime) beginAutomaticNetwork(ctx context.Context) (func() error, error) {
+func (r *Runtime) verifyAutomaticNetwork(ctx context.Context) error {
 	binding, present := ctx.Value(deploy.DeploymentBindingKey{}).(*deploy.DeploymentBinding)
-	if !present || !binding.Automatic || binding.Values[springmodel.PostgresServerIDEnv] == "" {
-		return func() error { return nil }, nil
+	if !present || binding.Values[springmodel.PostgresServerIDEnv] == "" {
+		return nil
 	}
 	if r.prepareNetwork == nil {
-		return func() error { return nil }, errors.New("automatic database network verification is unavailable")
+		return errors.New("automatic database network verification is unavailable")
 	}
-	cleanup, err := r.prepareNetwork(ctx, binding)
-	closeNetwork := sync.OnceValue(func() error {
-		if cleanup == nil {
-			return nil
-		}
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), postgres.CleanupTimeout)
-		defer cancel()
-		return cleanup(cleanupCtx)
-	})
-	return closeNetwork, err
+	return r.prepareNetwork(ctx, binding)
 }

@@ -90,18 +90,18 @@ func (r *postgresAccessReconciler) verifyResources(
 	if err != nil {
 		return nil, nil, err
 	}
-	servers, err := armpostgresqlflexibleservers.NewServersClient(serverID.SubscriptionID, credential, nil)
+	generic, err := armresources.NewClient(serverID.SubscriptionID, credential, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("creating PostgreSQL server client: %w", err)
+		return nil, nil, fmt.Errorf("creating Azure resources client: %w", err)
 	}
-	serverResponse, err := servers.Get(ctx, serverID.ResourceGroupName, serverID.Name, nil)
+	resourceResponse, err := generic.GetByID(ctx, database.ServerResourceID, postgresResourceAPIVersion, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading the selected PostgreSQL server: %w", err)
 	}
-	server := serverResponse.Server
-	if server.ID == nil || !strings.EqualFold(*server.ID, database.ServerResourceID) ||
-		server.Properties == nil ||
-		server.Properties.FullyQualifiedDomainName == nil {
+	server := resourceResponse.GenericResource
+	properties, ok := server.Properties.(map[string]any)
+	fqdn, _ := properties["fullyQualifiedDomainName"].(string)
+	if server.ID == nil || !strings.EqualFold(*server.ID, database.ServerResourceID) || !ok || fqdn == "" {
 		return nil, nil, validationError(
 			"postgres_resource_ownership_unverified",
 			"the selected PostgreSQL server identity or azd ownership could not be verified",
@@ -111,7 +111,7 @@ func (r *postgresAccessReconciler) verifyResources(
 	if err := deploy.CheckResourceOwnership(ctx, r.client, envName, values, *server.ID, server.Tags); err != nil {
 		return nil, nil, err
 	}
-	host := strings.TrimSpace(*server.Properties.FullyQualifiedDomainName)
+	host := strings.TrimSpace(fqdn)
 	if host == "" || !strings.EqualFold(host, strings.TrimSpace(values[springmodel.PostgresHostEnv])) {
 		return nil, nil, validationError(
 			"mismatched_postgres_host",
@@ -145,22 +145,6 @@ func (r *postgresAccessReconciler) verifyResources(
 		)
 	}
 
-	generic, err := armresources.NewClient(serverID.SubscriptionID, credential, nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("creating Azure resources client: %w", err)
-	}
-	resourceResponse, err := generic.GetByID(ctx, database.ServerResourceID, postgresResourceAPIVersion, nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading PostgreSQL authentication configuration: %w", err)
-	}
-	properties, ok := resourceResponse.GenericResource.Properties.(map[string]any)
-	if !ok {
-		return nil, nil, validationError(
-			"postgres_authentication_unverified",
-			"the PostgreSQL server returned an invalid authentication configuration",
-			"reprovision the authored PostgreSQL server before retrying",
-		)
-	}
 	authConfig, _ := properties["authConfig"].(map[string]any)
 	activeDirectoryAuth, _ := authConfig["activeDirectoryAuth"].(string)
 	passwordAuth, _ := authConfig["passwordAuth"].(string)
@@ -933,10 +917,7 @@ func verifyApplicationObjectOwnership(
 			return fmt.Errorf("reading PostgreSQL application object owner: %w", err)
 		}
 		appOwned := schema == "public" && owner == applicationUsername
-		bookkeeping := schema == "azd_initialization" &&
-			(name == "receipt" || name == "baseline_file" || name == "baseline_object") &&
-			kind == "r" && owner == administratorName
-		if !appOwned && !bookkeeping {
+		if !appOwned {
 			return validationError(
 				"database_object_owner_unverified",
 				fmt.Sprintf("%s.%s is outside the application-owned public schema policy", schema, name),
@@ -975,9 +956,6 @@ func verifyApplicationObjectOwnership(
 				validateDatabaseOwner("public schema", owner, administratorName, administratorIsMember) == nil {
 				continue
 			}
-		}
-		if schema == "azd_initialization" && owner == administratorName && !applicationAccess {
-			continue
 		}
 		return validationError(
 			"database_schema_owner_unverified",

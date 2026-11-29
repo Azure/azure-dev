@@ -8,7 +8,6 @@ import (
 	"azurespringboot/internal/springmodel"
 	"context"
 	"encoding/json"
-	"errors"
 	"net"
 	"slices"
 	"strings"
@@ -18,8 +17,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/postgresql/armpostgresqlflexibleservers"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
-
-const authoredBootstrapRule = "bootstrap-local-ip"
 
 type firewallReconciler struct {
 	client *azdext.AzdClient
@@ -148,10 +145,10 @@ func normalizeOutboundIPs(values []*string) ([]string, error) {
 
 func (r *firewallReconciler) PrepareAutomatic(
 	ctx context.Context, binding *deploy.DeploymentBinding,
-) (func(context.Context) error, error) {
+) error {
 	identity, err := firewallIdentityFromValues(binding.Values)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	required := []string{
 		binding.Values[springmodel.PostgresServerIDEnv],
@@ -159,16 +156,16 @@ func (r *firewallReconciler) PrepareAutomatic(
 	}
 	for _, resourceID := range required {
 		if err := binding.RequireResource(resourceID); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	credential, err := deploy.CredentialForSubscription(ctx, r.client, identity.subscriptionID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	client, err := armpostgresqlflexibleservers.NewFirewallRulesClient(identity.subscriptionID, credential, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	return prepareAutomaticFirewall(ctx, client, identity, binding)
 }
@@ -178,63 +175,36 @@ func prepareAutomaticFirewall(
 	client *armpostgresqlflexibleservers.FirewallRulesClient,
 	identity *firewallIdentity,
 	binding *deploy.DeploymentBinding,
-) (func(context.Context) error, error) {
+) error {
 	serverID := binding.Values[springmodel.PostgresServerIDEnv]
-	bootstrapID := serverID + "/firewallRules/" + authoredBootstrapRule
-	var cleanup func(context.Context) error
-	if binding.Resources[strings.ToLower(bootstrapID)] {
-		cleanup = func(ctx context.Context) error {
-			rule, err := client.Get(ctx, identity.resourceGroup, identity.postgresServerName, authoredBootstrapRule, nil)
-			if isAzureNotFound(err) {
-				return nil
-			}
-			if err != nil {
-				return nonDisclosureError(err)
-			}
-			if rule.ID == nil || !strings.EqualFold(*rule.ID, bootstrapID) || !isAllPublicIPv4Rule(rule.Properties) {
-				return configurationError("the owned bootstrap rule changed; its deletion cannot be authorized")
-			}
-			if err := deleteBootstrapFirewallRule(
-				ctx, client, identity.resourceGroup, identity.postgresServerName, authoredBootstrapRule,
-			); err != nil {
-				return nonDisclosureError(err)
-			}
-			_, err = client.Get(ctx, identity.resourceGroup, identity.postgresServerName, authoredBootstrapRule, nil)
-			if !isAzureNotFound(err) {
-				return errors.Join(configurationError("the owned bootstrap firewall rule absence could not be verified"),
-					nonDisclosureError(err))
-			}
-			return nil
-		}
-	}
 	rules := map[string]*armpostgresqlflexibleservers.FirewallRule{}
 	pager := client.NewListByServerPager(identity.resourceGroup, identity.postgresServerName, nil)
 	pages := 0
 	for pager.More() {
 		pages++
 		if pages > 128 {
-			return cleanup, configurationError("the firewall inventory exceeded its bounded page limit")
+			return configurationError("the firewall inventory exceeded its bounded page limit")
 		}
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return cleanup, nonDisclosureError(err)
+			return nonDisclosureError(err)
 		}
 		for _, rule := range page.Value {
 			if rule == nil || rule.Name == nil || rule.ID == nil {
-				return cleanup, configurationError("the firewall inventory contains an unverifiable rule")
+				return configurationError("the firewall inventory contains an unverifiable rule")
 			}
 			key := strings.ToLower(*rule.Name)
 			if rules[key] != nil || len(rules) >= 5000 ||
 				!strings.EqualFold(*rule.ID, serverID+"/firewallRules/"+*rule.Name) {
-				return cleanup, configurationError("the firewall inventory contains ambiguous or excessive rule identities")
+				return configurationError("the firewall inventory contains ambiguous or excessive rule identities")
 			}
 			rules[key] = rule
-			if isAllPublicIPv4Rule(rule.Properties) && (key != authoredBootstrapRule || cleanup == nil) {
-				return cleanup, configurationError("unowned unrestricted PostgreSQL access must be resolved explicitly")
+			if isAllPublicIPv4Rule(rule.Properties) {
+				return configurationError("unowned unrestricted PostgreSQL access must be resolved explicitly")
 			}
 		}
 	}
-	return cleanup, validateAutomaticRuntimeFirewall(binding, rules)
+	return validateAutomaticRuntimeFirewall(binding, rules)
 }
 
 func validateAutomaticRuntimeFirewall(

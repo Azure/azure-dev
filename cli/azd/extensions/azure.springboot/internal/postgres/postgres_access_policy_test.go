@@ -180,6 +180,8 @@ func TestPostgresFixedPolicyRejectsApplicationObjectAdoption(t *testing.T) {
 		{name: "unverified-platform-schema", schemas: [][]any{{"public", "azure_pg_admin", false, true}}},
 		{name: "app-extra-schema", schemas: [][]any{{"other", "app", false, true}}},
 		{name: "administrator-extra-schema", schemas: [][]any{{"other", "developer", true, false}}},
+		{name: "legacy-azd-init-table", objects: [][]any{{"azd_initialization", "receipt", "developer", "r"}}},
+		{name: "legacy-azd-init-schema", schemas: [][]any{{"azd_initialization", "developer", true, false}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tx := applicationPolicyTx(t, test.objects, test.schemas)
@@ -188,77 +190,6 @@ func TestPostgresFixedPolicyRejectsApplicationObjectAdoption(t *testing.T) {
 			}, "developer", "marker")
 			require.Error(t, err)
 			require.Empty(t, tx.execs, "unexpected objects must be rejected before grant changes")
-		})
-	}
-}
-
-func TestPostgresBookkeepingIsAdministratorOnlyAndExactlyScoped(t *testing.T) {
-	for _, test := range []struct {
-		name          string
-		object        []any
-		schema        []any
-		expectedError bool
-	}{
-		{
-			name:   "verified-receipt",
-			object: []any{"azd_initialization", "receipt", "developer", "r"},
-			schema: []any{"azd_initialization", "developer", true, false},
-		},
-		{
-			name:   "verified-baseline-file",
-			object: []any{"azd_initialization", "baseline_file", "developer", "r"},
-			schema: []any{"azd_initialization", "developer", true, false},
-		},
-		{
-			name:   "verified-baseline-object",
-			object: []any{"azd_initialization", "baseline_object", "developer", "r"},
-			schema: []any{"azd_initialization", "developer", true, false},
-		},
-		{
-			name: "foreign-receipt", object: []any{"azd_initialization", "receipt", "foreign", "r"},
-			expectedError: true,
-		},
-		{
-			name: "app-receipt", object: []any{"azd_initialization", "receipt", "app", "r"},
-			expectedError: true,
-		},
-		{
-			name: "wrong-name", object: []any{"azd_initialization", "items", "developer", "r"},
-			expectedError: true,
-		},
-		{
-			name: "wrong-kind", object: []any{"azd_initialization", "receipt", "developer", "v"},
-			expectedError: true,
-		},
-		{
-			name: "wrong-schema", object: []any{"public", "receipt", "developer", "r"},
-			expectedError: true,
-		},
-		{
-			name: "app-schema-access", schema: []any{"azd_initialization", "developer", true, true},
-			expectedError: true,
-		},
-		{
-			name: "foreign-schema", schema: []any{"azd_initialization", "foreign", false, false},
-			expectedError: true,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var objects, schemas [][]any
-			if test.object != nil {
-				objects = append(objects, test.object)
-			}
-			if test.schema != nil {
-				schemas = append(schemas, test.schema)
-			}
-			tx := applicationPolicyTx(t, objects, schemas)
-			err := verifyApplicationObjectOwnership(t.Context(), tx, "app", "developer")
-			if test.expectedError {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-			require.Empty(t, tx.execs)
 		})
 	}
 }

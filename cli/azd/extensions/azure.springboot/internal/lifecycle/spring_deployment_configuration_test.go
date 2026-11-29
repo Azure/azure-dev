@@ -143,7 +143,6 @@ func TestAutomaticDiscoveryBindsActualAttachedIdentityBeforeReturningFinalSelect
 	runtime := new(Runtime)
 	resolved, err := runtime.resolveService(ctx, project, service, nil, binding.Values, true)
 	require.NoError(t, err)
-	require.True(t, resolved.database.Discovered)
 	require.Equal(t, serverID, resolved.database.ServerResourceID)
 	require.Equal(t, identityID, resolved.database.AppIdentity.ResourceID)
 	require.Equal(t, "petclinic", binding.Values[springmodel.PostgresDatabaseEnv])
@@ -472,9 +471,8 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 		merged := maps.Clone(envValues)
 		maps.Copy(merged, base)
 		return &deploy.DeploymentBinding{
-			Original:  true,
-			Automatic: true,
-			Values:    merged,
+			Original: true,
+			Values:   merged,
 			Resources: map[string]bool{
 				strings.ToLower(serverID):                          true,
 				strings.ToLower(serverID + "/databases/customers"): true,
@@ -543,8 +541,8 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 				return liveVerifier.Verify(ctx, db, v)
 			},
 		},
-		prepareNetwork: func(context.Context, *deploy.DeploymentBinding) (func(context.Context) error, error) {
-			return func(context.Context) error { return nil }, nil
+		prepareNetwork: func(context.Context, *deploy.DeploymentBinding) error {
+			return nil
 		},
 		configureAccess: func(_ context.Context, _ string, db springmodel.ResolvedDatabase, v map[string]string) error {
 			reconciled = append(
@@ -648,8 +646,8 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 				return liveVerifier.Verify(ctx, db, v)
 			},
 		},
-		prepareNetwork: func(context.Context, *deploy.DeploymentBinding) (func(context.Context) error, error) {
-			return func(context.Context) error { return nil }, nil
+		prepareNetwork: func(context.Context, *deploy.DeploymentBinding) error {
+			return nil
 		},
 		configureAccess: func(_ context.Context, _ string, db springmodel.ResolvedDatabase, _ map[string]string) error {
 			caseReconciled = append(caseReconciled, db.Name+":"+db.Username)

@@ -71,7 +71,6 @@ const (
 type DatabaseAppIdentity struct {
 	Type       string
 	ResourceID string
-	Deferred   bool
 }
 
 type ResolvedDatabase struct {
@@ -84,7 +83,6 @@ type ResolvedDatabase struct {
 	Username          string
 	AdministratorName string
 	AppIdentity       *DatabaseAppIdentity
-	Discovered        bool
 }
 
 func (d ResolvedDatabase) ManagedAccess() bool {

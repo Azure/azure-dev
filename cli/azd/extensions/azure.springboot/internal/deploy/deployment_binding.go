@@ -25,7 +25,6 @@ type deploymentBinding struct {
 	Values      map[string]string
 	Outputs     currentDeploymentOutputs
 	Original    bool
-	Automatic   bool
 	OutboundIPs []string
 	App         *armappcontainers.ContainerApp
 	Apps        map[string]*armappcontainers.ContainerApp
@@ -213,7 +212,6 @@ func readDeploymentBinding(
 	); err != nil {
 		return nil, err
 	}
-	binding.Automatic = true
 	if err := bindApplication(ctx, credential, project.GetProject(), binding); err != nil {
 		return nil, err
 	}

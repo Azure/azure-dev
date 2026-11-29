@@ -10,8 +10,6 @@ import (
 )
 
 const (
-	// AuthoredBootstrapRule is the legacy template-authored broad firewall rule name cleaned up when verified.
-	AuthoredBootstrapRule = authoredBootstrapRule
 	// CleanupTimeout bounds cancellation-independent temporary firewall and administrator cleanup.
 	CleanupTimeout = postgresCleanupTimeout
 )

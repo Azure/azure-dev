@@ -23,10 +23,8 @@ func automaticFirewallBinding() (*deploy.DeploymentBinding, *firewallIdentity) {
 	root := "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg/providers/"
 	serverID := root + "Microsoft.DBforPostgreSQL/flexibleServers/pg"
 	appID := root + "Microsoft.App/containerApps/app"
-	bootstrapID := serverID + "/firewallRules/" + authoredBootstrapRule
 	runtimeID := serverID + "/firewallRules/aca-1-2-3-4"
 	return &deploy.DeploymentBinding{
-			Automatic: true,
 			Values: map[string]string{
 				springmodel.PostgresServerIDEnv: serverID, springmodel.ContainerAppIDEnv: appID,
 				"DATABASE_OUTBOUND_IPS": `["1.2.3.4"]`,
@@ -36,7 +34,7 @@ func automaticFirewallBinding() (*deploy.DeploymentBinding, *firewallIdentity) {
 			},
 			Resources: map[string]bool{
 				strings.ToLower(serverID): true, strings.ToLower(appID): true,
-				strings.ToLower(bootstrapID): true, strings.ToLower(runtimeID): true,
+				strings.ToLower(runtimeID): true,
 			},
 			App: &armappcontainers.ContainerApp{ID: new(appID), Properties: &armappcontainers.ContainerAppProperties{
 				OutboundIPAddresses: []*string{new("1.2.3.4")},
@@ -47,10 +45,9 @@ func automaticFirewallBinding() (*deploy.DeploymentBinding, *firewallIdentity) {
 		}
 }
 
-func TestAutomaticFirewallDeletesOnlyVerifiedBroadBootstrapAndConfirmsAbsence(t *testing.T) {
+func TestAutomaticFirewallVerifiesRuntimeRulesAndRejectsUnrestrictedAccess(t *testing.T) {
 	for _, scenario := range []string{
-		"success", "missing-runtime", "changed-runtime", "stale-outbound", "unowned-bootstrap",
-		"unknown-broad", "changed-bootstrap", "delete-denied", "absence-unconfirmed",
+		"success", "missing-runtime", "changed-runtime", "stale-outbound", "unknown-broad",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			binding, identity := automaticFirewallBinding()
@@ -63,92 +60,42 @@ func TestAutomaticFirewallDeletesOnlyVerifiedBroadBootstrapAndConfirmsAbsence(t 
 					},
 				}
 			}
-			bootstrap := rule(authoredBootstrapRule, "0.0.0.0", "255.255.255.255")
 			rules := []*armpostgresqlflexibleservers.FirewallRule{
-				bootstrap, rule("aca-1-2-3-4", "1.2.3.4", "1.2.3.4"), rule("foreign", "5.6.7.8", "5.6.7.8"),
+				rule("aca-1-2-3-4", "1.2.3.4", "1.2.3.4"), rule("foreign", "5.6.7.8", "5.6.7.8"),
 			}
 			switch scenario {
 			case "missing-runtime":
-				rules = append(rules[:1], rules[2:]...)
+				rules = rules[1:]
 			case "changed-runtime":
-				rules[1].Properties.EndIPAddress = new("1.2.3.5")
+				rules[0].Properties.EndIPAddress = new("1.2.3.5")
 			case "stale-outbound":
 				binding.App.Properties.OutboundIPAddresses = []*string{new("1.2.3.5")}
-			case "unowned-bootstrap":
-				delete(binding.Resources, strings.ToLower(*bootstrap.ID))
 			case "unknown-broad":
 				rules = append(rules, rule("unknown", "0.0.0.0", "255.255.255.255"))
-			case "changed-bootstrap":
-				bootstrap.Properties.EndIPAddress = new("1.2.3.4")
 			}
-			deletions, reads, removed := 0, 0, false
 			client, err := armpostgresqlflexibleservers.NewFirewallRulesClient(
 				identity.subscriptionID, postgresPolicyCredential{}, &arm.ClientOptions{
 					ClientOptions: policy.ClientOptions{Retry: policy.RetryOptions{MaxRetries: -1},
 						Transport: postgresPolicyTransport(func(request *http.Request) (*http.Response, error) {
-							status, body := http.StatusOK, `{}`
-							if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/firewallRules") {
-								data, err := json.Marshal(map[string]any{"value": rules})
-								require.NoError(t, err)
-								body = string(data)
-							} else {
-								require.True(t, strings.HasSuffix(request.URL.Path, "/firewallRules/"+authoredBootstrapRule))
-								switch request.Method {
-								case http.MethodGet:
-									reads++
-									if removed && scenario != "absence-unconfirmed" {
-										status, body = http.StatusNotFound, `{"error":{"code":"ResourceNotFound"}}`
-									} else {
-										data, err := json.Marshal(bootstrap)
-										require.NoError(t, err)
-										body = string(data)
-									}
-								case http.MethodDelete:
-									deletions++
-									removed = true
-									status = http.StatusNoContent
-									if scenario == "delete-denied" {
-										status, body = http.StatusForbidden, `{"error":{"code":"AuthorizationFailed"}}`
-									}
-								default:
-									t.Fatalf("unexpected firewall operation: %s", request.Method)
-								}
-							}
-							return &http.Response{StatusCode: status,
+							require.Equal(t, http.MethodGet, request.Method)
+							require.True(t, strings.HasSuffix(request.URL.Path, "/firewallRules"))
+							data, err := json.Marshal(map[string]any{"value": rules})
+							require.NoError(t, err)
+							return &http.Response{StatusCode: http.StatusOK,
 								Header: http.Header{"Content-Type": []string{"application/json"}},
-								Body:   io.NopCloser(strings.NewReader(body)), Request: request}, nil
+								Body:   io.NopCloser(strings.NewReader(string(data))), Request: request}, nil
 						}),
 					},
 				},
 			)
 			require.NoError(t, err)
-			cleanup, prepareErr := prepareAutomaticFirewall(t.Context(), client, identity, binding)
-			switch scenario {
-			case "success", "changed-bootstrap", "delete-denied", "absence-unconfirmed":
+			prepareErr := prepareAutomaticFirewall(t.Context(), client, identity, binding)
+			if scenario == "success" {
 				require.NoError(t, prepareErr)
 				require.Equal(t, []string{"1.2.3.4"}, binding.OutboundIPs)
-			default:
+			} else {
 				require.Error(t, prepareErr)
 				require.Empty(t, binding.OutboundIPs)
-			}
-			if scenario == "unowned-bootstrap" {
-				require.Nil(t, cleanup)
-				require.Zero(t, deletions)
-				return
-			}
-			require.NotNil(t, cleanup)
-			cleanupErr := cleanup(t.Context())
-			switch scenario {
-			case "changed-bootstrap":
-				require.Error(t, cleanupErr)
-				require.Zero(t, deletions)
-			case "delete-denied", "absence-unconfirmed":
-				require.Error(t, cleanupErr)
-				require.Equal(t, 1, deletions)
-			default:
-				require.NoError(t, cleanupErr)
-				require.Equal(t, 1, deletions)
-				require.Equal(t, 2, reads)
 			}
 		})
 	}

@@ -27,7 +27,7 @@ type Runtime struct {
 	outputs         deploy.DeploymentOutputVerifier
 	configureAccess func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) error
 	recoverAccess   func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) error
-	prepareNetwork  func(context.Context, *deploy.DeploymentBinding) (func(context.Context) error, error)
+	prepareNetwork  func(context.Context, *deploy.DeploymentBinding) error
 	noPrompt        bool
 	prompt          func(context.Context, *azdext.PromptOptions) (string, error)
 }
@@ -75,9 +75,6 @@ func (r *Runtime) resolveService(
 			fmt.Sprintf("service %q uses unsupported Spring host %q", service.GetName(), service.GetHost()),
 			fmt.Sprintf("set the service host to %s", springmodel.SpringHost),
 		)
-	}
-	if err := packaging.ValidateServiceConfiguration(service); err != nil {
-		return nil, err
 	}
 	if err := packaging.ValidateServiceConfiguration(service); err != nil {
 		return nil, err
@@ -162,13 +159,13 @@ func (r *Runtime) resolveProject(
 		resolved = append(resolved, item)
 	}
 	if !hasDatabase {
-		selected = springmodel.ResolvedDatabase{Type: springmodel.DatabaseNone, Discovered: true}
+		selected = springmodel.ResolvedDatabase{Type: springmodel.DatabaseNone}
 	}
 	return resolved, selected, nil
 }
 
 func checkCompatibleDatabaseSelection(left, right springmodel.ResolvedDatabase) error {
-	if left.Discovered && right.Discovered && (left.SelectionPending || right.SelectionPending) {
+	if left.SelectionPending || right.SelectionPending {
 		return nil
 	}
 	if left.Type != right.Type || left.Authentication != right.Authentication {
@@ -257,12 +254,9 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 			return err
 		}
 	}
-	preparation := database
-	if database.Discovered {
-		preparation, err = automaticProvisionInputs(ctx, args.Project, database)
-		if err != nil {
-			return err
-		}
+	preparation, err := automaticProvisionInputs(ctx, args.Project, database)
+	if err != nil {
+		return err
 	}
 	if preparation.Type == springmodel.DatabaseNone {
 		return nil
@@ -296,7 +290,7 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 				)
 			}
 		}
-		administrator, resolveErr := resolveAdministratorInputs(preparation, values)
+		administrator, resolveErr := resolveAdministratorInputs(values)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -410,10 +404,8 @@ type administratorInputs struct {
 	ObjectID string
 }
 
-func resolveAdministratorInputs(
-	database springmodel.ResolvedDatabase, values map[string]string,
-) (administratorInputs, error) {
-	administrator := administratorInputs{Name: database.AdministratorName}
+func resolveAdministratorInputs(values map[string]string) (administratorInputs, error) {
+	var administrator administratorInputs
 	for _, lookup := range []func(string) (string, bool){
 		func(key string) (string, bool) { value, present := values[key]; return value, present },
 		os.LookupEnv,
@@ -562,7 +554,7 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 	if binding, present := ctx.Value(deploy.DeploymentBindingKey{}).(*deploy.DeploymentBinding); present {
 		values = binding.Values
 	}
-	if database.Discovered && database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity {
+	if database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity {
 		database.AdministratorName = strings.TrimSpace(values[springmodel.DatabaseAdministratorNameEnv])
 		if !deploy.ValidAdministratorName(database.AdministratorName) ||
 			!deploy.ValidAdministratorObjectID(strings.TrimSpace(values[springmodel.DatabaseAdministratorObjectIDEnv])) {
@@ -590,13 +582,7 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 			}
 		}
 	}
-	closeNetwork, err := r.beginAutomaticNetwork(ctx)
-	defer func() {
-		if cleanupErr := closeNetwork(); cleanupErr != nil && !errors.Is(resultErr, cleanupErr) {
-			resultErr = errors.Join(resultErr, cleanupErr)
-		}
-	}()
-	if err != nil {
+	if err := r.verifyAutomaticNetwork(ctx); err != nil {
 		return err
 	}
 	if r.outputs == nil {
@@ -630,9 +616,6 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 		if verifiedBinding != nil {
 			svcValues = verifiedBinding.Values
 			svcCtx = context.WithValue(svcCtx, deploy.DeploymentBindingKey{}, verifiedBinding)
-		}
-		if err := deploy.ValidateProvisionedBindings(pgSvc.database, svcValues); err != nil {
-			return err
 		}
 		prepared = append(prepared, preparedPostgresTarget{
 			service: pgSvc.service, database: pgSvc.database,
@@ -670,21 +653,13 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 		}
 		reconciledTargets[fp] = true
 	}
-	if err := closeNetwork(); err != nil {
-		return err
-	}
 	writes := map[string]string{
-		springmodel.ProvisionedDatabaseTypeEnv:  string(database.Type),
-		springmodel.DatabaseAccessConfiguredEnv: databaseProvisioningVersion(database),
+		springmodel.ProvisionedDatabaseTypeEnv:   string(database.Type),
+		springmodel.DatabaseAccessConfiguredEnv:  springmodel.AutomaticMIProvisioningVersion,
+		springmodel.DatabaseAdministratorNameEnv: database.AdministratorName,
 	}
 	if len(pgServices) == 1 {
 		writes[springmodel.ProvisionedDatabaseAccessEnv] = database.AccessFingerprint()
-		if database.Discovered {
-			writes[springmodel.DatabaseTypeEnv] = string(database.Type)
-			writes[springmodel.DatabaseAuthenticationEnv] = string(database.Authentication)
-			writes[springmodel.DatabaseNameEnv] = database.Name
-			writes[springmodel.DatabaseUsernameEnv] = database.Username
-		}
 	} else {
 		fingerprints := make([]string, 0, len(pgServices))
 		for _, pgSvc := range pgServices {
@@ -693,13 +668,6 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 			fingerprints = append(fingerprints, pgSvc.service.GetName()+"="+fp)
 		}
 		writes[springmodel.ProvisionedDatabaseAccessEnv] = "multi:" + strings.Join(fingerprints, ";")
-		if database.Discovered {
-			writes[springmodel.DatabaseTypeEnv] = string(database.Type)
-			writes[springmodel.DatabaseAuthenticationEnv] = string(database.Authentication)
-		}
-	}
-	if database.AdministratorName != "" {
-		writes[springmodel.DatabaseAdministratorNameEnv] = database.AdministratorName
 	}
 	return persistEnvironmentWrites(ctx, r.environments, envName, values, writes)
 }
@@ -760,17 +728,11 @@ func (r *Runtime) reconcileService(ctx context.Context, args *azdext.ServiceEven
 	if resolved.mode != springmodel.DatabasePostgreSQL {
 		return nil
 	}
-	closeNetwork, err := r.beginAutomaticNetwork(ctx)
-	defer func() {
-		if cleanupErr := closeNetwork(); cleanupErr != nil && !errors.Is(resultErr, cleanupErr) {
-			resultErr = errors.Join(resultErr, cleanupErr)
-		}
-	}()
-	if err != nil {
+	if err := r.verifyAutomaticNetwork(ctx); err != nil {
 		return err
 	}
 	if resolved.database.ManagedAccess() {
-		if values[springmodel.DatabaseAccessConfiguredEnv] != databaseProvisioningVersion(resolved.database) ||
+		if values[springmodel.DatabaseAccessConfiguredEnv] != springmodel.AutomaticMIProvisioningVersion ||
 			springmodel.ExpectedProvisionedAccess(values, args.Service.GetName()) != resolved.database.AccessFingerprint() {
 			return validationError(
 				"database_access_not_configured",
@@ -788,12 +750,5 @@ func (r *Runtime) reconcileService(ctx context.Context, args *azdext.ServiceEven
 		}
 	}
 
-	return closeNetwork()
-}
-
-func databaseProvisioningVersion(database springmodel.ResolvedDatabase) string {
-	if database.Discovered && database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity {
-		return springmodel.AutomaticMIProvisioningVersion
-	}
-	return springmodel.DatabaseAccessPolicyVersion
+	return nil
 }

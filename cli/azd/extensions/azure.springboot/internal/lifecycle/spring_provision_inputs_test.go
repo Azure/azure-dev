@@ -57,6 +57,12 @@ func TestAutomaticProvisionInputsValidateAuthoredBindings(t *testing.T) {
 			document: `{"parameters":{
 				"databaseAdministratorName":{"value":"${DATABASE_ADMIN_NAME}"},
 				"databaseAdministratorObjectId":{"value":"${DATABASE_ADMIN_OBJECT_ID}"}}}`},
+		{name: "H2 local default with deferred managed identity bindings prepares PostgreSQL", h2: true,
+			document: `{"parameters":{
+				"databaseAdministratorName":{"value":"${DATABASE_ADMIN_NAME=azd-preprovision-pending}"},
+				"databaseAdministratorObjectId":{
+					"value":"${DATABASE_ADMIN_OBJECT_ID=00000000-0000-0000-0000-000000000000}"}}}`,
+			wantManaged: true},
 		{name: "database-free without parameters", noDatabase: true},
 		{name: "database-free generic parameters", noDatabase: true,
 			document: `{"parameters":{"location":{"value":"${AZURE_LOCATION}"}}}`},
@@ -88,10 +94,11 @@ func TestAutomaticProvisionInputsValidateAuthoredBindings(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, selected.Type, actual.Type)
 			if test.wantManaged {
+				require.Equal(t, springmodel.DatabasePostgreSQL, actual.Type)
 				require.Equal(t, springmodel.DatabaseAuthenticationManagedIdentity, actual.Authentication)
 			} else {
+				require.Equal(t, selected.Type, actual.Type)
 				require.Equal(t, selected.Authentication, actual.Authentication)
 			}
 		})

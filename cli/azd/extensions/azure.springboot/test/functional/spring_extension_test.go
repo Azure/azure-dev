@@ -6,8 +6,6 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -50,7 +48,6 @@ func installSpringExtensionFixture(t *testing.T, ctx context.Context, configDir 
 	extensionSourceDir := filepath.Join(azdSourcePath(t), "extensions", "azure.springboot")
 	extensionDir := tempDirWithDiagnostics(t)
 	require.NoError(t, os.CopyFS(extensionDir, extensionSourceFS{os.DirFS(extensionSourceDir)}))
-	evidenceDir := retainSpringAcceptanceSource(t, extensionDir)
 	bundlePath := filepath.Join(tempDirWithDiagnostics(t), "azure.springboot_0.1.0.zip")
 
 	cli := newSpringCLI(t)
@@ -75,19 +72,6 @@ func installSpringExtensionFixture(t *testing.T, ctx context.Context, configDir 
 	)
 	require.NoError(t, err)
 	require.FileExists(t, bundlePath)
-	if evidenceDir != "" {
-		// #nosec G304 G703 -- bundlePath is created inside this test's fresh temporary directory.
-		source, err := os.Open(bundlePath)
-		require.NoError(t, err)
-		// #nosec G304 G703 -- fixed bundle name in the fresh private evidence directory created below.
-		target, err := os.OpenFile(filepath.Join(evidenceDir, "bundle.zip"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			require.NoError(t, source.Close())
-			require.NoError(t, err)
-		}
-		_, copyErr := io.Copy(target, source)
-		require.NoError(t, errors.Join(copyErr, source.Close(), target.Close()))
-	}
 
 	_, err = cli.RunCommand(ctx, "extension", "install", bundlePath)
 	require.NoError(t, err)
@@ -118,23 +102,6 @@ func installSpringExtensionFixture(t *testing.T, ctx context.Context, configDir 
 	require.Equal(t, "springbootapp", installed.Providers[0].Name)
 	require.Equal(t, "service-target", installed.Providers[0].Type)
 	require.Nil(t, installed.Providers[0].BaseTarget)
-}
-
-func retainSpringAcceptanceSource(t *testing.T, source string) string {
-	t.Helper()
-	root := os.Getenv("AZD_TEST_SPRING_ARTIFACTS_DIR")
-	if root == "" {
-		return ""
-	}
-	require.True(t, filepath.IsAbs(root), "acceptance evidence must use an explicitly selected absolute directory")
-	directory, err := os.MkdirTemp(root, "spring-native-")
-	require.NoError(t, err)
-	// #nosec G703 -- fixed source subdirectory under a fresh private os.MkdirTemp evidence directory.
-	require.NoError(t, os.CopyFS(filepath.Join(directory, "source"), extensionSourceFS{os.DirFS(source)}))
-	// #nosec G703 -- fixed receipt filename under that same fresh private evidence directory.
-	require.NoError(t, os.WriteFile(filepath.Join(directory, "test-name.txt"), []byte(t.Name()+"\n"), 0o600))
-	t.Logf("retained exact acceptance build inputs and bundle: %s", directory)
-	return directory
 }
 
 func installExtensionDeveloperToolFastStub(t *testing.T, ctx context.Context, configDir string) {

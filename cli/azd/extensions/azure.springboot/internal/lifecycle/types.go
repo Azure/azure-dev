@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	"azurespringboot/internal/deploy"
-	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -18,18 +17,6 @@ type resolvedService struct {
 	service  *azdext.ServiceConfig
 	mode     springmodel.DatabaseType
 	database springmodel.ResolvedDatabase
-}
-
-func validationError(code, message, suggestion string) error {
-	return exterrors.Validation(code, message, suggestion)
-}
-
-func configurationError(message string) error {
-	return exterrors.Configuration(message)
-}
-
-func nonDisclosureError(err error) error {
-	return exterrors.NonDisclosureError(err)
 }
 
 // EnvironmentStore returns the azd environment store configured on the Runtime.

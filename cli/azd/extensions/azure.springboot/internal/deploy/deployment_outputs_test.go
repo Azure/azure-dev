@@ -19,19 +19,19 @@ func TestDeploymentOutputsDecodeAndRejectAmbiguousNameCasing(t *testing.T) {
 	}
 	outputs, err := decodeDeploymentOutputs(rawOutputs)
 	require.NoError(t, err)
-	out, found, err := findDeploymentOutput(outputs, "database_server_id")
+	out, found, err := FindDeploymentOutput(outputs, "database_server_id")
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, "String", out.Type)
 
-	outputs["database_server_id"] = currentDeploymentOutput{Type: "String", Value: "conflict"}
-	_, _, err = findDeploymentOutput(outputs, "DATABASE_SERVER_ID")
+	outputs["database_server_id"] = CurrentDeploymentOutput{Type: "String", Value: "conflict"}
+	_, _, err = FindDeploymentOutput(outputs, "DATABASE_SERVER_ID")
 	require.ErrorContains(t, err, "multiple outputs matching DATABASE_SERVER_ID")
 }
 
 func TestValidateProvisionedBindingsEnforcesServerDatabaseAndIdentity(t *testing.T) {
 	database, values := managedIdentityDeploymentOutputFixture()
-	require.NoError(t, validateProvisionedBindings(database, values))
+	require.NoError(t, ValidateProvisionedBindings(database, values))
 
 	// System-assigned identity succeeds without user-assigned identity resource output.
 	sysDB := database
@@ -39,12 +39,12 @@ func TestValidateProvisionedBindingsEnforcesServerDatabaseAndIdentity(t *testing
 		Type:       springmodel.DatabaseAppIdentityTypeSystemAssigned,
 		ResourceID: values[springmodel.ContainerAppIDEnv],
 	}
-	require.NoError(t, validateProvisionedBindings(sysDB, values))
+	require.NoError(t, ValidateProvisionedBindings(sysDB, values))
 
 	// Mismatched server resource ID fails.
 	badServer := database
 	badServer.ServerResourceID += "-different"
-	require.ErrorContains(t, validateProvisionedBindings(badServer, values), "server")
+	require.ErrorContains(t, ValidateProvisionedBindings(badServer, values), "server")
 
 	// Mismatched UAMI resource ID fails.
 	badIdentity := database
@@ -52,7 +52,7 @@ func TestValidateProvisionedBindingsEnforcesServerDatabaseAndIdentity(t *testing
 		Type:       springmodel.DatabaseAppIdentityTypeUserAssigned,
 		ResourceID: database.AppIdentity.ResourceID + "-different",
 	}
-	require.ErrorContains(t, validateProvisionedBindings(badIdentity, values), "identity")
+	require.ErrorContains(t, ValidateProvisionedBindings(badIdentity, values), "identity")
 }
 
 func managedIdentityDeploymentOutputFixture() (springmodel.ResolvedDatabase, map[string]string) {
@@ -84,10 +84,10 @@ func managedIdentityDeploymentOutputFixture() (springmodel.ResolvedDatabase, map
 		}
 }
 
-func deploymentOutputsFromValues(values map[string]string) currentDeploymentOutputs {
-	outputs := make(currentDeploymentOutputs, len(values))
+func deploymentOutputsFromValues(values map[string]string) CurrentDeploymentOutputs {
+	outputs := make(CurrentDeploymentOutputs, len(values))
 	for name, value := range values {
-		outputs[name] = currentDeploymentOutput{Type: "string", Value: value}
+		outputs[name] = CurrentDeploymentOutput{Type: "string", Value: value}
 	}
 	return outputs
 }

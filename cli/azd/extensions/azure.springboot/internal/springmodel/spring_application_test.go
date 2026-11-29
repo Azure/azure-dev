@@ -41,7 +41,7 @@ func TestSpringPackagedResourcesReplaceHostSource(t *testing.T) {
 		{"BOOT-INF/lib/postgresql-42.jar", ""},
 		{"BOOT-INF/lib/azure-identity-extensions-1.jar", ""},
 	})
-	config, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root, JarPath: jar})
+	config, err := LoadConfiguration(t.Context(), ConfigInput{Root: root, JarPath: jar})
 	require.NoError(t, err)
 	value, present, err := config.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func TestSpringRuntimeDependenciesExcludeTestScope(t *testing.T) {
 <groupId>com.azure</groupId><artifactId>azure-identity-extensions</artifactId><scope>provided</scope>
 </dependency>
 </dependencies></project>`})
-	dependencies, err := readSpringDependenciesInProject(t.Context(), root, root)
+	dependencies, err := ReadDependenciesInProject(t.Context(), root, root)
 	require.NoError(t, err)
 	require.False(t, dependencies.H2)
 	require.True(t, dependencies.PostgreSQL)
@@ -101,7 +101,7 @@ func TestSpringProfileDependenciesRequirePackagedEvidenceOnlyForNonTestScope(t *
 <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><scope>` +
 				test.scope + `</scope></dependency>
 </dependencies></profile></profiles></project>`})
-			dependencies, err := readSpringDependenciesInProject(t.Context(), root, root)
+			dependencies, err := ReadDependenciesInProject(t.Context(), root, root)
 			if test.expectedErr == "" {
 				require.NoError(t, err)
 				require.Equal(t, Dependencies{}, dependencies)
@@ -121,7 +121,7 @@ func TestDatabaseFreeDependencyEvidenceRejectsUnresolvedMavenInputs(t *testing.T
 			<artifactId>spring-boot-starter-web</artifactId><scope>${scope}</scope></dependency></dependencies></project>`,
 	} {
 		root := springConfigFixture(t, map[string]string{"pom.xml": pom})
-		_, err := readSpringDependenciesInProject(t.Context(), root, root)
+		_, err := ReadDependenciesInProject(t.Context(), root, root)
 		require.ErrorContains(t, err, "packaged JAR evidence")
 	}
 }
@@ -149,7 +149,7 @@ func TestMultiModuleParentPOMDependenciesResolveWithinProjectRoot(t *testing.T) 
 			</dependencies>
 		</project>`,
 	})
-	dependencies, err := readSpringDependenciesInProject(
+	dependencies, err := ReadDependenciesInProject(
 		t.Context(), root, filepath.Join(root, "petclinic-web"),
 	)
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestPackagedJDBCEvidenceIsNotDatabaseFree(t *testing.T) {
 		}))
 		require.NoError(t, err)
 		require.NoError(t, archive.reader.Close())
-		_, err = inferSpringDatasource(datasourceProperties(t, ""), archive.dependencies, true)
+		_, err = InferDatasource(datasourceProperties(t, ""), archive.dependencies, true)
 		require.Error(t, err)
 	}
 
@@ -176,7 +176,7 @@ func TestPackagedJDBCEvidenceIsNotDatabaseFree(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.NoError(t, validatorArchive.reader.Close())
-	discovered, err := inferSpringDatasource(datasourceProperties(t, ""), validatorArchive.dependencies, true)
+	discovered, err := InferDatasource(datasourceProperties(t, ""), validatorArchive.dependencies, true)
 	require.NoError(t, err)
 	require.Equal(t, DatabaseNone, discovered.Engine)
 }

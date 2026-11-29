@@ -4,6 +4,7 @@
 package deploy
 
 import (
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"errors"
@@ -21,8 +22,8 @@ import (
 
 const (
 	containerAppType  = "Microsoft.App/containerApps"
-	azdEnvironmentTag = "azd-env-name"
-	azdServiceNameTag = "azd-service-name"
+	AzdEnvironmentTag = "azd-env-name"
+	AzdServiceNameTag = "azd-service-name"
 )
 
 func tagEqualsPointers(tags map[string]*string, expectedKey, expectedValue string) bool {
@@ -120,7 +121,7 @@ func (s *azureContainerAppResourceService) Resolve(
 		subscriptionID = strings.TrimSpace(values[springmodel.AzureSubscriptionIDEnv])
 	}
 	if subscriptionID == "" {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_subscription_id",
 			"the selected Azure subscription is unavailable",
 			"restore AZURE_SUBSCRIPTION_ID in the azd environment",
@@ -142,9 +143,11 @@ func (s *azureContainerAppResourceService) Resolve(
 	}
 	if candidate == nil {
 		if defaultErr != nil {
-			return nil, fmt.Errorf("resolving the default Container App target: %w", nonDisclosureError(defaultErr))
+			return nil, fmt.Errorf(
+				"resolving the default Container App target: %w", exterrors.NonDisclosureError(defaultErr),
+			)
 		}
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_container_app_identity",
 			fmt.Sprintf("service %q has no persisted Container App identity", service.GetName()),
 			"run azd provision to restore the authored infrastructure outputs",
@@ -160,7 +163,7 @@ func (s *azureContainerAppResourceService) Resolve(
 	}
 	app, err := reader.Get(ctx, candidate.GetResourceGroupName(), candidate.GetResourceName())
 	if err != nil {
-		return nil, fmt.Errorf("reading the target Container App: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("reading the target Container App: %w", exterrors.NonDisclosureError(err))
 	}
 	if fromPersistedIdentity && defaultResolver != nil && app.ID != "" &&
 		strings.EqualFold(app.Type, containerAppType) &&
@@ -168,7 +171,9 @@ func (s *azureContainerAppResourceService) Resolve(
 		!hasConflictingEnvironmentTag(app.Tags, envName) {
 		defaultTarget, fallbackErr := defaultResolver()
 		if fallbackErr != nil {
-			return nil, fmt.Errorf("resolving the default Container App target: %w", nonDisclosureError(fallbackErr))
+			return nil, fmt.Errorf(
+				"resolving the default Container App target: %w", exterrors.NonDisclosureError(fallbackErr),
+			)
 		}
 		if defaultTarget != nil {
 			if err := validateCandidateTarget(subscriptionID, service, defaultTarget); err != nil {
@@ -177,19 +182,19 @@ func (s *azureContainerAppResourceService) Resolve(
 			candidate = defaultTarget
 			app, err = reader.Get(ctx, candidate.GetResourceGroupName(), candidate.GetResourceName())
 			if err != nil {
-				return nil, fmt.Errorf("reading the target Container App: %w", nonDisclosureError(err))
+				return nil, fmt.Errorf("reading the target Container App: %w", exterrors.NonDisclosureError(err))
 			}
 		}
 	}
 	if app.ID == "" || !strings.EqualFold(app.Type, containerAppType) ||
-		!tagEqualsPointers(app.Tags, azdServiceNameTag, service.GetName()) {
-		return nil, validationError(
+		!tagEqualsPointers(app.Tags, AzdServiceNameTag, service.GetName()) {
+		return nil, exterrors.Validation(
 			"container_app_ownership_unverified",
 			"the resolved Container App is not owned by the selected azd environment and service",
 			"restore the authored deployment outputs or select the correct environment",
 		)
 	}
-	if err := checkResourceOwnership(ctx, s.client, envName, values, app.ID, app.Tags); err != nil {
+	if err := CheckResourceOwnership(ctx, s.client, envName, values, app.ID, app.Tags); err != nil {
 		return nil, err
 	}
 	actual, err := arm.ParseResourceID(app.ID)
@@ -215,14 +220,14 @@ func validateCandidateTarget(
 	subscriptionID string, service *azdext.ServiceConfig, candidate *azdext.TargetResource,
 ) error {
 	if !strings.EqualFold(candidate.GetSubscriptionId(), subscriptionID) {
-		return validationError(
+		return exterrors.Validation(
 			"mismatched_container_app_subscription",
 			"the persisted Container App identity does not match the selected subscription",
 			"select the environment's original subscription",
 		)
 	}
 	if candidate.GetResourceType() != "" && !strings.EqualFold(candidate.GetResourceType(), containerAppType) {
-		return validationError(
+		return exterrors.Validation(
 			"unsupported_target_resource",
 			fmt.Sprintf(
 				"service %q resolved unsupported resource type %q",
@@ -233,7 +238,7 @@ func validateCandidateTarget(
 		)
 	}
 	if candidate.GetResourceGroupName() == "" || candidate.GetResourceName() == "" {
-		return validationError(
+		return exterrors.Validation(
 			"incomplete_container_app_identity",
 			"the persisted Container App identity is incomplete",
 			"restore the authored infrastructure outputs and retry",
@@ -244,7 +249,7 @@ func validateCandidateTarget(
 
 func hasDifferentServiceTag(tags map[string]*string, serviceName string) bool {
 	for key, value := range tags {
-		if strings.EqualFold(key, azdServiceNameTag) {
+		if strings.EqualFold(key, AzdServiceNameTag) {
 			return value != nil && strings.TrimSpace(*value) != "" && *value != serviceName
 		}
 	}
@@ -253,7 +258,7 @@ func hasDifferentServiceTag(tags map[string]*string, serviceName string) bool {
 
 func hasConflictingEnvironmentTag(tags map[string]*string, envName string) bool {
 	for key, value := range tags {
-		if strings.EqualFold(key, azdEnvironmentTag) {
+		if strings.EqualFold(key, AzdEnvironmentTag) {
 			return value == nil || !strings.EqualFold(*value, envName)
 		}
 	}
@@ -270,7 +275,7 @@ func targetFromPersistedIdentity(
 	}
 	identity, err := arm.ParseResourceID(resourceID)
 	if err != nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_container_app_identity",
 			"AZURE_CONTAINER_APP_ID is not a valid Azure resource ID",
 			"restore the authored infrastructure output and retry",
@@ -279,7 +284,7 @@ func targetFromPersistedIdentity(
 	if !strings.EqualFold(identity.SubscriptionID, subscriptionID) ||
 		!strings.EqualFold(identity.ResourceType.Namespace, "Microsoft.App") ||
 		!strings.EqualFold(identity.ResourceType.Type, "containerApps") {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_container_app_identity",
 			"AZURE_CONTAINER_APP_ID does not identify a Container App in the selected subscription",
 			"restore the authored infrastructure output and retry",
@@ -304,10 +309,10 @@ func (s *azureContainerAppResourceService) Endpoints(
 	}
 	app, err := reader.Get(ctx, target.GetResourceGroupName(), target.GetResourceName())
 	if err != nil {
-		return nil, fmt.Errorf("reading Container App endpoint: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("reading Container App endpoint: %w", exterrors.NonDisclosureError(err))
 	}
 	if strings.TrimSpace(app.Fqdn) == "" {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"container_app_endpoint_missing",
 			"the Container App has no ingress endpoint",
 			"verify the authored service module enables external ingress",
@@ -332,7 +337,7 @@ func (s *azureContainerAppResourceService) WaitReady(
 	for {
 		app, err := reader.Get(readyContext, target.GetResourceGroupName(), target.GetResourceName())
 		if err != nil {
-			return "", fmt.Errorf("reading Container App readiness: %w", nonDisclosureError(err))
+			return "", fmt.Errorf("reading Container App readiness: %w", exterrors.NonDisclosureError(err))
 		}
 		if strings.EqualFold(app.ProvisioningState, "Failed") {
 			return "", errors.New("Container App provisioning failed")
@@ -352,7 +357,7 @@ func (s *azureContainerAppResourceService) newReader(
 	ctx context.Context,
 	subscriptionID string,
 ) (containerAppReader, error) {
-	credential, err := credentialForSubscription(ctx, s.client, subscriptionID)
+	credential, err := CredentialForSubscription(ctx, s.client, subscriptionID)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +381,7 @@ func (r *azureContainerAppReader) Get(
 	if err != nil {
 		if responseErr, ok := errors.AsType[*azcore.ResponseError](err); ok &&
 			responseErr.StatusCode == http.StatusNotFound {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"container_app_not_found",
 				"the persisted target Container App no longer exists",
 				"run azd provision to restore the authored infrastructure",

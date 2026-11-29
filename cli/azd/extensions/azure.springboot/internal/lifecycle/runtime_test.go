@@ -5,6 +5,7 @@ package lifecycle
 
 import (
 	"azurespringboot/internal/deploy"
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"azurespringboot/internal/testutil"
 	"context"
@@ -423,7 +424,7 @@ func TestPreProvisionRejectsInvalidInputsOrUnavailableUserWithoutWrites(t *testi
 		{
 			name:   "explicit-id-does-not-allow-unsupported-deployer",
 			values: map[string]string{"DATABASE_ADMIN_OBJECT_ID": testutil.TestSpringClientID},
-			identityError: validationError(
+			identityError: exterrors.Validation(
 				"managed_identity_requires_developer_user", "current principal is not a User", "run azd auth login",
 			),
 		},

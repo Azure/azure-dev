@@ -5,6 +5,7 @@ package lifecycle
 
 import (
 	"azurespringboot/internal/deploy"
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/packaging"
 	"azurespringboot/internal/postgres"
 	"azurespringboot/internal/springmodel"
@@ -63,14 +64,14 @@ func (r *Runtime) resolveService(
 	requireLate bool,
 ) (*resolvedService, error) {
 	if service == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_spring_service",
 			"the Spring service configuration is missing",
 			"check the service configuration in azure.yaml",
 		)
 	}
 	if service.GetHost() != springmodel.SpringHost {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"unsupported_spring_host",
 			fmt.Sprintf("service %q uses unsupported Spring host %q", service.GetName(), service.GetHost()),
 			fmt.Sprintf("set the service host to %s", springmodel.SpringHost),
@@ -86,7 +87,7 @@ func (r *Runtime) resolveService(
 	if provisioned := values[springmodel.ProvisionedDatabaseTypeEnv]; requireLate &&
 		database.Type != springmodel.DatabaseNone && provisioned != "" &&
 		!strings.EqualFold(provisioned, string(database.Type)) {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"database_type_change",
 			fmt.Sprintf(
 				"service %q selects %q but this environment was provisioned for %q",
@@ -100,7 +101,7 @@ func (r *Runtime) resolveService(
 	if database.ManagedAccess() && !database.ServerDeferred {
 		if provisioned := springmodel.ExpectedProvisionedAccess(values, service.GetName()); provisioned != "" &&
 			provisioned != database.AccessFingerprint() {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"database_access_change",
 				fmt.Sprintf("service %q changes the provisioned PostgreSQL access identity", service.GetName()),
 				"create a new azd environment or perform an explicit database access migration",
@@ -169,7 +170,7 @@ func checkCompatibleDatabaseSelection(left, right springmodel.ResolvedDatabase) 
 		return nil
 	}
 	if left.Type != right.Type || left.Authentication != right.Authentication {
-		return validationError(
+		return exterrors.Validation(
 			"conflicting_service_database_configuration",
 			"Spring services in one project resolve to incompatible database types or authentication modes",
 			fmt.Sprintf(
@@ -182,7 +183,7 @@ func checkCompatibleDatabaseSelection(left, right springmodel.ResolvedDatabase) 
 		return nil
 	}
 	if !strings.EqualFold(left.ServerResourceID, right.ServerResourceID) {
-		return validationError(
+		return exterrors.Validation(
 			"conflicting_service_database_configuration",
 			"Spring services in one project resolve to different PostgreSQL servers",
 			fmt.Sprintf("use one provisioned PostgreSQL Flexible Server for all %s services", springmodel.SpringHost),
@@ -190,7 +191,7 @@ func checkCompatibleDatabaseSelection(left, right springmodel.ResolvedDatabase) 
 	}
 	if left.Username != "" && left.Username == right.Username {
 		if identityResourceID(left) != identityResourceID(right) {
-			return validationError(
+			return exterrors.Validation(
 				"conflicting_service_database_role",
 				"multiple Spring services with different managed identities cannot share one PostgreSQL role login",
 				"configure a distinct SPRING_DATASOURCE_USERNAME for each service identity",
@@ -221,7 +222,7 @@ func (r *Runtime) ValidateService(
 	}
 	if project == nil {
 		if r.client == nil {
-			return configurationError("the project is unavailable for automatic database discovery")
+			return exterrors.Configuration("the project is unavailable for automatic database discovery")
 		}
 		response, readErr := r.client.Project().Get(ctx, &azdext.EmptyRequest{})
 		if readErr != nil {
@@ -236,7 +237,7 @@ func (r *Runtime) ValidateService(
 // PreProvision validates every Spring service before persisting selected database inputs.
 func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArgs) error {
 	if args == nil || args.Project == nil {
-		return validationError("missing_project_config", "project configuration is missing", "check azure.yaml")
+		return exterrors.Validation("missing_project_config", "project configuration is missing", "check azure.yaml")
 	}
 	if len(springmodel.SpringServices(args.Project)) == 0 {
 		return nil
@@ -273,7 +274,7 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 			springmodel.DatabaseAdministratorNameEnv,
 		} {
 			if environmentValuePresent(values, os.LookupEnv, name) {
-				return validationError(
+				return exterrors.Validation(
 					"postgres_configuration_not_supported_for_h2",
 					fmt.Sprintf("%s cannot be supplied when the database type is h2", name),
 					"remove PostgreSQL credentials and access bindings or select postgresql",
@@ -283,7 +284,7 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 	case springmodel.DatabasePostgreSQL:
 		for _, name := range []string{springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv} {
 			if environmentValuePresent(values, os.LookupEnv, name) {
-				return validationError(
+				return exterrors.Validation(
 					"password_not_supported_for_managed_identity",
 					fmt.Sprintf("%s cannot be supplied for managedidentity auth", name),
 					"remove administrator and application passwords from the selected environment and process",
@@ -295,7 +296,7 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 			return resolveErr
 		}
 		if r.noPrompt && administrator.Name == "" {
-			return validationError(
+			return exterrors.Validation(
 				"missing_database_administrator_name",
 				"a PostgreSQL Entra administrator name is required in no-prompt mode",
 				"provide DATABASE_ADMIN_NAME; optionally provide DATABASE_ADMIN_OBJECT_ID to select another User",
@@ -303,7 +304,7 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 		}
 		subscriptionID := strings.TrimSpace(values[springmodel.AzureSubscriptionIDEnv])
 		if subscriptionID == "" {
-			return validationError(
+			return exterrors.Validation(
 				"missing_azure_subscription",
 				"AZURE_SUBSCRIPTION_ID is required to prepare the database administrator",
 				"select the target azd subscription before provisioning",
@@ -357,14 +358,14 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 			}
 			if existing, present := values[binding.name]; present &&
 				binding.name != springmodel.DatabaseUserAccessTenantIDEnv && conflicts(existing) {
-				return validationError(
+				return exterrors.Validation(
 					"conflicting_database_administrator_inputs",
 					fmt.Sprintf("%s conflicts with the selected administrator", binding.name),
 					"remove conflicting administrator inputs before provisioning",
 				)
 			}
 			if existing, present := os.LookupEnv(binding.name); present && conflicts(existing) {
-				return validationError(
+				return exterrors.Validation(
 					"conflicting_database_administrator_inputs",
 					fmt.Sprintf("%s conflicts with the prepared administrator or access tenant", binding.name),
 					"remove the conflicting process override before provisioning",
@@ -412,7 +413,7 @@ func resolveAdministratorInputs(values map[string]string) (administratorInputs, 
 	} {
 		if tenantID, present := lookup(springmodel.DatabaseUserAccessTenantIDEnv); present &&
 			!deploy.ValidAdministratorObjectID(tenantID) {
-			return administratorInputs{}, validationError(
+			return administratorInputs{}, exterrors.Validation(
 				"invalid_database_administrator_input",
 				fmt.Sprintf("%s is not a valid user-access tenant ID", springmodel.DatabaseUserAccessTenantIDEnv),
 				"remove the override and let azd resolve the selected subscription's user-access tenant",
@@ -443,7 +444,7 @@ func resolveAdministratorInputs(values map[string]string) (administratorInputs, 
 				selected = &administrator.ObjectID
 			}
 			if !valid {
-				return administratorInputs{}, validationError(
+				return administratorInputs{}, exterrors.Validation(
 					"invalid_database_administrator_input",
 					fmt.Sprintf("%s is not a valid administrator identity", field.name),
 					"provide a nonempty User administrator name and, when selecting another User, a nonzero object ID",
@@ -454,7 +455,7 @@ func resolveAdministratorInputs(values map[string]string) (administratorInputs, 
 				matches = strings.EqualFold(*selected, candidate)
 			}
 			if *selected != "" && !matches {
-				return administratorInputs{}, validationError(
+				return administratorInputs{}, exterrors.Validation(
 					"conflicting_database_administrator_inputs",
 					fmt.Sprintf("%s conflicts with another explicit administrator input", field.name),
 					"make DATABASE_ADMIN_* and SPRING_DATABASE_ADMINISTRATOR_* identify the same User administrator",
@@ -510,7 +511,7 @@ func mapsKeys(values map[string]string) []string {
 // PostProvision verifies provisioned resources and reconciles managed database access.
 func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventArgs) (resultErr error) {
 	if args == nil || args.Project == nil {
-		return validationError("missing_project_config", "project configuration is missing", "check azure.yaml")
+		return exterrors.Validation("missing_project_config", "project configuration is missing", "check azure.yaml")
 	}
 	if len(springmodel.SpringServices(args.Project)) == 0 {
 		return nil
@@ -558,7 +559,7 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 		database.AdministratorName = strings.TrimSpace(values[springmodel.DatabaseAdministratorNameEnv])
 		if !deploy.ValidAdministratorName(database.AdministratorName) ||
 			!deploy.ValidAdministratorObjectID(strings.TrimSpace(values[springmodel.DatabaseAdministratorObjectIDEnv])) {
-			return configurationError("the configured PostgreSQL User administrator identity is incomplete")
+			return exterrors.Configuration("the configured PostgreSQL User administrator identity is incomplete")
 		}
 		if err := r.environments.Set(ctx, envName, springmodel.DatabaseAccessConfiguredEnv, "pending"); err != nil {
 			return err
@@ -626,7 +627,7 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 	ctx = prepared[0].ctx
 	database.AdministratorName = strings.TrimSpace(values[springmodel.DatabaseAdministratorNameEnv])
 	if !deploy.ValidAdministratorName(database.AdministratorName) {
-		return validationError(
+		return exterrors.Validation(
 			"missing_database_administrator_name",
 			"the configured PostgreSQL User administrator login is missing or invalid",
 			"set DATABASE_ADMIN_NAME and run azd provision again",
@@ -634,7 +635,7 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 	}
 	if strings.TrimSpace(values[springmodel.DatabaseAdministratorObjectIDEnv]) == "" ||
 		strings.TrimSpace(values[springmodel.DatabaseUserAccessTenantIDEnv]) == "" {
-		return validationError(
+		return exterrors.Validation(
 			"missing_database_administrator_identity",
 			"the configured PostgreSQL User administrator identity is incomplete",
 			"run azd provision again with the selected administrator inputs and subscription",
@@ -675,7 +676,7 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 // PreBuild validates packaging inputs without modifying authored build recipes.
 func (r *Runtime) PreBuild(ctx context.Context, args *azdext.ServiceEventArgs) error {
 	if args == nil || args.Project == nil || args.Service == nil {
-		return validationError("missing_service_config", "service build configuration is missing", "check azure.yaml")
+		return exterrors.Validation("missing_service_config", "service build configuration is missing", "check azure.yaml")
 	}
 	_, values, err := r.environments.Values(ctx)
 	if err != nil {
@@ -699,7 +700,9 @@ func (r *Runtime) PreDeploy(ctx context.Context, args *azdext.ServiceEventArgs) 
 
 func (r *Runtime) reconcileService(ctx context.Context, args *azdext.ServiceEventArgs) (resultErr error) {
 	if args == nil || args.Service == nil {
-		return validationError("missing_service_config", "service deployment configuration is missing", "check azure.yaml")
+		return exterrors.Validation(
+			"missing_service_config", "service deployment configuration is missing", "check azure.yaml",
+		)
 	}
 	envName, values, err := r.environments.Values(ctx)
 	if err != nil {
@@ -734,7 +737,7 @@ func (r *Runtime) reconcileService(ctx context.Context, args *azdext.ServiceEven
 	if resolved.database.ManagedAccess() {
 		if values[springmodel.DatabaseAccessConfiguredEnv] != springmodel.AutomaticMIProvisioningVersion ||
 			springmodel.ExpectedProvisionedAccess(values, args.Service.GetName()) != resolved.database.AccessFingerprint() {
-			return validationError(
+			return exterrors.Validation(
 				"database_access_not_configured",
 				"managed PostgreSQL application access is incomplete for this deployment",
 				"run azd provision so the extension can verify the login, grants, identity, and cleanup",

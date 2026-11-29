@@ -10,12 +10,14 @@ import (
 	"slices"
 	"strings"
 
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
-func validateRawServiceConfiguration(serviceName string, service map[string]any) error {
+// ValidateRawServiceConfiguration rejects unsupported raw YAML keys on a Spring service map.
+func ValidateRawServiceConfiguration(serviceName string, service map[string]any) error {
 	var unsupported []string
 	for key := range service {
 		switch key {
@@ -34,9 +36,10 @@ func validateRawServiceConfiguration(serviceName string, service map[string]any)
 	return unsupportedServiceConfigurationError(serviceName, unsupported)
 }
 
-func validateServiceConfiguration(service *azdext.ServiceConfig) error {
+// ValidateServiceConfiguration rejects unsupported authored top-level properties on a Spring service.
+func ValidateServiceConfiguration(service *azdext.ServiceConfig) error {
 	if service == nil {
-		return validationError("missing_service_config", "service configuration is missing", "check azure.yaml")
+		return exterrors.Validation("missing_service_config", "service configuration is missing", "check azure.yaml")
 	}
 	var unsupported []string
 	if service.AdditionalProperties != nil {
@@ -52,7 +55,7 @@ func validateServiceConfiguration(service *azdext.ServiceConfig) error {
 }
 
 func unsupportedServiceConfigurationError(serviceName string, keys []string) error {
-	return validationError(
+	return exterrors.Validation(
 		"unsupported_spring_service_configuration",
 		fmt.Sprintf(
 			"service %q contains unsupported springbootapp configuration: %s",
@@ -63,19 +66,19 @@ func unsupportedServiceConfigurationError(serviceName string, keys []string) err
 	)
 }
 
-// validateSpringBuild validates local packaging inputs without changing authored files.
-func validateSpringBuild(project *azdext.ProjectConfig, service *azdext.ServiceConfig) error {
-	if err := validateServiceConfiguration(service); err != nil {
+// ValidateSpringBuild validates local packaging inputs without changing authored files.
+func ValidateSpringBuild(project *azdext.ProjectConfig, service *azdext.ServiceConfig) error {
+	if err := ValidateServiceConfiguration(service); err != nil {
 		return err
 	}
-	_, err := servicePath(project, service)
+	_, err := ServicePath(project, service)
 	return err
 }
 
 func validateJavaBuildInProject(projectRoot, serviceRoot, serviceName string) error {
 	for _, name := range []string{"pom.xml", "src"} {
 		if _, err := os.Stat(filepath.Join(serviceRoot, name)); err != nil {
-			return validationError("unsupported_spring_project",
+			return exterrors.Validation("unsupported_spring_project",
 				fmt.Sprintf("service %q is missing required Maven project path %q", serviceName, name),
 				"use a Maven Wrapper Spring Boot project")
 		}
@@ -124,7 +127,7 @@ func findContainedMavenWrapper(projectRoot, serviceRoot, serviceName string) err
 			break
 		}
 	}
-	return validationError("unsupported_spring_project",
+	return exterrors.Validation("unsupported_spring_project",
 		fmt.Sprintf("service %q is missing required Maven project path %q", serviceName, missingPath),
 		"use a Maven Wrapper Spring Boot project")
 }

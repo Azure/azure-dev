@@ -36,15 +36,15 @@ func TestOwnershipRequiresMembershipEvenWithMatchingEnvironmentTag(t *testing.T)
 		{name: "conflicting tag", member: true, tag: "other", wantErr: "another azd environment"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			binding := &deploymentBinding{Resources: map[string]bool{
+			binding := &DeploymentBinding{Resources: map[string]bool{
 				strings.ToLower(resourceID): test.member,
 			}}
-			ctx := context.WithValue(t.Context(), deploymentBindingKey{}, binding)
+			ctx := context.WithValue(t.Context(), DeploymentBindingKey{}, binding)
 			tags := map[string]*string{}
 			if test.tag != "" {
-				tags[azdEnvironmentTag] = new(test.tag)
+				tags[AzdEnvironmentTag] = new(test.tag)
 			}
-			err := checkResourceOwnership(ctx, nil, "test", nil, resourceID, tags)
+			err := CheckResourceOwnership(ctx, nil, "test", nil, resourceID, tags)
 			if test.wantErr != "" {
 				require.ErrorContains(t, err, test.wantErr)
 			} else {
@@ -77,7 +77,7 @@ func TestOriginalOutputBindingsAreOperationLocal(t *testing.T) {
 	require.Equal(t, values["APPLICATION_IDENTITY_ID"], bound[springmodel.ServiceIdentityIDEnv])
 	require.NotContains(t, values, springmodel.PostgresHostEnv)
 
-	outputs["DATABASE_HOST"] = currentDeploymentOutput{Type: "string", Value: "stale.postgres.database.azure.com"}
+	outputs["DATABASE_HOST"] = CurrentDeploymentOutput{Type: "string", Value: "stale.postgres.database.azure.com"}
 	_, err = boundDeploymentValues(values, outputs)
 	require.ErrorContains(t, err, "DATABASE_HOST was not emitted consistently")
 	outputs = deploymentOutputsFromValues(values)
@@ -115,7 +115,7 @@ func TestGenericDeploymentBindingsDoNotRequirePostgresOutputs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, values, bound)
 	require.NotContains(t, bound, springmodel.PostgresServerIDEnv)
-	outputs["CONTAINER_APP_ENVIRONMENT_ID"] = currentDeploymentOutput{Type: "string", Value: "foreign"}
+	outputs["CONTAINER_APP_ENVIRONMENT_ID"] = CurrentDeploymentOutput{Type: "string", Value: "foreign"}
 	_, err = boundDeploymentValues(values, outputs)
 	require.ErrorContains(t, err, "CONTAINER_APP_ENVIRONMENT_ID was not emitted consistently")
 }
@@ -124,7 +124,7 @@ func TestDeploymentBindsEachSpringServiceToItsOwnApplication(t *testing.T) {
 	project := &azdext.ProjectConfig{Services: map[string]*azdext.ServiceConfig{
 		"web": {Name: "web", Host: springmodel.SpringHost}, "database": {Name: "database", Host: springmodel.SpringHost},
 	}}
-	binding := &deploymentBinding{
+	binding := &DeploymentBinding{
 		Values:    map[string]string{"AZURE_ENV_NAME": "test", "CONTAINER_APP_ENVIRONMENT_ID": "environment"},
 		Resources: map[string]bool{},
 	}
@@ -139,7 +139,7 @@ func TestDeploymentBindsEachSpringServiceToItsOwnApplication(t *testing.T) {
 			parts := strings.Split(request.URL.Path, "/")
 			name := parts[len(parts)-1]
 			return bindingTestResponse(t, map[string]any{
-				"id": request.URL.Path, "tags": map[string]string{azdServiceNameTag: name, azdEnvironmentTag: "test"},
+				"id": request.URL.Path, "tags": map[string]string{AzdServiceNameTag: name, AzdEnvironmentTag: "test"},
 				"properties": map[string]any{"environmentId": "environment"},
 			}), nil
 		})},
@@ -148,14 +148,14 @@ func TestDeploymentBindsEachSpringServiceToItsOwnApplication(t *testing.T) {
 	require.NoError(t, bindApplicationsWithClient(t.Context(), client, project, binding))
 	require.Nil(t, binding.App, "a project-wide binding must not select an arbitrary service")
 	for _, name := range []string{"web", "database"} {
-		ctx, err := bindServiceContext(context.WithValue(t.Context(), deploymentBindingKey{}, binding), name)
+		ctx, err := BindServiceContext(context.WithValue(t.Context(), DeploymentBindingKey{}, binding), name)
 		require.NoError(t, err)
-		selected := ctx.Value(deploymentBindingKey{}).(*deploymentBinding)
+		selected := ctx.Value(DeploymentBindingKey{}).(*DeploymentBinding)
 		require.True(t, strings.HasSuffix(selected.Values[springmodel.ContainerAppIDEnv], "/"+name))
 		require.Equal(t, selected.Values[springmodel.ContainerAppIDEnv], *selected.App.ID)
 	}
 	require.NotContains(t, binding.Values, springmodel.ContainerAppIDEnv, "service selection must remain operation-local")
-	_, err = bindServiceContext(context.WithValue(t.Context(), deploymentBindingKey{}, binding), "missing")
+	_, err = BindServiceContext(context.WithValue(t.Context(), DeploymentBindingKey{}, binding), "missing")
 	require.Error(t, err)
 }
 

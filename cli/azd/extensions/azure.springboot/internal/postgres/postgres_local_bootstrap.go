@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"azurespringboot/internal/deploy"
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"crypto/rand"
@@ -66,7 +67,7 @@ type postgresLocalCloud interface {
 	removeFirewall(context.Context, string) error
 }
 
-type postgresLocalAccessReconciler struct {
+type LocalAccessReconciler struct {
 	verifyResources func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) (
 		*verifiedPostgresResources, azcore.TokenCredential, error)
 	resolveCaller func(context.Context, string) (*deploy.DeveloperIdentity, error)
@@ -86,8 +87,8 @@ type postgresLocalBootstrapState struct {
 	Administrator   *postgresBootstrapAdministrator `json:"administrator,omitempty"`
 }
 
-func newPostgresLocalAccessReconciler(local *postgresAccessReconciler) *postgresLocalAccessReconciler {
-	return &postgresLocalAccessReconciler{
+func NewLocalAccessReconciler(local *AccessReconciler) *LocalAccessReconciler {
+	return &LocalAccessReconciler{
 		verifyResources: local.verifyResources,
 		resolveCaller:   deploy.NewDeveloperIdentityResolver(local.client).Resolve,
 		newCloud:        newAzurePostgresLocalCloud,
@@ -111,11 +112,11 @@ func (s postgresLocalBootstrapState) firewallName() string {
 func (s postgresLocalBootstrapState) validate(serverID, envName, selectedAdministratorID string) error {
 	suffix, err := hex.DecodeString(s.Suffix)
 	if err != nil || len(suffix) != 8 || !strings.EqualFold(s.ServerID, serverID) || s.Environment != envName {
-		return configurationError("the local PostgreSQL bootstrap recovery record has invalid ownership")
+		return exterrors.Configuration("the local PostgreSQL bootstrap recovery record has invalid ownership")
 	}
 	if s.Administrator == nil {
 		if s.AdministratorID != "" {
-			return configurationError("the local PostgreSQL bootstrap administrator record is incomplete")
+			return exterrors.Configuration("the local PostgreSQL bootstrap administrator record is incomplete")
 		}
 		return nil
 	}
@@ -125,12 +126,12 @@ func (s postgresLocalBootstrapState) validate(serverID, envName, selectedAdminis
 		strings.EqualFold(s.AdministratorID, selectedAdministratorID) ||
 		s.Administrator.PrincipalName != "azd-local-"+s.Suffix ||
 		s.Administrator.PrincipalType != "User" || !deploy.ValidAdministratorObjectID(s.Administrator.TenantID) {
-		return configurationError("the local PostgreSQL bootstrap administrator ownership cannot be verified")
+		return exterrors.Configuration("the local PostgreSQL bootstrap administrator ownership cannot be verified")
 	}
 	return nil
 }
 
-func (r *postgresLocalAccessReconciler) Reconcile(
+func (r *LocalAccessReconciler) Reconcile(
 	ctx context.Context, envName string, database springmodel.ResolvedDatabase, values map[string]string,
 ) (resultErr error) {
 	resources, credential, err := r.verifyResources(ctx, envName, database, values)
@@ -138,7 +139,7 @@ func (r *postgresLocalAccessReconciler) Reconcile(
 		return err
 	}
 	if !resources.PublicNetworkAccessEnabled {
-		return configurationError("local PostgreSQL bootstrap requires an explicitly enabled public endpoint")
+		return exterrors.Configuration("local PostgreSQL bootstrap requires an explicitly enabled public endpoint")
 	}
 	caller, err := r.resolveCaller(ctx, resources.SubscriptionID)
 	if err != nil {
@@ -164,7 +165,7 @@ func (r *postgresLocalAccessReconciler) Reconcile(
 	}
 	if selected.PrincipalName != resources.AdministratorName || selected.PrincipalType != "User" ||
 		!deploy.ValidAdministratorObjectID(selected.TenantID) {
-		return configurationError("the persistent selected PostgreSQL administrator changed before bootstrap")
+		return exterrors.Configuration("the persistent selected PostgreSQL administrator changed before bootstrap")
 	}
 	suffix, err := r.suffix()
 	if err != nil {
@@ -182,11 +183,11 @@ func (r *postgresLocalAccessReconciler) Reconcile(
 	} else if err != nil {
 		return err
 	} else if strings.HasPrefix(administrator.PrincipalName, "azd-local-") {
-		return configurationError("another caller bootstrap administrator requires recovery by its owning project")
+		return exterrors.Configuration("another caller bootstrap administrator requires recovery by its owning project")
 	}
 	if administrator.PrincipalType != "User" || !strings.EqualFold(administrator.TenantID, selected.TenantID) ||
 		!deploy.ValidAdministratorName(administrator.PrincipalName) {
-		return configurationError("the caller PostgreSQL administrator has an unexpected type or tenant")
+		return exterrors.Configuration("the caller PostgreSQL administrator has an unexpected type or tenant")
 	}
 	if err := state.validate(resources.ServerID, envName, selectedID); err != nil {
 		return err
@@ -239,7 +240,7 @@ func (r *postgresLocalAccessReconciler) Reconcile(
 	}
 }
 
-func (r *postgresLocalAccessReconciler) lockState(serverID string) (string, func() error, error) {
+func (r *LocalAccessReconciler) lockState(serverID string) (string, func() error, error) {
 	directory, err := r.stateDir()
 	if err != nil {
 		return "", nil, err
@@ -254,12 +255,12 @@ func (r *postgresLocalAccessReconciler) lockState(serverID string) (string, func
 		return "", nil, fmt.Errorf("locking PostgreSQL bootstrap recovery state: %w", err)
 	}
 	if !locked {
-		return "", nil, configurationError("another local PostgreSQL bootstrap is in progress; retry after it finishes")
+		return "", nil, exterrors.Configuration("another local PostgreSQL bootstrap is in progress; retry after it finishes")
 	}
 	return path, lock.Unlock, nil
 }
 
-func (r *postgresLocalAccessReconciler) Recover(
+func (r *LocalAccessReconciler) Recover(
 	ctx context.Context, envName string, database springmodel.ResolvedDatabase, values map[string]string,
 ) (resultErr error) {
 	resources, credential, err := r.verifyResources(ctx, envName, database, values)
@@ -313,12 +314,12 @@ func recoverLocalPostgresBootstrap(
 	if err := state.validate(serverID, envName, selectedID); err != nil {
 		return err
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), postgresCleanupTimeout)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CleanupTimeout)
 	firewallErr := cloud.removeFirewall(cleanupCtx, state.firewallName())
 	cancel()
 	var administratorErr error
 	if state.Administrator != nil {
-		cleanupCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), postgresCleanupTimeout)
+		cleanupCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), CleanupTimeout)
 		administratorErr = cloud.removeAdministrator(cleanupCtx, state.AdministratorID, *state.Administrator)
 		cancel()
 	}
@@ -361,7 +362,7 @@ func (c *azurePostgresLocalCloud) administrator(
 	properties, ok := response.Properties.(map[string]any)
 	if !ok || response.ID == nil || !strings.EqualFold(*response.ID, id) ||
 		!strings.EqualFold(fmt.Sprint(properties["objectId"]), id[strings.LastIndex(id, "/")+1:]) {
-		return nil, configurationError("the PostgreSQL caller administrator identity could not be verified")
+		return nil, exterrors.Configuration("the PostgreSQL caller administrator identity could not be verified")
 	}
 	data, err := json.Marshal(properties)
 	if err != nil {
@@ -379,7 +380,7 @@ func (c *azurePostgresLocalCloud) createAdministrator(
 ) error {
 	if _, err := c.administrator(ctx, id); !isAzureNotFound(err) {
 		return errors.Join(
-			configurationError("the temporary caller administrator already exists; creation was refused"), err)
+			exterrors.Configuration("the temporary caller administrator already exists; creation was refused"), err)
 	}
 	poller, err := c.resources.BeginCreateOrUpdateByID(ctx, id, postgresResourceAPIVersion,
 		armresources.GenericResource{Properties: administrator}, nil)
@@ -394,7 +395,7 @@ func (c *azurePostgresLocalCloud) createAdministrator(
 		return err
 	}
 	if !samePostgresAdministrator(*actual, administrator) {
-		return configurationError("the temporary PostgreSQL caller administrator read-back changed")
+		return exterrors.Configuration("the temporary PostgreSQL caller administrator read-back changed")
 	}
 	return nil
 }
@@ -410,7 +411,7 @@ func (c *azurePostgresLocalCloud) removeAdministrator(
 		return err
 	}
 	if !samePostgresAdministrator(*actual, expected) {
-		return configurationError("the temporary PostgreSQL caller administrator changed; deletion was refused")
+		return exterrors.Configuration("the temporary PostgreSQL caller administrator changed; deletion was refused")
 	}
 	poller, err := c.resources.BeginDeleteByID(ctx, id, postgresResourceAPIVersion, nil)
 	if err != nil && !isAzureNotFound(err) {
@@ -423,7 +424,7 @@ func (c *azurePostgresLocalCloud) removeAdministrator(
 	}
 	_, err = c.administrator(ctx, id)
 	if !isAzureNotFound(err) {
-		return errors.Join(configurationError("temporary PostgreSQL administrator absence could not be verified"), err)
+		return errors.Join(exterrors.Configuration("temporary PostgreSQL administrator absence could not be verified"), err)
 	}
 	return nil
 }
@@ -447,7 +448,7 @@ func (c *azurePostgresLocalCloud) createFirewall(ctx context.Context, name strin
 	}
 	if rule.ID == nil || !strings.EqualFold(*rule.ID, c.server.ServerID+"/firewallRules/"+name) ||
 		!isAllPublicIPv4Rule(rule.Properties) {
-		return configurationError("the temporary PostgreSQL firewall rule read-back changed")
+		return exterrors.Configuration("the temporary PostgreSQL firewall rule read-back changed")
 	}
 	return nil
 }
@@ -455,7 +456,7 @@ func (c *azurePostgresLocalCloud) createFirewall(ctx context.Context, name strin
 func (c *azurePostgresLocalCloud) firewallAvailable(ctx context.Context, name string) error {
 	_, err := c.firewalls.Get(ctx, c.server.ResourceGroup, c.server.ServerName, name, nil)
 	if !isAzureNotFound(err) {
-		return errors.Join(configurationError("the temporary PostgreSQL firewall name is not available"), err)
+		return errors.Join(exterrors.Configuration("the temporary PostgreSQL firewall name is not available"), err)
 	}
 	return nil
 }
@@ -475,14 +476,14 @@ func (c *azurePostgresLocalCloud) removeFirewall(ctx context.Context, name strin
 	}
 	if rule.ID == nil || !strings.EqualFold(*rule.ID, c.server.ServerID+"/firewallRules/"+name) ||
 		!isAllPublicIPv4Rule(rule.Properties) {
-		return configurationError("the owned PostgreSQL bootstrap firewall rule changed; deletion was refused")
+		return exterrors.Configuration("the owned PostgreSQL bootstrap firewall rule changed; deletion was refused")
 	}
 	if err := deleteBootstrapFirewallRule(ctx, c.firewalls, c.server.ResourceGroup, c.server.ServerName, name); err != nil {
 		return err
 	}
 	_, err = c.firewalls.Get(ctx, c.server.ResourceGroup, c.server.ServerName, name, nil)
 	if !isAzureNotFound(err) {
-		return errors.Join(configurationError("temporary PostgreSQL firewall absence could not be verified"), err)
+		return errors.Join(exterrors.Configuration("temporary PostgreSQL firewall absence could not be verified"), err)
 	}
 	return nil
 }

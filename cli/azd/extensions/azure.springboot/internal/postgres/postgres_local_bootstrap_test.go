@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"azurespringboot/internal/deploy"
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"encoding/json"
@@ -102,7 +103,7 @@ func (c *localBootstrapTestCloud) removeFirewall(ctx context.Context, name strin
 }
 
 func newLocalBootstrapFixture(t *testing.T, callerID string) (
-	*postgresLocalAccessReconciler, *localBootstrapTestCloud, map[string]string, string,
+	*LocalAccessReconciler, *localBootstrapTestCloud, map[string]string, string,
 ) {
 	t.Helper()
 	server := &verifiedPostgresResources{
@@ -120,7 +121,7 @@ func newLocalBootstrapFixture(t *testing.T, callerID string) (
 		firewalls: map[string]bool{},
 	}
 	directory := t.TempDir()
-	reconciler := &postgresLocalAccessReconciler{
+	reconciler := &LocalAccessReconciler{
 		verifyResources: func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) (
 			*verifiedPostgresResources, azcore.TokenCredential, error,
 		) {
@@ -340,7 +341,7 @@ func TestLocalPostgresReadinessRetriesOnlyConnectionFailures(t *testing.T) {
 		{err: &postgresConnectionError{cause: context.Canceled}},
 		{err: &pgconn.PgError{Code: "28000"}},
 		{err: &pgconn.PgError{Code: "42501"}},
-		{err: configurationError("role ownership changed")},
+		{err: exterrors.Configuration("role ownership changed")},
 	} {
 		require.Equal(t, test.retry, isPostgresLocalReadinessError(test.err), "%v", test.err)
 	}
@@ -360,7 +361,7 @@ func TestLocalPostgresBootstrapRetriesPropagationButNotSQLPolicy(t *testing.T) {
 			if connectionFailure {
 				return &postgresConnectionError{cause: &pgconn.PgError{Code: "28000"}}
 			}
-			return configurationError("database role ownership changed")
+			return exterrors.Configuration("database role ownership changed")
 		}
 		err := r.Reconcile(t.Context(), "dev", springmodel.ResolvedDatabase{}, values)
 		if connectionFailure {

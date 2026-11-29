@@ -17,9 +17,19 @@ import (
 	"strconv"
 	"strings"
 
+	"azurespringboot/internal/exterrors"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/osutil"
 	"gopkg.in/yaml.v3"
 )
+
+// ConfigInput describes the source, archive, and runtime inputs for Spring configuration loading.
+type ConfigInput struct {
+	Root         string
+	JarPath      string
+	Environment  map[string]string
+	AllowPending bool
+}
 
 type springProperties map[string]string
 
@@ -33,6 +43,15 @@ type Configuration struct {
 	allowPending       bool
 	selectionPending   bool
 	configServerImport bool
+}
+
+// PackagedDependencies returns the dependencies classified from a packaged Spring Boot JAR, when present.
+func (c *Configuration) PackagedDependencies() *Dependencies {
+	if c == nil || c.packaged == nil {
+		return nil
+	}
+	deps := *c.packaged
+	return &deps
 }
 
 type springConfigLoader struct {
@@ -123,7 +142,8 @@ func splitSpringList(value string) []string {
 	return result
 }
 
-func loadSpringConfiguration(ctx context.Context, input ConfigInput) (*Configuration, error) {
+// LoadConfiguration loads and normalizes effective Spring Boot configuration from source or JAR inputs.
+func LoadConfiguration(ctx context.Context, input ConfigInput) (*Configuration, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -566,7 +586,7 @@ func (l *springConfigLoader) readFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, configurationError("a required Spring configuration file cannot be read")
 	}
-	data, readErr := readSpringConfigurationData(file)
+	data, readErr := ReadConfigurationData(file)
 	return data, errors.Join(readErr, file.Close())
 }
 
@@ -757,7 +777,7 @@ func (c *Configuration) expand(value string, pending bool, stack map[string]bool
 }
 
 func configurationError(message string) error {
-	return validationError("spring_configuration_unresolved", message,
+	return exterrors.Validation("spring_configuration_unresolved", message,
 		"provide unambiguous supported Spring configuration; configuration values are not included in diagnostics")
 }
 

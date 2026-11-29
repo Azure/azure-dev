@@ -16,6 +16,15 @@ import (
 	"strings"
 )
 
+// Dependencies summarizes the database-related dependencies discovered for a Spring service.
+type Dependencies struct {
+	Database      bool
+	H2            bool
+	PostgreSQL    bool
+	AzureIdentity bool
+	AzureJDBC     bool
+}
+
 type springArchive struct {
 	reader       *zip.ReadCloser
 	resources    map[string]*zip.File
@@ -71,7 +80,7 @@ func (a *springArchive) read(name string) ([]byte, error) {
 	if err != nil {
 		return nil, configurationError("a packaged Spring configuration file cannot be opened")
 	}
-	data, readErr := readSpringConfigurationData(reader)
+	data, readErr := ReadConfigurationData(reader)
 	return data, errors.Join(readErr, reader.Close())
 }
 
@@ -88,7 +97,8 @@ func (a *springArchive) directory(name string) bool {
 	return false
 }
 
-func readSpringConfigurationData(reader io.Reader) ([]byte, error) {
+// ReadConfigurationData reads a bounded Spring configuration or Bicep parameter document.
+func ReadConfigurationData(reader io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, 8*1024*1024+1))
 	if err != nil {
 		return nil, configurationError("a Spring configuration file cannot be read")
@@ -131,7 +141,7 @@ func readMavenPOM(pomPath string) (*mavenPOMDeclaration, error) {
 		return nil, configurationError("the application Maven dependency declaration cannot be read")
 	}
 	defer file.Close()
-	data, err := readSpringConfigurationData(file)
+	data, err := ReadConfigurationData(file)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +152,8 @@ func readMavenPOM(pomPath string) (*mavenPOMDeclaration, error) {
 	return &pom, nil
 }
 
-func readSpringDependenciesInProject(
+// ReadDependenciesInProject inspects a Maven module and its contained parent POM hierarchy.
+func ReadDependenciesInProject(
 	ctx context.Context, projectRoot, serviceRoot string,
 ) (Dependencies, error) {
 	if err := ctx.Err(); err != nil {

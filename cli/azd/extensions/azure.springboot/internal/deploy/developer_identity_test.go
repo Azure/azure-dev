@@ -81,7 +81,7 @@ func TestDeveloperIdentityResolvesHostUserAndAccessTenantWithoutAdministratorNam
 			client := lifecycleTestClient(t, func(server *grpc.Server) {
 				azdext.RegisterAccountServiceServer(server, account)
 			})
-			identity, err := newDeveloperIdentityResolver(client).Resolve(t.Context(), "subscription")
+			identity, err := NewDeveloperIdentityResolver(client).Resolve(t.Context(), "subscription")
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
 				require.Nil(t, identity)

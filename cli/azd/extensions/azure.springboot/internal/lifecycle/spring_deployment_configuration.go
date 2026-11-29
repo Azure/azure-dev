@@ -5,6 +5,7 @@ package lifecycle
 
 import (
 	"azurespringboot/internal/deploy"
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/packaging"
 	"azurespringboot/internal/springmodel"
 	"context"
@@ -25,29 +26,29 @@ func deployedSpringInput(
 	input := springmodel.ConfigInput{Environment: map[string]string{}}
 	if app == nil || app.Properties == nil || app.Properties.Template == nil ||
 		len(app.Properties.Template.Containers) != 1 || app.Properties.Template.Containers[0] == nil {
-		return input, configurationError("automatic discovery requires one verified application container")
+		return input, exterrors.Configuration("automatic discovery requires one verified application container")
 	}
 	if configuration := app.Properties.Configuration; configuration != nil && configuration.ActiveRevisionsMode != nil &&
 		*configuration.ActiveRevisionsMode != armappcontainers.ActiveRevisionsModeSingle {
-		return input, configurationError("multiple active Container App revisions require additional runtime evidence")
+		return input, exterrors.Configuration("multiple active Container App revisions require additional runtime evidence")
 	}
 	container := app.Properties.Template.Containers[0]
 	if len(container.VolumeMounts) != 0 {
-		return input, configurationError("mounted application files require verified external configuration evidence")
+		return input, exterrors.Configuration("mounted application files require verified external configuration evidence")
 	}
 	secretRefs := map[string]string{}
 	for _, variable := range container.Env {
 		if variable == nil || variable.Name == nil || *variable.Name == "" {
-			return input, configurationError("the application container returned an invalid environment entry")
+			return input, exterrors.Configuration("the application container returned an invalid environment entry")
 		}
 		name := *variable.Name
 		if _, present := input.Environment[name]; present {
-			return input, configurationError("the application container has duplicate environment names")
+			return input, exterrors.Configuration("the application container has duplicate environment names")
 		}
 		input.Environment[name] = ""
 		if variable.SecretRef != nil {
 			if *variable.SecretRef == "" || variable.Value != nil {
-				return input, configurationError("an application environment secret reference is empty or ambiguous")
+				return input, exterrors.Configuration("an application environment secret reference is empty or ambiguous")
 			}
 			secretRefs[name] = *variable.SecretRef
 		} else if variable.Value != nil {
@@ -58,21 +59,21 @@ func deployedSpringInput(
 		var command []string
 		for _, argument := range append(slices.Clone(container.Command), container.Args...) {
 			if argument == nil {
-				return input, configurationError("the application container returned an invalid command argument")
+				return input, exterrors.Configuration("the application container returned an invalid command argument")
 			}
 			command = append(command, *argument)
 		}
 		jar := slices.Index(command, "-jar")
 		if len(command) < 3 || command[0] != "java" || jar < 1 || jar+1 >= len(command) ||
 			command[jar+1] != "/app/application.jar" {
-			return input, configurationError(
+			return input, exterrors.Configuration(
 				"custom application launch scripts cannot establish effective Spring configuration",
 			)
 		}
 	}
 	if len(secretRefs) != 0 {
 		if loadSecrets == nil {
-			return input, configurationError("the deployed application references secrets that cannot be resolved")
+			return input, exterrors.Configuration("the deployed application references secrets that cannot be resolved")
 		}
 		secrets, err := loadSecrets(ctx)
 		if err != nil {
@@ -81,7 +82,7 @@ func deployedSpringInput(
 		for name, reference := range secretRefs {
 			value, present := secrets[reference]
 			if !present {
-				return input, configurationError("a deployed application secret reference is unresolved")
+				return input, exterrors.Configuration("a deployed application secret reference is unresolved")
 			}
 			input.Environment[name] = value
 		}
@@ -94,7 +95,7 @@ func (r *Runtime) readApplicationSecrets(
 ) (map[string]string, error) {
 	appID, err := arm.ParseResourceID(binding.Values[springmodel.ContainerAppIDEnv])
 	if err != nil || binding.App == nil {
-		return nil, configurationError("the verified application identity is unavailable for secret resolution")
+		return nil, exterrors.Configuration("the verified application identity is unavailable for secret resolution")
 	}
 	if err := binding.RequireResource(appID.String()); err != nil {
 		return nil, err
@@ -110,7 +111,7 @@ func (r *Runtime) readApplicationSecrets(
 	response, err := apps.ListSecrets(ctx, appID.ResourceGroupName, appID.Name, nil)
 	if err != nil {
 		return nil, errors.Join(
-			configurationError("the deployed application secrets could not be read"), nonDisclosureError(err),
+			exterrors.Configuration("the deployed application secrets could not be read"), exterrors.NonDisclosureError(err),
 		)
 	}
 	result := map[string]string{}
@@ -119,7 +120,7 @@ func (r *Runtime) readApplicationSecrets(
 			continue
 		}
 		if _, duplicate := result[*secret.Name]; duplicate {
-			return nil, configurationError("the deployed application returned duplicate secrets")
+			return nil, exterrors.Configuration("the deployed application returned duplicate secrets")
 		}
 		result[*secret.Name] = *secret.Value
 	}
@@ -139,7 +140,9 @@ func (r *Runtime) bindAutomaticProject(
 	}
 	if binding == nil || (binding.App == nil && len(binding.Apps) == 0) ||
 		(binding.App != nil && binding.App.ID == nil) {
-		return ctx, values, configurationError("the current root deployment did not establish the application configuration")
+		return ctx, values, exterrors.Configuration(
+			"the current root deployment did not establish the application configuration",
+		)
 	}
 	return context.WithValue(ctx, deploy.DeploymentBindingKey{}, binding), binding.Values, nil
 }
@@ -178,7 +181,7 @@ func (r *Runtime) readServiceDatasource(
 	binding, bound := ctx.Value(deploy.DeploymentBindingKey{}).(*deploy.DeploymentBinding)
 	if requireFinal {
 		if !bound || binding.App == nil {
-			return nil, configurationError(
+			return nil, exterrors.Configuration(
 				"automatic database discovery requires verified current application settings",
 			)
 		}
@@ -235,7 +238,7 @@ func bindDiscoveredDatasource(
 		return result, nil
 	}
 	if intent.Port != 5432 || !strings.EqualFold(intent.Host, binding.Values[springmodel.PostgresHostEnv]) {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the application datasource does not match the current PostgreSQL server",
 		)
 	}
@@ -252,7 +255,7 @@ func bindDiscoveredDatasource(
 		return springmodel.ResolvedDatabase{}, err
 	}
 	if output := binding.Values[springmodel.PostgresDatabaseEnv]; output != "" && output != result.Name {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the application database differs from the verified deployment binding",
 		)
 	}
@@ -261,14 +264,14 @@ func bindDiscoveredDatasource(
 		if !intent.ClientIDConfigured {
 			if binding.App.ID == nil || !deploy.HasSystemAssignedIdentity(binding.App.Identity) ||
 				binding.App.Identity.PrincipalID == nil {
-				return springmodel.ResolvedDatabase{}, configurationError(
+				return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 					"the application does not expose the selected system-assigned identity",
 				)
 			}
 			principalID := strings.TrimSpace(*binding.App.Identity.PrincipalID)
 			if principalID == "" ||
 				!strings.EqualFold(principalID, binding.Values[springmodel.ServiceIdentityPrincipalIDEnv]) {
-				return springmodel.ResolvedDatabase{}, configurationError(
+				return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 					"the application system-assigned identity does not match the current deployment output",
 				)
 			}
@@ -281,7 +284,7 @@ func bindDiscoveredDatasource(
 			if identityID == "" ||
 				!strings.EqualFold(intent.ClientID, binding.Values[springmodel.ServiceIdentityClientIDEnv]) ||
 				binding.App.Identity == nil {
-				return springmodel.ResolvedDatabase{}, configurationError(
+				return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 					"the application does not select the verified deployed user-assigned identity",
 				)
 			}
@@ -293,7 +296,7 @@ func bindDiscoveredDatasource(
 				}
 			}
 			if !matched {
-				return springmodel.ResolvedDatabase{}, configurationError(
+				return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 					"the selected managed identity is not attached to the current application",
 				)
 			}

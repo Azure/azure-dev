@@ -40,8 +40,8 @@ func TestContainerAppResourceResolveUsesPersistedCustomIdentity(t *testing.T) {
 		Type:     containerAppType,
 		Location: "westus3",
 		Tags: map[string]*string{
-			azdEnvironmentTag: new("dev"),
-			azdServiceNameTag: new("petclinic"),
+			AzdEnvironmentTag: new("dev"),
+			AzdServiceNameTag: new("petclinic"),
 		},
 	}}}
 	resources := &azureContainerAppResourceService{
@@ -51,7 +51,7 @@ func TestContainerAppResourceResolveUsesPersistedCustomIdentity(t *testing.T) {
 	}
 
 	target, err := resources.Resolve(
-		context.WithValue(t.Context(), deploymentBindingKey{}, &deploymentBinding{
+		context.WithValue(t.Context(), DeploymentBindingKey{}, &DeploymentBinding{
 			Resources: map[string]bool{
 				"/subscriptions/sub/resourcegroups/custom-rg/providers/microsoft.app/containerapps/custom-app": true,
 			},
@@ -85,8 +85,8 @@ func TestContainerAppResourceResolveFallsBackForSiblingServiceIdentity(t *testin
 			Type:     containerAppType,
 			Location: "westus2",
 			Tags: map[string]*string{
-				azdEnvironmentTag: new("dev"),
-				azdServiceNameTag: new("petclinic-rest"),
+				AzdEnvironmentTag: new("dev"),
+				AzdServiceNameTag: new("petclinic-rest"),
 			},
 		},
 		{
@@ -95,8 +95,8 @@ func TestContainerAppResourceResolveFallsBackForSiblingServiceIdentity(t *testin
 			Type:     containerAppType,
 			Location: "westus2",
 			Tags: map[string]*string{
-				azdEnvironmentTag: new("dev"),
-				azdServiceNameTag: new("petclinic-web"),
+				AzdEnvironmentTag: new("dev"),
+				AzdServiceNameTag: new("petclinic-web"),
 			},
 		},
 	}}
@@ -107,7 +107,7 @@ func TestContainerAppResourceResolveFallsBackForSiblingServiceIdentity(t *testin
 	}
 
 	target, err := resources.Resolve(
-		context.WithValue(t.Context(), deploymentBindingKey{}, &deploymentBinding{
+		context.WithValue(t.Context(), DeploymentBindingKey{}, &DeploymentBinding{
 			Resources: map[string]bool{
 				"/subscriptions/sub/resourcegroups/rg/providers/microsoft.app/containerapps/petclinic-rest": true,
 				"/subscriptions/sub/resourcegroups/rg/providers/microsoft.app/containerapps/petclinic-web":  true,
@@ -139,8 +139,8 @@ func TestContainerAppResourceResolveFailsClosedOnOwnershipAndResolverErrors(t *t
 			Name: "app",
 			Type: containerAppType,
 			Tags: map[string]*string{
-				azdEnvironmentTag: new("other"),
-				azdServiceNameTag: new("petclinic"),
+				AzdEnvironmentTag: new("other"),
+				AzdServiceNameTag: new("petclinic"),
 			},
 		}}}
 		resources := &azureContainerAppResourceService{
@@ -247,14 +247,14 @@ func TestContainerAppResourceResolveUntaggedDeploymentMembership(t *testing.T) {
 		t.Run(map[bool]string{false: "foreign resource", true: "deployment member"}[member], func(t *testing.T) {
 			reader := &fakeContainerAppReader{snapshots: []*containerAppSnapshot{{
 				ID: resourceID, Name: "app", Type: containerAppType,
-				Tags: map[string]*string{azdServiceNameTag: new("petclinic")},
+				Tags: map[string]*string{AzdServiceNameTag: new("petclinic")},
 			}}}
 			resources := &azureContainerAppResourceService{
 				reader: func(context.Context, string) (containerAppReader, error) {
 					return reader, nil
 				},
 			}
-			ctx := context.WithValue(t.Context(), deploymentBindingKey{}, &deploymentBinding{
+			ctx := context.WithValue(t.Context(), DeploymentBindingKey{}, &DeploymentBinding{
 				Resources: map[string]bool{
 					"/subscriptions/sub/resourcegroups/rg/providers/microsoft.app/containerapps/app": member,
 				},

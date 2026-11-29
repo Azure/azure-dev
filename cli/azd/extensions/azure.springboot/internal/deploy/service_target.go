@@ -4,6 +4,7 @@
 package deploy
 
 import (
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/packaging"
 	"azurespringboot/internal/springmodel"
 	"context"
@@ -20,6 +21,11 @@ import (
 	azdexec "github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"google.golang.org/protobuf/proto"
 )
+
+// ServiceValidator validates a Spring service configuration during ServiceTarget initialization.
+type ServiceValidator interface {
+	ValidateService(context.Context, *azdext.ServiceConfig, ...*azdext.ProjectConfig) error
+}
 
 type serviceTarget struct {
 	azdext.BaseServiceTargetProvider
@@ -74,7 +80,7 @@ func (t *serviceTarget) Initialize(ctx context.Context, serviceConfig *azdext.Se
 	if err := packaging.ValidateSpringBuild(projectResponse.GetProject(), serviceConfig); err != nil {
 		return err
 	}
-	module, err := resolveServiceModule(ctx, t.client, projectResponse.GetProject(), serviceConfig)
+	module, err := ResolveServiceModule(ctx, t.client, projectResponse.GetProject(), serviceConfig)
 	if err != nil {
 		return err
 	}
@@ -122,7 +128,7 @@ func (t *serviceTarget) Package(
 	}
 	project := projectResponse.GetProject()
 	if project == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_project_config",
 			"project configuration is unavailable during container packaging",
 			"run the command from an initialized azd project",
@@ -131,7 +137,7 @@ func (t *serviceTarget) Package(
 	for _, artifacts := range [][]*azdext.Artifact{serviceContext.GetBuild(), serviceContext.GetPackage()} {
 		for _, artifact := range artifacts {
 			if artifact.GetKind() == azdext.ArtifactKind_ARTIFACT_KIND_CONTAINER {
-				return nil, validationError("ambiguous_native_container_artifacts",
+				return nil, exterrors.Validation("ambiguous_native_container_artifacts",
 					"Java packaging cannot reuse an unrelated container build or package artifact",
 					"rerun azd package with only this service's current Java package artifacts")
 			}
@@ -146,12 +152,12 @@ func (t *serviceTarget) Package(
 	progress("Building Spring Boot container")
 	buildArtifact, buildErr := t.images.Build(ctx, staged)
 	cleanupErr := staged.Cleanup()
-	buildErr = nonDisclosureError(buildErr)
+	buildErr = exterrors.NonDisclosureError(buildErr)
 	if buildErr != nil || cleanupErr != nil {
 		return nil, errors.Join(buildErr, cleanupErr)
 	}
 	if buildArtifact == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_container_build_artifact",
 			"the container build returned no artifacts",
 			"verify Docker is running and the generated Dockerfile is included in the build context",
@@ -166,10 +172,10 @@ func (t *serviceTarget) Package(
 		ServiceContext: buildContext,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("packaging the Spring Boot container: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("packaging the Spring Boot container: %w", exterrors.NonDisclosureError(err))
 	}
 	if packageResponse.GetResult() == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_container_package_result",
 			"the container package operation returned no result",
 			"verify Docker is running and retry azd package",
@@ -195,7 +201,7 @@ func (t *serviceTarget) Publish(
 		targetResource.GetSubscriptionId() == "" ||
 		targetResource.GetResourceGroupName() == "" ||
 		targetResource.GetResourceName() == "" {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_target_resource",
 			fmt.Sprintf("service %q has no resolved Container App target", serviceConfig.GetName()),
 			"run azd provision to restore the authored infrastructure outputs",
@@ -208,10 +214,10 @@ func (t *serviceTarget) Publish(
 		ServiceContext: serviceContext,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("publishing the Spring Boot container: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("publishing the Spring Boot container: %w", exterrors.NonDisclosureError(err))
 	}
 	if response.GetResult() == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_container_publish_result",
 			"the container publish operation returned no result",
 			"verify the target registry and retry azd deploy",
@@ -244,7 +250,7 @@ func (t *serviceTarget) Deploy(
 	progress azdext.ProgressReporter,
 ) (*azdext.ServiceDeployResult, error) {
 	if targetResource == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_target_resource",
 			fmt.Sprintf("service %q has no resolved Container App target", serviceConfig.GetName()),
 			"run azd provision to restore the authored infrastructure outputs",
@@ -256,7 +262,7 @@ func (t *serviceTarget) Deploy(
 	}
 	project := projectResponse.GetProject()
 	if project == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_project_config",
 			"project configuration is unavailable during service deployment",
 			"run the command from an initialized azd project",
@@ -266,7 +272,7 @@ func (t *serviceTarget) Deploy(
 	module := t.resolvedModules[serviceConfig.GetName()]
 	t.moduleMu.Unlock()
 	if module == nil {
-		module, err = resolveServiceModule(ctx, t.client, project, serviceConfig)
+		module, err = ResolveServiceModule(ctx, t.client, project, serviceConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -362,7 +368,7 @@ func (t *serviceTarget) Endpoints(
 	targetResource *azdext.TargetResource,
 ) ([]string, error) {
 	if targetResource == nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_target_resource",
 			fmt.Sprintf("service %q has no resolved Container App target", serviceConfig.GetName()),
 			"run azd provision to restore the authored infrastructure outputs",
@@ -386,7 +392,8 @@ func validateContainerPackage(serviceContext *azdext.ServiceContext) error {
 			continue
 		}
 		if image != nil {
-			return validationError("ambiguous_container_package", "more than one container package artifact was supplied",
+			return exterrors.Validation(
+				"ambiguous_container_package", "more than one container package artifact was supplied",
 				"rerun azd package with only this service's generated container package artifacts")
 		}
 		image = artifact
@@ -394,7 +401,7 @@ func validateContainerPackage(serviceContext *azdext.ServiceContext) error {
 	if image == nil || image.GetLocationKind() != azdext.LocationKind_LOCATION_KIND_LOCAL ||
 		strings.TrimSpace(image.GetLocation()) == "" || image.GetMetadata()["targetImage"] != image.GetLocation() ||
 		image.GetMetadata()["imageHash"] == "" || image.GetMetadata()["sourceImage"] != "" {
-		return validationError("missing_core_container_package",
+		return exterrors.Validation("missing_core_container_package",
 			"the Spring package operation requires a local generated container package artifact",
 			"rerun azd package so the generated runtime image is built and packaged")
 	}
@@ -406,7 +413,7 @@ func validateContainerPackage(serviceContext *azdext.ServiceContext) error {
 			return nil
 		}
 	}
-	return validationError("mismatched_core_container_package",
+	return exterrors.Validation("mismatched_core_container_package",
 		"the container package does not match this service's generated container build artifact",
 		"rerun azd package without reusing stale artifacts")
 }
@@ -421,7 +428,7 @@ func selectServiceEndpoints(serviceName string, armEndpoints []string, outputs m
 			continue
 		}
 		if found && authored != value {
-			return nil, validationError("conflicting_service_endpoints", "service endpoint outputs conflict",
+			return nil, exterrors.Validation("conflicting_service_endpoints", "service endpoint outputs conflict",
 				"author one consistent HTTPS service endpoint for the deployed Container App")
 		}
 		authored, found = value, true
@@ -433,7 +440,7 @@ func selectServiceEndpoints(serviceName string, armEndpoints []string, outputs m
 	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
 		endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || endpoint.Opaque != "" ||
 		(endpoint.Port() != "" && endpoint.Port() != "443") {
-		return nil, validationError("invalid_service_endpoint",
+		return nil, exterrors.Validation("invalid_service_endpoint",
 			"the authored service endpoint must be HTTPS without credentials, query parameters, or fragments",
 			"use the deployed Container App hostname and preserve the application context path")
 	}
@@ -443,7 +450,7 @@ func selectServiceEndpoints(serviceName string, armEndpoints []string, outputs m
 			return []string{authored}, nil
 		}
 	}
-	return nil, validationError("foreign_service_endpoint",
+	return nil, exterrors.Validation("foreign_service_endpoint",
 		"the authored service endpoint does not belong to the deployed app",
 		"use the hostname returned by the verified live Container App")
 }
@@ -482,7 +489,7 @@ func remoteContainerImage(artifacts []*azdext.Artifact) (string, error) {
 			continue
 		}
 		if imageName != "" && imageName != location {
-			return "", validationError(
+			return "", exterrors.Validation(
 				"ambiguous_published_container",
 				"container publish returned more than one remote image",
 				"remove duplicate published container artifacts and retry",
@@ -491,7 +498,7 @@ func remoteContainerImage(artifacts []*azdext.Artifact) (string, error) {
 		imageName = location
 	}
 	if imageName == "" {
-		return "", validationError(
+		return "", exterrors.Validation(
 			"missing_published_container",
 			"container publish returned no remote image",
 			"verify the target registry and retry azd deploy",
@@ -511,7 +518,7 @@ func publishedContainerImage(
 	if imageName := strings.TrimSpace(values[serviceImageEnvironmentKey(serviceName)]); imageName != "" {
 		return imageName, nil
 	}
-	return "", validationError(
+	return "", exterrors.Validation(
 		"missing_published_container",
 		"no published container image is available for service deployment",
 		"run azd deploy without skipping package or publish",

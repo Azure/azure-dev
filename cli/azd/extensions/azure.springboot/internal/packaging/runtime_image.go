@@ -9,6 +9,8 @@ import (
 	"io"
 	"regexp"
 
+	"azurespringboot/internal/exterrors"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	azdexec "github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/docker"
@@ -16,35 +18,40 @@ import (
 
 var imageIDPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-type runtimeImageBuilder interface {
-	Build(context.Context, *stagedContainerContext) (*azdext.Artifact, error)
+// RuntimeImageBuilder builds a local container image from a StagedContainerContext.
+type RuntimeImageBuilder interface {
+	Build(context.Context, *StagedContainerContext) (*azdext.Artifact, error)
 }
 
 type nativeRuntimeImageBuilder struct {
 	docker *docker.Cli
 }
 
-func newRuntimeImageBuilder(runner azdexec.CommandRunner) runtimeImageBuilder {
+// NewRuntimeImageBuilder creates a Docker-backed RuntimeImageBuilder.
+func NewRuntimeImageBuilder(runner azdexec.CommandRunner) RuntimeImageBuilder {
 	return &nativeRuntimeImageBuilder{docker: docker.NewCli(runner)}
 }
 
-func (b *nativeRuntimeImageBuilder) Build(ctx context.Context, staged *stagedContainerContext) (*azdext.Artifact, error) {
+func (b *nativeRuntimeImageBuilder) Build(ctx context.Context, staged *StagedContainerContext) (*azdext.Artifact, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := b.docker.CheckInstalled(ctx); err != nil {
-		return nil, fmt.Errorf("checking the runtime image builder: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("checking the runtime image builder: %w", exterrors.NonDisclosureError(err))
 	}
 	id, err := b.docker.Build(
 		ctx, staged.directory, staged.recipePath, docker.DefaultPlatform, "", staged.directory, "",
 		nil, nil, nil, "", io.Discard,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("building the Spring runtime image: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("building the Spring runtime image: %w", exterrors.NonDisclosureError(err))
 	}
 	if !imageIDPattern.MatchString(id) {
-		return nil, validationError("invalid_runtime_image_id", "the runtime build did not return a valid local image ID",
-			"verify the container engine and retry azd package")
+		return nil, exterrors.Validation(
+			"invalid_runtime_image_id",
+			"the runtime build did not return a valid local image ID",
+			"verify the container engine and retry azd package",
+		)
 	}
 	return &azdext.Artifact{
 		Kind:         azdext.ArtifactKind_ARTIFACT_KIND_CONTAINER,

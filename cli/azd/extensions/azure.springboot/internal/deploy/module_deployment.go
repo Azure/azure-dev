@@ -4,6 +4,7 @@
 package deploy
 
 import (
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/packaging"
 	"azurespringboot/internal/springmodel"
 	"context"
@@ -104,7 +105,7 @@ func newAzureModuleDeployer(client *azdext.AzdClient, writer io.Writer) moduleDe
 				client *azdext.AzdClient,
 				subscriptionID string,
 			) (azcore.TokenCredential, error) {
-				return credentialForSubscription(ctx, client, subscriptionID)
+				return CredentialForSubscription(ctx, client, subscriptionID)
 			},
 		},
 	}
@@ -117,7 +118,7 @@ func (d *azureModuleDeployer) Deploy(
 ) (*moduleDeploymentResult, error) {
 	module := request.Module
 	if module == nil {
-		return nil, validationError("unresolved_service_module", "the authored service module has not been resolved",
+		return nil, exterrors.Validation("unresolved_service_module", "the authored service module has not been resolved",
 			"resolve services through Project.GetConfigSection before deploying")
 	}
 	parameters, err := loadServiceModuleParameters(module.ParametersPath, request.EnvironmentValue)
@@ -128,7 +129,7 @@ func (d *azureModuleDeployer) Deploy(
 	progress("Compiling Spring Boot service module")
 	build, err := d.compiler.Build(ctx, module.BicepPath)
 	if err != nil {
-		return nil, fmt.Errorf("compiling service Bicep module: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("compiling service Bicep module: %w", exterrors.NonDisclosureError(err))
 	}
 	var template map[string]any
 	if err := json.Unmarshal([]byte(build.Compiled), &template); err != nil {
@@ -148,7 +149,7 @@ func (d *azureModuleDeployer) Deploy(
 	if err != nil {
 		return nil, fmt.Errorf(
 			"deploying the authored Spring Boot service module: %w",
-			nonDisclosureError(err),
+			exterrors.NonDisclosureError(err),
 		)
 	}
 	environmentOutputs, err := deploymentOutputs(templateOutputDeclarations(template), outputs)
@@ -164,14 +165,14 @@ func resolveServiceModulePaths(
 	moduleNames ...string,
 ) (string, string, error) {
 	if project == nil || strings.TrimSpace(project.GetPath()) == "" {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"missing_project_path",
 			"project path is unavailable for service module deployment",
 			"run the command from an initialized azd project",
 		)
 	}
 	if project.GetInfra() == nil || !strings.EqualFold(project.GetInfra().GetProvider(), "bicep") {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"unsupported_infrastructure_provider",
 			"azure.springboot requires an authored Bicep service module",
 			"set infra.provider to bicep",
@@ -192,7 +193,7 @@ func resolveServiceModulePaths(
 		infraPath = "infra"
 	}
 	if filepath.IsAbs(infraPath) {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"invalid_infra_path",
 			"infra.path must be relative to the azd project",
 			"use a relative Bicep infrastructure path",
@@ -204,7 +205,7 @@ func resolveServiceModulePaths(
 		return "", "", fmt.Errorf("resolving Bicep infrastructure path: %w", err)
 	}
 	if !osutil.IsPathContained(projectPath, infraRoot) {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"invalid_infra_path",
 			"infra.path resolves outside the azd project",
 			"use a Bicep infrastructure path contained within the project",
@@ -223,7 +224,7 @@ func resolveServiceModulePaths(
 	parametersPath := modulePath + ".parameters.json"
 	bicepParamPath := modulePath + ".bicepparam"
 	if _, err := os.Stat(bicepParamPath); err == nil {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"bicepparam_service_module_unsupported",
 			fmt.Sprintf("service %q uses an unsupported .bicepparam file", service.GetName()),
 			"use a canonical <module>.parameters.json file for this milestone",
@@ -234,14 +235,14 @@ func resolveServiceModulePaths(
 	for _, path := range []string{bicepPath, parametersPath} {
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return "", "", validationError(
+			return "", "", exterrors.Validation(
 				"missing_service_module",
 				fmt.Sprintf("service %q is missing required module file %q", service.GetName(), path),
 				"add the authored service Bicep module and canonical parameter JSON",
 			)
 		}
 		if !osutil.IsPathContained(infraRoot, resolved) {
-			return "", "", validationError(
+			return "", "", exterrors.Validation(
 				"invalid_service_module_path",
 				fmt.Sprintf("service %q module resolves outside infra.path", service.GetName()),
 				"use a service module contained within the Bicep infrastructure directory",
@@ -249,7 +250,7 @@ func resolveServiceModulePaths(
 		}
 		info, err := os.Stat(resolved)
 		if err != nil || !info.Mode().IsRegular() {
-			return "", "", validationError("invalid_service_module_file", "service module files must be regular files",
+			return "", "", exterrors.Validation("invalid_service_module_file", "service module files must be regular files",
 				"use a regular Bicep module and canonical parameter JSON")
 		}
 	}
@@ -258,27 +259,27 @@ func resolveServiceModulePaths(
 
 func serviceModuleName(service *azdext.ServiceConfig, raw map[string]any) (string, error) {
 	if service == nil {
-		return "", validationError("missing_service_config", "service configuration is missing", "check azure.yaml")
+		return "", exterrors.Validation("missing_service_config", "service configuration is missing", "check azure.yaml")
 	}
 	moduleName := service.GetName()
 	if value, present := raw["module"]; present {
 		var ok bool
 		moduleName, ok = value.(string)
 		if !ok || strings.TrimSpace(moduleName) == "" || moduleName != strings.TrimSpace(moduleName) {
-			return "", validationError("invalid_service_module",
+			return "", exterrors.Validation("invalid_service_module",
 				fmt.Sprintf("service %q module must be a nonempty relative module name", service.GetName()),
 				"set module to a relative extensionless Bicep module name, or omit module to use the service name")
 		}
 	}
 	moduleName = strings.ReplaceAll(moduleName, `\`, "/")
 	if strings.Contains(moduleName, ":") || strings.HasPrefix(moduleName, "/") {
-		return "", validationError("invalid_service_module", "service module must be a relative extensionless path",
+		return "", exterrors.Validation("invalid_service_module", "service module must be a relative extensionless path",
 			"use a module contained within infra.path")
 	}
 	moduleName = filepath.ToSlash(filepath.Clean(moduleName))
 	if moduleName == "." || moduleName == ".." || strings.HasPrefix(moduleName, "../") ||
 		filepath.IsAbs(moduleName) || filepath.Ext(moduleName) != "" {
-		return "", validationError(
+		return "", exterrors.Validation(
 			"invalid_service_module",
 			fmt.Sprintf("service %q has invalid module %q", service.GetName(), moduleName),
 			"set module to a relative extensionless path contained within infra.path",
@@ -287,7 +288,7 @@ func serviceModuleName(service *azdext.ServiceConfig, raw map[string]any) (strin
 	return moduleName, nil
 }
 
-func resolveProjectServiceModules(
+func ResolveProjectServiceModules(
 	ctx context.Context,
 	client *azdext.AzdClient,
 	project *azdext.ProjectConfig,
@@ -295,14 +296,14 @@ func resolveProjectServiceModules(
 	return resolveServiceModules(ctx, client, project, springmodel.SpringServices(project))
 }
 
-func resolveServiceModule(
+func ResolveServiceModule(
 	ctx context.Context,
 	client *azdext.AzdClient,
 	project *azdext.ProjectConfig,
 	service *azdext.ServiceConfig,
 ) (*resolvedServiceModule, error) {
 	if service == nil {
-		return nil, validationError("missing_service_config", "service configuration is missing", "check azure.yaml")
+		return nil, exterrors.Validation("missing_service_config", "service configuration is missing", "check azure.yaml")
 	}
 	modules, err := resolveServiceModules(ctx, client, project, []*azdext.ServiceConfig{service})
 	if err != nil {
@@ -325,10 +326,10 @@ func resolveServiceModules(
 	}
 	response, err := client.Project().GetConfigSection(ctx, &azdext.GetProjectConfigSectionRequest{Path: "services"})
 	if err != nil {
-		return nil, fmt.Errorf("reading authored services configuration: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("reading authored services configuration: %w", exterrors.NonDisclosureError(err))
 	}
 	if !response.GetFound() || response.GetSection() == nil {
-		return nil, validationError("missing_services_configuration", "authored services configuration is unavailable",
+		return nil, exterrors.Validation("missing_services_configuration", "authored services configuration is unavailable",
 			"restore the services section in azure.yaml")
 	}
 	return resolveServiceModulesFromSection(project, response.GetSection().AsMap(), services)
@@ -344,7 +345,7 @@ func resolveServiceModulesFromSection(
 		// Service names are literal map keys, not dotted configuration paths.
 		authored, ok := raw[service.GetName()].(map[string]any)
 		if !ok {
-			return nil, validationError("missing_service_configuration",
+			return nil, exterrors.Validation("missing_service_configuration",
 				fmt.Sprintf("authored configuration for service %q is unavailable", service.GetName()),
 				"restore the service object in azure.yaml")
 		}
@@ -372,7 +373,7 @@ func loadServiceModuleParameters(path string, values map[string]string) (map[str
 	}
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal(content, &document); err != nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_service_parameters",
 			fmt.Sprintf("service module parameters are invalid JSON: %v", err),
 			"use the canonical parameters.<name>.value JSON shape",
@@ -380,7 +381,7 @@ func loadServiceModuleParameters(path string, values map[string]string) (map[str
 	}
 	for key := range document {
 		if key != "$schema" && key != "contentVersion" && key != "parameters" {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"unsupported_service_parameters",
 				fmt.Sprintf("service module parameter file contains unsupported root field %q", key),
 				"use only $schema, contentVersion, and parameters",
@@ -389,7 +390,7 @@ func loadServiceModuleParameters(path string, values map[string]string) (map[str
 	}
 	rawParameters, present := document["parameters"]
 	if !present {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_service_parameters",
 			"service module parameter file is missing parameters",
 			"use the canonical parameters.<name>.value JSON shape",
@@ -397,7 +398,7 @@ func loadServiceModuleParameters(path string, values map[string]string) (map[str
 	}
 	var authored map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(rawParameters, &authored); err != nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_service_parameters",
 			"service module parameters must use the canonical nested parameters.<name>.value object shape",
 			"use the canonical parameters.<name>.value JSON shape",
@@ -409,21 +410,21 @@ func loadServiceModuleParameters(path string, values map[string]string) (map[str
 	for name, definition := range authored {
 		rawValue, present := definition["value"]
 		if !present && len(definition) > 0 {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"unsupported_service_parameter",
 				fmt.Sprintf("service module parameter %q contains unsupported fields; only value is supported", name),
 				"use the canonical parameters.<name>.value JSON shape",
 			)
 		}
 		if len(definition) != 1 {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"unsupported_service_parameter",
 				fmt.Sprintf("service module parameter %q must contain only value", name),
 				"use the canonical parameters.<name>.value JSON shape",
 			)
 		}
 		if !present {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"unsupported_service_parameter",
 				fmt.Sprintf("service module parameter %q is missing value", name),
 				"use the canonical parameters.<name>.value JSON shape",
@@ -450,7 +451,7 @@ func expandServiceParameterValue(
 		for _, match := range parameterExpression.FindAllStringSubmatch(typed, -1) {
 			if match[2] == "" {
 				if current, present := lookup(match[1]); !present || current == "" {
-					return nil, validationError(
+					return nil, exterrors.Validation(
 						"missing_service_parameter_value",
 						fmt.Sprintf("service module parameter %q requires environment value %s", name, match[1]),
 						"restore the required azd environment output and retry",
@@ -463,7 +464,7 @@ func expandServiceParameterValue(
 			return resolved
 		})
 		if err != nil {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"invalid_service_parameter_expression",
 				fmt.Sprintf("service module parameter %q has an invalid environment expression", name),
 				"use a valid azd environment expression",

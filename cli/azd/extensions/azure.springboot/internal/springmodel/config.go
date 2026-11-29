@@ -135,10 +135,6 @@ var DatabasePrincipalIDPattern = regexp.MustCompile(
 	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
 )
 
-func validationError(code, message, suggestion string) error {
-	return exterrors.Validation(code, message, suggestion)
-}
-
 func SpringServices(project *azdext.ProjectConfig) []*azdext.ServiceConfig {
 	if project == nil {
 		return nil

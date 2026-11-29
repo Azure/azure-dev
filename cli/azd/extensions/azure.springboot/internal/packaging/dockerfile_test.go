@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"azurespringboot/internal/springmodel"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -27,7 +29,7 @@ func createMavenProject(t *testing.T) (*azdext.ProjectConfig, *azdext.ServiceCon
 	require.NoError(t, os.WriteFile(filepath.Join(root, "pom.xml"), []byte(`<project><dependencies><dependency>
 <groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>runtime</scope>
 </dependency></dependencies></project>`), 0o600))
-	service := &azdext.ServiceConfig{Name: "petclinic", Host: SpringHost, RelativePath: "."}
+	service := &azdext.ServiceConfig{Name: "petclinic", Host: springmodel.SpringHost, RelativePath: "."}
 	project := &azdext.ProjectConfig{
 		Path:     root,
 		Services: map[string]*azdext.ServiceConfig{"petclinic": service},
@@ -36,8 +38,8 @@ func createMavenProject(t *testing.T) (*azdext.ProjectConfig, *azdext.ServiceCon
 }
 
 func TestServiceConfigurationRejectsUnsupportedTopLevelProperties(t *testing.T) {
-	err := validateRawServiceConfiguration("petclinic", map[string]any{
-		"host":     SpringHost,
+	err := ValidateRawServiceConfiguration("petclinic", map[string]any{
+		"host":     springmodel.SpringHost,
 		"language": "java",
 		"alpha":    nil,
 		"beta":     map[string]any{},
@@ -54,7 +56,7 @@ func TestServiceConfigurationRejectsUnsupportedTopLevelProperties(t *testing.T) 
 		Docker:               &azdext.DockerProjectOptions{},
 		AdditionalProperties: config,
 	}
-	err = validateServiceConfiguration(service)
+	err = ValidateServiceConfiguration(service)
 	require.ErrorContains(t, err, "secret")
 	require.NotContains(t, err.Error(), "do-not-print")
 }
@@ -62,7 +64,7 @@ func TestServiceConfigurationRejectsUnsupportedTopLevelProperties(t *testing.T) 
 func TestServicePathRejectsTraversal(t *testing.T) {
 	project, service := createMavenProject(t)
 	service.RelativePath = ".."
-	_, err := servicePath(project, service)
+	_, err := ServicePath(project, service)
 	require.ErrorContains(t, err, "outside the azd project")
 }
 
@@ -78,12 +80,12 @@ func TestServicePathSupportsMultiModuleAncestorMavenWrapper(t *testing.T) {
 	))
 	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "pom.xml"), []byte("<project/>"), 0o600))
 
-	service := &azdext.ServiceConfig{Name: "petclinic-web", Host: SpringHost, RelativePath: "./petclinic-web"}
+	service := &azdext.ServiceConfig{Name: "petclinic-web", Host: springmodel.SpringHost, RelativePath: "./petclinic-web"}
 	project := &azdext.ProjectConfig{
 		Path:     projectRoot,
 		Services: map[string]*azdext.ServiceConfig{"petclinic-web": service},
 	}
-	resolved, err := servicePath(project, service)
+	resolved, err := ServicePath(project, service)
 	require.NoError(t, err)
 	expectedModule, err := filepath.EvalSymlinks(moduleDir)
 	require.NoError(t, err)
@@ -96,7 +98,7 @@ func TestServicePathSupportsMultiModuleAncestorMavenWrapper(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(outer, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
 	))
-	_, err = servicePath(project, service)
+	_, err = ServicePath(project, service)
 	require.ErrorContains(t, err, "missing required Maven project path")
 }
 
@@ -109,7 +111,7 @@ func TestServicePathRejectsLinkedDirectoryOutsideProject(t *testing.T) {
 	}
 	service.RelativePath = "linked"
 
-	_, err := servicePath(project, service)
+	_, err := ServicePath(project, service)
 	require.ErrorContains(t, err, "outside the azd project")
 }
 
@@ -118,13 +120,13 @@ func TestPrepareContainerContextStagesMavenJarAndCleansOwnedFiles(t *testing.T) 
 	jarContent := mavenJar(t, java17ClassMajorVersion)
 	serviceContext := mavenPackageContext(t, jarContent)
 
-	staged, err := prepareContainerContext(t.Context(), project, service, serviceContext)
+	staged, err := PrepareContainerContext(t.Context(), project, service, serviceContext)
 	require.NoError(t, err)
 	require.FileExists(t, staged.jarPath)
 	content, err := os.ReadFile(staged.jarPath)
 	require.NoError(t, err)
 	require.Equal(t, jarContent, content)
-	require.NoError(t, staged.cleanup())
+	require.NoError(t, staged.Cleanup())
 	require.NoDirExists(t, staged.directory)
 	require.NoFileExists(t, filepath.Join(project.Path, "Dockerfile"))
 }
@@ -133,7 +135,7 @@ func TestPrepareContainerContextRejectsJavaBytecodeNewerThanRuntime(t *testing.T
 	project, service := createMavenProject(t)
 	serviceContext := mavenPackageContext(t, mavenJar(t, 65))
 
-	_, err := prepareContainerContext(t.Context(), project, service, serviceContext)
+	_, err := PrepareContainerContext(t.Context(), project, service, serviceContext)
 	require.ErrorContains(t, err, "requires Java 21")
 	require.ErrorContains(t, err, "generated runtime uses Java 17")
 }
@@ -141,7 +143,7 @@ func TestPrepareContainerContextRejectsJavaBytecodeNewerThanRuntime(t *testing.T
 func TestPrepareContainerContextRejectsInvalidJar(t *testing.T) {
 	project, service := createMavenProject(t)
 
-	_, err := prepareContainerContext(t.Context(), project, service, mavenPackageContext(t, []byte("not-a-jar")))
+	_, err := PrepareContainerContext(t.Context(), project, service, mavenPackageContext(t, []byte("not-a-jar")))
 	require.ErrorContains(t, err, "not a valid JAR archive")
 }
 
@@ -155,8 +157,8 @@ func TestPrepareContainerContextIgnoresAuthoredRecipeAndDockerignore(t *testing.
 		0o600,
 	))
 
-	require.NoError(t, validateSpringBuild(project, service))
-	staged, err := prepareContainerContext(
+	require.NoError(t, ValidateSpringBuild(project, service))
+	staged, err := PrepareContainerContext(
 		t.Context(),
 		project,
 		service,
@@ -169,7 +171,7 @@ func TestPrepareContainerContextIgnoresAuthoredRecipeAndDockerignore(t *testing.
 	entries, err := os.ReadDir(staged.directory)
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
-	require.NoError(t, staged.cleanup())
+	require.NoError(t, staged.Cleanup())
 	require.NoDirExists(t, staged.directory)
 }
 
@@ -180,7 +182,7 @@ func TestPrepareContainerContextUsesIsolatedTempDirectory(t *testing.T) {
 	sentinel := filepath.Join(stagingDir, "keep.txt")
 	require.NoError(t, os.WriteFile(sentinel, []byte("user"), 0o600))
 
-	staged, err := prepareContainerContext(
+	staged, err := PrepareContainerContext(
 		t.Context(),
 		project,
 		service,
@@ -188,21 +190,21 @@ func TestPrepareContainerContextUsesIsolatedTempDirectory(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NotEqual(t, stagingDir, staged.directory)
-	require.NoError(t, staged.cleanup())
+	require.NoError(t, staged.Cleanup())
 	require.FileExists(t, sentinel)
 }
 
 func TestPrepareContainerContextIsolatesConcurrentBuilds(t *testing.T) {
 	project, service := createMavenProject(t)
 	artifact := mavenPackageContext(t, mavenJar(t, java17ClassMajorVersion))
-	first, err := prepareContainerContext(t.Context(), project, service, artifact)
+	first, err := PrepareContainerContext(t.Context(), project, service, artifact)
 	require.NoError(t, err)
-	second, err := prepareContainerContext(t.Context(), project, service, artifact)
+	second, err := PrepareContainerContext(t.Context(), project, service, artifact)
 	require.NoError(t, err)
 	require.NotEqual(t, first.directory, second.directory)
-	require.NoError(t, first.cleanup())
+	require.NoError(t, first.Cleanup())
 	require.FileExists(t, second.jarPath)
-	require.NoError(t, second.cleanup())
+	require.NoError(t, second.Cleanup())
 }
 
 func TestPrepareContainerContextHonorsCancellation(t *testing.T) {
@@ -210,7 +212,7 @@ func TestPrepareContainerContextHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := prepareContainerContext(ctx, project, service, mavenPackageContext(t, mavenJar(t, java17ClassMajorVersion)))
+	_, err := PrepareContainerContext(ctx, project, service, mavenPackageContext(t, mavenJar(t, java17ClassMajorVersion)))
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -232,7 +234,7 @@ func TestFindMavenJarRejectsSymlink(t *testing.T) {
 	packageDir := t.TempDir()
 	target := filepath.Join(packageDir, "target.jar")
 	require.NoError(t, os.WriteFile(target, []byte("jar"), 0o600))
-	if err := os.Symlink(target, filepath.Join(packageDir, stagedJarName)); err != nil {
+	if err := os.Symlink(target, filepath.Join(packageDir, StagedJarName)); err != nil {
 		t.Skipf("symlinks are unavailable: %v", err)
 	}
 	serviceContext := &azdext.ServiceContext{Package: []*azdext.Artifact{{
@@ -242,7 +244,7 @@ func TestFindMavenJarRejectsSymlink(t *testing.T) {
 		Metadata:     map[string]string{"framework": "maven"},
 	}}}
 
-	_, err := prepareContainerContext(t.Context(), project, service, serviceContext)
+	_, err := PrepareContainerContext(t.Context(), project, service, serviceContext)
 	require.ErrorContains(t, err, "regular file")
 }
 
@@ -250,7 +252,7 @@ func mavenPackageContext(t *testing.T, content []byte) *azdext.ServiceContext {
 	t.Helper()
 	packageDir := t.TempDir()
 	// #nosec G703 -- fixed staged JAR name under a fresh test-owned temporary directory.
-	require.NoError(t, os.WriteFile(filepath.Join(packageDir, stagedJarName), content, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(packageDir, StagedJarName), content, 0o600))
 	return &azdext.ServiceContext{Package: []*azdext.Artifact{{
 		Kind:         azdext.ArtifactKind_ARTIFACT_KIND_DIRECTORY,
 		Location:     packageDir,

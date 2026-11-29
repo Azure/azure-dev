@@ -4,6 +4,7 @@
 package lifecycle
 
 import (
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"encoding/json"
@@ -31,7 +32,7 @@ func automaticProvisionInputs(
 	}
 	root, err := filepath.EvalSymlinks(project.GetPath())
 	if err != nil {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the project directory cannot be verified for infrastructure inputs",
 		)
 	}
@@ -43,26 +44,26 @@ func automaticProvisionInputs(
 		module = "main"
 	}
 	if filepath.IsAbs(infra) || filepath.IsAbs(module) || strings.ContainsAny(infra+module, ":") {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"automatic bootstrap preparation requires contained Bicep parameter paths",
 		)
 	}
 	name := filepath.Join(root, infra, module+".parameters.json")
 	if !osutil.IsPathContained(root, name) {
-		return springmodel.ResolvedDatabase{}, configurationError("the Bicep parameter path is outside the project")
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration("the Bicep parameter path is outside the project")
 	}
 	if !selected.SelectionPending && (selected.Type == springmodel.DatabaseH2 || selected.Type == springmodel.DatabaseNone) {
 		return selected, nil
 	}
 	resolved, err := filepath.EvalSymlinks(name)
 	if err != nil || !osutil.IsPathContained(root, resolved) {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the Bicep parameter file cannot be verified for database bootstrap",
 		)
 	}
 	file, err := os.Open(resolved) //nolint:gosec // G304: path containment verified via osutil.IsPathContained above
 	if err != nil {
-		return springmodel.ResolvedDatabase{}, configurationError("the Bicep parameter file cannot be read")
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration("the Bicep parameter file cannot be read")
 	}
 	data, readErr := springmodel.ReadConfigurationData(file)
 	if err := errors.Join(readErr, file.Close()); err != nil {
@@ -77,7 +78,7 @@ func automaticProvisionInputs(
 		} `json:"parameters"`
 	}
 	if err := json.Unmarshal(data, &document); err != nil || document.Parameters == nil {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"automatic bootstrap preparation requires a valid Bicep parameter document",
 		)
 	}
@@ -89,13 +90,13 @@ func automaticProvisionInputs(
 	deferredManaged := nameBinding.Value == databaseAdministratorNameDeferredBinding &&
 		objectBinding.Value == databaseAdministratorIDDeferredBinding
 	if managed && (!hasName || !hasObject || (!directManaged && !deferredManaged)) {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the Bicep developer administrator inputs do not match supported bindings",
 		)
 	}
 	for _, field := range []string{"databasePassword", "databaseAdministratorPassword", "postgresAdministratorPassword"} {
 		if _, present := document.Parameters[field]; present {
-			return springmodel.ResolvedDatabase{}, configurationError(
+			return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 				"password-authenticated PostgreSQL infrastructure bindings are unsupported; use Entra managed identity",
 			)
 		}
@@ -107,7 +108,7 @@ func automaticProvisionInputs(
 		}, nil
 	}
 	if selected.Type == springmodel.DatabasePostgreSQL || selected.SelectionPending {
-		return springmodel.ResolvedDatabase{}, configurationError(
+		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the database bootstrap credentials have no supported infrastructure binding",
 		)
 	}

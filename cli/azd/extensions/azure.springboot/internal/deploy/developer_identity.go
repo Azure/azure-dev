@@ -4,6 +4,7 @@
 package deploy
 
 import (
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"fmt"
@@ -13,43 +14,43 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
-type developerIdentity struct {
+type DeveloperIdentity struct {
 	ObjectID           string
 	UserAccessTenantID string
 }
 
-type developerIdentityResolver interface {
-	Resolve(context.Context, string) (*developerIdentity, error)
+type DeveloperIdentityResolver interface {
+	Resolve(context.Context, string) (*DeveloperIdentity, error)
 }
 
 type azureDeveloperIdentityResolver struct {
 	client *azdext.AzdClient
 }
 
-func newDeveloperIdentityResolver(client *azdext.AzdClient) developerIdentityResolver {
+func NewDeveloperIdentityResolver(client *azdext.AzdClient) DeveloperIdentityResolver {
 	return &azureDeveloperIdentityResolver{client: client}
 }
 
 func (r *azureDeveloperIdentityResolver) Resolve(
 	ctx context.Context,
 	subscriptionID string,
-) (*developerIdentity, error) {
+) (*DeveloperIdentity, error) {
 	principal, err := r.client.Account().GetCurrentPrincipal(ctx, &azdext.GetCurrentPrincipalRequest{
 		SubscriptionId: subscriptionID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("resolving the current developer principal: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("resolving the current developer principal: %w", exterrors.NonDisclosureError(err))
 	}
 	if principal.GetPrincipalType() != azdext.PrincipalType_PRINCIPAL_TYPE_USER {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"managed_identity_requires_developer_user",
 			"managedidentity database setup requires the current azd principal to be a user",
 			"run azd auth login with a User account that can provision the selected subscription",
 		)
 	}
 	objectID := strings.TrimSpace(principal.GetObjectId())
-	if !validAdministratorObjectID(objectID) {
-		return nil, validationError(
+	if !ValidAdministratorObjectID(objectID) {
+		return nil, exterrors.Validation(
 			"missing_developer_object_id",
 			"azd did not return the current developer object ID in the subscription tenant",
 			"run azd auth login again and verify access to the selected subscription",
@@ -61,17 +62,17 @@ func (r *azureDeveloperIdentityResolver) Resolve(
 		return nil, err
 	}
 
-	return &developerIdentity{
+	return &DeveloperIdentity{
 		ObjectID:           objectID,
 		UserAccessTenantID: userTenantID,
 	}, nil
 }
 
-func validAdministratorObjectID(value string) bool {
+func ValidAdministratorObjectID(value string) bool {
 	return springmodel.DatabasePrincipalIDPattern.MatchString(value) && value != "00000000-0000-0000-0000-000000000000"
 }
 
-func validAdministratorName(value string) bool {
+func ValidAdministratorName(value string) bool {
 	if strings.TrimSpace(value) == "" || len(value) > 256 {
 		return false
 	}

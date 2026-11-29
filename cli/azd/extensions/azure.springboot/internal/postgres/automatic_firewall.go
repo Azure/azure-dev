@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"azurespringboot/internal/deploy"
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"encoding/json"
@@ -18,12 +19,12 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
-type firewallReconciler struct {
+type FirewallReconciler struct {
 	client *azdext.AzdClient
 }
 
-func newFirewallReconciler(client *azdext.AzdClient) *firewallReconciler {
-	return &firewallReconciler{client: client}
+func NewFirewallReconciler(client *azdext.AzdClient) *FirewallReconciler {
+	return &FirewallReconciler{client: client}
 }
 
 type firewallIdentity struct {
@@ -42,7 +43,7 @@ func firewallIdentityFromValues(values map[string]string) (*firewallIdentity, er
 	appID := strings.TrimSpace(values[springmodel.ContainerAppIDEnv])
 	postgresID := strings.TrimSpace(values[springmodel.PostgresServerIDEnv])
 	if appID == "" || postgresID == "" {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_provisioned_resource_identity",
 			"the provisioned Container App or PostgreSQL resource ID is unavailable",
 			"run azd provision successfully before deploying the PostgreSQL application",
@@ -50,7 +51,7 @@ func firewallIdentityFromValues(values map[string]string) (*firewallIdentity, er
 	}
 	app, err := arm.ParseResourceID(appID)
 	if err != nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_container_app_resource_id",
 			"the provisioned Container App resource ID is invalid",
 			"reprovision the environment to restore its deployment outputs",
@@ -58,7 +59,7 @@ func firewallIdentityFromValues(values map[string]string) (*firewallIdentity, er
 	}
 	postgres, err := arm.ParseResourceID(postgresID)
 	if err != nil {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_postgres_resource_id",
 			"the provisioned PostgreSQL resource ID is invalid",
 			"reprovision the environment to restore its deployment outputs",
@@ -66,7 +67,7 @@ func firewallIdentityFromValues(values map[string]string) (*firewallIdentity, er
 	}
 	if !strings.EqualFold(app.ResourceType.Namespace, "Microsoft.App") ||
 		!strings.EqualFold(app.ResourceType.Type, "containerApps") {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_container_app_resource_id",
 			"the provisioned application resource is not a Container App",
 			"reprovision the environment to restore its deployment outputs",
@@ -74,7 +75,7 @@ func firewallIdentityFromValues(values map[string]string) (*firewallIdentity, er
 	}
 	if !strings.EqualFold(postgres.ResourceType.Namespace, "Microsoft.DBforPostgreSQL") ||
 		!strings.EqualFold(postgres.ResourceType.Type, "flexibleServers") {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"invalid_postgres_resource_id",
 			"the provisioned database resource is not a PostgreSQL Flexible Server",
 			"reprovision the environment to restore its deployment outputs",
@@ -82,7 +83,7 @@ func firewallIdentityFromValues(values map[string]string) (*firewallIdentity, er
 	}
 	if !strings.EqualFold(app.SubscriptionID, postgres.SubscriptionID) ||
 		!strings.EqualFold(app.ResourceGroupName, postgres.ResourceGroupName) {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"mismatched_provisioned_resources",
 			"the provisioned Container App and PostgreSQL server are not in the same subscription and resource group",
 			"reprovision the environment using the authored Spring infrastructure",
@@ -90,7 +91,7 @@ func firewallIdentityFromValues(values map[string]string) (*firewallIdentity, er
 	}
 	if outputName := values[springmodel.PostgresServerNameEnv]; outputName != "" &&
 		!strings.EqualFold(outputName, postgres.Name) {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"mismatched_postgres_identity",
 			"the persisted PostgreSQL server name does not match its resource ID",
 			"reprovision the environment to restore consistent deployment outputs",
@@ -120,7 +121,7 @@ func normalizeOutboundIPs(values []*string) ([]string, error) {
 		ip := strings.TrimSpace(*value)
 		parsed := net.ParseIP(ip)
 		if parsed == nil || parsed.To4() == nil || strings.Contains(ip, ":") {
-			return nil, validationError(
+			return nil, exterrors.Validation(
 				"invalid_container_app_outbound_ip",
 				"Container Apps returned an invalid or unsupported outbound IP address",
 				"retry after the Container App reports its IPv4 outbound addresses",
@@ -134,7 +135,7 @@ func normalizeOutboundIPs(values []*string) ([]string, error) {
 	}
 	slices.Sort(ips)
 	if len(ips) == 0 {
-		return nil, validationError(
+		return nil, exterrors.Validation(
 			"missing_container_app_outbound_ips",
 			"the provisioned Container App reports no outbound IP addresses",
 			"retry provision or deploy after Container Apps publishes its outbound addresses",
@@ -143,7 +144,7 @@ func normalizeOutboundIPs(values []*string) ([]string, error) {
 	return ips, nil
 }
 
-func (r *firewallReconciler) PrepareAutomatic(
+func (r *FirewallReconciler) PrepareAutomatic(
 	ctx context.Context, binding *deploy.DeploymentBinding,
 ) error {
 	identity, err := firewallIdentityFromValues(binding.Values)
@@ -183,24 +184,24 @@ func prepareAutomaticFirewall(
 	for pager.More() {
 		pages++
 		if pages > 128 {
-			return configurationError("the firewall inventory exceeded its bounded page limit")
+			return exterrors.Configuration("the firewall inventory exceeded its bounded page limit")
 		}
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nonDisclosureError(err)
+			return exterrors.NonDisclosureError(err)
 		}
 		for _, rule := range page.Value {
 			if rule == nil || rule.Name == nil || rule.ID == nil {
-				return configurationError("the firewall inventory contains an unverifiable rule")
+				return exterrors.Configuration("the firewall inventory contains an unverifiable rule")
 			}
 			key := strings.ToLower(*rule.Name)
 			if rules[key] != nil || len(rules) >= 5000 ||
 				!strings.EqualFold(*rule.ID, serverID+"/firewallRules/"+*rule.Name) {
-				return configurationError("the firewall inventory contains ambiguous or excessive rule identities")
+				return exterrors.Configuration("the firewall inventory contains ambiguous or excessive rule identities")
 			}
 			rules[key] = rule
 			if isAllPublicIPv4Rule(rule.Properties) {
-				return configurationError("unowned unrestricted PostgreSQL access must be resolved explicitly")
+				return exterrors.Configuration("unowned unrestricted PostgreSQL access must be resolved explicitly")
 			}
 		}
 	}
@@ -211,7 +212,7 @@ func validateAutomaticRuntimeFirewall(
 	binding *deploy.DeploymentBinding, rules map[string]*armpostgresqlflexibleservers.FirewallRule,
 ) error {
 	if binding.App == nil {
-		return configurationError("the current application is unavailable for runtime firewall verification")
+		return exterrors.Configuration("the current application is unavailable for runtime firewall verification")
 	}
 	actual, err := normalizeContainerAppOutboundIPs(binding.App.Properties)
 	if err != nil {
@@ -224,18 +225,20 @@ func validateAutomaticRuntimeFirewall(
 	raw, valid := output.Value.(string)
 	if !present || !valid || !strings.EqualFold(output.Type, "string") || len(raw) > 65536 ||
 		raw != binding.Values["DATABASE_OUTBOUND_IPS"] {
-		return configurationError("the current deployment did not establish the runtime outbound address inventory")
+		return exterrors.Configuration("the current deployment did not establish the runtime outbound address inventory")
 	}
 	var emitted []*string
 	if err := json.Unmarshal([]byte(raw), &emitted); err != nil {
-		return configurationError("the current outbound address inventory is not a JSON IPv4 array")
+		return exterrors.Configuration("the current outbound address inventory is not a JSON IPv4 array")
 	}
 	expected, err := normalizeOutboundIPs(emitted)
 	if err != nil {
 		return err
 	}
 	if !slices.Equal(actual, expected) {
-		return configurationError("the Container App outbound addresses changed; reprovision its runtime firewall rules")
+		return exterrors.Configuration(
+			"the Container App outbound addresses changed; reprovision its runtime firewall rules",
+		)
 	}
 	for _, ip := range actual {
 		name := "aca-" + strings.ReplaceAll(ip, ".", "-")
@@ -243,7 +246,7 @@ func validateAutomaticRuntimeFirewall(
 		if rule == nil || rule.ID == nil || rule.Properties == nil || rule.Properties.StartIPAddress == nil ||
 			rule.Properties.EndIPAddress == nil ||
 			*rule.Properties.StartIPAddress != ip || *rule.Properties.EndIPAddress != ip {
-			return configurationError(
+			return exterrors.Configuration(
 				"a required exact runtime firewall rule is missing or changed; reprovision the environment",
 			)
 		}

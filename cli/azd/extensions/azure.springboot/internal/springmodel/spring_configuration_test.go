@@ -47,7 +47,7 @@ func TestSpringConfigurationProfileAndSourcePrecedence(t *testing.T) {
 		"src/main/resources/application-prod.properties": "spring.datasource.username=prod\n",
 	})
 	input := ConfigInput{Root: root, Environment: map[string]string{}}
-	configuration, err := loadSpringConfiguration(t.Context(), input)
+	configuration, err := LoadConfiguration(t.Context(), input)
 	require.NoError(t, err)
 	value, present, err := configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
@@ -55,7 +55,7 @@ func TestSpringConfigurationProfileAndSourcePrecedence(t *testing.T) {
 	require.Equal(t, "prod", value)
 	require.Equal(t, []string{"prod"}, configuration.profiles)
 	input.Environment["SPRING_DATASOURCE_USERNAME"] = "environment"
-	configuration, err = loadSpringConfiguration(t.Context(), input)
+	configuration, err = LoadConfiguration(t.Context(), input)
 	require.NoError(t, err)
 	value, _, err = configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestSpringConfigurationRejectsAmbiguousOverrideAliases(t *testing.T) {
 			"spring.datasource.username": "second",
 		},
 	}
-	_, err := loadSpringConfiguration(t.Context(), input)
+	_, err := LoadConfiguration(t.Context(), input)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "first")
 	require.NotContains(t, err.Error(), "second")
@@ -84,15 +84,15 @@ func TestSpringConfigurationDefersSelectorsWithoutChoosingDefaultProfiles(t *tes
 		root := springConfigFixture(t, map[string]string{
 			"src/main/resources/application.properties": selector + "\nspring.datasource.url=jdbc:h2:mem:test",
 		})
-		configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root, AllowPending: true})
+		configuration, err := LoadConfiguration(t.Context(), ConfigInput{Root: root, AllowPending: true})
 		require.NoError(t, err)
 		require.True(t, configuration.selectionPending)
 		require.Empty(t, configuration.profiles)
-		intent, err := inferSpringDatasource(configuration, Dependencies{H2: true}, false)
+		intent, err := InferDatasource(configuration, Dependencies{H2: true}, false)
 		require.NoError(t, err)
 		require.True(t, intent.SelectionPending)
 		require.Empty(t, intent.Engine)
-		_, err = loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
+		_, err = LoadConfiguration(t.Context(), ConfigInput{Root: root})
 		require.Error(t, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestSpringConfigurationResolvesLocationAndProfileSelectors(t *testing.T) {
 		"src/main/resources/custom.properties":      "spring.profiles.active=${PROFILE}",
 		"src/main/resources/custom-prod.properties": "spring.datasource.username=profile",
 	})
-	configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{
+	configuration, err := LoadConfiguration(t.Context(), ConfigInput{
 		Root: root, Environment: map[string]string{"SPRING_CONFIG_NAME": "${NAME}", "NAME": "custom", "PROFILE": "prod"},
 	})
 	require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestSpringConfigurationHikariKeysAndPlaceholders(t *testing.T) {
 				"    hikari:\n      data-source-properties:\n        azure.clientId: '${AZURE_CLIENT_ID:}'\n"
 		}
 		root := springConfigFixture(t, map[string]string{"src/main/resources/" + name: content})
-		configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{
+		configuration, err := LoadConfiguration(t.Context(), ConfigInput{
 			Root: root, Environment: map[string]string{
 				"AZURE_CLIENT_ID": "client", "POSTGRES_URL": "jdbc:postgresql://actual.example/petclinic",
 			},
@@ -151,7 +151,7 @@ func TestSpringConfigurationImportsAndActivatedDocuments(t *testing.T) {
 			"spring:\n  config:\n    activate:\n      on-profile:\n        - dev\n        - prod\n" +
 			"custom:\n  list-activated: yaml-list-or\n",
 	})
-	configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
+	configuration, err := LoadConfiguration(t.Context(), ConfigInput{Root: root})
 	require.NoError(t, err)
 	value, _, err := configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
@@ -174,7 +174,7 @@ func TestSpringConfigurationRejectsUnsafeOrAmbiguousSources(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := springConfigFixture(t, map[string]string{"src/main/resources/application.properties": content})
-			configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
+			configuration, err := LoadConfiguration(t.Context(), ConfigInput{Root: root})
 			if err == nil {
 				_, _, err = configuration.resolve("spring.datasource.url", false)
 			}
@@ -192,28 +192,28 @@ func TestSpringConfigServerImportHonorsOverridePrecedenceAndDisableFlag(t *testi
 	postgresDeps := Dependencies{Database: true, PostgreSQL: true, AzureIdentity: true}
 	jdbcURL := "jdbc:postgresql://pg.example:5432/customers?" +
 		"sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt&" +
-		"authenticationPluginClassName=" + azurePostgreSQLPlugin + "&azure.managedIdentityEnabled=true"
+		"authenticationPluginClassName=" + AzurePostgreSQLPlugin + "&azure.managedIdentityEnabled=true"
 
 	// 1. Database-free service with configserver import stays DatabaseNone.
-	cfgFree, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
+	cfgFree, err := LoadConfiguration(t.Context(), ConfigInput{Root: root})
 	require.NoError(t, err)
-	freeDS, err := inferSpringDatasource(cfgFree, Dependencies{}, true)
+	freeDS, err := InferDatasource(cfgFree, Dependencies{}, true)
 	require.NoError(t, err)
 	require.Equal(t, DatabaseNone, freeDS.Engine)
 
 	// 2. Pre-provision / Package (requireFinal=false) defers cleanly when URL is not yet overridden.
-	cfgPending, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root, AllowPending: true})
+	cfgPending, err := LoadConfiguration(t.Context(), ConfigInput{Root: root, AllowPending: true})
 	require.NoError(t, err)
-	pendingDS, err := inferSpringDatasource(cfgPending, postgresDeps, false)
+	pendingDS, err := InferDatasource(cfgPending, postgresDeps, false)
 	require.NoError(t, err)
 	require.True(t, pendingDS.SelectionPending)
 
 	// 3. Final verification fails closed without explicit container datasource overrides.
-	_, err = inferSpringDatasource(cfgFree, postgresDeps, true)
+	_, err = InferDatasource(cfgFree, postgresDeps, true)
 	require.ErrorContains(t, err, "Config Server imports require explicit container datasource overrides")
 
 	// 4. Final verification succeeds when Container App env supplies SPRING_DATASOURCE_URL + USERNAME.
-	cfgOverridden, err := loadSpringConfiguration(t.Context(), ConfigInput{
+	cfgOverridden, err := LoadConfiguration(t.Context(), ConfigInput{
 		Root: root,
 		Environment: map[string]string{
 			"SPRING_DATASOURCE_URL":      jdbcURL,
@@ -221,7 +221,7 @@ func TestSpringConfigServerImportHonorsOverridePrecedenceAndDisableFlag(t *testi
 		},
 	})
 	require.NoError(t, err)
-	finalDS, err := inferSpringDatasource(cfgOverridden, postgresDeps, true)
+	finalDS, err := InferDatasource(cfgOverridden, postgresDeps, true)
 	require.NoError(t, err)
 	require.Equal(t, DatabasePostgreSQL, finalDS.Engine)
 	require.Equal(t, "customers", finalDS.Name)
@@ -232,12 +232,12 @@ func TestSpringConfigServerImportHonorsOverridePrecedenceAndDisableFlag(t *testi
 		"src/main/resources/application.properties": "spring.config.import=configserver:not-a-valid-url\n" +
 			"spring.datasource.url=" + jdbcURL + "\nspring.datasource.username=customers_app\n",
 	})
-	cfgDisabled, err := loadSpringConfiguration(t.Context(), ConfigInput{
+	cfgDisabled, err := LoadConfiguration(t.Context(), ConfigInput{
 		Root:        disabledRoot,
 		Environment: map[string]string{"SPRING_CLOUD_CONFIG_ENABLED": "false"},
 	})
 	require.NoError(t, err)
-	disabledDS, err := inferSpringDatasource(cfgDisabled, postgresDeps, true)
+	disabledDS, err := InferDatasource(cfgDisabled, postgresDeps, true)
 	require.NoError(t, err)
 	require.Equal(t, DatabasePostgreSQL, disabledDS.Engine)
 }
@@ -249,11 +249,11 @@ func TestSpringProfileSelectorsExpandBeforeSplittingAcrossScalarAndIndexedForms(
 				"spring.profiles.include=${INCLUDED_PROFILES:common,audit}\n",
 			"src/main/resources/application-database.properties": "spring.datasource.username=db_user\n",
 		})
-		cfgDefault, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
+		cfgDefault, err := LoadConfiguration(t.Context(), ConfigInput{Root: root})
 		require.NoError(t, err)
 		require.Equal(t, []string{"common", "audit", "prod", "database"}, cfgDefault.profiles)
 
-		cfgEnv, err := loadSpringConfiguration(t.Context(), ConfigInput{
+		cfgEnv, err := LoadConfiguration(t.Context(), ConfigInput{
 			Root:        root,
 			Environment: map[string]string{"DEPLOY_PROFILES": "prod,database", "INCLUDED_PROFILES": "metrics,trace"},
 		})
@@ -267,7 +267,7 @@ func TestSpringProfileSelectorsExpandBeforeSplittingAcrossScalarAndIndexedForms(
 				"    default:\n      - ${DEFAULT_PROFILES:local,h2}\n" +
 				"    include:\n      - ${INCLUDE_FIRST:shared,telemetry}\n",
 		})
-		cfg, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
+		cfg, err := LoadConfiguration(t.Context(), ConfigInput{Root: root})
 		require.NoError(t, err)
 		require.Equal(t, []string{"shared", "telemetry", "local", "h2"}, cfg.profiles)
 	})
@@ -278,12 +278,12 @@ func TestSpringConfigurationDoesNotReadHostExternalFiles(t *testing.T) {
 		"src/main/resources/application.properties": "spring.datasource.username=packaged",
 		"application.properties":                    "spring.datasource.username=host",
 	})
-	configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
+	configuration, err := LoadConfiguration(t.Context(), ConfigInput{Root: root})
 	require.NoError(t, err)
 	value, _, err := configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
 	require.Equal(t, "packaged", value)
-	_, err = loadSpringConfiguration(t.Context(), ConfigInput{
+	_, err = LoadConfiguration(t.Context(), ConfigInput{
 		Root:        root,
 		Environment: map[string]string{"SPRING_CONFIG_LOCATION": "file:./application.properties"},
 	})
@@ -293,6 +293,6 @@ func TestSpringConfigurationDoesNotReadHostExternalFiles(t *testing.T) {
 func TestSpringConfigurationHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := loadSpringConfiguration(ctx, ConfigInput{Root: t.TempDir()})
+	_, err := LoadConfiguration(ctx, ConfigInput{Root: t.TempDir()})
 	require.ErrorIs(t, err, context.Canceled)
 }

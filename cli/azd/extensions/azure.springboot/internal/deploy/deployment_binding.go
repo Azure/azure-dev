@@ -4,6 +4,7 @@
 package deploy
 
 import (
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"errors"
@@ -19,25 +20,25 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
 )
 
-type deploymentBinding struct {
+type DeploymentBinding struct {
 	ID        string
 	Resources map[string]bool
 	Values    map[string]string
-	Outputs   currentDeploymentOutputs
+	Outputs   CurrentDeploymentOutputs
 	App       *armappcontainers.ContainerApp
 	Apps      map[string]*armappcontainers.ContainerApp
 }
 
-type deploymentBindingKey struct{}
+type DeploymentBindingKey struct{}
 
-func bindServiceContext(ctx context.Context, serviceName string) (context.Context, error) {
-	binding, present := ctx.Value(deploymentBindingKey{}).(*deploymentBinding)
+func BindServiceContext(ctx context.Context, serviceName string) (context.Context, error) {
+	binding, present := ctx.Value(DeploymentBindingKey{}).(*DeploymentBinding)
 	if !present || binding.Apps == nil {
 		return ctx, nil
 	}
 	app := binding.Apps[serviceName]
 	if app == nil || app.ID == nil {
-		return ctx, configurationError("the current deployment did not establish this service's application")
+		return ctx, exterrors.Configuration("the current deployment did not establish this service's application")
 	}
 	selected := *binding
 	selected.App = app
@@ -46,11 +47,11 @@ func bindServiceContext(ctx context.Context, serviceName string) (context.Contex
 	if err := bindServiceIdentityOutputs(serviceName, app, &selected); err != nil {
 		return nil, err
 	}
-	return context.WithValue(ctx, deploymentBindingKey{}, &selected), nil
+	return context.WithValue(ctx, DeploymentBindingKey{}, &selected), nil
 }
 
 func bindServiceIdentityOutputs(
-	serviceName string, app *armappcontainers.ContainerApp, selected *deploymentBinding,
+	serviceName string, app *armappcontainers.ContainerApp, selected *DeploymentBinding,
 ) error {
 	prefix := "SERVICE_" + environment.Key(serviceName)
 	for _, candidate := range []struct {
@@ -63,7 +64,7 @@ func bindServiceIdentityOutputs(
 	} {
 		for _, authored := range candidate.authored {
 			if len(selected.Outputs) > 0 {
-				output, present, err := findDeploymentOutput(selected.Outputs, authored)
+				output, present, err := FindDeploymentOutput(selected.Outputs, authored)
 				if err != nil {
 					return err
 				}
@@ -85,7 +86,7 @@ func bindServiceIdentityOutputs(
 		}
 	}
 	if len(selected.Apps) > 1 && strings.TrimSpace(selected.Values[springmodel.ServiceIdentityPrincipalIDEnv]) == "" &&
-		hasSystemAssignedIdentity(app.Identity) && app.Identity.PrincipalID != nil {
+		HasSystemAssignedIdentity(app.Identity) && app.Identity.PrincipalID != nil {
 		if principalID := strings.TrimSpace(*app.Identity.PrincipalID); principalID != "" {
 			selected.Values[springmodel.ServiceIdentityPrincipalIDEnv] = principalID
 		}
@@ -93,9 +94,9 @@ func bindServiceIdentityOutputs(
 	return nil
 }
 
-func (b *deploymentBinding) requireResource(resourceID string) error {
+func (b *DeploymentBinding) RequireResource(resourceID string) error {
 	if !b.Resources[strings.ToLower(resourceID)] {
-		return validationError(
+		return exterrors.Validation(
 			"resource_deployment_unverified",
 			"the selected resource is not a member of the current root deployment",
 			"restore the current deployment outputs or reprovision the selected environment",
@@ -104,7 +105,7 @@ func (b *deploymentBinding) requireResource(resourceID string) error {
 	return nil
 }
 
-func checkResourceOwnership(
+func CheckResourceOwnership(
 	ctx context.Context,
 	client *azdext.AzdClient,
 	envName string,
@@ -113,17 +114,17 @@ func checkResourceOwnership(
 	tags map[string]*string,
 ) error {
 	for key, value := range tags {
-		if strings.EqualFold(key, azdEnvironmentTag) &&
+		if strings.EqualFold(key, AzdEnvironmentTag) &&
 			(value == nil || !strings.EqualFold(*value, envName)) {
-			return validationError(
+			return exterrors.Validation(
 				"resource_environment_conflict",
 				"the selected resource belongs to another azd environment",
 				"select the original environment; conflicting ownership tags cannot be overridden",
 			)
 		}
 	}
-	if binding, ok := ctx.Value(deploymentBindingKey{}).(*deploymentBinding); ok {
-		return binding.requireResource(resourceID)
+	if binding, ok := ctx.Value(DeploymentBindingKey{}).(*DeploymentBinding); ok {
+		return binding.RequireResource(resourceID)
 	}
 	if client == nil {
 		return errors.New("deployment ownership verification is unavailable")
@@ -132,7 +133,7 @@ func checkResourceOwnership(
 	if err != nil {
 		return err
 	}
-	return binding.requireResource(resourceID)
+	return binding.RequireResource(resourceID)
 }
 
 func readDeploymentBinding(
@@ -140,10 +141,10 @@ func readDeploymentBinding(
 	client *azdext.AzdClient,
 	envName string,
 	values map[string]string,
-) (*deploymentBinding, error) {
+) (*DeploymentBinding, error) {
 	response, err := client.Deployment().GetDeployment(ctx, &azdext.EmptyRequest{})
 	if err != nil {
-		return nil, fmt.Errorf("reading the selected root deployment: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("reading the selected root deployment: %w", exterrors.NonDisclosureError(err))
 	}
 	selected := response.GetDeployment()
 	if selected == nil || selected.GetId() == "" {
@@ -161,7 +162,7 @@ func readDeploymentBinding(
 	if project.GetProject() == nil || project.GetProject().GetName() == "" || envName == "" {
 		return nil, errors.New("the selected project or environment identity is unavailable")
 	}
-	credential, err := credentialForSubscription(ctx, client, identity.SubscriptionID)
+	credential, err := CredentialForSubscription(ctx, client, identity.SubscriptionID)
 	if err != nil {
 		return nil, err
 	}
@@ -173,13 +174,13 @@ func readDeploymentBinding(
 	if identity.ResourceGroupName == "" {
 		result, readErr := deployments.GetAtSubscriptionScope(ctx, identity.Name, nil)
 		if readErr != nil {
-			return nil, fmt.Errorf("reading root subscription deployment: %w", nonDisclosureError(readErr))
+			return nil, fmt.Errorf("reading root subscription deployment: %w", exterrors.NonDisclosureError(readErr))
 		}
 		record = result.DeploymentExtended
 	} else {
 		result, readErr := deployments.Get(ctx, identity.ResourceGroupName, identity.Name, nil)
 		if readErr != nil {
-			return nil, fmt.Errorf("reading root resource-group deployment: %w", nonDisclosureError(readErr))
+			return nil, fmt.Errorf("reading root resource-group deployment: %w", exterrors.NonDisclosureError(readErr))
 		}
 		record = result.DeploymentExtended
 	}
@@ -198,7 +199,7 @@ func readDeploymentBinding(
 	if err != nil {
 		return nil, err
 	}
-	binding := &deploymentBinding{
+	binding := &DeploymentBinding{
 		ID: selected.GetId(), Values: normalized, Outputs: outputs, Resources: map[string]bool{},
 	}
 	if err := collectDeploymentResources(
@@ -214,11 +215,11 @@ func readDeploymentBinding(
 
 func boundDeploymentValues(
 	values map[string]string,
-	outputs currentDeploymentOutputs,
+	outputs CurrentDeploymentOutputs,
 ) (map[string]string, error) {
 	result := make(map[string]string, len(values)+8)
 	maps.Copy(result, values)
-	_, hasDatabase, err := findDeploymentOutput(outputs, "DATABASE_SERVER_ID")
+	_, hasDatabase, err := FindDeploymentOutput(outputs, "DATABASE_SERVER_ID")
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +228,7 @@ func boundDeploymentValues(
 		{"CONTAINER_APP_ENVIRONMENT_ID", "CONTAINER_APP_ENVIRONMENT_ID"},
 		{"AZURE_CONTAINER_REGISTRY_ENDPOINT", "AZURE_CONTAINER_REGISTRY_ENDPOINT"},
 	} {
-		output, present, err := findDeploymentOutput(outputs, binding.authored)
+		output, present, err := FindDeploymentOutput(outputs, binding.authored)
 		if err != nil {
 			return nil, err
 		}
@@ -251,7 +252,7 @@ func boundDeploymentValues(
 		{"DATABASE_SERVER_ID", springmodel.PostgresServerIDEnv},
 		{"DATABASE_HOST", springmodel.PostgresHostEnv},
 	} {
-		output, present, err := findDeploymentOutput(outputs, binding.authored)
+		output, present, err := FindDeploymentOutput(outputs, binding.authored)
 		if err != nil {
 			return nil, err
 		}
@@ -270,7 +271,7 @@ func boundDeploymentValues(
 		{"APPLICATION_IDENTITY_CLIENT_ID", springmodel.ServiceIdentityClientIDEnv},
 		{"APPLICATION_PRINCIPAL_ID", springmodel.ServiceIdentityPrincipalIDEnv},
 	} {
-		output, present, err := findDeploymentOutput(outputs, binding.authored)
+		output, present, err := FindDeploymentOutput(outputs, binding.authored)
 		if err != nil {
 			return nil, err
 		}
@@ -357,7 +358,7 @@ func collectDeploymentResourcesWithClient(
 			for pager.More() {
 				page, pageErr := pager.NextPage(ctx)
 				if pageErr != nil {
-					return fmt.Errorf("reading root deployment resources: %w", nonDisclosureError(pageErr))
+					return fmt.Errorf("reading root deployment resources: %w", exterrors.NonDisclosureError(pageErr))
 				}
 				if err := consume(page.Value); err != nil {
 					return err
@@ -368,7 +369,7 @@ func collectDeploymentResourcesWithClient(
 			for pager.More() {
 				page, pageErr := pager.NextPage(ctx)
 				if pageErr != nil {
-					return fmt.Errorf("reading nested deployment resources: %w", nonDisclosureError(pageErr))
+					return fmt.Errorf("reading nested deployment resources: %w", exterrors.NonDisclosureError(pageErr))
 				}
 				if err := consume(page.Value); err != nil {
 					return err
@@ -383,7 +384,7 @@ func bindApplication(
 	ctx context.Context,
 	credential azcore.TokenCredential,
 	project *azdext.ProjectConfig,
-	binding *deploymentBinding,
+	binding *DeploymentBinding,
 ) error {
 	apps, err := armappcontainers.NewContainerAppsClient(binding.Values[springmodel.AzureSubscriptionIDEnv], credential, nil)
 	if err != nil {
@@ -396,7 +397,7 @@ func bindApplicationsWithClient(
 	ctx context.Context,
 	apps *armappcontainers.ContainerAppsClient,
 	project *azdext.ProjectConfig,
-	binding *deploymentBinding,
+	binding *DeploymentBinding,
 ) error {
 	applications := map[string]*armappcontainers.ContainerApp{}
 	for resourceID := range binding.Resources {
@@ -406,10 +407,10 @@ func bindApplicationsWithClient(
 		}
 		app, err := apps.Get(ctx, identity.ResourceGroupName, identity.Name, nil)
 		if err != nil {
-			return fmt.Errorf("reading deployment application: %w", nonDisclosureError(err))
+			return fmt.Errorf("reading deployment application: %w", exterrors.NonDisclosureError(err))
 		}
 		for _, service := range springmodel.SpringServices(project) {
-			if tagEqualsPointers(app.Tags, azdServiceNameTag, service.GetName()) {
+			if tagEqualsPointers(app.Tags, AzdServiceNameTag, service.GetName()) {
 				if expected := binding.Values["CONTAINER_APP_ENVIRONMENT_ID"]; expected != "" &&
 					!matchesContainerAppEnvironment(app.Properties, expected) {
 					return errors.New("the service application belongs to a different managed environment")
@@ -417,8 +418,8 @@ func bindApplicationsWithClient(
 				if app.ID == nil || !strings.EqualFold(*app.ID, resourceID) || app.Properties == nil {
 					return errors.New("the current service application returned an inconsistent resource identity")
 				}
-				if err := checkResourceOwnership(
-					context.WithValue(ctx, deploymentBindingKey{}, binding), nil,
+				if err := CheckResourceOwnership(
+					context.WithValue(ctx, DeploymentBindingKey{}, binding), nil,
 					binding.Values["AZURE_ENV_NAME"], binding.Values, resourceID, app.Tags,
 				); err != nil {
 					return err

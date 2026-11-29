@@ -10,9 +10,24 @@ import (
 	"strings"
 )
 
-const azurePostgreSQLPlugin = "com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin"
+// AzurePostgreSQLPlugin is the pgJDBC Entra authentication plugin class name.
+const AzurePostgreSQLPlugin = "com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin"
 
-func inferSpringDatasource(
+// DiscoveredDatasource represents the effective datasource inferred from Spring configuration and dependencies.
+type DiscoveredDatasource struct {
+	Engine             DatabaseType
+	Authentication     DatabaseAuthentication
+	Host               string
+	Port               int
+	Name               string
+	Username           string
+	ClientID           string
+	ClientIDConfigured bool
+	SelectionPending   bool
+}
+
+// InferDatasource infers the effective Spring datasource from normalized configuration and dependencies.
+func InferDatasource(
 	config *Configuration, dependencies Dependencies, requireFinal bool,
 ) (*DiscoveredDatasource, error) {
 	for _, excluded := range config.properties.list("spring.autoconfigure.exclude") {
@@ -263,12 +278,12 @@ func inferSpringDatasource(
 	plugin := driverProperties["authenticationPluginClassName"]
 	starter := dependencies.AzureJDBC && passwordless && strings.TrimSpace(properties["password"]) == ""
 	if starter {
-		if plugin != "" && plugin != azurePostgreSQLPlugin {
+		if plugin != "" && plugin != AzurePostgreSQLPlugin {
 			return nil, configurationError(
 				"the Spring Azure integration conflicts with the configured JDBC authentication plugin",
 			)
 		}
-		plugin = azurePostgreSQLPlugin
+		plugin = AzurePostgreSQLPlugin
 		for suffix, target := range map[string]string{
 			"managed-identity-enabled": "azure.managedIdentityEnabled", "client-id": "azure.clientId",
 		} {
@@ -304,7 +319,7 @@ func inferSpringDatasource(
 		}
 	}
 	if plugin != "" {
-		if plugin != azurePostgreSQLPlugin || !dependencies.AzureIdentity {
+		if plugin != AzurePostgreSQLPlugin || !dependencies.AzureIdentity {
 			return nil, configurationError("the configured authentication plugin is unsupported or absent at runtime")
 		}
 		for key := range driverProperties {

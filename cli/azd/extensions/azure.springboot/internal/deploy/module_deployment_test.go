@@ -98,13 +98,13 @@ services:
 	require.Equal(t, "application", native.Services[service.Name].Module)
 	require.NotContains(t, native.Services[service.Name].AdditionalProperties, "module")
 	client := packagingTestClient(t, project)
-	modules, err := resolveProjectServiceModules(t.Context(), client, project)
+	modules, err := ResolveProjectServiceModules(t.Context(), client, project)
 	require.NoError(t, err)
 	requireSameModuleFile(t, filepath.Join(project.Path, "infra", "application.bicep"), modules[service.Name].BicepPath)
 	for _, invalid := range []string{"null", `""`, "42", `"../outside"`} {
 		content := strings.Replace(content, "module: application", "module: "+invalid, 1)
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-		_, err := resolveProjectServiceModules(t.Context(), client, project)
+		_, err := ResolveProjectServiceModules(t.Context(), client, project)
 		require.Error(t, err)
 	}
 }

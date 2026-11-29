@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"azurespringboot/internal/deploy"
+	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 	"context"
 	"crypto/sha256"
@@ -28,10 +29,10 @@ import (
 
 const (
 	postgresResourceAPIVersion = "2024-08-01"
-	postgresCleanupTimeout     = 2 * time.Minute
+	CleanupTimeout             = 2 * time.Minute
 )
 
-type postgresAccessReconciler struct {
+type AccessReconciler struct {
 	client  *azdext.AzdClient
 	connect func(context.Context, *pgx.ConnConfig) (*pgx.Conn, error)
 }
@@ -56,14 +57,14 @@ func (r *verifiedPostgresResources) sessionAdministratorName() string {
 	return r.AdministratorName
 }
 
-func newPostgresAccessReconciler(client *azdext.AzdClient) *postgresAccessReconciler {
-	return &postgresAccessReconciler{
+func NewAccessReconciler(client *azdext.AzdClient) *AccessReconciler {
+	return &AccessReconciler{
 		client:  client,
 		connect: pgx.ConnectConfig,
 	}
 }
 
-func (r *postgresAccessReconciler) verifyResources(
+func (r *AccessReconciler) verifyResources(
 	ctx context.Context,
 	envName string,
 	database springmodel.ResolvedDatabase,
@@ -72,7 +73,7 @@ func (r *postgresAccessReconciler) verifyResources(
 	serverID, err := arm.ParseResourceID(database.ServerResourceID)
 	if err != nil ||
 		!strings.EqualFold(serverID.ResourceType.String(), "Microsoft.DBforPostgreSQL/flexibleServers") {
-		return nil, nil, validationError(
+		return nil, nil, exterrors.Validation(
 			"invalid_postgres_resource_id",
 			"database.serverResourceId is not a PostgreSQL Flexible Server resource ID",
 			"restore the PostgreSQL server resource ID from the current root deployment",
@@ -80,7 +81,7 @@ func (r *postgresAccessReconciler) verifyResources(
 	}
 	if !strings.EqualFold(serverID.SubscriptionID, values[springmodel.AzureSubscriptionIDEnv]) ||
 		!strings.EqualFold(serverID.ResourceGroupName, values[springmodel.AzureResourceGroupEnv]) {
-		return nil, nil, validationError(
+		return nil, nil, exterrors.Validation(
 			"mismatched_postgres_resource_scope",
 			"the selected PostgreSQL server does not belong to the current subscription and resource group",
 			"restore the current root deployment outputs and selected environment",
@@ -102,7 +103,7 @@ func (r *postgresAccessReconciler) verifyResources(
 	properties, ok := server.Properties.(map[string]any)
 	fqdn, _ := properties["fullyQualifiedDomainName"].(string)
 	if server.ID == nil || !strings.EqualFold(*server.ID, database.ServerResourceID) || !ok || fqdn == "" {
-		return nil, nil, validationError(
+		return nil, nil, exterrors.Validation(
 			"postgres_resource_ownership_unverified",
 			"the selected PostgreSQL server identity or azd ownership could not be verified",
 			"restore the authored root deployment outputs or select the original azd environment",
@@ -113,7 +114,7 @@ func (r *postgresAccessReconciler) verifyResources(
 	}
 	host := strings.TrimSpace(fqdn)
 	if host == "" || !strings.EqualFold(host, strings.TrimSpace(values[springmodel.PostgresHostEnv])) {
-		return nil, nil, validationError(
+		return nil, nil, exterrors.Validation(
 			"mismatched_postgres_host",
 			"the current PostgreSQL hostname does not match the root deployment output",
 			"restore the PostgreSQL hostname from the current root deployment output",
@@ -138,7 +139,7 @@ func (r *postgresAccessReconciler) verifyResources(
 			*databaseResponse.Database.ID,
 			database.ServerResourceID+"/databases/"+database.Name,
 		) {
-		return nil, nil, validationError(
+		return nil, nil, exterrors.Validation(
 			"mismatched_postgres_database",
 			"the selected PostgreSQL database identity could not be verified",
 			"restore the authored database resource and root deployment outputs",
@@ -161,7 +162,7 @@ func (r *postgresAccessReconciler) verifyResources(
 	result.PublicNetworkAccessEnabled = strings.EqualFold(publicNetworkAccess, "Enabled")
 	if !strings.EqualFold(activeDirectoryAuth, "Enabled") ||
 		!strings.EqualFold(passwordAuth, "Disabled") {
-		return nil, nil, validationError(
+		return nil, nil, exterrors.Validation(
 			"postgres_managed_identity_authentication_unverified",
 			"the selected PostgreSQL server is not Entra-only as required by managedidentity auth",
 			"reprovision the server with Entra auth enabled and password auth disabled",
@@ -201,7 +202,7 @@ func verifyPostgresAdministrator(
 ) error {
 	objectID := strings.TrimSpace(values[springmodel.DatabaseAdministratorObjectIDEnv])
 	if !deploy.ValidAdministratorObjectID(objectID) {
-		return validationError(
+		return exterrors.Validation(
 			"missing_database_administrator_object_id",
 			"the selected PostgreSQL User administrator object ID is missing or invalid",
 			"run azd provision again with the configured User administrator inputs",
@@ -209,7 +210,7 @@ func verifyPostgresAdministrator(
 	}
 	tenantID, _ := authConfig["tenantId"].(string)
 	if !deploy.ValidAdministratorObjectID(tenantID) {
-		return validationError(
+		return exterrors.Validation(
 			"postgres_administrator_unverified",
 			"the PostgreSQL authentication tenant could not be verified",
 			"restore the server's Entra authentication configuration and reprovision",
@@ -223,7 +224,7 @@ func verifyPostgresAdministrator(
 	properties, ok := response.GenericResource.Properties.(map[string]any)
 	if !ok || response.GenericResource.ID == nil ||
 		!strings.EqualFold(*response.GenericResource.ID, administratorID) {
-		return validationError(
+		return exterrors.Validation(
 			"postgres_administrator_unverified",
 			"the PostgreSQL Entra administrator returned invalid metadata",
 			"reprovision the server with the configured User as its Entra administrator",
@@ -237,7 +238,7 @@ func verifyPostgresAdministrator(
 		!strings.EqualFold(principalType, "User") ||
 		!strings.EqualFold(actualObjectID, objectID) ||
 		!strings.EqualFold(actualTenantID, tenantID) {
-		return validationError(
+		return exterrors.Validation(
 			"postgres_administrator_unverified",
 			"the actual PostgreSQL Entra administrator does not match the configured User identity, tenant and name",
 			"reprovision with the selected User administrator or create a new azd environment",
@@ -246,7 +247,7 @@ func verifyPostgresAdministrator(
 	return nil
 }
 
-func (r *postgresAccessReconciler) verifySelectedIdentity(
+func (r *AccessReconciler) verifySelectedIdentity(
 	ctx context.Context,
 	credential azcore.TokenCredential,
 	envName string,
@@ -254,7 +255,7 @@ func (r *postgresAccessReconciler) verifySelectedIdentity(
 	values map[string]string,
 ) (string, string, error) {
 	if database.AppIdentity == nil {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"managed_identity_binding_missing",
 			"managedidentity auth has no selected application identity",
 			"restore the selected Container App managed identity and current deployment outputs",
@@ -263,7 +264,7 @@ func (r *postgresAccessReconciler) verifySelectedIdentity(
 	appID, err := arm.ParseResourceID(values[springmodel.ContainerAppIDEnv])
 	if err != nil ||
 		!strings.EqualFold(appID.ResourceType.String(), "Microsoft.App/containerApps") {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"invalid_container_app_resource_id",
 			"the provisioned Container App resource ID is invalid",
 			"restore the service Container App from the current deployment or reprovision the selected environment",
@@ -271,7 +272,7 @@ func (r *postgresAccessReconciler) verifySelectedIdentity(
 	}
 	if !strings.EqualFold(appID.SubscriptionID, values[springmodel.AzureSubscriptionIDEnv]) ||
 		!strings.EqualFold(appID.ResourceGroupName, values[springmodel.AzureResourceGroupEnv]) {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"mismatched_container_app_resource_scope",
 			"the selected Container App does not belong to the current subscription and resource group",
 			"restore the current root deployment outputs and selected environment",
@@ -288,7 +289,7 @@ func (r *postgresAccessReconciler) verifySelectedIdentity(
 	app := response.ContainerApp
 	if app.ID == nil || !strings.EqualFold(*app.ID, values[springmodel.ContainerAppIDEnv]) ||
 		app.Identity == nil {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"container_app_identity_unverified",
 			"the selected Container App ownership or managed identity could not be verified",
 			"restore the authored Container App and selected azd environment",
@@ -306,7 +307,7 @@ func selectedApplicationIdentity(
 	app *armappcontainers.ContainerApp,
 ) (string, string, error) {
 	if database.AppIdentity == nil || app == nil || app.ID == nil || app.Identity == nil {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"container_app_identity_unverified",
 			"the selected Container App managed identity could not be verified",
 			"restore the authored Container App identity and current deployment outputs",
@@ -315,7 +316,7 @@ func selectedApplicationIdentity(
 	if database.AppIdentity.Type == springmodel.DatabaseAppIdentityTypeSystemAssigned {
 		if !strings.EqualFold(database.AppIdentity.ResourceID, *app.ID) ||
 			!deploy.HasSystemAssignedIdentity(app.Identity) || app.Identity.PrincipalID == nil {
-			return "", "", validationError(
+			return "", "", exterrors.Validation(
 				"database_app_identity_not_attached",
 				"the selected system-assigned identity is not enabled on the provisioned Container App",
 				"restore the authored system-assigned identity and application principal output",
@@ -323,7 +324,7 @@ func selectedApplicationIdentity(
 		}
 		principalID := strings.TrimSpace(*app.Identity.PrincipalID)
 		if principalID == "" || !strings.EqualFold(principalID, values[springmodel.ServiceIdentityPrincipalIDEnv]) {
-			return "", "", validationError(
+			return "", "", exterrors.Validation(
 				"database_app_identity_output_mismatch",
 				"the system-assigned identity principal does not match the current deployment output",
 				"restore the current application principal output before retrying",
@@ -332,7 +333,7 @@ func selectedApplicationIdentity(
 		return principalID, "", nil
 	}
 	if database.AppIdentity.Type != springmodel.DatabaseAppIdentityTypeUserAssigned {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"unsupported_database_app_identity",
 			"the selected application managed identity type is unsupported",
 			"select the Container App system identity or one attached user-assigned identity",
@@ -346,7 +347,7 @@ func selectedApplicationIdentity(
 		}
 	}
 	if selected == nil || selected.PrincipalID == nil || selected.ClientID == nil {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"database_app_identity_not_attached",
 			"the selected user-assigned identity is not attached to the provisioned Container App",
 			"restore the authored identity attachment and service identity output",
@@ -357,7 +358,7 @@ func selectedApplicationIdentity(
 	if principalID == "" || clientID == "" ||
 		!strings.EqualFold(principalID, values[springmodel.ServiceIdentityPrincipalIDEnv]) ||
 		!strings.EqualFold(clientID, values[springmodel.ServiceIdentityClientIDEnv]) {
-		return "", "", validationError(
+		return "", "", exterrors.Validation(
 			"database_app_identity_output_mismatch",
 			"the selected user-assigned identity object or client ID does not match the current deployment outputs",
 			"restore the current service identity outputs before retrying",
@@ -399,7 +400,7 @@ func isAzureNotFound(err error) bool {
 	return ok && responseError.StatusCode == 404
 }
 
-func (r *postgresAccessReconciler) reconcileSQL(
+func (r *AccessReconciler) reconcileSQL(
 	ctx context.Context,
 	resources *verifiedPostgresResources,
 	credential azcore.TokenCredential,
@@ -420,7 +421,7 @@ func (r *postgresAccessReconciler) reconcileSQL(
 	return r.reconcileDatabasePrivileges(ctx, resources, database, token.Token, marker)
 }
 
-func (r *postgresAccessReconciler) verifyDatabaseScope(
+func (r *AccessReconciler) verifyDatabaseScope(
 	ctx context.Context,
 	resources *verifiedPostgresResources,
 	database springmodel.ResolvedDatabase,
@@ -472,7 +473,7 @@ func databaseRoleMarker(envName string, database springmodel.ResolvedDatabase) s
 	return "azure.springboot:" + hex.EncodeToString(sum[:])
 }
 
-func (r *postgresAccessReconciler) reconcileRole(
+func (r *AccessReconciler) reconcileRole(
 	ctx context.Context,
 	resources *verifiedPostgresResources,
 	database springmodel.ResolvedDatabase,
@@ -509,7 +510,7 @@ func (r *postgresAccessReconciler) reconcileRole(
 		return err
 	}
 	if role.Exists && role.Comment != marker {
-		return validationError(
+		return exterrors.Validation(
 			"database_role_ownership_unverified",
 			fmt.Sprintf("PostgreSQL role %q already exists without the current azd ownership marker", database.Username),
 			"use a new application username or explicitly migrate the existing role",
@@ -594,7 +595,7 @@ func verifyEntraRoleMapping(
 	if !strings.EqualFold(objectID, expectedObjectID) ||
 		!strings.EqualFold(principalType, "service") ||
 		isAdmin != 0 {
-		return validationError(
+		return exterrors.Validation(
 			"database_app_identity_mapping_conflict",
 			fmt.Sprintf("PostgreSQL role %q has a conflicting or elevated Entra mapping", username),
 			"use a new application username or explicitly remove the conflicting mapping",
@@ -622,7 +623,7 @@ func verifyRoleIsOrdinary(
 		return fmt.Errorf("verifying PostgreSQL application role attributes: %w", err)
 	}
 	if !login || superuser || createDB || createRole || replication || bypassRLS || comment != expectedComment {
-		return validationError(
+		return exterrors.Validation(
 			"database_role_is_elevated",
 			fmt.Sprintf("PostgreSQL role %q is not an owned ordinary non-admin login", username),
 			"remove the conflicting role or explicitly migrate it before retrying",
@@ -638,7 +639,7 @@ func verifyRoleIsOrdinary(
 		return fmt.Errorf("verifying PostgreSQL application role memberships: %w", err)
 	}
 	if memberships != 0 {
-		return validationError(
+		return exterrors.Validation(
 			"database_role_has_memberships",
 			fmt.Sprintf("PostgreSQL role %q inherits another role", username),
 			"remove inherited role memberships before retrying",
@@ -647,7 +648,7 @@ func verifyRoleIsOrdinary(
 	return nil
 }
 
-func (r *postgresAccessReconciler) reconcileDatabasePrivileges(
+func (r *AccessReconciler) reconcileDatabasePrivileges(
 	ctx context.Context,
 	resources *verifiedPostgresResources,
 	database springmodel.ResolvedDatabase,
@@ -798,7 +799,7 @@ func validateOwnedDatabaseScope(
 		return false, nil
 	}
 	if comment != "" {
-		return false, validationError(
+		return false, exterrors.Validation(
 			"database_scope_ownership_unverified",
 			fmt.Sprintf("PostgreSQL database %q has an existing ownership marker", databaseName),
 			"use a fresh database or explicitly migrate the existing database",
@@ -836,7 +837,7 @@ func validateOwnedDatabaseScope(
 		return false, fmt.Errorf("checking the PostgreSQL database for existing application objects: %w", err)
 	}
 	if objects != 0 {
-		return false, validationError(
+		return false, exterrors.Validation(
 			"database_scope_is_not_fresh",
 			fmt.Sprintf("PostgreSQL database %q contains unowned application objects", databaseName),
 			"use a fresh database; automatic adoption and hardening of existing objects is blocked",
@@ -858,7 +859,7 @@ func validateDatabaseOwner(
 	if platformOwner && administratorIsMember {
 		return nil
 	}
-	return validationError(
+	return exterrors.Validation(
 		"database_owner_unverified",
 		fmt.Sprintf("PostgreSQL database %q is owned by an unexpected or inaccessible role", databaseName),
 		"use a fresh ARM-created database owned by the verified administrator or a verified Azure administrator role",
@@ -880,7 +881,7 @@ func verifyApplicationObjectOwnership(
 		return fmt.Errorf("verifying PostgreSQL database ownership: %w", err)
 	}
 	if databaseOwner == applicationUsername {
-		return validationError(
+		return exterrors.Validation(
 			"database_application_owns_database",
 			"the application role owns the target database",
 			"migrate ownership to the developer provisioning identity before retrying",
@@ -918,7 +919,7 @@ func verifyApplicationObjectOwnership(
 		}
 		appOwned := schema == "public" && owner == applicationUsername
 		if !appOwned {
-			return validationError(
+			return exterrors.Validation(
 				"database_object_owner_unverified",
 				fmt.Sprintf("%s.%s is outside the application-owned public schema policy", schema, name),
 				"use a fresh database or explicit migration; existing administrator or foreign objects are not adopted",
@@ -957,7 +958,7 @@ func verifyApplicationObjectOwnership(
 				continue
 			}
 		}
-		return validationError(
+		return exterrors.Validation(
 			"database_schema_owner_unverified",
 			fmt.Sprintf("schema %s has unexpected ownership or application access", schema),
 			"use a fresh database or explicitly migrate schemas; only public permits application object creation",
@@ -1015,7 +1016,7 @@ func verifyEffectiveApplicationAccess(
 			return fmt.Errorf("verifying effective PostgreSQL privileges: %w", err)
 		}
 		if actual != check.expected {
-			return validationError(
+			return exterrors.Validation(
 				"database_effective_privilege_conflict",
 				check.message,
 				"remove conflicting PUBLIC or inherited privileges before retrying",
@@ -1049,7 +1050,7 @@ func verifyEffectiveObjectPrivileges(
 		return fmt.Errorf("verifying effective PostgreSQL object privileges: %w", err)
 	}
 	if inaccessible != 0 {
-		return validationError(
+		return exterrors.Validation(
 			"database_effective_object_privilege_conflict",
 			"the application role lacks read/write or sequence access to its application objects",
 			"restore access to application-owned objects or explicitly migrate the database before retrying",
@@ -1058,7 +1059,7 @@ func verifyEffectiveObjectPrivileges(
 	return nil
 }
 
-func (r *postgresAccessReconciler) connectWithRetry(
+func (r *AccessReconciler) connectWithRetry(
 	ctx context.Context,
 	host string,
 	databaseName string,
@@ -1077,12 +1078,12 @@ type postgresConnectionError struct {
 }
 
 func (e *postgresConnectionError) Error() string {
-	return "connecting to PostgreSQL with verified TLS: " + nonDisclosureError(e.cause).Error()
+	return "connecting to PostgreSQL with verified TLS: " + exterrors.NonDisclosureError(e.cause).Error()
 }
 
 func (e *postgresConnectionError) Unwrap() error { return e.cause }
 
-func (r *postgresAccessReconciler) connectConfigWithRetry(
+func (r *AccessReconciler) connectConfigWithRetry(
 	ctx context.Context,
 	config *pgx.ConnConfig,
 ) (*pgx.Conn, error) {
@@ -1109,7 +1110,7 @@ func postgresConnectionConfig(host, databaseName, username, password string) (*p
 	connectionString := postgresConnectionString(host, databaseName, username)
 	config, err := pgx.ParseConfig(connectionString)
 	if err != nil {
-		return nil, fmt.Errorf("creating PostgreSQL connection configuration: %w", nonDisclosureError(err))
+		return nil, fmt.Errorf("creating PostgreSQL connection configuration: %w", exterrors.NonDisclosureError(err))
 	}
 	config.Password = password
 	config.RuntimeParams["search_path"] = "pg_catalog"

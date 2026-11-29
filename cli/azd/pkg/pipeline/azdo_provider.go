@@ -608,24 +608,26 @@ func gitInsteadOfConfig(
 	return remoteAndPatUrl, originalUrl
 }
 
-// postPushError marks a failure that happens after `git push` has already succeeded. pushGitRepo does not retry it,
-// because retrying would push again and could report the commit as local-only.
-type postPushError struct {
+// noRetryError marks a failure that pushing again cannot fix: a push that Azure DevOps rejected (the PAT is in the
+// push URL, so there is no cached credential to refresh), or a step that failed after `git push` had already
+// succeeded. pushGitRepo does not retry it.
+type noRetryError struct {
 	err error
 }
 
-func (e *postPushError) Error() string { return e.err.Error() }
+func (e *noRetryError) Error() string { return e.err.Error() }
 
-func (e *postPushError) Unwrap() error { return e.err }
+func (e *noRetryError) Unwrap() error { return e.err }
 
 // afterPushError reports a failure of a step that runs after `git push` succeeded: the message says that the changes
 // were pushed and which step failed, so the user does not read it as a failed push.
 func afterPushError(step string, err error) error {
-	return &postPushError{err: &errorhandler.ErrorWithSuggestion{
+	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 		Err:     fmt.Errorf("%s: %w", step, err),
 		Message: fmt.Sprintf("The changes were pushed, but azd could not %s: %v", step, err),
-		Suggestion: "Fix the cause above. The pipeline run was not queued, so queue it from Azure DevOps " +
-			"once the build validation policy for the branch is in place.",
+		Suggestion: "Fix the cause above. azd skipped its own queue request, but the push may already have started " +
+			"a run through the pipeline's trigger, so check the existing runs in Azure DevOps first; queue a run " +
+			"only if there is none.",
 	}}
 }
 
@@ -659,15 +661,15 @@ func (p *AzdoScmProvider) GitPush(
 	).WithInteractive(true)
 	if _, err := p.commandRunner.Run(ctx, runArgs); err != nil {
 		// Queuing the pipeline after a failed push would run the old code and report success.
-		return &errorhandler.ErrorWithSuggestion{
+		return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 			Err: fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
 			Message: "The push to Azure DevOps failed, so the pipeline was not queued. " +
 				"Azure DevOps may not have received the new commit.",
 			Suggestion: fmt.Sprintf(
-				"Read the git output above and check the branch in Azure DevOps before you push again. "+
-					"If a branch policy requires a pull request, "+
+				"Read the git output above and check the branch and its pipeline runs in Azure DevOps "+
+					"before you push again. If a branch policy requires a pull request, "+
 					"push the change to another branch and open a pull request into '%s'.", branchName),
-		}
+		}}
 	}
 
 	// *** Queue pipeline
@@ -691,7 +693,7 @@ func (p *AzdoScmProvider) GitPush(
 		ctx, connection, p.repoDetails.projectId, p.repoDetails.buildDefinition, branchName)
 	if err != nil {
 		// The push has already succeeded here: say that the run could not be queued, and keep Azure DevOps' reason.
-		return &postPushError{err: &errorhandler.ErrorWithSuggestion{
+		return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 			Err:     fmt.Errorf("queuing the pipeline run: %w", err),
 			Message: fmt.Sprintf("The changes were pushed, but Azure DevOps could not queue the pipeline run: %v", err),
 			Suggestion: "If the message says the 'setup-azd' task is missing, " +

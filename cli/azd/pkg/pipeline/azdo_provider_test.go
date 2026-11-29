@@ -220,6 +220,8 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		err := provider.GitPush(t.Context(), gitRepo, "origin", "main")
 
 		require.Error(t, err)
+		_, noRetry := errors.AsType[*noRetryError](err)
+		require.True(t, noRetry, "a rejected push cannot be fixed by pushing again")
 		suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 		require.True(t, ok)
 		require.Contains(t, suggestion.Message, "push to Azure DevOps failed")
@@ -234,13 +236,14 @@ func Test_afterPushError(t *testing.T) {
 
 	err := afterPushError("create the build validation policy", cause)
 
-	_, afterPush := errors.AsType[*postPushError](err)
+	_, afterPush := errors.AsType[*noRetryError](err)
 	require.True(t, afterPush, "a failure after the push must not be retried")
 	suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 	require.True(t, ok)
 	require.Contains(t, suggestion.Message, "The changes were pushed")
 	require.Contains(t, suggestion.Message, "create the build validation policy")
 	require.Contains(t, suggestion.Message, "401 unauthorized")
+	require.Contains(t, suggestion.Suggestion, "check the existing runs")
 	require.ErrorIs(t, err, cause)
 }
 

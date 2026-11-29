@@ -3381,7 +3381,7 @@ func Test_pushGitRepo_cov3(t *testing.T) {
 				ctx context.Context, repoDetails *gitRepositoryDetails, remoteName string, branchName string,
 			) error {
 				calls++
-				return &postPushError{err: queueErr}
+				return &noRetryError{err: queueErr}
 			},
 		}
 		pm := &PipelineManager{

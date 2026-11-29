@@ -225,7 +225,23 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		require.Contains(t, suggestion.Message, "push to Azure DevOps failed")
 		require.Contains(t, suggestion.Err.Error(), "git push origin main")
 		require.Contains(t, suggestion.Suggestion, "pull request")
+		require.NotContains(t, suggestion.Message, "only on your machine")
 	})
+}
+
+func Test_afterPushError(t *testing.T) {
+	cause := errors.New("401 unauthorized")
+
+	err := afterPushError("create the build validation policy", cause)
+
+	_, afterPush := errors.AsType[*postPushError](err)
+	require.True(t, afterPush, "a failure after the push must not be retried")
+	suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+	require.True(t, ok)
+	require.Contains(t, suggestion.Message, "The changes were pushed")
+	require.Contains(t, suggestion.Message, "create the build validation policy")
+	require.Contains(t, suggestion.Message, "401 unauthorized")
+	require.ErrorIs(t, err, cause)
 }
 
 func getEmptyAzdoScmProviderTestHarness(envManager environment.Manager, console input.Console) *AzdoScmProvider {

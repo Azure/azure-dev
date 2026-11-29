@@ -618,6 +618,17 @@ func (e *postPushError) Error() string { return e.err.Error() }
 
 func (e *postPushError) Unwrap() error { return e.err }
 
+// afterPushError reports a failure of a step that runs after `git push` succeeded: the message says that the changes
+// were pushed and which step failed, so the user does not read it as a failed push.
+func afterPushError(step string, err error) error {
+	return &postPushError{err: &errorhandler.ErrorWithSuggestion{
+		Err:     fmt.Errorf("%s: %w", step, err),
+		Message: fmt.Sprintf("The changes were pushed, but azd could not %s: %v", step, err),
+		Suggestion: "Fix the cause above. The pipeline run was not queued, so queue it from Azure DevOps " +
+			"once the build validation policy for the branch is in place.",
+	}}
+}
+
 // Push code and queue pipeline
 func (p *AzdoScmProvider) GitPush(
 	ctx context.Context,
@@ -651,9 +662,10 @@ func (p *AzdoScmProvider) GitPush(
 		return &errorhandler.ErrorWithSuggestion{
 			Err: fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
 			Message: "The push to Azure DevOps failed, so the pipeline was not queued. " +
-				"The new commit is only on your machine.",
+				"Azure DevOps may not have received the new commit.",
 			Suggestion: fmt.Sprintf(
-				"Read the git output above. If a branch policy requires a pull request, "+
+				"Read the git output above and check the branch in Azure DevOps before you push again. "+
+					"If a branch policy requires a pull request, "+
 					"push the change to another branch and open a pull request into '%s'.", branchName),
 		}
 	}
@@ -661,7 +673,7 @@ func (p *AzdoScmProvider) GitPush(
 	// *** Queue pipeline
 	connection, err := p.getAzdoConnection(ctx)
 	if err != nil {
-		return &postPushError{err: err}
+		return afterPushError("connect to Azure DevOps", err)
 	}
 	err = azdo.CreateBuildPolicy(
 		ctx,
@@ -672,7 +684,7 @@ func (p *AzdoScmProvider) GitPush(
 		p.env,
 	)
 	if err != nil {
-		return &postPushError{err: err}
+		return afterPushError("create the build validation policy", err)
 	}
 
 	err = azdo.QueueBuild(

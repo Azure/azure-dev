@@ -608,8 +608,8 @@ func gitInsteadOfConfig(
 	return remoteAndPatUrl, originalUrl
 }
 
-// noRetryError marks a failure that pushing again cannot fix: a push that Azure DevOps rejected (the PAT is in the
-// push URL, so there is no cached credential to refresh), or a step that failed after `git push` had already
+// noRetryError marks a failure that pushing again cannot fix: a push that Azure DevOps rejected while the PAT was in
+// the push URL (so there is no cached credential to refresh), or a step that failed after `git push` had already
 // succeeded. pushGitRepo does not retry it.
 type noRetryError struct {
 	err error
@@ -661,7 +661,7 @@ func (p *AzdoScmProvider) GitPush(
 	).WithInteractive(true)
 	if _, err := p.commandRunner.Run(ctx, runArgs); err != nil {
 		// Queuing the pipeline after a failed push would run the old code and report success.
-		return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
+		pushErr := &errorhandler.ErrorWithSuggestion{
 			Err: fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
 			Message: "The push to Azure DevOps failed, so the pipeline was not queued. " +
 				"Azure DevOps may not have received the new commit.",
@@ -669,7 +669,13 @@ func (p *AzdoScmProvider) GitPush(
 				"Read the git output above and check the branch and its pipeline runs in Azure DevOps "+
 					"before you push again. If a branch policy requires a pull request, "+
 					"push the change to another branch and open a pull request into '%s'.", branchName),
-		}}
+		}
+		if !strings.HasPrefix(gitRepo.remote, originalUrl) {
+			// The PAT is only injected for remotes written as https://<org>@dev.azure.com/. Any other form can use a
+			// cached git credential, which the next attempt may refresh, so pushGitRepo may retry it.
+			return pushErr
+		}
+		return &noRetryError{err: pushErr}
 	}
 
 	// *** Queue pipeline

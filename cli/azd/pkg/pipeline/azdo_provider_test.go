@@ -214,6 +214,7 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		gitRepo := &gitRepositoryDetails{
 			gitProjectPath: t.TempDir(),
 			details:        &AzdoRepositoryDetails{orgName: "fake_org"},
+			remote:         "https://fake_org@dev.azure.com/fake_org/proj/_git/repo",
 		}
 
 		// repoDetails is not set: a push error must return before the policy and queue calls that use it
@@ -221,7 +222,7 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 
 		require.Error(t, err)
 		_, noRetry := errors.AsType[*noRetryError](err)
-		require.True(t, noRetry, "a rejected push cannot be fixed by pushing again")
+		require.True(t, noRetry, "a rejected push with the PAT in the URL cannot be fixed by pushing again")
 		suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 		require.True(t, ok)
 		require.Contains(t, suggestion.Message, "push to Azure DevOps failed")
@@ -229,6 +230,37 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		require.Contains(t, suggestion.Suggestion, "pull request")
 		require.NotContains(t, suggestion.Message, "only on your machine")
 	})
+}
+
+func Test_azdo_provider_GitPush_keepsRetryWithoutPatInUrl(t *testing.T) {
+	for _, remote := range []string{
+		"https://dev.azure.com/fake_org/proj/_git/repo",
+		"https://fake_org.visualstudio.com/proj/_git/repo",
+	} {
+		t.Run(remote, func(t *testing.T) {
+			t.Setenv(azdo.AzDoPatName, "test-pat")
+			runner := mockexec.NewMockCommandRunner()
+			runner.When(func(args exec.RunArgs, command string) bool {
+				return args.Cmd == "git" && strings.Contains(command, "push")
+			}).SetError(errors.New("exit code: 1"))
+			provider := getAzdoScmProviderTestHarness(mockinput.NewMockConsole())
+			provider.commandRunner = runner
+			gitRepo := &gitRepositoryDetails{
+				gitProjectPath: t.TempDir(),
+				details:        &AzdoRepositoryDetails{orgName: "fake_org"},
+				remote:         remote,
+			}
+
+			err := provider.GitPush(t.Context(), gitRepo, "origin", "main")
+
+			require.Error(t, err)
+			_, noRetry := errors.AsType[*noRetryError](err)
+			require.False(t, noRetry, "git may have used a cached credential that a retry can refresh")
+			suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+			require.True(t, ok)
+			require.Contains(t, suggestion.Message, "push to Azure DevOps failed")
+		})
+	}
 }
 
 func Test_afterPushError(t *testing.T) {

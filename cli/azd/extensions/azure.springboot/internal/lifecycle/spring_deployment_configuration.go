@@ -211,7 +211,7 @@ func (r *Runtime) readServiceDatasource(
 		input.Root = root
 	}
 	if serviceContext != nil {
-		input.JarPath, err = packaging.FindSpringJar(serviceContext, root)
+		input.JarPath, err = packaging.FindSpringJar(serviceContext)
 		if err != nil {
 			return nil, err
 		}

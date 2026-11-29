@@ -35,12 +35,12 @@ publication, or release-only build input is required.
 
 ## Packaging
 
-The host JDK 17+ and checked-in Maven Wrapper build the Spring Boot JAR.
-Application classes must target Java 17 or earlier; packaging rejects newer
-bytecode before container staging. The extension stages the JAR with its Java
-17 runtime recipe in an isolated temporary context and sends it through azd's
-container pipeline. Project `Dockerfile` and `.dockerignore` files are not read
-or modified.
+The host JDK 17+ and checked-in Maven Wrapper build the Spring Boot JAR via
+azd's native Maven packager. Application classes must target Java 17 or earlier;
+packaging rejects newer bytecode before container staging. The extension stages
+the JAR with its Java 17 runtime recipe (`mcr.microsoft.com/openjdk/jdk:17-ubuntu`)
+in an isolated temporary context and sends it through azd's container pipeline.
+Project `Dockerfile` and `.dockerignore` files are not read or modified.
 
 Packaging requires Docker and a supported Maven Wrapper project at the service's
 `project` path. Maven services require `pom.xml` and `src` at the service path,

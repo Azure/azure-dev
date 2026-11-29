@@ -26,13 +26,12 @@ or a contained ancestor directory within the azd project. Contained local
 source-only dependency discovery. Other Java hosts retain native Maven behavior,
 and core existing-code discovery is unchanged.
 
-The Java framework provider keeps native Maven restore/build/package behavior,
-accommodating unborn Git `HEAD` states during packaging and redacting
-credential-bearing URLs in command errors. Packaging normalizes the executable
-JAR to a local package directory containing `app.jar` with `framework: maven`
-metadata. Consumers require a single Maven package artifact. The service target
-stages the resulting executable JAR and an extension-owned Java 17 runtime
-Dockerfile in a new temporary directory. It
+Core azd's native Maven framework service handles restore, build, and JAR
+packaging, normalizing the executable JAR to a local package directory
+containing `app.jar` with `framework: maven` metadata. Consumers require a
+single Maven package artifact. The service target stages the resulting
+executable JAR and an extension-owned Java 17 runtime Dockerfile
+(`mcr.microsoft.com/openjdk/jdk:17-ubuntu`) in a new temporary directory. It
 then uses azd's container build and package APIs. Project `Dockerfile` and
 `.dockerignore` files are neither read nor modified. Application classes must
 target Java 17 or earlier; packaging fails before container staging when the

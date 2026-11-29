@@ -9,18 +9,13 @@ import (
 	"azurespringboot/internal/exterrors"
 	"azurespringboot/internal/springmodel"
 
-	"github.com/azure/azure-dev/cli/azd/pkg/async"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	azdexec "github.com/azure/azure-dev/cli/azd/pkg/exec"
-	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
-	"github.com/azure/azure-dev/cli/azd/pkg/project"
 )
 
 const (
-	// SpringDockerfile is the generated Eclipse Temurin 17 container recipe.
+	// SpringDockerfile is the generated Microsoft Build of OpenJDK 17 container recipe.
 	SpringDockerfile = springDockerfile
-	// StagingDirectoryName is the temporary staging directory prefix.
-	StagingDirectoryName = stagingDirectoryName
 	// StagedJarName is the normalized executable JAR filename inside the staging context.
 	StagedJarName = stagedJarName
 	// SpringHost is the canonical service-target host name.
@@ -62,8 +57,8 @@ func ServicePath(project *azdext.ProjectConfig, service *azdext.ServiceConfig) (
 }
 
 // FindSpringJar resolves and validates the packaged Maven app.jar artifact.
-func FindSpringJar(serviceContext *azdext.ServiceContext, root string) (string, error) {
-	return findSpringJar(serviceContext, root)
+func FindSpringJar(serviceContext *azdext.ServiceContext) (string, error) {
+	return findSpringJar(serviceContext)
 }
 
 // PrepareContainerContext stages the packaged JAR and generated Java 17 Dockerfile in a fresh temp directory.
@@ -89,28 +84,4 @@ func ValidateServiceConfiguration(service *azdext.ServiceConfig) error {
 // ValidateSpringBuild validates local Maven packaging inputs without modifying authored files.
 func ValidateSpringBuild(project *azdext.ProjectConfig, service *azdext.ServiceConfig) error {
 	return validateSpringBuild(project, service)
-}
-
-// PrepareSpringBuild validates local Maven packaging inputs prior to building.
-func PrepareSpringBuild(project *azdext.ProjectConfig, service *azdext.ServiceConfig) error {
-	return prepareSpringBuild(project, service)
-}
-
-// NativeServiceContext converts an extension ServiceContext to azd's native project.ServiceContext.
-func NativeServiceContext(serviceContext *azdext.ServiceContext) *project.ServiceContext {
-	return nativeServiceContext(serviceContext)
-}
-
-// ExtensionArtifacts converts native project artifacts to extension gRPC artifacts.
-func ExtensionArtifacts(artifacts project.ArtifactCollection) []*azdext.Artifact {
-	return extensionArtifacts(artifacts)
-}
-
-// RunWithProgress bridges async.Progress updates to a gRPC ProgressFunc.
-func RunWithProgress[T any](
-	ctx context.Context,
-	report grpcbroker.ProgressFunc,
-	run func(*async.Progress[project.ServiceProgress]) (T, error),
-) (T, error) {
-	return runWithProgress(ctx, report, run)
 }

@@ -721,7 +721,7 @@ func (r *Runtime) PreBuild(ctx context.Context, args *azdext.ServiceEventArgs) e
 			return err
 		}
 	}
-	return packaging.PrepareSpringBuild(args.Project, args.Service)
+	return packaging.ValidateSpringBuild(args.Project, args.Service)
 }
 
 // PreDeploy verifies provisioned access before Spring initializes its application schema at startup.

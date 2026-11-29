@@ -7,7 +7,6 @@ version: 0.1.0
 requiredAzdVersion: ">=1.37.2"
 language: go
 capabilities:
-  - framework-service-provider
   - lifecycle-events
   - service-target-provider
   - metadata

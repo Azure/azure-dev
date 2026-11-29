@@ -55,17 +55,42 @@ func (s *nativePackagingServer) Package(
 	ctx context.Context, request *azdext.ContainerPackageRequest,
 ) (*azdext.ContainerPackageResponse, error) {
 	s.calls++
-	packaged, err := packaging.RunWithProgress(ctx, nil, func(progress *async.Progress[project.ServiceProgress]) (
-		*project.ServicePackageResult, error,
-	) {
-		return s.helper.Package(ctx, s.service, packaging.NativeServiceContext(request.GetServiceContext()),
-			environment.New("dev"), progress)
-	})
+	serviceContext := project.NewServiceContext()
+	for _, artifact := range request.GetServiceContext().GetBuild() {
+		if artifact == nil {
+			continue
+		}
+		serviceContext.Build = append(serviceContext.Build, &project.Artifact{
+			Kind:         project.ArtifactKindContainer,
+			Location:     artifact.GetLocation(),
+			LocationKind: project.LocationKindLocal,
+			Metadata:     artifact.GetMetadata(),
+		})
+	}
+	progress := async.NewProgress[project.ServiceProgress]()
+	go func() {
+		for range progress.Progress() {
+		}
+	}()
+	packaged, err := s.helper.Package(ctx, s.service, serviceContext, environment.New("dev"), progress)
+	progress.Done()
 	if err != nil {
 		return nil, err
 	}
+	artifacts := make([]*azdext.Artifact, 0, len(packaged.Artifacts))
+	for _, artifact := range packaged.Artifacts {
+		if artifact == nil {
+			continue
+		}
+		artifacts = append(artifacts, &azdext.Artifact{
+			Kind:         azdext.ArtifactKind_ARTIFACT_KIND_CONTAINER,
+			Location:     artifact.Location,
+			LocationKind: azdext.LocationKind_LOCATION_KIND_LOCAL,
+			Metadata:     artifact.Metadata,
+		})
+	}
 	return &azdext.ContainerPackageResponse{Result: &azdext.ServicePackageResult{
-		Artifacts: packaging.ExtensionArtifacts(packaged.Artifacts),
+		Artifacts: artifacts,
 	}}, nil
 }
 

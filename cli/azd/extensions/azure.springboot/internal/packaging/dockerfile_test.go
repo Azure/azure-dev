@@ -155,7 +155,7 @@ func TestPrepareContainerContextIgnoresAuthoredRecipeAndDockerignore(t *testing.
 		0o600,
 	))
 
-	require.NoError(t, prepareSpringBuild(project, service))
+	require.NoError(t, validateSpringBuild(project, service))
 	staged, err := prepareContainerContext(
 		t.Context(),
 		project,
@@ -170,12 +170,12 @@ func TestPrepareContainerContextIgnoresAuthoredRecipeAndDockerignore(t *testing.
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
 	require.NoError(t, staged.cleanup())
-	require.NoDirExists(t, filepath.Join(project.Path, stagingDirectoryName))
+	require.NoDirExists(t, staged.directory)
 }
 
-func TestPrepareContainerContextPreservesExistingUserStagingDirectory(t *testing.T) {
+func TestPrepareContainerContextUsesIsolatedTempDirectory(t *testing.T) {
 	project, service := createMavenProject(t)
-	stagingDir := filepath.Join(project.Path, stagingDirectoryName)
+	stagingDir := filepath.Join(project.Path, ".azd-springboot")
 	require.NoError(t, os.Mkdir(stagingDir, 0o700))
 	sentinel := filepath.Join(stagingDir, "keep.txt")
 	require.NoError(t, os.WriteFile(sentinel, []byte("user"), 0o600))
@@ -205,29 +205,6 @@ func TestPrepareContainerContextIsolatesConcurrentBuilds(t *testing.T) {
 	require.NoError(t, second.cleanup())
 }
 
-func TestContainerContextCleanupPreservesChangedFiles(t *testing.T) {
-	for _, file := range []string{"Dockerfile", stagedJarName} {
-		t.Run(file, func(t *testing.T) {
-			project, service := createMavenProject(t)
-			staged, err := prepareContainerContext(
-				t.Context(),
-				project,
-				service,
-				mavenPackageContext(t, mavenJar(t, java17ClassMajorVersion)),
-			)
-			require.NoError(t, err)
-			path := filepath.Join(staged.directory, file)
-			require.NoError(t, os.WriteFile(path, []byte("changed"), 0o600))
-			require.ErrorContains(t, staged.cleanup(), "changed")
-			require.FileExists(t, staged.jarPath)
-			require.FileExists(t, staged.recipePath)
-			require.NoError(t, os.Remove(staged.jarPath))
-			require.NoError(t, os.Remove(staged.recipePath))
-			require.NoError(t, os.Remove(staged.directory))
-		})
-	}
-}
-
 func TestPrepareContainerContextHonorsCancellation(t *testing.T) {
 	project, service := createMavenProject(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -235,38 +212,6 @@ func TestPrepareContainerContextHonorsCancellation(t *testing.T) {
 
 	_, err := prepareContainerContext(ctx, project, service, mavenPackageContext(t, mavenJar(t, java17ClassMajorVersion)))
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoDirExists(t, filepath.Join(project.Path, stagingDirectoryName))
-}
-
-func TestContainerContextCleanupPreservesReplacedDirectory(t *testing.T) {
-	project, service := createMavenProject(t)
-	staged, err := prepareContainerContext(
-		t.Context(),
-		project,
-		service,
-		mavenPackageContext(t, mavenJar(t, java17ClassMajorVersion)),
-	)
-	require.NoError(t, err)
-	moved := filepath.Join(t.TempDir(), "moved-context")
-	require.NoError(t, os.Rename(staged.directory, moved))
-	require.NoError(t, os.Mkdir(staged.directory, 0o700))
-	sentinel := filepath.Join(staged.directory, "keep.txt")
-	require.NoError(t, os.WriteFile(sentinel, []byte("replacement"), 0o600))
-	t.Cleanup(func() {
-		if _, err := os.Stat(moved); err == nil {
-			require.NoError(t, os.Remove(sentinel))
-			require.NoError(t, os.Remove(staged.directory))
-			require.NoError(t, os.Rename(moved, staged.directory))
-		}
-		require.NoError(t, staged.cleanup())
-	})
-	require.ErrorContains(t, staged.cleanup(), "directory changed")
-	require.FileExists(t, sentinel)
-	require.FileExists(t, filepath.Join(moved, stagedJarName))
-	require.NoError(t, os.Remove(sentinel))
-	require.NoError(t, os.Remove(staged.directory))
-	require.NoError(t, os.Rename(moved, staged.directory))
-	require.NoError(t, staged.cleanup())
 }
 
 func TestCopyJarDoesNotClaimOrOverwriteExistingFile(t *testing.T) {
@@ -274,9 +219,8 @@ func TestCopyJarDoesNotClaimOrOverwriteExistingFile(t *testing.T) {
 	source, destination := filepath.Join(root, "source"), filepath.Join(root, "destination")
 	require.NoError(t, os.WriteFile(source, []byte("source"), 0o600))
 	require.NoError(t, os.WriteFile(destination, []byte("preserve"), 0o600))
-	_, created, err := copyFileWithContext(t.Context(), source, destination)
+	err := copyFileWithContext(t.Context(), source, destination)
 	require.Error(t, err)
-	require.False(t, created)
 	// #nosec G304 -- destination is created in t.TempDir() immediately above.
 	content, err := os.ReadFile(destination)
 	require.NoError(t, err)

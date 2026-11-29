@@ -251,6 +251,5 @@ func validateAutomaticRuntimeFirewall(
 			return err
 		}
 	}
-	binding.OutboundIPs = append([]string(nil), actual...)
 	return nil
 }

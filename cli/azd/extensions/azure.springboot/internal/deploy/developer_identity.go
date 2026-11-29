@@ -22,42 +22,12 @@ type developerIdentityResolver interface {
 	Resolve(context.Context, string) (*developerIdentity, error)
 }
 
-type userAccessTenantResolver interface {
-	Resolve(context.Context, string) (string, error)
-}
-
 type azureDeveloperIdentityResolver struct {
-	client  *azdext.AzdClient
-	tenants userAccessTenantResolver
-}
-
-func newDeveloperIdentityResolver(client *azdext.AzdClient) developerIdentityResolver {
-	return &azureDeveloperIdentityResolver{
-		client:  client,
-		tenants: newUserAccessTenantResolver(client),
-	}
-}
-
-type azureUserAccessTenantResolver struct {
 	client *azdext.AzdClient
 }
 
-func newUserAccessTenantResolver(client *azdext.AzdClient) userAccessTenantResolver {
-	return &azureUserAccessTenantResolver{client: client}
-}
-
-func (r *azureUserAccessTenantResolver) Resolve(ctx context.Context, subscriptionID string) (string, error) {
-	tenant, err := r.client.Account().LookupTenant(ctx, &azdext.LookupTenantRequest{
-		SubscriptionId: subscriptionID,
-	})
-	if err != nil {
-		return "", fmt.Errorf("looking up the developer user access tenant: %w", err)
-	}
-	userTenantID := strings.TrimSpace(tenant.GetTenantId())
-	if userTenantID == "" {
-		return "", errorsNoTenant()
-	}
-	return userTenantID, nil
+func newDeveloperIdentityResolver(client *azdext.AzdClient) developerIdentityResolver {
+	return &azureDeveloperIdentityResolver{client: client}
 }
 
 func (r *azureDeveloperIdentityResolver) Resolve(
@@ -68,7 +38,7 @@ func (r *azureDeveloperIdentityResolver) Resolve(
 		SubscriptionId: subscriptionID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("resolving the current developer principal: %w", err)
+		return nil, fmt.Errorf("resolving the current developer principal: %w", nonDisclosureError(err))
 	}
 	if principal.GetPrincipalType() != azdext.PrincipalType_PRINCIPAL_TYPE_USER {
 		return nil, validationError(
@@ -86,7 +56,7 @@ func (r *azureDeveloperIdentityResolver) Resolve(
 		)
 	}
 
-	userTenantID, err := r.tenants.Resolve(ctx, subscriptionID)
+	userTenantID, err := lookupUserAccessTenant(ctx, r.client, subscriptionID)
 	if err != nil {
 		return nil, err
 	}

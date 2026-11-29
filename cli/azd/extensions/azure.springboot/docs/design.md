@@ -125,13 +125,12 @@ because static configuration inspection cannot prove their behavior.
 
 The extension accepts only the current project and environment's successful
 root deployment and verifies live resource membership rather than trusting
-saved environment values. Verified outputs (`AZURE_POSTGRES_SERVER_ID`,
-`AZURE_POSTGRES_SERVER_NAME`, `AZURE_POSTGRES_HOST`, `AZURE_POSTGRES_DATABASE`,
-`AZURE_POSTGRES_ADMINISTRATOR`, `AZURE_CONTAINER_APP_ID`, and per-service
-`SERVICE_<KEY>_IDENTITY_*`, plus the original single-service outputs
-`DATABASE_SERVER_ID`, `DATABASE_HOST`, `APPLICATION_IDENTITY_ID`,
-`APPLICATION_IDENTITY_CLIENT_ID`, `APPLICATION_PRINCIPAL_ID`, and
-`CONTAINER_APP_ENVIRONMENT_ID`) must agree with the live resources.
+saved environment values. Verified root outputs (`AZURE_RESOURCE_GROUP`,
+`CONTAINER_APP_ENVIRONMENT_ID`, `AZURE_CONTAINER_REGISTRY_ENDPOINT`,
+`DATABASE_SERVER_ID`, `DATABASE_HOST`, `DATABASE_OUTBOUND_IPS`,
+`APPLICATION_IDENTITY_ID`, `APPLICATION_IDENTITY_CLIENT_ID`,
+`APPLICATION_PRINCIPAL_ID`, and per-service `SERVICE_<KEY>_IDENTITY_*`) must
+agree with the live resources.
 
 The authored service module remains project-owned. Publishing persists the
 pushed image reference in `SERVICE_<KEY>_IMAGE_NAME`; deployment supplies that

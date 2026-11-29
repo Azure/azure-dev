@@ -211,13 +211,10 @@ func TestAzureModuleDeployerCompilesNestedParametersAndMapsOutputs(t *testing.T)
 	deployer := &azureModuleDeployer{compiler: compiler, executor: executor}
 
 	result, err := deployer.Deploy(t.Context(), &moduleDeploymentRequest{
-		SubscriptionID:  "sub",
-		ResourceGroup:   "custom-rg",
-		ServiceName:     "petclinic",
-		Project:         project,
-		Service:         service,
-		Module:          fixtureResolvedModule(t, project, service, "custom/petclinic"),
-		EnvironmentName: "dev",
+		SubscriptionID: "sub",
+		ResourceGroup:  "custom-rg",
+		ServiceName:    "petclinic",
+		Module:         fixtureResolvedModule(t, project, service, "custom/petclinic"),
 		EnvironmentValue: map[string]string{
 			"AZURE_ENV_NAME":                   "dev",
 			"SPRING_DATABASE_PASSWORD":         "secret-password",
@@ -230,7 +227,6 @@ func TestAzureModuleDeployerCompilesNestedParametersAndMapsOutputs(t *testing.T)
 			"SPRING_DATABASE_TYPE":     "postgresql",
 			"AZURE_POSTGRES_HOST":      "postgres.example",
 		},
-		ImageName: "registry.example/petclinic:tag",
 	}, func(string) {})
 
 	require.NoError(t, err)
@@ -383,9 +379,7 @@ func TestAzureModuleDeployerRedactsCredentialBearingURLs(t *testing.T) {
 	}
 
 	_, err := deployer.Deploy(t.Context(), &moduleDeploymentRequest{
-		Project: project,
-		Service: service,
-		Module:  fixtureResolvedModule(t, project, service, "petclinic"),
+		Module: fixtureResolvedModule(t, project, service, "petclinic"),
 		EnvironmentValue: map[string]string{
 			"AZURE_ENV_NAME":                   "dev",
 			"AZURE_CONTAINER_REGISTRY_NAME":    "registry",

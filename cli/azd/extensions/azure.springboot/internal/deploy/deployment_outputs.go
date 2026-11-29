@@ -69,11 +69,6 @@ func (v *azureDeploymentOutputVerifier) Verify(
 			}
 		}
 	}
-	if !binding.Original {
-		if err := validateCurrentDeploymentOutputs(database, values, binding.Outputs); err != nil {
-			return nil, err
-		}
-	}
 	if err := validateProvisionedBindings(database, binding.Values); err != nil {
 		return nil, err
 	}
@@ -87,8 +82,8 @@ func (v *azureDeploymentOutputVerifier) Verify(
 			required = append(required, database.AppIdentity.ResourceID)
 		}
 	}
-	if binding.Original {
-		required = append(required, binding.Values["CONTAINER_APP_ENVIRONMENT_ID"])
+	if envID := strings.TrimSpace(binding.Values["CONTAINER_APP_ENVIRONMENT_ID"]); envID != "" {
+		required = append(required, envID)
 	}
 	for _, resourceID := range required {
 		if err := binding.requireResource(resourceID); err != nil {
@@ -108,126 +103,6 @@ func decodeDeploymentOutputs(raw any) (currentDeploymentOutputs, error) {
 		return nil, fmt.Errorf("decoding current root deployment outputs: %w", err)
 	}
 	return document, nil
-}
-
-func validateCurrentDeploymentOutputs(
-	database springmodel.ResolvedDatabase,
-	values map[string]string,
-	outputs currentDeploymentOutputs,
-) error {
-	bindings := []struct {
-		name          string
-		caseSensitive bool
-	}{
-		{springmodel.PostgresServerIDEnv, false},
-		{springmodel.PostgresServerNameEnv, false},
-		{springmodel.PostgresHostEnv, false},
-		{springmodel.PostgresDatabaseEnv, true},
-		{springmodel.PostgresAdministratorEnv, true},
-		{springmodel.ContainerAppIDEnv, false},
-	}
-	if database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity {
-		if database.AppIdentity == nil {
-			return validationError(
-				"missing_database_app_identity",
-				"the discovered Spring application identity is unavailable",
-				"restore the current application identity configuration and deployment outputs",
-			)
-		}
-		if database.AppIdentity.Type == springmodel.DatabaseAppIdentityTypeSystemAssigned {
-			bindings = append(bindings, struct {
-				name          string
-				caseSensitive bool
-			}{springmodel.ServiceIdentityPrincipalIDEnv, false})
-		} else {
-			bindings = append(
-				bindings,
-				struct {
-					name          string
-					caseSensitive bool
-				}{springmodel.ServiceIdentityIDEnv, false},
-				struct {
-					name          string
-					caseSensitive bool
-				}{springmodel.ServiceIdentityClientIDEnv, false},
-				struct {
-					name          string
-					caseSensitive bool
-				}{springmodel.ServiceIdentityPrincipalIDEnv, false},
-			)
-		}
-	}
-	currentValues := make(map[string]string, len(bindings))
-	for _, binding := range bindings {
-		output, emitted, err := findDeploymentOutput(outputs, binding.name)
-		if err != nil {
-			return err
-		}
-		current, isString := output.Value.(string)
-		if emitted && (!strings.EqualFold(output.Type, "string") || !isString) {
-			return validationError(
-				"invalid_current_deployment_output",
-				fmt.Sprintf("current root deployment output %s is not a plain string", binding.name),
-				"restore the authored root Bicep output contract and rerun provision",
-			)
-		}
-		persisted := values[binding.name]
-		matches := current == persisted
-		if !binding.caseSensitive {
-			matches = strings.EqualFold(current, persisted)
-		}
-		if !emitted || strings.TrimSpace(current) == "" || strings.TrimSpace(persisted) == "" || !matches {
-			return validationError(
-				"stale_or_missing_current_deployment_output",
-				fmt.Sprintf("%s was not emitted consistently by the current root deployment", binding.name),
-				"restore the authored root Bicep output contract and rerun azd provision",
-			)
-		}
-		currentValues[binding.name] = current
-	}
-	serverID := currentValues[springmodel.PostgresServerIDEnv]
-	if !strings.EqualFold(serverID, database.ServerResourceID) {
-		return validationError(
-			"mismatched_postgres_binding",
-			"database.serverResourceId does not match the current PostgreSQL root deployment output",
-			"restore AZURE_POSTGRES_SERVER_ID and use the selected serverResourceId expression",
-		)
-	}
-	databaseName := currentValues[springmodel.PostgresDatabaseEnv]
-	if databaseName != database.Name {
-		return validationError(
-			"mismatched_database_name",
-			"database.databaseName does not match the current PostgreSQL root deployment output",
-			"restore AZURE_POSTGRES_DATABASE and use the authored database name",
-		)
-	}
-	if database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity {
-		switch database.AppIdentity.Type {
-		case springmodel.DatabaseAppIdentityTypeSystemAssigned:
-			if !strings.EqualFold(currentValues[springmodel.ContainerAppIDEnv], database.AppIdentity.ResourceID) {
-				return validationError(
-					"mismatched_database_app_identity",
-					"the discovered system-assigned identity does not belong to the current service application",
-					"restore the current Container App and application principal outputs",
-				)
-			}
-		case springmodel.DatabaseAppIdentityTypeUserAssigned:
-			if !strings.EqualFold(currentValues[springmodel.ServiceIdentityIDEnv], database.AppIdentity.ResourceID) {
-				return validationError(
-					"mismatched_database_app_identity",
-					"the discovered Spring application identity does not match the current service identity output",
-					"restore the current service identity output and use the selected UAMI resourceId expression",
-				)
-			}
-		default:
-			return validationError(
-				"unsupported_database_app_identity",
-				"the discovered Spring application identity type is unsupported",
-				"select the Container App system identity or one attached user-assigned identity",
-			)
-		}
-	}
-	return nil
 }
 
 func findDeploymentOutput(

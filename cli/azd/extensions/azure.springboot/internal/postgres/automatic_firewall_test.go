@@ -92,10 +92,8 @@ func TestAutomaticFirewallVerifiesRuntimeRulesAndRejectsUnrestrictedAccess(t *te
 			prepareErr := prepareAutomaticFirewall(t.Context(), client, identity, binding)
 			if scenario == "success" {
 				require.NoError(t, prepareErr)
-				require.Equal(t, []string{"1.2.3.4"}, binding.OutboundIPs)
 			} else {
 				require.Error(t, prepareErr)
-				require.Empty(t, binding.OutboundIPs)
 			}
 		})
 	}

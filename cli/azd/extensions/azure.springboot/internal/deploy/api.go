@@ -87,9 +87,6 @@ func (b *deploymentBinding) RequireResource(resourceID string) error {
 // DeploymentOutputVerifier reads and verifies root ARM deployment outputs against resolved databases.
 type DeploymentOutputVerifier = deploymentOutputVerifier
 
-// AzureDeploymentOutputVerifier is the live AzdClient-backed DeploymentOutputVerifier.
-type AzureDeploymentOutputVerifier = azureDeploymentOutputVerifier
-
 // NewDeploymentOutputVerifier creates a live DeploymentOutputVerifier.
 func NewDeploymentOutputVerifier(client *azdext.AzdClient) DeploymentOutputVerifier {
 	return newDeploymentOutputVerifier(client)
@@ -119,13 +116,6 @@ func CheckResourceOwnership(
 	return checkResourceOwnership(ctx, client, envName, values, resourceID, tags)
 }
 
-// ReadDeploymentBinding reads and verifies the current root deployment and bound Container Apps.
-func ReadDeploymentBinding(
-	ctx context.Context, client *azdext.AzdClient, envName string, values map[string]string,
-) (*DeploymentBinding, error) {
-	return readDeploymentBinding(ctx, client, envName, values)
-}
-
 // ResolveProjectServiceModules validates and resolves all Spring service Bicep modules in project.
 func ResolveProjectServiceModules(
 	ctx context.Context, client *azdext.AzdClient, project *azdext.ProjectConfig,
@@ -133,9 +123,11 @@ func ResolveProjectServiceModules(
 	return resolveProjectServiceModules(ctx, client, project)
 }
 
-// TagEqualsPointers checks case-insensitive tag key/value equality on an ARM tag map.
-func TagEqualsPointers(tags map[string]*string, expectedKey, expectedValue string) bool {
-	return tagEqualsPointers(tags, expectedKey, expectedValue)
+// ResolveServiceModule validates and resolves a single Spring service Bicep module in project.
+func ResolveServiceModule(
+	ctx context.Context, client *azdext.AzdClient, project *azdext.ProjectConfig, service *azdext.ServiceConfig,
+) (*resolvedServiceModule, error) {
+	return resolveServiceModule(ctx, client, project, service)
 }
 
 // HasSystemAssignedIdentity reports whether identity enables system-assigned managed identity.

@@ -13,7 +13,7 @@ import (
 )
 
 func TestNonDisclosureErrorRedactsURLCredentialsContainingApostrophe(t *testing.T) {
-	err := nonDisclosureError(errors.New(
+	err := NonDisclosureError(errors.New(
 		"request https://user:pa'ss@example.test/download?sig=secret failed",
 	))
 
@@ -27,7 +27,7 @@ func TestNonDisclosureErrorRedactsURLCredentialsContainingApostrophe(t *testing.
 }
 
 func TestNonDisclosureErrorRedactsWholeMalformedURLCandidate(t *testing.T) {
-	err := nonDisclosureError(errors.New(
+	err := NonDisclosureError(errors.New(
 		"request https://user:password@example.test/%zz?sig=secret failed",
 	))
 

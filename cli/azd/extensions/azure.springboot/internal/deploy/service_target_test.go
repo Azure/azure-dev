@@ -58,8 +58,8 @@ func (r *packagingResources) Endpoints(context.Context, *azdext.TargetResource) 
 	return []string{"https://actual.azurecontainerapps.io"}, nil
 }
 
-func (r *packagingResources) WaitReady(context.Context, *azdext.TargetResource) error {
-	return nil
+func (r *packagingResources) WaitReady(context.Context, *azdext.TargetResource) (string, error) {
+	return "actual.azurecontainerapps.io", nil
 }
 
 func TestServiceDeployPreservesModuleImageBindingAndEndpointArtifacts(t *testing.T) {

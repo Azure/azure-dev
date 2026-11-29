@@ -67,9 +67,6 @@ func newServiceTarget(
 }
 
 func (t *serviceTarget) Initialize(ctx context.Context, serviceConfig *azdext.ServiceConfig) error {
-	t.moduleMu.Lock()
-	t.resolvedModules = nil
-	t.moduleMu.Unlock()
 	projectResponse, err := t.client.Project().Get(ctx, &azdext.EmptyRequest{})
 	if err != nil {
 		return fmt.Errorf("getting the azd project for Spring service validation: %w", err)
@@ -77,12 +74,15 @@ func (t *serviceTarget) Initialize(ctx context.Context, serviceConfig *azdext.Se
 	if err := packaging.ValidateSpringBuild(projectResponse.GetProject(), serviceConfig); err != nil {
 		return err
 	}
-	modules, err := resolveProjectServiceModules(ctx, t.client, projectResponse.GetProject())
+	module, err := resolveServiceModule(ctx, t.client, projectResponse.GetProject(), serviceConfig)
 	if err != nil {
 		return err
 	}
 	t.moduleMu.Lock()
-	t.resolvedModules = modules
+	if t.resolvedModules == nil {
+		t.resolvedModules = map[string]*resolvedServiceModule{}
+	}
+	t.resolvedModules[serviceConfig.GetName()] = module
 	t.moduleMu.Unlock()
 	return t.validator.ValidateService(ctx, serviceConfig, projectResponse.GetProject())
 }
@@ -266,11 +266,10 @@ func (t *serviceTarget) Deploy(
 	module := t.resolvedModules[serviceConfig.GetName()]
 	t.moduleMu.Unlock()
 	if module == nil {
-		modules, err := resolveProjectServiceModules(ctx, t.client, project)
+		module, err = resolveServiceModule(ctx, t.client, project, serviceConfig)
 		if err != nil {
 			return nil, err
 		}
-		module = modules[serviceConfig.GetName()]
 	}
 	envName, values, err := t.environments.Values(ctx)
 	if err != nil {
@@ -289,11 +288,7 @@ func (t *serviceTarget) Deploy(
 		SubscriptionID:   targetResource.GetSubscriptionId(),
 		ResourceGroup:    targetResource.GetResourceGroupName(),
 		ServiceName:      serviceConfig.GetName(),
-		Project:          project,
-		Service:          serviceConfig,
-		EnvironmentName:  envName,
 		EnvironmentValue: deploymentValues,
-		ImageName:        imageName,
 		Module:           module,
 	}, progress)
 	if err != nil {
@@ -319,12 +314,18 @@ func (t *serviceTarget) Deploy(
 		return nil, fmt.Errorf("resolving the deployed Container App: %w", err)
 	}
 	progress("Waiting for Spring Boot service readiness")
-	if err := t.resources.WaitReady(ctx, deployedTarget); err != nil {
-		return nil, err
-	}
-	endpoints, err := t.resources.Endpoints(ctx, deployedTarget)
+	fqdn, err := t.resources.WaitReady(ctx, deployedTarget)
 	if err != nil {
 		return nil, err
+	}
+	var endpoints []string
+	if trimmed := strings.TrimSpace(fqdn); trimmed != "" {
+		endpoints = []string{"https://" + strings.TrimSuffix(trimmed, "/") + "/"}
+	} else {
+		endpoints, err = t.resources.Endpoints(ctx, deployedTarget)
+		if err != nil {
+			return nil, err
+		}
 	}
 	endpoints, err = selectServiceEndpoints(serviceConfig.GetName(), endpoints, result.Outputs)
 	if err != nil {

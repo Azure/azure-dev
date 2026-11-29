@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -19,10 +20,9 @@ import (
 )
 
 const (
-	containerAppNameEnv = "AZURE_CONTAINER_APP_NAME"
-	containerAppType    = "Microsoft.App/containerApps"
-	azdEnvironmentTag   = "azd-env-name"
-	azdServiceNameTag   = "azd-service-name"
+	containerAppType  = "Microsoft.App/containerApps"
+	azdEnvironmentTag = "azd-env-name"
+	azdServiceNameTag = "azd-service-name"
 )
 
 func tagEqualsPointers(tags map[string]*string, expectedKey, expectedValue string) bool {
@@ -44,7 +44,7 @@ type containerAppResourceService interface {
 		func() (*azdext.TargetResource, error),
 	) (*azdext.TargetResource, error)
 	Endpoints(context.Context, *azdext.TargetResource) ([]string, error)
-	WaitReady(context.Context, *azdext.TargetResource) error
+	WaitReady(context.Context, *azdext.TargetResource) (string, error)
 }
 
 type containerAppSnapshot struct {
@@ -66,6 +66,8 @@ type containerAppReader interface {
 type azureContainerAppResourceService struct {
 	client       *azdext.AzdClient
 	reader       func(context.Context, string) (containerAppReader, error)
+	readerMu     sync.Mutex
+	readers      map[string]containerAppReader
 	pollInterval time.Duration
 	readyTimeout time.Duration
 }
@@ -73,11 +75,37 @@ type azureContainerAppResourceService struct {
 func newContainerAppResourceService(client *azdext.AzdClient) containerAppResourceService {
 	service := &azureContainerAppResourceService{
 		client:       client,
+		readers:      map[string]containerAppReader{},
 		pollInterval: 5 * time.Second,
 		readyTimeout: 10 * time.Minute,
 	}
-	service.reader = service.newReader
+	service.reader = service.cachedReader
 	return service
+}
+
+func (s *azureContainerAppResourceService) cachedReader(
+	ctx context.Context,
+	subscriptionID string,
+) (containerAppReader, error) {
+	key := strings.ToLower(strings.TrimSpace(subscriptionID))
+	s.readerMu.Lock()
+	if existing, ok := s.readers[key]; ok {
+		s.readerMu.Unlock()
+		return existing, nil
+	}
+	s.readerMu.Unlock()
+
+	reader, err := s.newReader(ctx, subscriptionID)
+	if err != nil {
+		return nil, err
+	}
+	s.readerMu.Lock()
+	if s.readers == nil {
+		s.readers = map[string]containerAppReader{}
+	}
+	s.readers[key] = reader
+	s.readerMu.Unlock()
+	return reader, nil
 }
 
 func (s *azureContainerAppResourceService) Resolve(
@@ -110,18 +138,6 @@ func (s *azureContainerAppResourceService) Resolve(
 		defaultTarget, defaultErr = defaultResolver()
 		if defaultErr == nil {
 			candidate = defaultTarget
-		}
-	}
-	if candidate == nil {
-		resourceGroup := strings.TrimSpace(values[springmodel.AzureResourceGroupEnv])
-		resourceName := strings.TrimSpace(values[containerAppNameEnv])
-		if resourceGroup != "" && resourceName != "" {
-			candidate = &azdext.TargetResource{
-				SubscriptionId:    subscriptionID,
-				ResourceGroupName: resourceGroup,
-				ResourceName:      resourceName,
-				ResourceType:      containerAppType,
-			}
 		}
 	}
 	if candidate == nil {
@@ -303,10 +319,10 @@ func (s *azureContainerAppResourceService) Endpoints(
 func (s *azureContainerAppResourceService) WaitReady(
 	ctx context.Context,
 	target *azdext.TargetResource,
-) error {
+) (string, error) {
 	reader, err := s.reader(ctx, target.GetSubscriptionId())
 	if err != nil {
-		return err
+		return "", err
 	}
 	readyContext, cancel := context.WithTimeout(ctx, s.readyTimeout)
 	defer cancel()
@@ -316,17 +332,17 @@ func (s *azureContainerAppResourceService) WaitReady(
 	for {
 		app, err := reader.Get(readyContext, target.GetResourceGroupName(), target.GetResourceName())
 		if err != nil {
-			return fmt.Errorf("reading Container App readiness: %w", err)
+			return "", fmt.Errorf("reading Container App readiness: %w", nonDisclosureError(err))
 		}
 		if strings.EqualFold(app.ProvisioningState, "Failed") {
-			return errors.New("Container App provisioning failed")
+			return "", errors.New("Container App provisioning failed")
 		}
 		if app.LatestRevisionName != "" && app.LatestReadyRevisionName == app.LatestRevisionName {
-			return nil
+			return app.Fqdn, nil
 		}
 		select {
 		case <-readyContext.Done():
-			return fmt.Errorf("waiting for Container App readiness: %w", readyContext.Err())
+			return "", fmt.Errorf("waiting for Container App readiness: %w", readyContext.Err())
 		case <-ticker.C:
 		}
 	}

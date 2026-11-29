@@ -41,11 +41,7 @@ type moduleDeploymentRequest struct {
 	SubscriptionID   string
 	ResourceGroup    string
 	ServiceName      string
-	Project          *azdext.ProjectConfig
-	Service          *azdext.ServiceConfig
-	EnvironmentName  string
 	EnvironmentValue map[string]string
-	ImageName        string
 	Module           *resolvedServiceModule
 }
 
@@ -296,7 +292,31 @@ func resolveProjectServiceModules(
 	client *azdext.AzdClient,
 	project *azdext.ProjectConfig,
 ) (map[string]*resolvedServiceModule, error) {
-	services := springmodel.SpringServices(project)
+	return resolveServiceModules(ctx, client, project, springmodel.SpringServices(project))
+}
+
+func resolveServiceModule(
+	ctx context.Context,
+	client *azdext.AzdClient,
+	project *azdext.ProjectConfig,
+	service *azdext.ServiceConfig,
+) (*resolvedServiceModule, error) {
+	if service == nil {
+		return nil, validationError("missing_service_config", "service configuration is missing", "check azure.yaml")
+	}
+	modules, err := resolveServiceModules(ctx, client, project, []*azdext.ServiceConfig{service})
+	if err != nil {
+		return nil, err
+	}
+	return modules[service.GetName()], nil
+}
+
+func resolveServiceModules(
+	ctx context.Context,
+	client *azdext.AzdClient,
+	project *azdext.ProjectConfig,
+	services []*azdext.ServiceConfig,
+) (map[string]*resolvedServiceModule, error) {
 	if len(services) == 0 {
 		return map[string]*resolvedServiceModule{}, nil
 	}

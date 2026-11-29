@@ -11,7 +11,7 @@ import (
 )
 
 func TestNonDisclosureErrorRedactsURLCredentials(t *testing.T) {
-	err := nonDisclosureError(errors.New(
+	err := NonDisclosureError(errors.New(
 		"request https://user:password@example.test/download?sig=secret&token=value#fragment failed",
 	))
 
@@ -26,7 +26,7 @@ func TestNonDisclosureErrorRedactsURLCredentials(t *testing.T) {
 }
 
 func TestNonDisclosureErrorRedactsNonHTTPURLCredentials(t *testing.T) {
-	err := nonDisclosureError(errors.New(
+	err := NonDisclosureError(errors.New(
 		"repository maven://user:password@example.test/releases?token=secret#fragment failed",
 	))
 

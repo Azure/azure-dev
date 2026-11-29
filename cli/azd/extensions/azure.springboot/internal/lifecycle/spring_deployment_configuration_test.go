@@ -316,7 +316,6 @@ func TestMultiModuleProjectResolvesPostgresAndDatabaseFreeServices(t *testing.T)
 	principalID := "22222222-3333-4444-5555-666666666666"
 
 	binding := &deploy.DeploymentBinding{
-		Original: true,
 		Values: map[string]string{
 			springmodel.PostgresServerIDEnv:           serverID,
 			springmodel.PostgresHostEnv:               "actual.example",
@@ -471,8 +470,7 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 		merged := maps.Clone(envValues)
 		maps.Copy(merged, base)
 		return &deploy.DeploymentBinding{
-			Original: true,
-			Values:   merged,
+			Values: merged,
 			Resources: map[string]bool{
 				strings.ToLower(serverID):                          true,
 				strings.ToLower(serverID + "/databases/customers"): true,
@@ -529,7 +527,7 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 		identity: &deploy.DeveloperIdentity{ObjectID: adminOID, UserAccessTenantID: tenantID},
 	}
 	var reconciled []string
-	liveVerifier := &deploy.AzureDeploymentOutputVerifier{}
+	liveVerifier := deploy.NewDeploymentOutputVerifier(nil)
 	runtime := &Runtime{
 		environments: store,
 		identities:   identities,

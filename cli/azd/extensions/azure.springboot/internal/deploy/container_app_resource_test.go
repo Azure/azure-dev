@@ -209,7 +209,9 @@ func TestContainerAppResourceWaitReadyAndEndpoints(t *testing.T) {
 		ResourceName:      "app",
 	}
 
-	require.NoError(t, resources.WaitReady(t.Context(), target))
+	fqdn, err := resources.WaitReady(t.Context(), target)
+	require.NoError(t, err)
+	require.Equal(t, "app.example.test", fqdn)
 	endpoints, err := resources.Endpoints(t.Context(), target)
 	require.NoError(t, err)
 	require.Equal(t, []string{"https://app.example.test/"}, endpoints)
@@ -231,7 +233,7 @@ func TestContainerAppResourceWaitReadyHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := resources.WaitReady(ctx, &azdext.TargetResource{
+	_, err := resources.WaitReady(ctx, &azdext.TargetResource{
 		SubscriptionId:    "sub",
 		ResourceGroupName: "rg",
 		ResourceName:      "app",

@@ -685,7 +685,7 @@ func (r *Runtime) PreBuild(ctx context.Context, args *azdext.ServiceEventArgs) e
 		return err
 	}
 	if r.client != nil {
-		if _, err := deploy.ResolveProjectServiceModules(ctx, r.client, args.Project); err != nil {
+		if _, err := deploy.ResolveServiceModule(ctx, r.client, args.Project, args.Service); err != nil {
 			return err
 		}
 	}
@@ -721,7 +721,7 @@ func (r *Runtime) reconcileService(ctx context.Context, args *azdext.ServiceEven
 		return err
 	}
 	if r.client != nil {
-		if _, err := deploy.ResolveProjectServiceModules(ctx, r.client, args.Project); err != nil {
+		if _, err := deploy.ResolveServiceModule(ctx, r.client, args.Project, args.Service); err != nil {
 			return err
 		}
 	}

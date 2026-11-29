@@ -20,14 +20,12 @@ import (
 )
 
 type deploymentBinding struct {
-	ID          string
-	Resources   map[string]bool
-	Values      map[string]string
-	Outputs     currentDeploymentOutputs
-	Original    bool
-	OutboundIPs []string
-	App         *armappcontainers.ContainerApp
-	Apps        map[string]*armappcontainers.ContainerApp
+	ID        string
+	Resources map[string]bool
+	Values    map[string]string
+	Outputs   currentDeploymentOutputs
+	App       *armappcontainers.ContainerApp
+	Apps      map[string]*armappcontainers.ContainerApp
 }
 
 type deploymentBindingKey struct{}
@@ -203,10 +201,6 @@ func readDeploymentBinding(
 	binding := &deploymentBinding{
 		ID: selected.GetId(), Values: normalized, Outputs: outputs, Resources: map[string]bool{},
 	}
-	_, binding.Original, err = findDeploymentOutput(outputs, "DATABASE_SERVER_ID")
-	if err != nil {
-		return nil, err
-	}
 	if err := collectDeploymentResources(
 		ctx, credential, identity, normalized[springmodel.AzureResourceGroupEnv], binding.Resources,
 	); err != nil {
@@ -224,7 +218,7 @@ func boundDeploymentValues(
 ) (map[string]string, error) {
 	result := make(map[string]string, len(values)+8)
 	maps.Copy(result, values)
-	_, original, err := findDeploymentOutput(outputs, "DATABASE_SERVER_ID")
+	_, hasDatabase, err := findDeploymentOutput(outputs, "DATABASE_SERVER_ID")
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +231,7 @@ func boundDeploymentValues(
 		if err != nil {
 			return nil, err
 		}
-		if !present && !original {
+		if !present && !hasDatabase {
 			continue
 		}
 		value, stringValue := output.Value.(string)
@@ -250,7 +244,7 @@ func boundDeploymentValues(
 		}
 		result[binding.internal] = value
 	}
-	if !original {
+	if !hasDatabase {
 		return result, nil
 	}
 	for _, binding := range []struct{ authored, internal string }{
@@ -297,7 +291,6 @@ func boundDeploymentValues(
 		return nil, err
 	}
 	result[springmodel.PostgresServerNameEnv] = server.Name
-	// The legacy output contract has no database-name output; persisted selections are not deployment evidence.
 	delete(result, springmodel.PostgresDatabaseEnv)
 	return result, nil
 }

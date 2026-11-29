@@ -29,19 +29,6 @@ func redactURLs(text string) string {
 
 // NonDisclosureError redacts URL credentials, query parameters, and fragments from errors.
 func NonDisclosureError(err error) error {
-	return nonDisclosureError(err)
-}
-
-type redactedSentinelError struct {
-	message  string
-	sentinel error
-}
-
-func (e *redactedSentinelError) Error() string { return e.message }
-
-func (e *redactedSentinelError) Unwrap() error { return e.sentinel }
-
-func nonDisclosureError(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -55,3 +42,12 @@ func nonDisclosureError(err error) error {
 		return errors.New(sanitized)
 	}
 }
+
+type redactedSentinelError struct {
+	message  string
+	sentinel error
+}
+
+func (e *redactedSentinelError) Error() string { return e.message }
+
+func (e *redactedSentinelError) Unwrap() error { return e.sentinel }

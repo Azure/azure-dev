@@ -1664,9 +1664,14 @@ func TestPlannedOutputsMatchSelectedTemplate(t *testing.T) {
 
 func TestDestroyPreservesExistingProjectBindings(t *testing.T) {
 	t.Parallel()
+	saved := []byte(`{"version":1,"environmentName":"other"}`)
+	env := &resolveEnvStubEnvServer{envName: "dev", config: map[string][]byte{accountPurgeConfigKey: saved}}
 	p := &FoundryProvisioningProvider{
+		azdClient:                newResolveEnvTestClient(t, env, &resolveEnvStubPromptServer{}),
+		envName:                  "dev",
 		brownfieldEndpoint:       "https://account.services.ai.azure.com/api/projects/project",
 		existingProjectReuseOnly: true,
+		accountPurge:             &accountPurgeRecord{},
 	}
 	result, err := p.Destroy(
 		t.Context(),
@@ -1675,6 +1680,9 @@ func TestDestroyPreservesExistingProjectBindings(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Empty(t, result.InvalidatedEnvKeys)
+	assert.Nil(t, p.accountPurge)
+	assert.Equal(t, saved, env.config[accountPurgeConfigKey])
+	assert.Zero(t, env.configUnsetN)
 }
 
 func TestDestroyPreservesNonOwningExistingProjectModes(t *testing.T) {

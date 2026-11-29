@@ -2016,8 +2016,12 @@ func (p *FoundryProvisioningProvider) Destroy(
 	if err := p.requireACRReuse(); err != nil {
 		return nil, err
 	}
-	if err := p.loadAccountPurge(ctx); err != nil {
-		return nil, err
+	if p.brownfieldEndpoint == "" {
+		if err := p.loadAccountPurge(ctx); err != nil {
+			return nil, err
+		}
+	} else {
+		p.accountPurge = nil
 	}
 	if p.brownfieldEndpoint != "" {
 		if p.existingProjectReuseOnly {

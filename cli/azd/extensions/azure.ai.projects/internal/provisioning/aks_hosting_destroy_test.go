@@ -858,15 +858,18 @@ func TestDestroyBYOAKSLeavesUnaffectedAccountsOnGroupPath(t *testing.T) {
 			assignedIdentity: hostingDestroyIdentity, hostingType: "ManagedCluster", hostingIdentity: hostingDestroyIdentity},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			p, _ := acrTestProvider(t)
+			p, env := acrTestProvider(t)
 			p.rgExplicit = true
 			p.credential = acrTestCredential{}
 			existingAccountID := strings.Replace(hostingDestroyAccountB, "/foundry/", "/external/", 1)
+			saved := []byte(`{"version":1,"environmentName":"other"}`)
 			if tt.existingProject {
 				p.brownfieldEndpoint = "https://existing.services.ai.azure.com/api/projects/project"
 				p.existingProjectID = existingAccountID + "/projects/project"
 				p.existingAcrMode = "none"
 				p.foundryRGOwnerID = hostingDestroyGroupID
+				p.accountPurge = &accountPurgeRecord{}
+				env.config = map[string][]byte{accountPurgeConfigKey: saved}
 			}
 			deploymentID := "/subscriptions/sub/providers/Microsoft.Resources/deployments/" + p.deploymentName()
 			var deleted []string
@@ -939,6 +942,11 @@ func TestDestroyBYOAKSLeavesUnaffectedAccountsOnGroupPath(t *testing.T) {
 			require.NotNil(t, result)
 			assert.Equal(t, tt.wantHostingRead, hostingRead)
 			assert.Equal(t, []string{hostingDestroyGroupID, deploymentID}, deleted)
+			if tt.existingProject {
+				assert.Nil(t, p.accountPurge)
+				assert.Equal(t, saved, env.config[accountPurgeConfigKey])
+				assert.Zero(t, env.configUnsetN)
+			}
 		})
 	}
 }

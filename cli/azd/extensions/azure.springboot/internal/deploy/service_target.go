@@ -128,9 +128,6 @@ func (t *serviceTarget) Package(
 			"run the command from an initialized azd project",
 		)
 	}
-	if _, err := ReadOfflineServiceDatasource(ctx, project, serviceConfig, serviceContext); err != nil {
-		return nil, err
-	}
 	for _, artifacts := range [][]*azdext.Artifact{serviceContext.GetBuild(), serviceContext.GetPackage()} {
 		for _, artifact := range artifacts {
 			if artifact.GetKind() == azdext.ArtifactKind_ARTIFACT_KIND_CONTAINER {

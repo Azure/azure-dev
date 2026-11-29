@@ -41,16 +41,16 @@ func TestSpringPackagedResourcesReplaceHostSource(t *testing.T) {
 		{"BOOT-INF/lib/postgresql-42.jar", ""},
 		{"BOOT-INF/lib/azure-identity-extensions-1.jar", ""},
 	})
-	config, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root, jarPath: jar, deployed: true})
+	config, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root, JarPath: jar})
 	require.NoError(t, err)
 	value, present, err := config.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
 	require.True(t, present)
 	require.Equal(t, "packaged-profile", value)
 	require.NotNil(t, config.packaged)
-	require.True(t, config.packaged.postgresql)
-	require.True(t, config.packaged.azureIdentity)
-	require.False(t, config.packaged.h2)
+	require.True(t, config.packaged.PostgreSQL)
+	require.True(t, config.packaged.AzureIdentity)
+	require.False(t, config.packaged.H2)
 }
 
 func TestSpringPackagedResourcesRejectAmbiguityAndTraversal(t *testing.T) {
@@ -79,11 +79,11 @@ func TestSpringRuntimeDependenciesExcludeTestScope(t *testing.T) {
 <groupId>com.azure</groupId><artifactId>azure-identity-extensions</artifactId><scope>provided</scope>
 </dependency>
 </dependencies></project>`})
-	dependencies, err := readSpringDependencies(t.Context(), root)
+	dependencies, err := readSpringDependenciesInProject(t.Context(), root, root)
 	require.NoError(t, err)
-	require.False(t, dependencies.h2)
-	require.True(t, dependencies.postgresql)
-	require.True(t, dependencies.azureIdentity)
+	require.False(t, dependencies.H2)
+	require.True(t, dependencies.PostgreSQL)
+	require.True(t, dependencies.AzureIdentity)
 }
 
 func TestSpringProfileDependenciesRequirePackagedEvidenceOnlyForNonTestScope(t *testing.T) {
@@ -101,10 +101,10 @@ func TestSpringProfileDependenciesRequirePackagedEvidenceOnlyForNonTestScope(t *
 <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><scope>` +
 				test.scope + `</scope></dependency>
 </dependencies></profile></profiles></project>`})
-			dependencies, err := readSpringDependencies(t.Context(), root)
+			dependencies, err := readSpringDependenciesInProject(t.Context(), root, root)
 			if test.expectedErr == "" {
 				require.NoError(t, err)
-				require.Equal(t, springDependencies{}, dependencies)
+				require.Equal(t, Dependencies{}, dependencies)
 			} else {
 				require.ErrorContains(t, err, test.expectedErr)
 			}
@@ -121,7 +121,7 @@ func TestDatabaseFreeDependencyEvidenceRejectsUnresolvedMavenInputs(t *testing.T
 			<artifactId>spring-boot-starter-web</artifactId><scope>${scope}</scope></dependency></dependencies></project>`,
 	} {
 		root := springConfigFixture(t, map[string]string{"pom.xml": pom})
-		_, err := readSpringDependencies(t.Context(), root)
+		_, err := readSpringDependenciesInProject(t.Context(), root, root)
 		require.ErrorContains(t, err, "packaged JAR evidence")
 	}
 }
@@ -153,7 +153,7 @@ func TestMultiModuleParentPOMDependenciesResolveWithinProjectRoot(t *testing.T) 
 		t.Context(), root, filepath.Join(root, "petclinic-web"),
 	)
 	require.NoError(t, err)
-	require.Equal(t, springDependencies{}, dependencies)
+	require.Equal(t, Dependencies{}, dependencies)
 }
 
 func TestPackagedJDBCEvidenceIsNotDatabaseFree(t *testing.T) {
@@ -178,59 +178,5 @@ func TestPackagedJDBCEvidenceIsNotDatabaseFree(t *testing.T) {
 	require.NoError(t, validatorArchive.reader.Close())
 	discovered, err := inferSpringDatasource(datasourceProperties(t, ""), validatorArchive.dependencies, true)
 	require.NoError(t, err)
-	require.Equal(t, DatabaseNone, discovered.engine)
-}
-
-func writeCustomJar(t *testing.T, path string, entries [][2]string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	// #nosec G304 -- path is constructed by test callers inside t.TempDir().
-	file, err := os.Create(path)
-	require.NoError(t, err)
-	writer := zip.NewWriter(file)
-	for _, entry := range entries {
-		resource, createErr := writer.Create(entry[0])
-		require.NoError(t, createErr)
-		_, writeErr := resource.Write([]byte(entry[1]))
-		require.NoError(t, writeErr)
-	}
-	require.NoError(t, writer.Close())
-	require.NoError(t, file.Close())
-}
-
-func TestEmbeddedJarDependenciesClassifyDrivers(t *testing.T) {
-	root := t.TempDir()
-	localPGJar := filepath.Join(root, "libs", "custom-pg-bundle.jar")
-	writeCustomJar(t, localPGJar, [][2]string{
-		{"org/postgresql/Driver.class", "bytecode"},
-		{"com/azure/identity/extensions/jdbc/postgresql/Plugin.class", "bytecode"},
-	})
-	// #nosec G304 -- localPGJar is created inside t.TempDir() immediately above.
-	nestedBytes, err := os.ReadFile(localPGJar)
-	require.NoError(t, err)
-	bootArchive, err := openSpringArchive(springJarFixture(t, [][2]string{
-		{"BOOT-INF/classes/application.properties", "server.port=8080"},
-		{"BOOT-INF/lib/custom-pg-bundle.jar", string(nestedBytes)},
-	}))
-	require.NoError(t, err)
-	require.NoError(t, bootArchive.reader.Close())
-	require.True(t, bootArchive.dependencies.postgresql)
-	require.True(t, bootArchive.dependencies.azureIdentity)
-
-	vendorJar := filepath.Join(root, "libs", "vendor-driver.jar")
-	writeCustomJar(t, vendorJar, [][2]string{
-		{"META-INF/services/java.sql.Driver", "com.vendor.Driver\n"},
-	})
-	// #nosec G304 -- vendorJar is created inside t.TempDir() immediately above.
-	vendorBytes, err := os.ReadFile(vendorJar)
-	require.NoError(t, err)
-	vendorArchive, err := openSpringArchive(springJarFixture(t, [][2]string{
-		{"BOOT-INF/classes/application.properties", "server.port=8080"},
-		{"BOOT-INF/lib/vendor-driver.jar", string(vendorBytes)},
-	}))
-	require.NoError(t, err)
-	require.NoError(t, vendorArchive.reader.Close())
-	require.True(t, vendorArchive.dependencies.database)
-	_, err = inferSpringDatasource(datasourceProperties(t, ""), vendorArchive.dependencies, true)
-	require.Error(t, err)
+	require.Equal(t, DatabaseNone, discovered.Engine)
 }

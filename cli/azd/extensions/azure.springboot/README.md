@@ -66,11 +66,11 @@ property is rejected before authentication, environment writes, file staging,
 or Azure mutations. The error lists offending property names without printing
 their values.
 
-The extension reads standard Spring properties/YAML, profiles, imports,
-arguments, environment variables, and deployed Container App settings. Final
-deployment validation uses the packaged Spring Boot JAR's classpath resources
-and runtime libraries. H2 requires positive runtime datasource evidence;
-test-only H2, missing configuration, or a PostgreSQL error never becomes H2.
+The extension reads standard Spring classpath properties/YAML, active profiles,
+imports, and deployed Container App environment variables. Final deployment
+validation uses the packaged Spring Boot JAR's classpath resources and runtime
+libraries. H2 requires positive runtime datasource evidence; test-only H2,
+missing configuration, or a PostgreSQL error never becomes H2.
 
 Database-free applications are supported when configuration and dependency
 evidence positively establish that no database integration is present. JDBC,
@@ -91,18 +91,11 @@ launch overrides explicitly supply `spring.datasource.url` and `username`.
 Multiple PostgreSQL `springbootapp` services in one project may target distinct
 databases, roles, and managed identities on the same provisioned PostgreSQL
 Flexible Server (distinct identities cannot share one PostgreSQL role login).
-The standard local `file:./config/*/` search visits
-contained immediate directories in sorted order; deployed reads never
-substitute host external files for container files.
+Deployed reads never substitute host external files for container files.
 
 Discovery supports standard Spring Boot datasource auto-configuration, not
-arbitrary custom Java configuration. A bounded source check rejects recognizable
-custom property sources, bootstrap registrations and datasource factories while
-ignoring comments/string literals. This is not proof of generated or transitive
-code, reflection or arbitrary programmatic configuration. Such customization,
-non-Java bootstrap, mounted application files and custom launch scripts require
-additional runtime evidence that this extension does not provide; do not use
-automatic or complete-block managed access for those applications.
+arbitrary custom Java configuration, non-Java bootstrap, mounted application
+files, or custom launch scripts.
 
 PostgreSQL datasources must use Entra managed-identity authentication. Automatic
 Entra setup requires an effective supported JDBC integration, either the
@@ -112,11 +105,8 @@ selects system-assigned identity; an explicitly configured empty or unresolved
 client ID is rejected. Password-authenticated PostgreSQL datasources and a
 passwordless flag without an effective plugin are rejected.
 
-Focused datasource and deployment tests cover repeated command-line options,
-empty JVM properties, indexed environment profile groups, and both managed
-identity modes. Live lifecycle acceptance requires a separate Azure run. The
-extension maps a verified system-assigned or attached user-assigned identity to
-an ordinary non-admin PostgreSQL login. A configured User remains the Entra
+The extension maps a verified system-assigned or attached user-assigned identity
+to an ordinary non-admin PostgreSQL login. A configured User remains the Entra
 administrator independently of the deploying User.
 
 ### Administrator selection

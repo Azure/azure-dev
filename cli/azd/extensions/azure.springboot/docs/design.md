@@ -40,11 +40,10 @@ JAR contains newer application bytecode.
 ## Datasource discovery
 
 The extension resolves the effective Spring Boot datasource from supported
-classpath properties and YAML, profile activation and groups, imports, command
-line arguments, JVM properties, environment variables, and deployed Container
-App settings. Preparation may retain an unresolved selection when values depend
-on infrastructure outputs. Provisioning and deployment require a final,
-unambiguous selection.
+classpath properties and YAML, active profiles, imports, and deployed Container
+App environment variables. Preparation may retain an unresolved selection when
+values depend on infrastructure outputs. Provisioning and deployment require a
+final, unambiguous selection.
 
 Without a package context, Maven dependency discovery reads its supported POM
 declarations and contained parent POM hierarchy. Test-only dependencies are not
@@ -119,9 +118,8 @@ principal to match `APPLICATION_PRINCIPAL_ID`. User-assigned mode additionally
 requires the selected identity resource and client ID to match the deployment
 outputs and the identity attached to the application.
 
-Recognizable custom datasource factories, custom property sources, bootstrap
-registrations, unsupported external configuration, and ambiguous runtime
-selectors fail closed because source inspection cannot prove their behavior.
+Unsupported external configuration and ambiguous runtime selectors fail closed
+because static configuration inspection cannot prove their behavior.
 
 ## Deployment binding
 

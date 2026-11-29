@@ -22,7 +22,7 @@ func deployedSpringInput(
 	app *armappcontainers.ContainerApp,
 	loadSecrets func(context.Context) (map[string]string, error),
 ) (springmodel.ConfigInput, error) {
-	input := springmodel.ConfigInput{Deployed: true, Environment: map[string]string{}}
+	input := springmodel.ConfigInput{Environment: map[string]string{}}
 	if app == nil || app.Properties == nil || app.Properties.Template == nil ||
 		len(app.Properties.Template.Containers) != 1 || app.Properties.Template.Containers[0] == nil {
 		return input, configurationError("automatic discovery requires one verified application container")
@@ -54,34 +54,21 @@ func deployedSpringInput(
 			input.Environment[name] = *variable.Value
 		}
 	}
-	arguments := []*string{}
 	if len(container.Command) != 0 {
-		arguments = append(arguments, container.Command...)
-	}
-	arguments = append(arguments, container.Args...)
-	var command []string
-	for _, argument := range arguments {
-		if argument == nil {
-			return input, configurationError("the application container returned an invalid command argument")
+		var command []string
+		for _, argument := range append(slices.Clone(container.Command), container.Args...) {
+			if argument == nil {
+				return input, configurationError("the application container returned an invalid command argument")
+			}
+			command = append(command, *argument)
 		}
-		command = append(command, *argument)
-	}
-	if len(container.Command) == 0 {
-		input.Arguments = command
-	} else {
-		if len(command) < 3 || command[0] != "java" {
+		jar := slices.Index(command, "-jar")
+		if len(command) < 3 || command[0] != "java" || jar < 1 || jar+1 >= len(command) ||
+			command[jar+1] != "/app/application.jar" {
 			return input, configurationError(
 				"custom application launch scripts cannot establish effective Spring configuration",
 			)
 		}
-		jar := slices.Index(command, "-jar")
-		if jar < 1 || jar+1 >= len(command) || command[jar+1] != "/app/application.jar" {
-			return input, configurationError(
-				"the container launch command does not select the verified packaged application",
-			)
-		}
-		input.JVM = command[1:jar]
-		input.Arguments = command[jar+2:]
 	}
 	if len(secretRefs) != 0 {
 		if loadSecrets == nil {
@@ -189,11 +176,8 @@ func (r *Runtime) readServiceDatasource(
 	if err != nil {
 		return nil, err
 	}
-	if err := springmodel.ValidateStandardBootstrap(ctx, root); err != nil {
-		return nil, err
-	}
 	input := springmodel.ConfigInput{
-		Root: root, Deployed: true, Environment: map[string]string{}, AllowPending: !requireFinal,
+		Root: root, Environment: map[string]string{}, AllowPending: !requireFinal,
 	}
 	binding, bound := ctx.Value(deploy.DeploymentBindingKey{}).(*deploy.DeploymentBinding)
 	if requireFinal {

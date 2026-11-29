@@ -99,8 +99,6 @@ func TestDeployedSpringConfigurationResolvesActualSecretReferencesAndLaunchArgum
 	})
 	require.NoError(t, err)
 	require.Equal(t, "resolved-secret", input.Environment["SPRING_DATASOURCE_PASSWORD"])
-	require.Equal(t, []string{"-Dspring.profiles.active=prod"}, input.JVM)
-	require.Equal(t, []string{"--spring.datasource.username=actual_app"}, input.Arguments)
 	_, err = deployedSpringInput(t.Context(), app, nil)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "database-password")

@@ -5,7 +5,6 @@ package springmodel
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -17,18 +16,10 @@ import (
 	"strings"
 )
 
-type springDependencies struct {
-	database      bool
-	h2            bool
-	postgresql    bool
-	azureIdentity bool
-	azureJDBC     bool
-}
-
 type springArchive struct {
 	reader       *zip.ReadCloser
 	resources    map[string]*zip.File
-	dependencies springDependencies
+	dependencies Dependencies
 }
 
 func openSpringArchive(filename string) (*springArchive, error) {
@@ -60,9 +51,6 @@ func openSpringArchive(filename string) (*springArchive, error) {
 		}
 		if name, present := strings.CutPrefix(file.Name, "BOOT-INF/lib/"); present && strings.HasSuffix(name, ".jar") {
 			mergeSpringDependencies(&archive.dependencies, classifyLibraryJarName(name))
-			if nested, ok := classifyEmbeddedJar(file); ok {
-				mergeSpringDependencies(&archive.dependencies, nested)
-			}
 		}
 	}
 	if len(archive.resources) == 0 {
@@ -111,10 +99,6 @@ func readSpringConfigurationData(reader io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-func readSpringDependencies(ctx context.Context, root string) (springDependencies, error) {
-	return readSpringDependenciesInProject(ctx, root, root)
-}
-
 type mavenPOMDeclaration struct {
 	Group    string `xml:"groupId"`
 	Artifact string `xml:"artifactId"`
@@ -160,27 +144,27 @@ func readMavenPOM(pomPath string) (*mavenPOMDeclaration, error) {
 
 func readSpringDependenciesInProject(
 	ctx context.Context, projectRoot, serviceRoot string,
-) (springDependencies, error) {
+) (Dependencies, error) {
 	if err := ctx.Err(); err != nil {
-		return springDependencies{}, err
+		return Dependencies{}, err
 	}
 
 	resolvedProject, err := filepath.Abs(projectRoot)
 	if err != nil {
-		return springDependencies{}, err
+		return Dependencies{}, err
 	}
 	resolvedProject, err = filepath.EvalSymlinks(resolvedProject)
 	if err != nil {
-		return springDependencies{}, err
+		return Dependencies{}, err
 	}
 
 	currentPOM, err := filepath.Abs(filepath.Join(serviceRoot, "pom.xml"))
 	if err != nil {
-		return springDependencies{}, err
+		return Dependencies{}, err
 	}
 	currentPOM, err = filepath.EvalSymlinks(currentPOM)
 	if err != nil {
-		return springDependencies{}, configurationError(
+		return Dependencies{}, configurationError(
 			"the application Maven dependency declaration cannot be read",
 		)
 	}
@@ -190,11 +174,10 @@ func readSpringDependenciesInProject(
 	const maxParentDepth = 8
 	unresolvedExternalParent := false
 
-	for depth := range maxParentDepth {
-		_ = depth
+	for range maxParentDepth {
 		key := strings.ToLower(currentPOM)
 		if visited[key] {
-			return springDependencies{}, configurationError(
+			return Dependencies{}, configurationError(
 				"the application Maven parent hierarchy contains a cycle",
 			)
 		}
@@ -202,12 +185,12 @@ func readSpringDependenciesInProject(
 
 		pom, err := readMavenPOM(currentPOM)
 		if err != nil {
-			return springDependencies{}, err
+			return Dependencies{}, err
 		}
 		for _, profile := range pom.Profiles {
 			for _, dep := range profile.Dependencies {
 				if dep.Scope != "test" {
-					return springDependencies{}, configurationError(
+					return Dependencies{}, configurationError(
 						"Maven profile dependencies require packaged JAR evidence",
 					)
 				}
@@ -219,7 +202,7 @@ func readSpringDependenciesInProject(
 			}
 			if dep.Group == "" || dep.Artifact == "" ||
 				strings.Contains(dep.Group+dep.Artifact+dep.Scope, "${") {
-				return springDependencies{}, configurationError(
+				return Dependencies{}, configurationError(
 					"unresolved Maven runtime dependencies require packaged JAR evidence",
 				)
 			}
@@ -245,8 +228,8 @@ func readSpringDependenciesInProject(
 	}
 
 	result := springDependenciesFromCoordinates(coordinates)
-	if !result.h2 && !result.postgresql && unresolvedExternalParent {
-		return springDependencies{}, configurationError(
+	if !result.H2 && !result.PostgreSQL && unresolvedExternalParent {
+		return Dependencies{}, configurationError(
 			"inherited Maven runtime dependencies require packaged JAR evidence",
 		)
 	}
@@ -291,96 +274,48 @@ func resolveContainedParentPOM(
 	return resolved, true
 }
 
-func springDependenciesFromCoordinates(coordinates []string) springDependencies {
-	var result springDependencies
+func springDependenciesFromCoordinates(coordinates []string) Dependencies {
+	var result Dependencies
 	for _, coordinate := range coordinates {
 		_, artifact, _ := strings.Cut(coordinate, ":")
-		result.database = result.database || isDatabaseDependency(artifact)
+		result.Database = result.Database || isDatabaseDependency(artifact)
 		switch coordinate {
 		case "com.h2database:h2":
-			result.h2 = true
+			result.H2 = true
 		case "org.postgresql:postgresql":
-			result.postgresql = true
+			result.PostgreSQL = true
 		case "com.azure:azure-identity-extensions":
-			result.azureIdentity = true
+			result.AzureIdentity = true
 		case "com.azure.spring:spring-cloud-azure-starter-jdbc-postgresql":
-			result.azureJDBC, result.azureIdentity, result.postgresql = true, true, true
+			result.AzureJDBC, result.AzureIdentity, result.PostgreSQL = true, true, true
 		}
 	}
 	return result
 }
 
-func mergeSpringDependencies(target *springDependencies, extra springDependencies) {
-	target.database = target.database || extra.database
-	target.h2 = target.h2 || extra.h2
-	target.postgresql = target.postgresql || extra.postgresql
-	target.azureIdentity = target.azureIdentity || extra.azureIdentity
-	target.azureJDBC = target.azureJDBC || extra.azureJDBC
+func mergeSpringDependencies(target *Dependencies, extra Dependencies) {
+	target.Database = target.Database || extra.Database
+	target.H2 = target.H2 || extra.H2
+	target.PostgreSQL = target.PostgreSQL || extra.PostgreSQL
+	target.AzureIdentity = target.AzureIdentity || extra.AzureIdentity
+	target.AzureJDBC = target.AzureJDBC || extra.AzureJDBC
 }
 
-func classifyLibraryJarName(name string) springDependencies {
+func classifyLibraryJarName(name string) Dependencies {
 	lower := strings.ToLower(name)
-	result := springDependencies{database: isDatabaseDependency(lower)}
+	result := Dependencies{Database: isDatabaseDependency(lower)}
 	switch {
 	case strings.HasPrefix(lower, "h2-") || lower == "h2.jar":
-		result.h2, result.database = true, true
+		result.H2, result.Database = true, true
 	case strings.HasPrefix(lower, "postgresql-") || lower == "postgresql.jar":
-		result.postgresql, result.database = true, true
+		result.PostgreSQL, result.Database = true, true
 	case strings.HasPrefix(lower, "azure-identity-extensions-") || lower == "azure-identity-extensions.jar":
-		result.azureIdentity = true
+		result.AzureIdentity = true
 	case strings.HasPrefix(lower, "spring-cloud-azure-starter-jdbc-postgresql-") ||
 		lower == "spring-cloud-azure-starter-jdbc-postgresql.jar":
-		result.azureJDBC, result.database = true, true
+		result.AzureJDBC, result.Database = true, true
 	}
 	return result
-}
-
-func classifyDriverJarEntries(files []*zip.File) springDependencies {
-	var result springDependencies
-	var coordinates []string
-	for _, entry := range files {
-		name := entry.Name
-		switch {
-		case name == "org/h2/Driver.class":
-			result.h2, result.database = true, true
-		case name == "org/postgresql/Driver.class":
-			result.postgresql, result.database = true, true
-		case strings.HasPrefix(name, "com/azure/identity/extensions/"):
-			result.azureIdentity = true
-		case name == "META-INF/services/java.sql.Driver" ||
-			name == "META-INF/services/io.r2dbc.spi.ConnectionFactoryProvider":
-			result.database = true
-		case strings.HasPrefix(name, "META-INF/maven/"):
-			parts := strings.Split(strings.TrimPrefix(name, "META-INF/maven/"), "/")
-			if len(parts) >= 3 && parts[0] != "" && parts[1] != "" {
-				coordinates = append(coordinates, parts[0]+":"+parts[1])
-			}
-		}
-	}
-	if len(coordinates) > 0 {
-		mergeSpringDependencies(&result, springDependenciesFromCoordinates(coordinates))
-	}
-	return result
-}
-
-func classifyEmbeddedJar(file *zip.File) (springDependencies, bool) {
-	const maxEmbeddedJarBytes = 64 * 1024 * 1024
-	if file == nil || file.UncompressedSize64 == 0 || file.UncompressedSize64 > maxEmbeddedJarBytes {
-		return springDependencies{}, false
-	}
-	reader, err := file.Open()
-	if err != nil {
-		return springDependencies{}, false
-	}
-	data, readErr := io.ReadAll(io.LimitReader(reader, maxEmbeddedJarBytes+1))
-	if errors.Join(readErr, reader.Close()) != nil || len(data) > maxEmbeddedJarBytes {
-		return springDependencies{}, false
-	}
-	nested, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(nested.File) > 50000 {
-		return springDependencies{}, false
-	}
-	return classifyDriverJarEntries(nested.File), true
 }
 
 func isDatabaseDependency(artifact string) bool {

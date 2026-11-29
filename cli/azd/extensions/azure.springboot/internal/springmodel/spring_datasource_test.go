@@ -11,17 +11,13 @@ import (
 
 const testSpringClientID = "11111111-2222-3333-4444-555555555555"
 
-func datasourceProperties(t *testing.T, text string) *springConfiguration {
+func datasourceProperties(t *testing.T, text string) *Configuration {
 	t.Helper()
 	documents, err := parseSpringProperties(text)
 	require.NoError(t, err)
-	raw := springProperties{}
-	for key, value := range documents[0] {
-		raw[key] = springProperty{value, "test"}
-	}
-	properties, err := normalizeSpringProperties(raw)
+	properties, err := normalizeSpringProperties(springProperties(documents[0]))
 	require.NoError(t, err)
-	return &springConfiguration{properties: properties}
+	return &Configuration{properties: properties}
 }
 
 func TestSpringDatasourceDiscoversCurrentDirectHikariPlugin(t *testing.T) {
@@ -34,26 +30,23 @@ spring.datasource.hikari.data-source-properties[azure.clientId]=${AZURE_CLIENT_I
 spring.datasource.hikari.data-source-properties[sslmode]=verify-full
 spring.datasource.hikari.data-source-properties[sslrootcert]=/etc/ssl/certs/ca-certificates.crt
 `)
-	dependencies := springDependencies{postgresql: true, azureIdentity: true}
+	dependencies := Dependencies{PostgreSQL: true, AzureIdentity: true}
 	intent, err := inferSpringDatasource(config, dependencies, false)
 	require.NoError(t, err)
-	require.Equal(t, DatabasePostgreSQL, intent.engine)
-	require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.authentication)
-	require.Equal(t, "petclinic", intent.name)
-	require.Equal(t, "petclinic_app", intent.username)
-	require.True(t, intent.pending)
+	require.Equal(t, DatabasePostgreSQL, intent.Engine)
+	require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.Authentication)
+	require.Equal(t, "petclinic", intent.Name)
+	require.Equal(t, "petclinic_app", intent.Username)
 	config.environment = map[string]string{
 		"POSTGRES_URL":    "jdbc:postgresql://actual.postgres.database.azure.com:5432/petclinic",
 		"AZURE_CLIENT_ID": testSpringClientID,
 	}
 	intent, err = inferSpringDatasource(config, dependencies, true)
 	require.NoError(t, err)
-	require.False(t, intent.pending)
-	require.True(t, intent.clientIDConfigured)
-	require.Equal(t, testSpringClientID, intent.clientID)
-	require.Equal(t, "actual.postgres.database.azure.com", intent.host)
-	require.Equal(t, 5432, intent.port)
-	require.Equal(t, "/etc/ssl/certs/ca-certificates.crt", intent.rootCert)
+	require.True(t, intent.ClientIDConfigured)
+	require.Equal(t, testSpringClientID, intent.ClientID)
+	require.Equal(t, "actual.postgres.database.azure.com", intent.Host)
+	require.Equal(t, 5432, intent.Port)
 }
 
 func TestSpringDatasourceUnresolvedSelectorsAreNotSyntheticPostgresOrH2(t *testing.T) {
@@ -66,15 +59,14 @@ func TestSpringDatasourceUnresolvedSelectorsAreNotSyntheticPostgresOrH2(t *testi
 		config := datasourceProperties(t, selector+"\nspring.datasource.username=app\n"+
 			"spring.datasource.hikari.data-source-properties[authenticationPluginClassName]="+azurePostgreSQLPlugin+"\n"+
 			"spring.datasource.hikari.data-source-properties[azure.managedIdentityEnabled]=true")
-		deps := springDependencies{postgresql: true, h2: true, azureIdentity: true}
+		deps := Dependencies{PostgreSQL: true, H2: true, AzureIdentity: true}
 		intent, err := inferSpringDatasource(config, deps, false)
 		require.NoError(t, err)
-		require.True(t, intent.selectionPending)
-		require.True(t, intent.pending)
-		require.Empty(t, intent.engine)
-		require.Empty(t, intent.authentication)
-		require.Empty(t, intent.host)
-		require.Empty(t, intent.name)
+		require.True(t, intent.SelectionPending)
+		require.Empty(t, intent.Engine)
+		require.Empty(t, intent.Authentication)
+		require.Empty(t, intent.Host)
+		require.Empty(t, intent.Name)
 		_, err = inferSpringDatasource(config, deps, true)
 		require.Error(t, err)
 		config.environment = map[string]string{
@@ -83,8 +75,8 @@ func TestSpringDatasourceUnresolvedSelectorsAreNotSyntheticPostgresOrH2(t *testi
 		}
 		intent, err = inferSpringDatasource(config, deps, true)
 		require.NoError(t, err)
-		require.False(t, intent.selectionPending)
-		require.Equal(t, DatabasePostgreSQL, intent.engine)
+		require.False(t, intent.SelectionPending)
+		require.Equal(t, DatabasePostgreSQL, intent.Engine)
 	}
 }
 func TestSpringDatasourceDriverAndHikariOverridePrecedence(t *testing.T) {
@@ -100,13 +92,13 @@ spring.datasource.hikari.data-source-properties[PGDBNAME]=ignored
 spring.datasource.hikari.data-source-properties[authenticationPluginClassName]=`+azurePostgreSQLPlugin+`
 spring.datasource.hikari.data-source-properties[azure.managedIdentityEnabled]=true
 `)
-	intent, err := inferSpringDatasource(config, springDependencies{postgresql: true, azureIdentity: true}, true)
+	intent, err := inferSpringDatasource(config, Dependencies{PostgreSQL: true, AzureIdentity: true}, true)
 	require.NoError(t, err)
-	require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.authentication)
-	require.Equal(t, "actual", intent.name)
-	require.Equal(t, "actual.example", intent.host)
-	require.Equal(t, 5432, intent.port)
-	require.Equal(t, "url_user", intent.username)
+	require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.Authentication)
+	require.Equal(t, "actual", intent.Name)
+	require.Equal(t, "actual.example", intent.Host)
+	require.Equal(t, 5432, intent.Port)
+	require.Equal(t, "url_user", intent.Username)
 }
 
 func TestSpringDatasourceStarterUsesEffectiveManagedIdentitySelection(t *testing.T) {
@@ -116,16 +108,16 @@ spring.datasource.azure.passwordless-enabled=true
 spring.cloud.azure.credential.managed-identity-enabled=true
 spring.cloud.azure.credential.client-id=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
 spring.datasource.azure.credential.client-id=`+testSpringClientID)
-	intent, err := inferSpringDatasource(config, springDependencies{
-		postgresql: true, azureIdentity: true, azureJDBC: true,
+	intent, err := inferSpringDatasource(config, Dependencies{
+		PostgreSQL: true, AzureIdentity: true, AzureJDBC: true,
 	}, true)
 	require.NoError(t, err)
-	require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.authentication)
-	require.True(t, intent.clientIDConfigured)
-	require.Equal(t, testSpringClientID, intent.clientID)
-	config.properties[springPropertyKey("spring.datasource.password")] = springProperty{"actual-password", "test"}
-	_, err = inferSpringDatasource(config, springDependencies{
-		postgresql: true, azureIdentity: true, azureJDBC: true,
+	require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.Authentication)
+	require.True(t, intent.ClientIDConfigured)
+	require.Equal(t, testSpringClientID, intent.ClientID)
+	config.properties[springPropertyKey("spring.datasource.password")] = "actual-password"
+	_, err = inferSpringDatasource(config, Dependencies{
+		PostgreSQL: true, AzureIdentity: true, AzureJDBC: true,
 	}, true)
 	require.ErrorContains(t, err, "Entra managed identity")
 }
@@ -142,15 +134,15 @@ spring.datasource.azure.passwordless-enabled=true
 spring.datasource.azure.credential.managed-identity-enabled=true`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			dependencies := springDependencies{postgresql: true, azureIdentity: true}
+			dependencies := Dependencies{PostgreSQL: true, AzureIdentity: true}
 			if name == "Spring Azure starter" {
-				dependencies.azureJDBC = true
+				dependencies.AzureJDBC = true
 			}
 			intent, err := inferSpringDatasource(datasourceProperties(t, text), dependencies, true)
 			require.NoError(t, err)
-			require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.authentication)
-			require.False(t, intent.clientIDConfigured)
-			require.Empty(t, intent.clientID)
+			require.Equal(t, DatabaseAuthenticationManagedIdentity, intent.Authentication)
+			require.False(t, intent.ClientIDConfigured)
+			require.Empty(t, intent.ClientID)
 		})
 	}
 }
@@ -164,7 +156,7 @@ spring.datasource.hikari.data-source-properties[authenticationPluginClassName]=`
 		config := datasourceProperties(t, datasourcePrefix+azurePostgreSQLPlugin+`
 spring.datasource.hikari.data-source-properties[azure.managedIdentityEnabled]=true
 spring.datasource.hikari.data-source-properties[azure.clientId]=`+clientID)
-		_, err := inferSpringDatasource(config, springDependencies{postgresql: true, azureIdentity: true}, true)
+		_, err := inferSpringDatasource(config, Dependencies{PostgreSQL: true, AzureIdentity: true}, true)
 		require.ErrorContains(t, err, "explicitly configured")
 	}
 }
@@ -189,7 +181,7 @@ func TestSpringDatasourceDoesNotDefaultFailuresToH2(t *testing.T) {
 			"spring.datasource.hikari.data-source-class-name=custom.DataSource",
 	} {
 		t.Run(name, func(t *testing.T) {
-			intent, err := inferSpringDatasource(datasourceProperties(t, text), springDependencies{postgresql: true}, true)
+			intent, err := inferSpringDatasource(datasourceProperties(t, text), Dependencies{PostgreSQL: true}, true)
 			require.Error(t, err)
 			require.Nil(t, intent)
 			for _, secret := range []string{"private-password", "private-user", "private-service"} {
@@ -198,9 +190,9 @@ func TestSpringDatasourceDoesNotDefaultFailuresToH2(t *testing.T) {
 		})
 	}
 	intent, err := inferSpringDatasource(datasourceProperties(t, "spring.datasource.url=jdbc:h2:mem:petclinic"),
-		springDependencies{h2: true}, true)
+		Dependencies{H2: true}, true)
 	require.NoError(t, err)
-	require.Equal(t, DatabaseH2, intent.engine)
+	require.Equal(t, DatabaseH2, intent.Engine)
 }
 
 func TestSpringDatasourcePositivelyIdentifiesDatabaseFreeApplications(t *testing.T) {
@@ -208,9 +200,8 @@ func TestSpringDatasourcePositivelyIdentifiesDatabaseFreeApplications(t *testing
 		intent, err := inferSpringDatasource(datasourceProperties(t, "server.port=8080"),
 			springDependenciesFromCoordinates([]string{"org.springframework.boot:spring-boot-starter-web"}), final)
 		require.NoError(t, err)
-		require.Equal(t, DatabaseNone, intent.engine)
-		require.False(t, intent.pending)
-		require.Empty(t, intent.authentication)
+		require.Equal(t, DatabaseNone, intent.Engine)
+		require.Empty(t, intent.Authentication)
 	}
 	for _, configuration := range []string{
 		"spring.datasource.username=",
@@ -219,7 +210,7 @@ func TestSpringDatasourcePositivelyIdentifiesDatabaseFreeApplications(t *testing
 		"spring.r2dbc.url=r2dbc:postgresql://invalid",
 		"spring.data.mongodb.uri=mongodb://invalid",
 	} {
-		_, err := inferSpringDatasource(datasourceProperties(t, configuration), springDependencies{}, true)
+		_, err := inferSpringDatasource(datasourceProperties(t, configuration), Dependencies{}, true)
 		require.Error(t, err, "database configuration must not become a database-free selection")
 	}
 	for _, coordinate := range []string{
@@ -240,10 +231,10 @@ func TestSpringDatasourcePositivelyIdentifiesDatabaseFreeApplications(t *testing
 	}
 	config := datasourceProperties(t, "")
 	config.selectionPending = true
-	intent, err := inferSpringDatasource(config, springDependencies{}, false)
+	intent, err := inferSpringDatasource(config, Dependencies{}, false)
 	require.NoError(t, err)
-	require.True(t, intent.selectionPending)
-	require.Empty(t, intent.engine)
-	_, err = inferSpringDatasource(config, springDependencies{}, true)
+	require.True(t, intent.SelectionPending)
+	require.Empty(t, intent.Engine)
+	_, err = inferSpringDatasource(config, Dependencies{}, true)
 	require.Error(t, err)
 }

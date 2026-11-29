@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"azurespringboot/internal/exterrors"
-	"azurespringboot/internal/packaging"
 	"azurespringboot/internal/springmodel"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -210,50 +209,4 @@ func validateProvisionedBindings(database springmodel.ResolvedDatabase, values m
 		}
 	}
 	return nil
-}
-
-// ReadOfflineServiceDatasource evaluates source/JAR Spring configuration and dependencies without Azure calls.
-func ReadOfflineServiceDatasource(
-	ctx context.Context,
-	project *azdext.ProjectConfig,
-	service *azdext.ServiceConfig,
-	serviceContext *azdext.ServiceContext,
-) (*springmodel.DiscoveredDatasource, error) {
-	if err := packaging.ValidateServiceConfiguration(service); err != nil {
-		return nil, err
-	}
-	root, err := packaging.ServicePath(project, service)
-	if err != nil {
-		return nil, err
-	}
-	if err := springmodel.ValidateStandardBootstrap(ctx, root); err != nil {
-		return nil, err
-	}
-	input := springmodel.ConfigInput{
-		Root: root, Deployed: true, Environment: map[string]string{}, AllowPending: true,
-	}
-	if serviceContext != nil {
-		input.JarPath, err = packaging.FindSpringJar(serviceContext)
-		if err != nil {
-			return nil, err
-		}
-	}
-	config, err := springmodel.LoadConfiguration(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	var dependencies springmodel.Dependencies
-	if packaged := config.PackagedDependencies(); packaged != nil {
-		dependencies = *packaged
-	} else {
-		projectRoot := root
-		if project != nil && strings.TrimSpace(project.GetPath()) != "" {
-			projectRoot = project.GetPath()
-		}
-		dependencies, err = springmodel.ReadDependenciesInProject(ctx, projectRoot, root)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return springmodel.InferDatasource(config, dependencies, false)
 }

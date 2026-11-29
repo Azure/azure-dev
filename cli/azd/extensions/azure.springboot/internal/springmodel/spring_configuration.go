@@ -6,7 +6,6 @@ package springmodel
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,47 +21,33 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type springProperty struct {
-	value  string
-	source string
-}
+type springProperties map[string]string
 
-type springProperties map[string]springProperty
-
-type springConfigInput struct {
-	root         string
-	jarPath      string
-	packaged     *springArchive
-	environment  map[string]string
-	arguments    []string
-	jvm          []string
-	deployed     bool
-	allowPending bool
-}
-
-type springConfiguration struct {
-	properties           springProperties
-	overrides            springProperties
-	environment          map[string]string
-	profiles             []string
-	packaged             *springDependencies
-	allowPending         bool
-	selectionPending     bool
-	configServerImport   bool
-	configServerRequired bool
+// Configuration holds the normalized effective Spring Boot configuration for a service.
+type Configuration struct {
+	properties         springProperties
+	overrides          springProperties
+	environment        map[string]string
+	profiles           []string
+	packaged           *Dependencies
+	allowPending       bool
+	selectionPending   bool
+	configServerImport bool
 }
 
 type springConfigLoader struct {
-	ctx                  context.Context
-	input                springConfigInput
-	profiles             []string
-	values               springProperties
-	loading              map[string]bool
-	loaded               map[string]bool
-	count                int
-	overrides            springProperties
-	configServerImport   bool
-	configServerRequired bool
+	ctx                context.Context
+	root               string
+	packaged           *springArchive
+	environment        map[string]string
+	allowPending       bool
+	profiles           []string
+	values             springProperties
+	loading            map[string]bool
+	loaded             map[string]bool
+	count              int
+	overrides          springProperties
+	configServerImport bool
 }
 
 const hikariPropertiesPrefix = "spring.datasource.hikari.data-source-properties"
@@ -79,9 +64,6 @@ func springPropertyKey(key string) string {
 	if len(parts) == 5 && compactSpringKey(strings.Join(parts[:4], ".")) == compactSpringKey(hikariPropertiesPrefix) {
 		return compactSpringKey(hikariPropertiesPrefix) + ":" + parts[4]
 	}
-	if after, ok := strings.CutPrefix(key, "spring.profiles.group."); ok {
-		return compactSpringKey("spring.profiles.group") + ":" + after
-	}
 	return compactSpringKey(key)
 }
 
@@ -89,7 +71,7 @@ func normalizeSpringProperties(raw springProperties) (springProperties, error) {
 	result := springProperties{}
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		canonical := springPropertyKey(key)
-		if existing, present := result[canonical]; present && existing.value != raw[key].value {
+		if existing, present := result[canonical]; present && existing != raw[key] {
 			return nil, configurationError("Spring property aliases in one source contain conflicting values")
 		}
 		result[canonical] = raw[key]
@@ -103,7 +85,7 @@ func compactSpringKey(key string) string {
 
 func (p springProperties) get(key string) (string, bool) {
 	value, present := p[springPropertyKey(key)]
-	return value.value, present
+	return value, present
 }
 
 func (p springProperties) list(key string) []string {
@@ -141,29 +123,30 @@ func splitSpringList(value string) []string {
 	return result
 }
 
-func loadSpringConfiguration(ctx context.Context, input springConfigInput) (*springConfiguration, error) {
+func loadSpringConfiguration(ctx context.Context, input ConfigInput) (*Configuration, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if input.root == "" {
+	if input.Root == "" {
 		return nil, configurationError("a Spring service project directory is required")
 	}
-	root, err := filepath.Abs(input.root)
+	root, err := filepath.Abs(input.Root)
 	if err != nil {
 		return nil, configurationError("the Spring service project directory cannot be resolved")
 	}
-	input.root, err = filepath.EvalSymlinks(root)
+	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, configurationError("the Spring service project directory is unavailable")
 	}
-	if input.jarPath != "" {
-		input.packaged, err = openSpringArchive(input.jarPath)
+	var packaged *springArchive
+	if input.JarPath != "" {
+		packaged, err = openSpringArchive(input.JarPath)
 		if err != nil {
 			return nil, err
 		}
-		defer input.packaged.reader.Close()
+		defer packaged.reader.Close()
 	}
-	overrides, err := springConfigOverrides(input)
+	overrides, err := springConfigOverrides(input.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -172,34 +155,33 @@ func loadSpringConfiguration(ctx context.Context, input springConfigInput) (*spr
 	seen := map[string]bool{}
 	for range 24 {
 		loader := &springConfigLoader{
-			ctx: ctx, input: input, profiles: profiles, values: springProperties{},
+			ctx: ctx, root: root, packaged: packaged, environment: input.Environment,
+			allowPending: input.AllowPending, profiles: profiles, values: springProperties{},
 			loading: map[string]bool{}, loaded: map[string]bool{},
 			overrides: overrides,
 		}
 		if err := loader.loadLocations(overrides); err != nil {
 			if errors.Is(err, errPendingSpringSelection) {
-				configuration := &springConfiguration{
-					properties: overrides, overrides: overrides, environment: input.environment,
+				configuration := &Configuration{
+					properties: overrides, overrides: overrides, environment: input.Environment,
 					selectionPending: true, allowPending: true,
-					configServerImport:   loader.configServerImport,
-					configServerRequired: loader.configServerRequired,
+					configServerImport: loader.configServerImport,
 				}
-				if input.packaged != nil {
-					configuration.packaged = &input.packaged.dependencies
+				if packaged != nil {
+					configuration.packaged = &packaged.dependencies
 				}
 				return configuration, nil
 			}
 			return nil, err
 		}
 		maps.Copy(loader.values, overrides)
-		configuration := &springConfiguration{
+		configuration := &Configuration{
 			properties: loader.values, overrides: overrides,
-			environment: input.environment, allowPending: input.allowPending,
-			configServerImport:   loader.configServerImport,
-			configServerRequired: loader.configServerRequired,
+			environment: input.Environment, allowPending: input.AllowPending,
+			configServerImport: loader.configServerImport,
 		}
-		if input.packaged != nil {
-			configuration.packaged = &input.packaged.dependencies
+		if packaged != nil {
+			configuration.packaged = &packaged.dependencies
 		}
 		next, err := configuration.activeProfiles()
 		if err != nil {
@@ -223,90 +205,18 @@ func loadSpringConfiguration(ctx context.Context, input springConfigInput) (*spr
 	return nil, configurationError("Spring profile selection exceeds the supported depth")
 }
 
-func springConfigOverrides(input springConfigInput) (springProperties, error) {
+func springConfigOverrides(environment map[string]string) (springProperties, error) {
 	result := springProperties{}
-	for _, key := range slices.Sorted(maps.Keys(input.environment)) {
-		if key == "SPRING_APPLICATION_JSON" {
-			continue
-		}
+	for _, key := range slices.Sorted(maps.Keys(environment)) {
 		if strings.HasPrefix(compactSpringKey(key), compactSpringKey(hikariPropertiesPrefix)) {
 			return nil, configurationError("Hikari driver map environment names cannot preserve case-sensitive driver keys")
 		}
 		canonical := springPropertyKey(springEnvironmentPropertyKey(key))
-		if existing, present := result[canonical]; present && existing.value != input.environment[key] {
+		if existing, present := result[canonical]; present && existing != environment[key] {
 			return nil, configurationError("Spring environment aliases contain conflicting values")
 		}
-		result[canonical] = springProperty{input.environment[key], "container environment"}
+		result[canonical] = environment[key]
 	}
-	var jvm []string
-	for _, name := range []string{"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"} {
-		options, err := splitJavaOptions(input.environment[name])
-		if err != nil {
-			return nil, err
-		}
-		jvm = append(jvm, options...)
-	}
-	jvm = append(jvm, input.jvm...)
-	hotspotOptions, err := splitJavaOptions(input.environment["_JAVA_OPTIONS"])
-	if err != nil {
-		return nil, err
-	}
-	jvm = append(jvm, hotspotOptions...)
-	for _, argument := range jvm {
-		if strings.HasPrefix(argument, "-D") {
-			key, value, _ := strings.Cut(argument[2:], "=")
-			if key == "" {
-				return nil, configurationError("a Spring JVM system property has no name")
-			}
-			result[springPropertyKey(key)] = springProperty{value, "JVM system properties"}
-		}
-	}
-	applicationJSON := input.environment["SPRING_APPLICATION_JSON"]
-	if value, present := result.get("spring.application.json"); present {
-		applicationJSON = value
-	}
-	optionValues := map[string][]string{}
-	for _, argument := range input.arguments {
-		if !strings.HasPrefix(argument, "--") {
-			continue
-		}
-		key, value, hasValue := strings.Cut(argument[2:], "=")
-		if key == "" {
-			return nil, configurationError("a Spring command-line property has no name")
-		}
-		values := optionValues[key]
-		if hasValue {
-			values = append(values, value)
-		}
-		optionValues[key] = values
-	}
-	rawArguments := springProperties{}
-	for key, values := range optionValues {
-		rawArguments[key] = springProperty{strings.Join(values, ","), "application arguments"}
-	}
-	arguments, err := normalizeSpringProperties(rawArguments)
-	if err != nil {
-		return nil, err
-	}
-	if value, present := arguments.get("spring.application.json"); present {
-		applicationJSON = value
-	}
-	if applicationJSON != "" {
-		var values map[string]any
-		if err := json.Unmarshal([]byte(applicationJSON), &values); err != nil || values == nil {
-			return nil, configurationError("SPRING_APPLICATION_JSON must be a JSON object")
-		}
-		raw := springProperties{}
-		if err := flattenSpringValues("", values, raw, "SPRING_APPLICATION_JSON", true); err != nil {
-			return nil, err
-		}
-		normalized, err := normalizeSpringProperties(raw)
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(result, normalized)
-	}
-	maps.Copy(result, arguments)
 	return result, nil
 }
 
@@ -328,52 +238,19 @@ func springEnvironmentPropertyKey(key string) string {
 	return result.String()
 }
 
-func splitJavaOptions(value string) ([]string, error) {
-	var words []string
-	var current strings.Builder
-	var quote rune
-	for _, r := range value {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				current.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote = r
-		case r == ' ' || r == '\t' || r == '\n':
-			if current.Len() != 0 {
-				words = append(words, current.String())
-				current.Reset()
-			}
-		default:
-			current.WriteRune(r)
-		}
-	}
-	if quote != 0 {
-		return nil, configurationError("JVM option quoting cannot be resolved")
-	}
-	if current.Len() != 0 {
-		words = append(words, current.String())
-	}
-	return words, nil
-}
-
 func (l *springConfigLoader) loadLocations(overrides springProperties) error {
 	overrides = maps.Clone(overrides)
-	for key, property := range overrides {
+	for key, value := range overrides {
 		for _, selector := range []string{
 			"spring.config.name", "spring.config.location", "spring.config.additional-location", "spring.config.import",
 		} {
 			prefix := springPropertyKey(selector)
 			if key == prefix || strings.HasPrefix(key, prefix+"[") {
-				value, err := l.resolveSelector(property.value)
+				resolved, err := l.resolveSelector(value)
 				if err != nil {
 					return err
 				}
-				property.value = value
-				overrides[key] = property
+				overrides[key] = resolved
 				break
 			}
 		}
@@ -388,9 +265,6 @@ func (l *springConfigLoader) loadLocations(overrides springProperties) error {
 		}
 	}
 	locations := []string{"optional:classpath:/;optional:classpath:/config/"}
-	if !l.input.deployed {
-		locations = append(locations, "optional:file:./;optional:file:./config/;optional:file:./config/*/")
-	}
 	if value, set := overrides.get("spring.config.location"); set {
 		locations = splitSpringList(value)
 	}
@@ -440,36 +314,6 @@ func (l *springConfigLoader) loadLocation(location, relative string, names []str
 			return err
 		}
 		l.configServerImport = true
-		if !optional {
-			l.configServerRequired = true
-		}
-		return nil
-	}
-	if location == "file:./config/*/" && !l.input.deployed {
-		base, err := l.resolveFile("file:./config/", "")
-		if err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(base)
-		if optional && errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return configurationError("the Spring configuration wildcard directory cannot be read")
-		}
-		if len(entries) > 128 {
-			return configurationError("Spring wildcard configuration exceeds the supported directory count")
-		}
-		for _, entry := range entries {
-			if entry.Type()&os.ModeSymlink != 0 {
-				return configurationError("Spring wildcard configuration cannot follow unverified directory links")
-			}
-			if entry.IsDir() {
-				if err := l.loadLocation("file:./config/"+entry.Name()+"/", "", names, profile); err != nil {
-					return err
-				}
-			}
-		}
 		return nil
 	}
 	if strings.HasSuffix(location, "/") {
@@ -477,8 +321,8 @@ func (l *springConfigLoader) loadLocation(location, relative string, names []str
 		if err != nil {
 			return err
 		}
-		if l.input.packaged != nil && strings.HasPrefix(path, "classpath:/") {
-			if !l.input.packaged.directory(strings.TrimPrefix(path, "classpath:/")) {
+		if l.packaged != nil && strings.HasPrefix(path, "classpath:/") {
+			if !l.packaged.directory(strings.TrimPrefix(path, "classpath:/")) {
 				if optional {
 					return nil
 				}
@@ -544,7 +388,7 @@ func (l *springConfigLoader) configServerDisabled() (bool, error) {
 	return !enabled, nil
 }
 
-func (c *springConfiguration) hasOverride(keys ...string) bool {
+func (c *Configuration) hasOverride(keys ...string) bool {
 	if c == nil || c.overrides == nil {
 		return false
 	}
@@ -559,8 +403,8 @@ func (c *springConfiguration) hasOverride(keys ...string) bool {
 func (l *springConfigLoader) resolveSelector(value string) (string, error) {
 	properties := maps.Clone(l.values)
 	maps.Copy(properties, l.overrides)
-	config := &springConfiguration{properties: properties, environment: l.input.environment}
-	resolved, err := config.expand(value, l.input.allowPending, map[string]bool{})
+	config := &Configuration{properties: properties, environment: l.environment}
+	resolved, err := config.expand(value, l.allowPending, map[string]bool{})
 	if err != nil {
 		return "", err
 	}
@@ -576,6 +420,30 @@ func profileFileName(name, profile string) string {
 	}
 	extension := filepath.Ext(name)
 	return strings.TrimSuffix(name, extension) + "-" + profile + extension
+}
+
+func matchesSimpleProfileList(expressions, profiles []string) (bool, error) {
+	for _, expression := range expressions {
+		for part := range strings.SplitSeq(expression, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" {
+				return false, errors.New("empty Spring profile activation expression")
+			}
+			if strings.ContainsAny(token, "()&|") {
+				return false, errors.New("complex Spring profile expressions are not supported")
+			}
+			name, negated := strings.CutPrefix(token, "!")
+			name = strings.TrimSpace(name)
+			if name == "" || strings.ContainsAny(name, " \t!") {
+				return false, errors.New("invalid Spring profile name")
+			}
+			active := slices.Contains(profiles, name)
+			if (negated && !active) || (!negated && active) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func (l *springConfigLoader) loadFile(location, relative string, optional, profileSpecific bool) error {
@@ -612,17 +480,12 @@ func (l *springConfigLoader) loadFile(location, relative string, optional, profi
 	for _, document := range documents {
 		if profileSpecific {
 			for key := range document {
-				if key == "spring.profiles.active" || key == "spring.profiles.include" ||
-					strings.HasPrefix(key, "spring.profiles.group.") {
+				if key == "spring.profiles.active" || key == "spring.profiles.include" {
 					return configurationError("profile-specific files cannot change active profiles")
 				}
 			}
 		}
-		raw := springProperties{}
-		for key, value := range document {
-			raw[key] = springProperty{value, location}
-		}
-		normalized, err := normalizeSpringProperties(raw)
+		normalized, err := normalizeSpringProperties(springProperties(document))
 		if err != nil {
 			return err
 		}
@@ -630,7 +493,7 @@ func (l *springConfigLoader) loadFile(location, relative string, optional, profi
 			if l.profiles == nil {
 				continue
 			}
-			selected, err := matchesSpringProfileList(expressions, l.profiles)
+			selected, err := matchesSimpleProfileList(expressions, l.profiles)
 			if err != nil {
 				return configurationError("a Spring profile activation expression is invalid")
 			}
@@ -638,8 +501,7 @@ func (l *springConfigLoader) loadFile(location, relative string, optional, profi
 				continue
 			}
 			for key := range document {
-				if key == "spring.profiles.active" || key == "spring.profiles.include" ||
-					strings.HasPrefix(key, "spring.profiles.group.") {
+				if key == "spring.profiles.active" || key == "spring.profiles.include" {
 					return configurationError("profile-activated documents cannot change active profiles")
 				}
 			}
@@ -664,20 +526,17 @@ func (l *springConfigLoader) loadFile(location, relative string, optional, profi
 }
 
 func (l *springConfigLoader) resolveFile(location, relative string) (string, error) {
-	if l.input.packaged != nil && (strings.HasPrefix(location, "classpath:") ||
+	if l.packaged != nil && (strings.HasPrefix(location, "classpath:") ||
 		(!strings.Contains(location, ":") && strings.HasPrefix(relative, "classpath:/"))) {
 		return springArchiveResource(location, relative)
 	}
 	var path string
 	switch {
 	case strings.HasPrefix(location, "classpath:"):
-		path = filepath.Join(l.input.root, "src", "main", "resources",
+		path = filepath.Join(l.root, "src", "main", "resources",
 			filepath.FromSlash(strings.TrimPrefix(strings.TrimPrefix(location, "classpath:"), "/")))
 	case strings.HasPrefix(location, "file:"):
-		if l.input.deployed {
-			return "", configurationError("external container files are not mapped to verified packaged configuration")
-		}
-		path = filepath.Join(l.input.root, filepath.FromSlash(strings.TrimPrefix(location, "file:")))
+		return "", configurationError("external container files are not mapped to verified packaged configuration")
 	case strings.Contains(location, ":"):
 		return "", configurationError("remote or custom Spring configuration imports are not supported")
 	case relative != "":
@@ -686,21 +545,21 @@ func (l *springConfigLoader) resolveFile(location, relative string) (string, err
 		return "", configurationError("Spring configuration locations require classpath: or file:")
 	}
 	path = filepath.Clean(path)
-	if !osutil.IsPathContained(l.input.root, path) || strings.Contains(location, "*") {
+	if !osutil.IsPathContained(l.root, path) || strings.Contains(location, "*") {
 		return "", configurationError("a Spring configuration path is unsupported or outside the service project")
 	}
 	return path, nil
 }
 
 func (l *springConfigLoader) readFile(path string) ([]byte, error) {
-	if l.input.packaged != nil && strings.HasPrefix(path, "classpath:/") {
-		return l.input.packaged.read(strings.TrimPrefix(path, "classpath:/"))
+	if l.packaged != nil && strings.HasPrefix(path, "classpath:/") {
+		return l.packaged.read(strings.TrimPrefix(path, "classpath:/"))
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, os.ErrNotExist
 	}
-	if err != nil || !osutil.IsPathContained(l.input.root, resolved) {
+	if err != nil || !osutil.IsPathContained(l.root, resolved) {
 		return nil, configurationError("a Spring configuration file is unavailable or outside the service project")
 	}
 	file, err := os.Open(resolved)
@@ -731,19 +590,15 @@ func decodeSpringDocuments(path string, data []byte) ([]map[string]string, error
 			return nil, configurationError("invalid Spring YAML configuration")
 		}
 		properties := springProperties{}
-		if err := flattenSpringValues("", document, properties, path, false); err != nil {
+		if err := flattenSpringValues("", document, properties); err != nil {
 			return nil, err
 		}
-		flat := map[string]string{}
-		for key, value := range properties {
-			flat[key] = value.value
-		}
-		documents = append(documents, flat)
+		documents = append(documents, map[string]string(properties))
 	}
 	return documents, nil
 }
 
-func flattenSpringValues(prefix string, value any, properties springProperties, source string, skipNull bool) error {
+func flattenSpringValues(prefix string, value any, properties springProperties) error {
 	switch typed := value.(type) {
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(typed)) {
@@ -756,29 +611,27 @@ func flattenSpringValues(prefix string, value any, properties springProperties, 
 					path = strings.TrimSuffix(prefix, "]") + "." + key + "]"
 				}
 			}
-			if err := flattenSpringValues(path, typed[key], properties, source, skipNull); err != nil {
+			if err := flattenSpringValues(path, typed[key], properties); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for i, item := range typed {
-			if err := flattenSpringValues(fmt.Sprintf("%s[%d]", prefix, i), item, properties, source, skipNull); err != nil {
+			if err := flattenSpringValues(fmt.Sprintf("%s[%d]", prefix, i), item, properties); err != nil {
 				return err
 			}
 		}
 	case nil:
-		if !skipNull {
-			properties[prefix] = springProperty{"", source}
-		}
+		properties[prefix] = ""
 	case string, bool, int, int64, uint64, float64:
-		properties[prefix] = springProperty{fmt.Sprint(typed), source}
+		properties[prefix] = fmt.Sprint(typed)
 	default:
 		return configurationError("Spring configuration contains unsupported YAML values")
 	}
 	return nil
 }
 
-func (c *springConfiguration) resolveSelectorList(key string) ([]string, bool, error) {
+func (c *Configuration) resolveSelectorList(key string) ([]string, bool, error) {
 	var resolved []string
 	for _, raw := range c.properties.rawList(key) {
 		expanded, err := c.expand(raw, c.allowPending, map[string]bool{key: true})
@@ -793,7 +646,7 @@ func (c *springConfiguration) resolveSelectorList(key string) ([]string, bool, e
 	return resolved, false, nil
 }
 
-func (c *springConfiguration) activeProfiles() ([]string, error) {
+func (c *Configuration) activeProfiles() ([]string, error) {
 	profiles, pending, err := c.resolveSelectorList("spring.profiles.active")
 	if err != nil {
 		return nil, err
@@ -825,57 +678,21 @@ func (c *springConfiguration) activeProfiles() ([]string, error) {
 	}
 	profiles = append(included, profiles...)
 	result := []string{}
-	var expand func(string, map[string]bool) error
-	expand = func(name string, stack map[string]bool) error {
+	for _, name := range profiles {
 		if name == "none" {
-			return nil
+			continue
 		}
 		if name == "" || strings.ContainsAny(name, ` /\!&|(),`) {
-			return configurationError("an active Spring profile name is invalid")
+			return nil, configurationError("an active Spring profile name is invalid")
 		}
-		if stack[name] {
-			return configurationError("Spring profile groups contain a cycle")
-		}
-		if slices.Contains(result, name) {
-			return nil
-		}
-		result = append(result, name)
-		stack[name] = true
-		members, memberPending, err := c.resolveSelectorList("spring.profiles.group." + name)
-		if err != nil {
-			delete(stack, name)
-			return err
-		}
-		if memberPending {
-			c.selectionPending = true
-			delete(stack, name)
-			return nil
-		}
-		for _, member := range members {
-			if err := expand(member, stack); err != nil {
-				delete(stack, name)
-				return err
-			}
-			if c.selectionPending {
-				delete(stack, name)
-				return nil
-			}
-		}
-		delete(stack, name)
-		return nil
-	}
-	for _, profile := range profiles {
-		if err := expand(profile, map[string]bool{}); err != nil {
-			return nil, err
-		}
-		if c.selectionPending {
-			return nil, nil
+		if !slices.Contains(result, name) {
+			result = append(result, name)
 		}
 	}
 	return result, nil
 }
 
-func (c *springConfiguration) resolve(key string, pending bool) (string, bool, error) {
+func (c *Configuration) resolve(key string, pending bool) (string, bool, error) {
 	value, present := c.properties.get(key)
 	if !present {
 		return "", false, nil
@@ -884,7 +701,7 @@ func (c *springConfiguration) resolve(key string, pending bool) (string, bool, e
 	return resolved, true, err
 }
 
-func (c *springConfiguration) expand(value string, pending bool, stack map[string]bool) (string, error) {
+func (c *Configuration) expand(value string, pending bool, stack map[string]bool) (string, error) {
 	if len(stack) > 32 {
 		return "", configurationError("Spring property placeholders exceed the supported depth")
 	}

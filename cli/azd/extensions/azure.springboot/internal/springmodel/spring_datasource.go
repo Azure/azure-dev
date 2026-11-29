@@ -12,31 +12,15 @@ import (
 
 const azurePostgreSQLPlugin = "com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin"
 
-type discoveredDatasource struct {
-	engine             DatabaseType
-	authentication     DatabaseAuthentication
-	host               string
-	port               int
-	name               string
-	username           string
-	password           string
-	clientID           string
-	clientIDConfigured bool
-	sslmode            string
-	rootCert           string
-	pending            bool
-	selectionPending   bool
-}
-
 func inferSpringDatasource(
-	config *springConfiguration, dependencies springDependencies, requireFinal bool,
-) (*discoveredDatasource, error) {
+	config *Configuration, dependencies Dependencies, requireFinal bool,
+) (*DiscoveredDatasource, error) {
 	for _, excluded := range config.properties.list("spring.autoconfigure.exclude") {
 		if strings.HasSuffix(excluded, ".DataSourceAutoConfiguration") {
 			return nil, configurationError("automatic datasource construction is explicitly disabled")
 		}
 		if strings.HasSuffix(excluded, ".AzureJdbcAutoConfiguration") {
-			dependencies.azureJDBC = false
+			dependencies.AzureJDBC = false
 		}
 	}
 	pending := !requireFinal
@@ -69,7 +53,7 @@ func inferSpringDatasource(
 		if requireFinal {
 			return nil, configurationError("Spring configuration selectors are unresolved")
 		}
-		return &discoveredDatasource{pending: true, selectionPending: true}, nil
+		return &DiscoveredDatasource{SelectionPending: true}, nil
 	}
 	if !requireFinal {
 		for _, key := range []string{
@@ -77,21 +61,21 @@ func inferSpringDatasource(
 			"azure.passwordless-enabled",
 		} {
 			if strings.Contains(properties[key], "${") {
-				return &discoveredDatasource{pending: true, selectionPending: true}, nil
+				return &DiscoveredDatasource{SelectionPending: true}, nil
 			}
 		}
-		for key, property := range config.properties {
+		for key, propValue := range config.properties {
 			if strings.HasPrefix(key, compactSpringKey(hikariPropertiesPrefix)+":") ||
 				strings.HasSuffix(key, "managedidentityenabled") {
 				if strings.HasSuffix(key, "azure.clientId") {
 					continue
 				}
-				resolved, err := config.expand(property.value, true, map[string]bool{})
+				resolved, err := config.expand(propValue, true, map[string]bool{})
 				if err != nil {
 					return nil, err
 				}
 				if strings.Contains(resolved, "${") {
-					return &discoveredDatasource{pending: true, selectionPending: true}, nil
+					return &DiscoveredDatasource{SelectionPending: true}, nil
 				}
 			}
 		}
@@ -106,7 +90,7 @@ func inferSpringDatasource(
 			*selected = properties[key]
 		}
 	}
-	if !dependencies.database && !dependencies.h2 && !dependencies.postgresql && !dependencies.azureJDBC {
+	if !dependencies.Database && !dependencies.H2 && !dependencies.PostgreSQL && !dependencies.AzureJDBC {
 		hasDatabaseConfiguration := false
 		for key := range config.properties {
 			for _, prefix := range []string{
@@ -118,13 +102,13 @@ func inferSpringDatasource(
 			}
 		}
 		if !hasDatabaseConfiguration {
-			return &discoveredDatasource{engine: DatabaseNone}, nil
+			return &DiscoveredDatasource{Engine: DatabaseNone}, nil
 		}
 	}
 	if config.configServerImport {
 		urlOverridden := config.hasOverride("spring.datasource.url", "spring.datasource.hikari.jdbc-url")
 		if !requireFinal && !urlOverridden {
-			return &discoveredDatasource{pending: true, selectionPending: true}, nil
+			return &DiscoveredDatasource{SelectionPending: true}, nil
 		}
 		if requireFinal && !urlOverridden {
 			return nil, configurationError(
@@ -133,28 +117,29 @@ func inferSpringDatasource(
 			)
 		}
 	}
-	if strings.HasPrefix(jdbcURL, "jdbc:h2:") || (jdbcURL == "" && dependencies.h2 && driver != "org.postgresql.Driver") {
-		if !dependencies.h2 || (driver != "" && driver != "org.h2.Driver") {
+	if strings.HasPrefix(jdbcURL, "jdbc:h2:") || (jdbcURL == "" && dependencies.H2 && driver != "org.postgresql.Driver") {
+		if !dependencies.H2 || (driver != "" && driver != "org.h2.Driver") {
 			return nil, configurationError("the H2 datasource does not match the application runtime dependencies")
 		}
-		return &discoveredDatasource{engine: DatabaseH2}, nil
+		return &DiscoveredDatasource{Engine: DatabaseH2}, nil
 	}
-	if !dependencies.postgresql || (driver != "" && driver != "org.postgresql.Driver") {
+	if !dependencies.PostgreSQL || (driver != "" && driver != "org.postgresql.Driver") {
 		return nil, configurationError("a supported datasource and its runtime JDBC driver could not be established")
 	}
 	if !strings.HasPrefix(jdbcURL, "jdbc:postgresql:") {
 		return nil, configurationError("a single PostgreSQL JDBC URL is required for database discovery")
 	}
-	result := &discoveredDatasource{
-		engine: DatabasePostgreSQL, authentication: DatabaseAuthenticationManagedIdentity,
-		host: "localhost", port: 5432, username: username, password: password,
+	result := &DiscoveredDatasource{
+		Engine: DatabasePostgreSQL, Authentication: DatabaseAuthenticationManagedIdentity,
+		Host: "localhost", Port: 5432, Username: username,
 	}
+	isPending := false
 	driverProperties := map[string]string{}
 	clientIDConfigured := false
 	mapPrefix := compactSpringKey(hikariPropertiesPrefix) + ":"
-	for key, property := range config.properties {
+	for key, propValue := range config.properties {
 		if name, present := strings.CutPrefix(key, mapPrefix); present {
-			resolved, err := config.expand(property.value, pending, map[string]bool{})
+			resolved, err := config.expand(propValue, pending, map[string]bool{})
 			if err != nil {
 				return nil, err
 			}
@@ -172,22 +157,22 @@ func inferSpringDatasource(
 	urlPort := false
 	urlDatabase := false
 	if parsed.Opaque != "" {
-		result.name = parsed.Opaque
+		result.Name = parsed.Opaque
 		urlDatabase = true
 	} else {
 		if parsed.Hostname() != "" {
-			result.host = parsed.Hostname()
+			result.Host = parsed.Hostname()
 			urlHost = true
 		}
 		if parsed.Port() != "" {
-			result.port, err = springPort(parsed.Port())
+			result.Port, err = springPort(parsed.Port())
 			if err != nil {
 				return nil, err
 			}
 			urlPort = true
 		}
-		result.name = strings.TrimPrefix(parsed.Path, "/")
-		urlDatabase = result.name != ""
+		result.Name = strings.TrimPrefix(parsed.Path, "/")
+		urlDatabase = result.Name != ""
 	}
 	parameters, err := url.ParseQuery(parsed.RawQuery)
 	if err != nil {
@@ -204,12 +189,12 @@ func inferSpringDatasource(
 		}
 	}
 	if selected, present := driverProperties["PGHOST"]; present && !urlHost {
-		result.host = selected
+		result.Host = selected
 	}
 	if selected, present := driverProperties["PGDBNAME"]; present && !urlDatabase {
-		result.name = selected
+		result.Name = selected
 	}
-	for key, target := range map[string]*string{"user": &result.username, "password": &result.password} {
+	for key, target := range map[string]*string{"user": &result.Username, "password": &password} {
 		if selected, present := driverProperties[key]; present {
 			*target = selected
 		}
@@ -224,40 +209,40 @@ func inferSpringDatasource(
 		}
 	}
 	if selected, present := driverProperties["PGPORT"]; present && !urlPort {
-		result.port, err = springPort(selected)
+		result.Port, err = springPort(selected)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if result.name == "" {
-		result.name = result.username
+	if result.Name == "" {
+		result.Name = result.Username
 	}
-	if result.host == "" || strings.ContainsAny(result.host, ", /\\") || strings.Contains(result.name, "/") {
+	if result.Host == "" || strings.ContainsAny(result.Host, ", /\\") || strings.Contains(result.Name, "/") {
 		return nil, configurationError("a single unambiguous PostgreSQL host and database are required")
 	}
-	for _, field := range []string{result.name, result.username} {
+	for _, field := range []string{result.Name, result.Username} {
 		if strings.Contains(field, "${") && pending {
-			result.pending = true
+			isPending = true
 			continue
 		}
 		if !DatabaseLoginPattern.MatchString(field) {
 			return nil, configurationError("the discovered PostgreSQL database or role name is invalid")
 		}
 	}
-	if !strings.Contains(result.name, "${") && !DatabaseIdentifierPattern.MatchString(result.name) {
+	if !strings.Contains(result.Name, "${") && !DatabaseIdentifierPattern.MatchString(result.Name) {
 		return nil, configurationError("the discovered PostgreSQL database name is unsupported")
 	}
-	result.sslmode, result.rootCert = driverProperties["sslmode"], driverProperties["sslrootcert"]
-	if result.sslmode == "" {
+	sslmode := driverProperties["sslmode"]
+	if sslmode == "" {
 		if ssl, present := driverProperties["ssl"]; present && (ssl == "" || strings.EqualFold(ssl, "true")) {
-			result.sslmode = "verify-full"
+			sslmode = "verify-full"
 		} else {
-			result.sslmode = "prefer"
+			sslmode = "prefer"
 		}
 	}
-	if pending && strings.Contains(result.sslmode, "${") {
-		result.pending = true
-	} else if result.sslmode != "verify-full" {
+	if pending && strings.Contains(sslmode, "${") {
+		isPending = true
+	} else if sslmode != "verify-full" {
 		return nil, configurationError("the PostgreSQL application datasource must use verify-full TLS")
 	}
 	for _, name := range []string{"service", "socketFactory", "sslfactoryarg", "sslhostnameverifier"} {
@@ -276,7 +261,7 @@ func inferSpringDatasource(
 		}
 	}
 	plugin := driverProperties["authenticationPluginClassName"]
-	starter := dependencies.azureJDBC && passwordless && strings.TrimSpace(properties["password"]) == ""
+	starter := dependencies.AzureJDBC && passwordless && strings.TrimSpace(properties["password"]) == ""
 	if starter {
 		if plugin != "" && plugin != azurePostgreSQLPlugin {
 			return nil, configurationError(
@@ -319,7 +304,7 @@ func inferSpringDatasource(
 		}
 	}
 	if plugin != "" {
-		if plugin != azurePostgreSQLPlugin || !dependencies.azureIdentity {
+		if plugin != azurePostgreSQLPlugin || !dependencies.AzureIdentity {
 			return nil, configurationError("the configured authentication plugin is unsupported or absent at runtime")
 		}
 		for key := range driverProperties {
@@ -333,21 +318,21 @@ func inferSpringDatasource(
 		if err != nil || !managed {
 			return nil, configurationError("PostgreSQL Entra discovery requires an explicit managed identity credential")
 		}
-		result.authentication = DatabaseAuthenticationManagedIdentity
-		result.clientID = driverProperties["azure.clientId"]
-		result.clientIDConfigured = clientIDConfigured
-		if result.password != "" {
+		result.Authentication = DatabaseAuthenticationManagedIdentity
+		result.ClientID = driverProperties["azure.clientId"]
+		result.ClientIDConfigured = clientIDConfigured
+		if password != "" {
 			return nil, configurationError("the PostgreSQL datasource supplies both token authentication and a password")
 		}
-		if result.clientIDConfigured {
-			if result.clientID == "" || strings.Contains(result.clientID, "${") {
+		if result.ClientIDConfigured {
+			if result.ClientID == "" || strings.Contains(result.ClientID, "${") {
 				if requireFinal {
 					return nil, configurationError(
 						"the explicitly configured PostgreSQL managed identity client ID is unresolved",
 					)
 				}
-				result.pending = true
-			} else if !DatabasePrincipalIDPattern.MatchString(result.clientID) {
+				isPending = true
+			} else if !DatabasePrincipalIDPattern.MatchString(result.ClientID) {
 				return nil, configurationError("the PostgreSQL managed identity client ID is invalid")
 			}
 		}
@@ -365,11 +350,11 @@ func inferSpringDatasource(
 		}
 		return nil, configurationError("PostgreSQL datasources must use Entra managed identity authentication")
 	}
-	if strings.EqualFold(result.host, "localhost") || net.ParseIP(result.host) != nil ||
-		strings.Contains(result.host, "${") {
-		result.pending = true
+	if strings.EqualFold(result.Host, "localhost") || net.ParseIP(result.Host) != nil ||
+		strings.Contains(result.Host, "${") {
+		isPending = true
 	}
-	if requireFinal && result.pending {
+	if requireFinal && isPending {
 		return nil, configurationError("the PostgreSQL datasource has unresolved deployment bindings or a local target")
 	}
 	return result, nil

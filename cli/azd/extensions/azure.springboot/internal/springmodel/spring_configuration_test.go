@@ -42,163 +42,74 @@ func TestSpringPropertiesEscapesAndDocuments(t *testing.T) {
 
 func TestSpringConfigurationProfileAndSourcePrecedence(t *testing.T) {
 	root := springConfigFixture(t, map[string]string{
-		"src/main/resources/application.yaml": "spring:\n  datasource:\n    username: yaml\n",
-		"src/main/resources/application.properties": "spring.profiles.active=prod\n" +
-			"spring.profiles.group.prod=database\nspring.datasource.username=base\n",
-		"src/main/resources/application-prod.properties":     "spring.datasource.username=prod\n",
-		"src/main/resources/application-database.properties": "spring.datasource.username=database\n",
-		"config/application.properties":                      "spring.datasource.username=external\n",
+		"src/main/resources/application.yaml":            "spring:\n  datasource:\n    username: yaml\n",
+		"src/main/resources/application.properties":      "spring.profiles.active=prod\nspring.datasource.username=base\n",
+		"src/main/resources/application-prod.properties": "spring.datasource.username=prod\n",
 	})
-	input := springConfigInput{root: root, environment: map[string]string{}}
+	input := ConfigInput{Root: root, Environment: map[string]string{}}
 	configuration, err := loadSpringConfiguration(t.Context(), input)
 	require.NoError(t, err)
 	value, present, err := configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
 	require.True(t, present)
-	require.Equal(t, "external", value)
-	require.Equal(t, []string{"prod", "database"}, configuration.profiles)
-	input.environment["SPRING_DATASOURCE_USERNAME"] = "environment"
-	input.jvm = []string{"-Dspring.datasource.username=system"}
-	input.environment["SPRING_APPLICATION_JSON"] = `{"spring":{"datasource":{"username":"json"}}}`
-	input.arguments = []string{"--spring.datasource.username=argument"}
+	require.Equal(t, "prod", value)
+	require.Equal(t, []string{"prod"}, configuration.profiles)
+	input.Environment["SPRING_DATASOURCE_USERNAME"] = "environment"
 	configuration, err = loadSpringConfiguration(t.Context(), input)
 	require.NoError(t, err)
 	value, _, err = configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
-	require.Equal(t, "argument", value)
-	input.arguments = nil
-	configuration, err = loadSpringConfiguration(t.Context(), input)
-	require.NoError(t, err)
-	value, _, err = configuration.resolve("spring.datasource.username", false)
-	require.NoError(t, err)
-	require.Equal(t, "json", value)
-	input.environment["SPRING_APPLICATION_JSON"] = `{"spring":{"datasource":{"username":null}}}`
-	configuration, err = loadSpringConfiguration(t.Context(), input)
-	require.NoError(t, err)
-	value, _, err = configuration.resolve("spring.datasource.username", false)
-	require.NoError(t, err)
-	require.Equal(t, "system", value)
-}
-
-func TestSpringConfigurationMatchesPackagedJvmOptionSemantics(t *testing.T) {
-	for _, test := range []struct {
-		name        string
-		arguments   []string
-		jvm         []string
-		environment map[string]string
-		want        string
-	}{
-		{name: "repeated option", arguments: []string{
-			"--spring.datasource.username=first", "--spring.datasource.username=second",
-		}, want: "first,second"},
-		{name: "valueless option before value", arguments: []string{
-			"--spring.datasource.username", "--spring.datasource.username=second",
-		}, want: "second"},
-		{name: "explicit empty option before value", arguments: []string{
-			"--spring.datasource.username=", "--spring.datasource.username=second",
-		}, want: ",second"},
-		{name: "valueless JVM property", jvm: []string{"-Dspring.datasource.username"},
-			environment: map[string]string{"SPRING_DATASOURCE_USERNAME": "environment"}, want: ""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{
-				root: t.TempDir(), environment: test.environment, arguments: test.arguments, jvm: test.jvm,
-			})
-			require.NoError(t, err)
-			value, present, err := configuration.resolve("spring.datasource.username", false)
-			require.NoError(t, err)
-			require.True(t, present)
-			require.Equal(t, test.want, value)
-		})
-	}
-}
-
-func TestSpringConfigurationIndexedEnvironmentProfileGroups(t *testing.T) {
-	root := springConfigFixture(t, map[string]string{
-		"src/main/resources/application.properties":          "spring.datasource.username=base\n",
-		"src/main/resources/application-database.properties": "spring.datasource.username=database\n",
-	})
-	configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{
-		root: root, environment: map[string]string{
-			"SPRING_PROFILES_ACTIVE_0": "prod", "SPRING_PROFILES_GROUP_PROD_0": "database",
-		},
-	})
-	require.NoError(t, err)
-	require.Equal(t, []string{"prod", "database"}, configuration.profiles)
-	value, _, err := configuration.resolve("spring.datasource.username", false)
-	require.NoError(t, err)
-	require.Equal(t, "database", value)
+	require.Equal(t, "environment", value)
 }
 
 func TestSpringConfigurationRejectsAmbiguousOverrideAliases(t *testing.T) {
-	for _, input := range []springConfigInput{
-		{environment: map[string]string{
-			"SPRING_DATASOURCE_USERNAME": "first", "spring.datasource.username": "second",
-		}},
-		{arguments: []string{"--spring.datasource.username=first", "--spring.datasource.user-name=second"}},
-		{arguments: []string{"--spring.application.json={}", "--spring.application.json={}"}},
-		{jvm: []string{"-D"}},
-	} {
-		input.root = t.TempDir()
-		_, err := loadSpringConfiguration(t.Context(), input)
-		require.Error(t, err)
-		require.NotContains(t, err.Error(), "first")
-		require.NotContains(t, err.Error(), "second")
+	input := ConfigInput{
+		Root: t.TempDir(),
+		Environment: map[string]string{
+			"SPRING_DATASOURCE_USERNAME": "first",
+			"spring.datasource.username": "second",
+		},
 	}
+	_, err := loadSpringConfiguration(t.Context(), input)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "first")
+	require.NotContains(t, err.Error(), "second")
 }
 
 func TestSpringConfigurationDefersSelectorsWithoutChoosingDefaultProfiles(t *testing.T) {
 	for _, selector := range []string{
 		"spring.profiles.active=${PROFILE}",
-		"spring.profiles.active=group\nspring.profiles.group.group=${PROFILE}",
 		"spring.config.import=${IMPORT}",
 	} {
 		root := springConfigFixture(t, map[string]string{
 			"src/main/resources/application.properties": selector + "\nspring.datasource.url=jdbc:h2:mem:test",
 		})
-		configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root, allowPending: true})
+		configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root, AllowPending: true})
 		require.NoError(t, err)
 		require.True(t, configuration.selectionPending)
 		require.Empty(t, configuration.profiles)
-		intent, err := inferSpringDatasource(configuration, springDependencies{h2: true}, false)
+		intent, err := inferSpringDatasource(configuration, Dependencies{H2: true}, false)
 		require.NoError(t, err)
-		require.True(t, intent.selectionPending)
-		require.Empty(t, intent.engine)
-		_, err = loadSpringConfiguration(t.Context(), springConfigInput{root: root})
+		require.True(t, intent.SelectionPending)
+		require.Empty(t, intent.Engine)
+		_, err = loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
 		require.Error(t, err)
 	}
 }
 
 func TestSpringConfigurationResolvesLocationAndProfileSelectors(t *testing.T) {
 	root := springConfigFixture(t, map[string]string{
-		"src/main/resources/custom.properties":      "spring.profiles.active=group\nspring.profiles.group.group=${PROFILE}",
+		"src/main/resources/custom.properties":      "spring.profiles.active=${PROFILE}",
 		"src/main/resources/custom-prod.properties": "spring.datasource.username=profile",
 	})
-	configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{
-		root: root, environment: map[string]string{"SPRING_CONFIG_NAME": "${NAME}", "NAME": "custom", "PROFILE": "prod"},
+	configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{
+		Root: root, Environment: map[string]string{"SPRING_CONFIG_NAME": "${NAME}", "NAME": "custom", "PROFILE": "prod"},
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{"group", "prod"}, configuration.profiles)
+	require.Equal(t, []string{"prod"}, configuration.profiles)
 	value, _, err := configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
 	require.Equal(t, "profile", value)
-}
-
-func TestSpringConfigurationDefaultWildcardDirectories(t *testing.T) {
-	root := springConfigFixture(t, map[string]string{
-		"config/a/application.properties": "spring.datasource.username=first",
-		"config/z/application.properties": "spring.datasource.username=last",
-	})
-	configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root})
-	require.NoError(t, err)
-	value, _, err := configuration.resolve("spring.datasource.username", false)
-	require.NoError(t, err)
-	require.Equal(t, "last", value)
-	configuration, err = loadSpringConfiguration(t.Context(), springConfigInput{root: root, deployed: true})
-	require.NoError(t, err)
-	_, present, err := configuration.resolve("spring.datasource.username", false)
-	require.NoError(t, err)
-	require.False(t, present)
 }
 
 func TestSpringConfigurationHikariKeysAndPlaceholders(t *testing.T) {
@@ -212,8 +123,8 @@ func TestSpringConfigurationHikariKeysAndPlaceholders(t *testing.T) {
 				"    hikari:\n      data-source-properties:\n        azure.clientId: '${AZURE_CLIENT_ID:}'\n"
 		}
 		root := springConfigFixture(t, map[string]string{"src/main/resources/" + name: content})
-		configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{
-			root: root, deployed: true, environment: map[string]string{
+		configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{
+			Root: root, Environment: map[string]string{
 				"AZURE_CLIENT_ID": "client", "POSTGRES_URL": "jdbc:postgresql://actual.example/petclinic",
 			},
 		})
@@ -240,7 +151,7 @@ func TestSpringConfigurationImportsAndActivatedDocuments(t *testing.T) {
 			"spring:\n  config:\n    activate:\n      on-profile:\n        - dev\n        - prod\n" +
 			"custom:\n  list-activated: yaml-list-or\n",
 	})
-	configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root})
+	configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
 	require.NoError(t, err)
 	value, _, err := configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
@@ -259,12 +170,11 @@ func TestSpringConfigurationRejectsUnsafeOrAmbiguousSources(t *testing.T) {
 		"bad configserver":   "spring.config.import=optional:configserver:credential",
 		"unsupported scheme": "spring.config.import=optional:vault:credential",
 		"placeholder cycle":  "spring.datasource.url=${loop}\nloop=${spring.datasource.url}",
-		"profile cycle":      "spring.profiles.active=prod\nspring.profiles.group.prod=prod",
 		"aliases":            "spring.datasource.username=one\nspring.datasource.user-name=two",
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := springConfigFixture(t, map[string]string{"src/main/resources/application.properties": content})
-			configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root})
+			configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
 			if err == nil {
 				_, _, err = configuration.resolve("spring.datasource.url", false)
 			}
@@ -279,35 +189,33 @@ func TestSpringConfigServerImportHonorsOverridePrecedenceAndDisableFlag(t *testi
 		"src/main/resources/application.yml": "spring:\n  application:\n    name: customers-service\n" +
 			"  config:\n    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888/}\n",
 	})
-	postgresDeps := springDependencies{database: true, postgresql: true, azureIdentity: true}
+	postgresDeps := Dependencies{Database: true, PostgreSQL: true, AzureIdentity: true}
 	jdbcURL := "jdbc:postgresql://pg.example:5432/customers?" +
 		"sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt&" +
 		"authenticationPluginClassName=" + azurePostgreSQLPlugin + "&azure.managedIdentityEnabled=true"
 
 	// 1. Database-free service with configserver import stays DatabaseNone.
-	cfgFree, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root, deployed: true})
+	cfgFree, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
 	require.NoError(t, err)
-	freeDS, err := inferSpringDatasource(cfgFree, springDependencies{}, true)
+	freeDS, err := inferSpringDatasource(cfgFree, Dependencies{}, true)
 	require.NoError(t, err)
-	require.Equal(t, DatabaseNone, freeDS.engine)
+	require.Equal(t, DatabaseNone, freeDS.Engine)
 
 	// 2. Pre-provision / Package (requireFinal=false) defers cleanly when URL is not yet overridden.
-	cfgPending, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root, allowPending: true})
+	cfgPending, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root, AllowPending: true})
 	require.NoError(t, err)
 	pendingDS, err := inferSpringDatasource(cfgPending, postgresDeps, false)
 	require.NoError(t, err)
-	require.True(t, pendingDS.pending)
-	require.True(t, pendingDS.selectionPending)
+	require.True(t, pendingDS.SelectionPending)
 
 	// 3. Final verification fails closed without explicit container datasource overrides.
 	_, err = inferSpringDatasource(cfgFree, postgresDeps, true)
 	require.ErrorContains(t, err, "Config Server imports require explicit container datasource overrides")
 
 	// 4. Final verification succeeds when Container App env supplies SPRING_DATASOURCE_URL + USERNAME.
-	cfgOverridden, err := loadSpringConfiguration(t.Context(), springConfigInput{
-		root:     root,
-		deployed: true,
-		environment: map[string]string{
+	cfgOverridden, err := loadSpringConfiguration(t.Context(), ConfigInput{
+		Root: root,
+		Environment: map[string]string{
 			"SPRING_DATASOURCE_URL":      jdbcURL,
 			"SPRING_DATASOURCE_USERNAME": "customers_app",
 		},
@@ -315,94 +223,76 @@ func TestSpringConfigServerImportHonorsOverridePrecedenceAndDisableFlag(t *testi
 	require.NoError(t, err)
 	finalDS, err := inferSpringDatasource(cfgOverridden, postgresDeps, true)
 	require.NoError(t, err)
-	require.Equal(t, DatabasePostgreSQL, finalDS.engine)
-	require.Equal(t, "customers", finalDS.name)
-	require.Equal(t, "customers_app", finalDS.username)
+	require.Equal(t, DatabasePostgreSQL, finalDS.Engine)
+	require.Equal(t, "customers", finalDS.Name)
+	require.Equal(t, "customers_app", finalDS.Username)
 
 	// 5. SPRING_CLOUD_CONFIG_ENABLED=false disables configserver import completely.
 	disabledRoot := springConfigFixture(t, map[string]string{
 		"src/main/resources/application.properties": "spring.config.import=configserver:not-a-valid-url\n" +
 			"spring.datasource.url=" + jdbcURL + "\nspring.datasource.username=customers_app\n",
 	})
-	cfgDisabled, err := loadSpringConfiguration(t.Context(), springConfigInput{
-		root:        disabledRoot,
-		deployed:    true,
-		environment: map[string]string{"SPRING_CLOUD_CONFIG_ENABLED": "false"},
+	cfgDisabled, err := loadSpringConfiguration(t.Context(), ConfigInput{
+		Root:        disabledRoot,
+		Environment: map[string]string{"SPRING_CLOUD_CONFIG_ENABLED": "false"},
 	})
 	require.NoError(t, err)
 	disabledDS, err := inferSpringDatasource(cfgDisabled, postgresDeps, true)
 	require.NoError(t, err)
-	require.Equal(t, DatabasePostgreSQL, disabledDS.engine)
+	require.Equal(t, DatabasePostgreSQL, disabledDS.Engine)
 }
 
 func TestSpringProfileSelectorsExpandBeforeSplittingAcrossScalarAndIndexedForms(t *testing.T) {
 	t.Run("scalar placeholder and default with commas", func(t *testing.T) {
 		root := springConfigFixture(t, map[string]string{
 			"src/main/resources/application.properties": "spring.profiles.active=${DEPLOY_PROFILES:prod,database}\n" +
-				"spring.profiles.include=${INCLUDED_PROFILES:common,audit}\n" +
-				"spring.profiles.group.prod=${PROD_GROUP:tls,cloud}\n",
+				"spring.profiles.include=${INCLUDED_PROFILES:common,audit}\n",
 			"src/main/resources/application-database.properties": "spring.datasource.username=db_user\n",
-			"src/main/resources/application-cloud.properties":    "spring.datasource.username=cloud_user\n",
 		})
-		cfgDefault, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root})
+		cfgDefault, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
 		require.NoError(t, err)
-		require.Equal(t, []string{"common", "audit", "prod", "tls", "cloud", "database"}, cfgDefault.profiles)
+		require.Equal(t, []string{"common", "audit", "prod", "database"}, cfgDefault.profiles)
 
-		cfgEnv, err := loadSpringConfiguration(t.Context(), springConfigInput{
-			root:        root,
-			environment: map[string]string{"DEPLOY_PROFILES": "prod,database", "INCLUDED_PROFILES": "metrics,trace"},
+		cfgEnv, err := loadSpringConfiguration(t.Context(), ConfigInput{
+			Root:        root,
+			Environment: map[string]string{"DEPLOY_PROFILES": "prod,database", "INCLUDED_PROFILES": "metrics,trace"},
 		})
 		require.NoError(t, err)
-		require.Equal(t, []string{"metrics", "trace", "prod", "tls", "cloud", "database"}, cfgEnv.profiles)
+		require.Equal(t, []string{"metrics", "trace", "prod", "database"}, cfgEnv.profiles)
 	})
 
-	t.Run("indexed YAML default active include and group lists", func(t *testing.T) {
+	t.Run("indexed YAML default and include lists", func(t *testing.T) {
 		root := springConfigFixture(t, map[string]string{
 			"src/main/resources/application.yaml": "spring:\n  profiles:\n" +
 				"    default:\n      - ${DEFAULT_PROFILES:local,h2}\n" +
-				"    include:\n      - ${INCLUDE_FIRST:shared,telemetry}\n" +
-				"    group:\n      h2:\n        - ${H2_GROUP:embedded,seed}\n",
+				"    include:\n      - ${INCLUDE_FIRST:shared,telemetry}\n",
 		})
-		cfg, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root})
+		cfg, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
 		require.NoError(t, err)
-		require.Equal(t, []string{"shared", "telemetry", "local", "h2", "embedded", "seed"}, cfg.profiles)
+		require.Equal(t, []string{"shared", "telemetry", "local", "h2"}, cfg.profiles)
 	})
 }
 
-func TestSpringConfigurationDoesNotReadHostExternalFilesForDeployedApp(t *testing.T) {
+func TestSpringConfigurationDoesNotReadHostExternalFiles(t *testing.T) {
 	root := springConfigFixture(t, map[string]string{
 		"src/main/resources/application.properties": "spring.datasource.username=packaged",
 		"application.properties":                    "spring.datasource.username=host",
 	})
-	configuration, err := loadSpringConfiguration(t.Context(), springConfigInput{root: root, deployed: true})
+	configuration, err := loadSpringConfiguration(t.Context(), ConfigInput{Root: root})
 	require.NoError(t, err)
 	value, _, err := configuration.resolve("spring.datasource.username", false)
 	require.NoError(t, err)
 	require.Equal(t, "packaged", value)
-	_, err = loadSpringConfiguration(t.Context(), springConfigInput{
-		root: root, deployed: true,
-		environment: map[string]string{"SPRING_CONFIG_LOCATION": "file:./application.properties"},
+	_, err = loadSpringConfiguration(t.Context(), ConfigInput{
+		Root:        root,
+		Environment: map[string]string{"SPRING_CONFIG_LOCATION": "file:./application.properties"},
 	})
 	require.Error(t, err)
 }
 
-func TestSpringProfilesMatchFrameworkGroupingRules(t *testing.T) {
-	for _, expression := range []string{"prod", "prod,cloud", "cloud,prod", "prod & !test", "(prod & us) | eu"} {
-		match, err := matchesSpringProfiles(expression, []string{"prod", "us"})
-		require.NoError(t, err)
-		require.True(t, match)
-	}
-	match, err := matchesSpringProfiles("dev,staging", []string{"prod"})
-	require.NoError(t, err)
-	require.False(t, match)
-	for _, expression := range []string{
-		"prod & us | eu", "(prod", "prod || us", "", "prod,", ",prod", "prod,a & b | c",
-	} {
-		_, err := matchesSpringProfiles(expression, []string{"prod"})
-		require.Error(t, err)
-	}
+func TestSpringConfigurationHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = loadSpringConfiguration(ctx, springConfigInput{root: t.TempDir()})
+	_, err := loadSpringConfiguration(ctx, ConfigInput{Root: t.TempDir()})
 	require.ErrorIs(t, err, context.Canceled)
 }

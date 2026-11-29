@@ -228,13 +228,13 @@ func (s *grpcEnvironmentStore) Values(ctx context.Context) (string, map[string]s
 	if err != nil {
 		return "", nil, fmt.Errorf("getting values for azd environment %q: %w", name, err)
 	}
-	values := make(map[string]string, len(response.GetKeyValues()))
+	values := make(map[string]string, len(response.GetKeyValues())+1)
 	for _, pair := range response.GetKeyValues() {
 		if pair != nil {
 			values[pair.GetKey()] = pair.GetValue()
 		}
-		values["AZURE_ENV_NAME"] = name
 	}
+	values["AZURE_ENV_NAME"] = name
 	return name, values, nil
 }
 

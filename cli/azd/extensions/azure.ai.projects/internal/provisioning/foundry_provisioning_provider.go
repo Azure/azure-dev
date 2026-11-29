@@ -2640,9 +2640,6 @@ func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
 		for pager.More() {
 			page, err := pager.NextPage(ctx)
 			if err != nil {
-				if isNotFound(err) {
-					break
-				}
 				return exterrors.ServiceFromAzure(err, exterrors.OpCognitiveProjectList)
 			}
 			projects = append(projects, page.Value...)

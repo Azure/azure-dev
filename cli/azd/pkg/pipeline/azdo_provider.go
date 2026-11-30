@@ -627,7 +627,7 @@ func (p *AzdoScmProvider) pushUsesPat(
 		return false
 	}
 	patPrefix := strings.TrimPrefix(remoteAndPatUrl, "url.")
-	for _, url := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+	for url := range strings.SplitSeq(strings.TrimSpace(res.Stdout), "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(url), patPrefix) {
 			return false
 		}

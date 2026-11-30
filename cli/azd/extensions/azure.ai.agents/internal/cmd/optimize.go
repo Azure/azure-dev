@@ -248,6 +248,7 @@ In an azd project, agent and prompt requests target the local agent service
 replace the request's target, and a hosted agent's local baseline replaces authored
 baseline values, with a warning, even with --no-prompt. Outside a project, or for
 skill requests without --agent, the request's target is sent as authored.
+Interactive runs ask before replacing a different target agent.
 Optimization can call the agent's tools with its permissions.
 Skill optimization requires --config with type skill_optimization and a trace window.
 It uses recorded feedback without requiring a dataset or a new evaluation run.
@@ -351,6 +352,8 @@ type OptimizeAction struct {
 	noticeWriter io.Writer
 	// deployedModel returns the environment's default model deployment; nil uses the azd environment.
 	deployedModel func(ctx context.Context) string
+	// confirm asks a yes/no question; nil uses the azd prompt service.
+	confirm func(ctx context.Context, message string) (bool, error)
 }
 
 // Run resolves inputs, submits a GA optimization job, and optionally polls for results.
@@ -493,6 +496,9 @@ func (a *OptimizeAction) resolveConfig(
 		}
 		if resolved != nil {
 			a.warnRequestAgentOverride(cfg.Agent, resolved)
+			if err := a.confirmRequestAgentRetarget(ctx, cfg.Agent.Name, resolved); err != nil {
+				return nil, "", "", err
+			}
 			cfg.Agent.Name = resolved.agentName
 			cfg.Agent.Version = resolved.agentVersion
 		}
@@ -907,6 +913,46 @@ func (a *OptimizeAction) environmentModel(ctx context.Context) string {
 	}
 	defer azdClient.Close()
 	return getDeployedModelFromEnv(ctx, azdClient, a.envName)
+}
+
+// confirmAction asks a yes/no question that defaults to yes.
+func (a *OptimizeAction) confirmAction(ctx context.Context, message string) (bool, error) {
+	if a.confirm != nil {
+		return a.confirm(ctx, message)
+	}
+	azdClient, err := azdext.NewAzdClient()
+	if err != nil {
+		return false, fmt.Errorf("creating azd client: %w", err)
+	}
+	defer azdClient.Close()
+	resp, err := azdClient.Prompt().Confirm(ctx, &azdext.ConfirmRequest{
+		Options: &azdext.ConfirmOptions{Message: message, DefaultValue: new(true)},
+	})
+	if err != nil {
+		return false, err
+	}
+	return resp.GetValue(), nil
+}
+
+// confirmRequestAgentRetarget asks before optimizing the local agent in place of a different request target.
+func (a *OptimizeAction) confirmRequestAgentRetarget(
+	ctx context.Context,
+	requested string,
+	resolved *optimizeAgentContext,
+) error {
+	if a.noPrompt || a.flags.agent != "" || requested == resolved.agentName {
+		return nil
+	}
+	ok, err := a.confirmAction(ctx, fmt.Sprintf(
+		"Optimize the local agent %q instead of %q from the request file?", resolved.agentName, requested))
+	if err != nil {
+		return exterrors.FromPrompt(err, "failed to confirm the optimization target")
+	}
+	if !ok {
+		return exterrors.Cancelled("optimization cancelled; update target_configuration.name in the request file, " +
+			"or use --agent <service> to select a different agent service")
+	}
+	return nil
 }
 
 // localSkillDir returns the agent project's local skills directory, if any.

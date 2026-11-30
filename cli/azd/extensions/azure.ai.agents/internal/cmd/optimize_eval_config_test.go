@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -705,4 +707,56 @@ func TestOptimizeMultipleEvalServicesRespectTargetAndSelector(t *testing.T) {
 	assert.Equal(t, "z-matching-evals/quality", source)
 	assert.Equal(t, "quality", cfg.Name)
 	assert.Equal(t, "deployed-agent", cfg.Agent.Name)
+}
+
+func TestOptimizeRequestFileConfirmsAgentRetarget(t *testing.T) {
+	for _, tt := range []struct {
+		name, requestAgent, agentFlag string
+		noPrompt, answer              bool
+		confirmErr                    error
+		wantPrompt                    bool
+		wantErr                       string
+	}{
+		{name: "confirmed", requestAgent: "remote-agent", answer: true, wantPrompt: true},
+		{name: "declined", requestAgent: "remote-agent", wantPrompt: true, wantErr: "optimization cancelled"},
+		{name: "prompt failure", requestAgent: "remote-agent", wantPrompt: true,
+			confirmErr: errors.New("boom"), wantErr: "failed to confirm the optimization target"},
+		{name: "no prompt keeps warning only", requestAgent: "remote-agent", noPrompt: true},
+		{name: "agent flag is explicit", requestAgent: "remote-agent", agentFlag: "assistant"},
+		{name: "matching agent", requestAgent: "deployed-agent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			config := strings.Replace(gaOptimizationTestConfig, `"deployed-agent"`, `"`+tt.requestAgent+`"`, 1)
+			configPath := writeTestFile(t, root, "optimization.json", config)
+			projectServer := &recordingProjectServer{projectPath: root,
+				existing: map[string]*azdext.ServiceConfig{"assistant": optimizeTestDirectService(t, root)}}
+			envServer := &testEnvironmentServiceServer{
+				environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
+				values: map[string]map[string]string{"dev": {
+					"AGENT_ASSISTANT_NAME": "deployed-agent", "AGENT_ASSISTANT_VERSION": "8",
+				}},
+			}
+			t.Setenv("AZD_SERVER", newProjectRecorderServer(t, projectServer, envServer))
+			prompted := false
+			action := &OptimizeAction{
+				flags:   &optimizeFlags{configFile: configPath, agent: tt.agentFlag},
+				envName: "dev", noPrompt: tt.noPrompt, noticeWriter: &bytes.Buffer{},
+				confirm: func(_ context.Context, message string) (bool, error) {
+					prompted = true
+					assert.Contains(t, message, `"deployed-agent" instead of "remote-agent"`)
+					return tt.answer, tt.confirmErr
+				},
+			}
+
+			cfg, _, _, err := action.resolveConfig(t.Context())
+			assert.Equal(t, tt.wantPrompt, prompted)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "deployed-agent", cfg.Agent.Name)
+		})
+	}
 }

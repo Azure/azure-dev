@@ -2308,6 +2308,9 @@ In an azd project, an agent or prompt optimization `--config` request targets th
 local agent service: the one selected with `--agent`, the one whose deployed name
 matches the request, or the only agent service. Its deployed name and version
 replace the request's `target_configuration`, with a warning when they differ.
+When the deployed name differs from the request's agent and `--agent` is not
+set, azd asks you to confirm the local agent; with `--no-prompt`, it continues
+after the warning.
 For hosted agents, the local baseline (`.agent_configs/baseline`, then `skills/`)
 replaces authored `baseline_agent_configuration` values, including with
 `--no-prompt`; authored values fill only parts the local project lacks, and

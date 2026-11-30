@@ -63,6 +63,9 @@ func (v *azureDeploymentOutputVerifier) Verify(
 				selected.App = app
 				selected.Values = maps.Clone(binding.Values)
 				selected.Values[springmodel.ContainerAppIDEnv] = *app.ID
+				if err := bindServiceDatabaseOutputs(serviceName, &selected); err != nil {
+					return nil, err
+				}
 				if err := bindServiceIdentityOutputs(serviceName, app, &selected); err != nil {
 					return nil, err
 				}

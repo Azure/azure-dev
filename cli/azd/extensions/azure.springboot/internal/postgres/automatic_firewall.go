@@ -218,13 +218,17 @@ func validateAutomaticRuntimeFirewall(
 	if err != nil {
 		return err
 	}
-	output, present, err := deploy.FindDeploymentOutput(binding.Outputs, "DATABASE_OUTBOUND_IPS")
+	outboundKey := binding.OutboundIPsOutputKey
+	if outboundKey == "" {
+		outboundKey = "DATABASE_OUTBOUND_IPS"
+	}
+	output, present, err := deploy.FindDeploymentOutput(binding.Outputs, outboundKey)
 	if err != nil {
 		return err
 	}
 	raw, valid := output.Value.(string)
 	if !present || !valid || !strings.EqualFold(output.Type, "string") || len(raw) > 65536 ||
-		raw != binding.Values["DATABASE_OUTBOUND_IPS"] {
+		raw != binding.Values[outboundKey] {
 		return exterrors.Configuration("the current deployment did not establish the runtime outbound address inventory")
 	}
 	var emitted []*string

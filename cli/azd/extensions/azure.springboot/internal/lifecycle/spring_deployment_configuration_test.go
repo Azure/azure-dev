@@ -705,6 +705,182 @@ func TestPreProvisionRejectsDuplicateNormalizedServiceKeys(t *testing.T) {
 	require.Empty(t, store.writes)
 }
 
+func TestMultiServerPostgresServicesRecoverVerifyAndReconcileIndependently(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".mvn", "wrapper"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw.cmd"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
+	))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "pom.xml"), []byte(`<project>
+		<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId></parent>
+		<groupId>org.example</groupId>
+		<artifactId>multi-pg-servers</artifactId>
+		<packaging>pom</packaging>
+	</project>`), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "infra"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "infra", "main.parameters.json"), []byte(`{
+		"parameters": {
+			"databaseAdministratorName": {"value": "${DATABASE_ADMIN_NAME=azd-preprovision-pending}"},
+			"databaseAdministratorObjectId": {"value": "${DATABASE_ADMIN_OBJECT_ID=00000000-0000-0000-0000-000000000000}"}
+		}
+	}`), 0o600))
+
+	depsXML := `<dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></dependency>` +
+		`<dependency><groupId>com.azure</groupId><artifactId>azure-identity-extensions</artifactId></dependency>`
+	writeModule := func(name string) *azdext.ServiceConfig {
+		javaDir := filepath.Join(root, name, "src", "main", "java", "svc")
+		resDir := filepath.Join(root, name, "src", "main", "resources")
+		require.NoError(t, os.MkdirAll(javaDir, 0o700))
+		require.NoError(t, os.MkdirAll(resDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, name, "pom.xml"), []byte(`<project>
+			<parent><groupId>org.example</groupId><artifactId>multi-pg-servers</artifactId>
+			<relativePath>../pom.xml</relativePath></parent>
+			<artifactId>`+name+`</artifactId>
+			<dependencies>`+depsXML+`</dependencies>
+		</project>`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(resDir, "application.properties"),
+			[]byte("spring.datasource.url=${POSTGRES_URL}\nspring.datasource.username=app_user\n"), 0o600))
+		return &azdext.ServiceConfig{Name: name, Host: springmodel.SpringHost, RelativePath: name}
+	}
+	ordersSvc := writeModule("orders")
+	billingSvc := writeModule("billing")
+	project := &azdext.ProjectConfig{
+		Path: root,
+		Services: map[string]*azdext.ServiceConfig{
+			"orders":  ordersSvc,
+			"billing": billingSvc,
+		},
+	}
+
+	const (
+		subscription     = "11111111-1111-1111-1111-111111111111"
+		adminOID         = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+		tenantID         = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+		ordersPrincipal  = "22222222-2222-2222-2222-222222222222"
+		billingPrincipal = "33333333-3333-3333-3333-333333333333"
+		ordersServerID   = "/subscriptions/" + subscription +
+			"/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-orders"
+		billingServerID = "/subscriptions/" + subscription +
+			"/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-billing"
+		ordersAppID  = "/subscriptions/" + subscription + "/resourceGroups/rg/providers/Microsoft.App/containerApps/orders"
+		billingAppID = "/subscriptions/" + subscription + "/resourceGroups/rg/providers/Microsoft.App/containerApps/billing"
+		caeID        = "/subscriptions/" + subscription +
+			"/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/env"
+		ordersHost  = "pg-orders.postgres.database.azure.com"
+		billingHost = "pg-billing.postgres.database.azure.com"
+	)
+	mkJDBC := func(host, db string) string {
+		return "jdbc:postgresql://" + host + ":5432/" + db + "?" +
+			"sslmode=verify-full&sslrootcert=/etc/ssl/certs/ca-certificates.crt&" +
+			"authenticationPluginClassName=" + springmodel.AzurePostgreSQLPlugin + "&azure.managedIdentityEnabled=true"
+	}
+	envValues := map[string]string{
+		springmodel.AzureSubscriptionIDEnv:           subscription,
+		springmodel.AzureResourceGroupEnv:            "rg",
+		springmodel.DatabaseAdministratorNameEnv:     "admin@example.com",
+		springmodel.DatabaseAdministratorObjectIDEnv: adminOID,
+		springmodel.DatabaseUserAccessTenantIDEnv:    tenantID,
+		"CONTAINER_APP_ENVIRONMENT_ID":               caeID,
+		"SERVICE_ORDERS_DATABASE_SERVER_ID":          ordersServerID,
+		"SERVICE_ORDERS_DATABASE_HOST":               "pg-orders.postgres.database.azure.com",
+		"SERVICE_BILLING_DATABASE_SERVER_ID":         billingServerID,
+		"SERVICE_BILLING_DATABASE_HOST":              "pg-billing.postgres.database.azure.com",
+	}
+	makeBinding := func(base map[string]string) *deploy.DeploymentBinding {
+		merged := maps.Clone(envValues)
+		maps.Copy(merged, base)
+		return &deploy.DeploymentBinding{
+			Values: merged,
+			Resources: map[string]bool{
+				strings.ToLower(ordersServerID):                         true,
+				strings.ToLower(ordersServerID + "/databases/orders"):   true,
+				strings.ToLower(billingServerID):                        true,
+				strings.ToLower(billingServerID + "/databases/billing"): true,
+				strings.ToLower(ordersAppID):                            true,
+				strings.ToLower(billingAppID):                           true,
+				strings.ToLower(caeID):                                  true,
+			},
+			Apps: map[string]*armappcontainers.ContainerApp{
+				"orders": {
+					ID: new(ordersAppID),
+					Identity: &armappcontainers.ManagedServiceIdentity{
+						Type:        new(armappcontainers.ManagedServiceIdentityTypeSystemAssigned),
+						PrincipalID: new(ordersPrincipal),
+					},
+					Properties: &armappcontainers.ContainerAppProperties{Template: &armappcontainers.Template{
+						Containers: []*armappcontainers.Container{{Env: []*armappcontainers.EnvironmentVar{
+							{Name: new("POSTGRES_URL"), Value: new(mkJDBC(ordersHost, "orders"))},
+						}}},
+					}},
+				},
+				"billing": {
+					ID: new(billingAppID),
+					Identity: &armappcontainers.ManagedServiceIdentity{
+						Type:        new(armappcontainers.ManagedServiceIdentityTypeSystemAssigned),
+						PrincipalID: new(billingPrincipal),
+					},
+					Properties: &armappcontainers.ContainerAppProperties{Template: &armappcontainers.Template{
+						Containers: []*armappcontainers.Container{{Env: []*armappcontainers.EnvironmentVar{
+							{Name: new("POSTGRES_URL"), Value: new(mkJDBC(billingHost, "billing"))},
+						}}},
+					}},
+				},
+			},
+		}
+	}
+
+	store := &fakeEnvironmentStore{name: "dev", data: maps.Clone(envValues)}
+	identities := &fakeDeveloperIdentityResolver{
+		identity: &deploy.DeveloperIdentity{ObjectID: adminOID, UserAccessTenantID: tenantID},
+	}
+	liveVerifier := deploy.NewDeploymentOutputVerifier(nil)
+	var recoveredServers, verifiedNetworkServers, reconciled []string
+	runtime := &Runtime{
+		environments: store,
+		identities:   identities,
+		outputs: &delegatingOutputVerifier{
+			read: func(v map[string]string) (*deploy.DeploymentBinding, error) { return makeBinding(v), nil },
+			verify: func(
+				ctx context.Context, db springmodel.ResolvedDatabase, v map[string]string,
+			) (*deploy.DeploymentBinding, error) {
+				return liveVerifier.Verify(ctx, db, v)
+			},
+		},
+		recoverAccess: func(_ context.Context, _ string, db springmodel.ResolvedDatabase, _ map[string]string) error {
+			recoveredServers = append(recoveredServers, db.ServerResourceID)
+			return nil
+		},
+		prepareNetwork: func(_ context.Context, b *deploy.DeploymentBinding) error {
+			verifiedNetworkServers = append(verifiedNetworkServers, b.Values[springmodel.PostgresServerIDEnv])
+			return nil
+		},
+		configureAccess: func(_ context.Context, _ string, db springmodel.ResolvedDatabase, _ map[string]string) error {
+			reconciled = append(reconciled, db.ServerResourceID+":"+db.Name+":"+db.Username)
+			return nil
+		},
+	}
+
+	require.NoError(t, runtime.PreProvision(t.Context(), &azdext.ProjectEventArgs{Project: project}))
+	require.NoError(t, runtime.PostProvision(t.Context(), &azdext.ProjectEventArgs{Project: project}))
+
+	// Both servers recovered, both firewall inventories verified, and both roles reconciled (even with same app_user).
+	require.Equal(t, []string{billingServerID, ordersServerID}, recoveredServers)
+	require.Equal(t, []string{billingServerID, ordersServerID}, verifiedNetworkServers)
+	require.Equal(t, []string{
+		billingServerID + ":billing:app_user",
+		ordersServerID + ":orders:app_user",
+	}, reconciled)
+	require.NotEmpty(t, store.data[springmodel.ServiceProvisionedAccessEnvKey("billing")])
+	require.NotEmpty(t, store.data[springmodel.ServiceProvisionedAccessEnvKey("orders")])
+
+	// PreDeploy passes independently for both services against their respective servers.
+	for _, svc := range []*azdext.ServiceConfig{billingSvc, ordersSvc} {
+		require.NoError(t, runtime.PreDeploy(t.Context(), &azdext.ServiceEventArgs{Project: project, Service: svc}))
+	}
+}
+
 type delegatingOutputVerifier struct {
 	read   func(map[string]string) (*deploy.DeploymentBinding, error)
 	verify func(context.Context, springmodel.ResolvedDatabase, map[string]string) (*deploy.DeploymentBinding, error)

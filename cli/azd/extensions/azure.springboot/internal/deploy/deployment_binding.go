@@ -21,12 +21,13 @@ import (
 )
 
 type DeploymentBinding struct {
-	ID        string
-	Resources map[string]bool
-	Values    map[string]string
-	Outputs   CurrentDeploymentOutputs
-	App       *armappcontainers.ContainerApp
-	Apps      map[string]*armappcontainers.ContainerApp
+	ID                   string
+	Resources            map[string]bool
+	Values               map[string]string
+	Outputs              CurrentDeploymentOutputs
+	OutboundIPsOutputKey string
+	App                  *armappcontainers.ContainerApp
+	Apps                 map[string]*armappcontainers.ContainerApp
 }
 
 type DeploymentBindingKey struct{}
@@ -44,10 +45,81 @@ func BindServiceContext(ctx context.Context, serviceName string) (context.Contex
 	selected.App = app
 	selected.Values = maps.Clone(binding.Values)
 	selected.Values[springmodel.ContainerAppIDEnv] = *app.ID
+	if err := bindServiceDatabaseOutputs(serviceName, &selected); err != nil {
+		return nil, err
+	}
 	if err := bindServiceIdentityOutputs(serviceName, app, &selected); err != nil {
 		return nil, err
 	}
 	return context.WithValue(ctx, DeploymentBindingKey{}, &selected), nil
+}
+
+func bindServiceDatabaseOutputs(serviceName string, selected *DeploymentBinding) error {
+	prefix := "SERVICE_" + environment.Key(serviceName)
+	serverIDKey := prefix + "_DATABASE_SERVER_ID"
+	hostKey := prefix + "_DATABASE_HOST"
+	outboundKey := prefix + "_DATABASE_OUTBOUND_IPS"
+
+	serverID, hasServerID, err := readServiceBindingOutput(selected, serverIDKey, false)
+	if err != nil {
+		return err
+	}
+	host, hasHost, err := readServiceBindingOutput(selected, hostKey, false)
+	if err != nil {
+		return err
+	}
+	if hasServerID != hasHost {
+		return fmt.Errorf(
+			"%s and %s must both be emitted together by the current root deployment",
+			serverIDKey,
+			hostKey,
+		)
+	}
+	if hasServerID {
+		server, parseErr := arm.ParseResourceID(serverID)
+		if parseErr != nil {
+			return parseErr
+		}
+		selected.Values[springmodel.PostgresServerIDEnv] = serverID
+		selected.Values[springmodel.PostgresHostEnv] = host
+		selected.Values[springmodel.PostgresServerNameEnv] = server.Name
+		delete(selected.Values, springmodel.PostgresDatabaseEnv)
+	}
+	if _, hasOutbound, outboundErr := readServiceBindingOutput(selected, outboundKey, true); outboundErr != nil {
+		return outboundErr
+	} else if hasOutbound {
+		selected.OutboundIPsOutputKey = outboundKey
+	}
+	return nil
+}
+
+func readServiceBindingOutput(
+	selected *DeploymentBinding,
+	key string,
+	caseSensitive bool,
+) (string, bool, error) {
+	if len(selected.Outputs) > 0 {
+		output, present, err := FindDeploymentOutput(selected.Outputs, key)
+		if err != nil {
+			return "", false, err
+		}
+		if !present {
+			return "", false, nil
+		}
+		val, ok := output.Value.(string)
+		matches := strings.EqualFold(val, selected.Values[key])
+		if caseSensitive {
+			matches = val == selected.Values[key]
+		}
+		if !ok || !strings.EqualFold(output.Type, "string") || strings.TrimSpace(val) == "" || !matches {
+			return "", false, fmt.Errorf("%s was not emitted consistently by the current root deployment", key)
+		}
+		return val, true, nil
+	}
+	if val := strings.TrimSpace(selected.Values[key]); val != "" {
+		return val, true, nil
+	}
+	return "", false, nil
 }
 
 func bindServiceIdentityOutputs(
@@ -213,16 +285,27 @@ func readDeploymentBinding(
 	return binding, nil
 }
 
+func hasAnyServiceDatabaseOutput(outputs CurrentDeploymentOutputs) bool {
+	for key := range outputs {
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "SERVICE_") && strings.HasSuffix(upper, "_DATABASE_SERVER_ID") {
+			return true
+		}
+	}
+	return false
+}
+
 func boundDeploymentValues(
 	values map[string]string,
 	outputs CurrentDeploymentOutputs,
 ) (map[string]string, error) {
 	result := make(map[string]string, len(values)+8)
 	maps.Copy(result, values)
-	_, hasDatabase, err := FindDeploymentOutput(outputs, "DATABASE_SERVER_ID")
+	_, hasGlobalDatabase, err := FindDeploymentOutput(outputs, "DATABASE_SERVER_ID")
 	if err != nil {
 		return nil, err
 	}
+	hasDatabase := hasGlobalDatabase || hasAnyServiceDatabaseOutput(outputs)
 	for _, binding := range []struct{ authored, internal string }{
 		{"AZURE_RESOURCE_GROUP", springmodel.AzureResourceGroupEnv},
 		{"CONTAINER_APP_ENVIRONMENT_ID", "CONTAINER_APP_ENVIRONMENT_ID"},
@@ -245,7 +328,7 @@ func boundDeploymentValues(
 		}
 		result[binding.internal] = value
 	}
-	if !hasDatabase {
+	if !hasGlobalDatabase {
 		return result, nil
 	}
 	for _, binding := range []struct{ authored, internal string }{

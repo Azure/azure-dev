@@ -25,24 +25,24 @@ func automaticFirewallBinding() (*deploy.DeploymentBinding, *firewallIdentity) {
 	appID := root + "Microsoft.App/containerApps/app"
 	runtimeID := serverID + "/firewallRules/aca-1-2-3-4"
 	return &deploy.DeploymentBinding{
-			Values: map[string]string{
-				springmodel.PostgresServerIDEnv: serverID, springmodel.ContainerAppIDEnv: appID,
-				"DATABASE_OUTBOUND_IPS": `["1.2.3.4"]`,
-			},
-			Outputs: deploy.CurrentDeploymentOutputs{
-				"DATABASE_OUTBOUND_IPS": {Type: "string", Value: `["1.2.3.4"]`},
-			},
-			Resources: map[string]bool{
-				strings.ToLower(serverID): true, strings.ToLower(appID): true,
-				strings.ToLower(runtimeID): true,
-			},
-			App: &armappcontainers.ContainerApp{ID: new(appID), Properties: &armappcontainers.ContainerAppProperties{
-				OutboundIPAddresses: []*string{new("1.2.3.4")},
-			}},
-		}, &firewallIdentity{
-			subscriptionID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-			resourceGroup:  "rg", postgresServerName: "pg", containerAppName: "app",
-		}
+		Values: map[string]string{
+			springmodel.PostgresServerIDEnv: serverID, springmodel.ContainerAppIDEnv: appID,
+			"DATABASE_OUTBOUND_IPS": `["1.2.3.4"]`,
+		},
+		Outputs: deploy.CurrentDeploymentOutputs{
+			"DATABASE_OUTBOUND_IPS": {Type: "string", Value: `["1.2.3.4"]`},
+		},
+		Resources: map[string]bool{
+			strings.ToLower(serverID): true, strings.ToLower(appID): true,
+			strings.ToLower(runtimeID): true,
+		},
+		App: &armappcontainers.ContainerApp{ID: new(appID), Properties: &armappcontainers.ContainerAppProperties{
+			OutboundIPAddresses: []*string{new("1.2.3.4")},
+		}},
+	}, &firewallIdentity{
+		subscriptionID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		resourceGroup:  "rg", postgresServerName: "pg", containerAppName: "app",
+	}
 }
 
 func TestAutomaticFirewallVerifiesRuntimeRulesAndRejectsUnrestrictedAccess(t *testing.T) {
@@ -97,6 +97,40 @@ func TestAutomaticFirewallVerifiesRuntimeRulesAndRejectsUnrestrictedAccess(t *te
 			}
 		})
 	}
+}
+
+func TestAutomaticFirewallUsesPerServiceOutboundIPsOutput(t *testing.T) {
+	binding, identity := automaticFirewallBinding()
+	delete(binding.Values, "DATABASE_OUTBOUND_IPS")
+	delete(binding.Outputs, "DATABASE_OUTBOUND_IPS")
+	binding.OutboundIPsOutputKey = "SERVICE_ORDERS_DATABASE_OUTBOUND_IPS"
+	binding.Values["SERVICE_ORDERS_DATABASE_OUTBOUND_IPS"] = `["1.2.3.4"]`
+	binding.Outputs["SERVICE_ORDERS_DATABASE_OUTBOUND_IPS"] = deploy.CurrentDeploymentOutput{
+		Type: "string", Value: `["1.2.3.4"]`,
+	}
+
+	serverID := binding.Values[springmodel.PostgresServerIDEnv]
+	rules := []*armpostgresqlflexibleservers.FirewallRule{{
+		ID: new(serverID + "/firewallRules/aca-1-2-3-4"), Name: new("aca-1-2-3-4"),
+		Properties: &armpostgresqlflexibleservers.FirewallRuleProperties{
+			StartIPAddress: new("1.2.3.4"), EndIPAddress: new("1.2.3.4"),
+		},
+	}}
+	client, err := armpostgresqlflexibleservers.NewFirewallRulesClient(
+		identity.subscriptionID, postgresPolicyCredential{}, &arm.ClientOptions{
+			ClientOptions: policy.ClientOptions{Retry: policy.RetryOptions{MaxRetries: -1},
+				Transport: postgresPolicyTransport(func(request *http.Request) (*http.Response, error) {
+					data, err := json.Marshal(map[string]any{"value": rules})
+					require.NoError(t, err)
+					return &http.Response{StatusCode: http.StatusOK,
+						Header: http.Header{"Content-Type": []string{"application/json"}},
+						Body:   io.NopCloser(strings.NewReader(string(data))), Request: request}, nil
+				}),
+			},
+		},
+	)
+	require.NoError(t, err)
+	require.NoError(t, prepareAutomaticFirewall(t.Context(), client, identity, binding))
 }
 
 func TestBroadFirewallRecognitionDoesNotTreatAzureServicesRuleAsPublicIPv4(t *testing.T) {

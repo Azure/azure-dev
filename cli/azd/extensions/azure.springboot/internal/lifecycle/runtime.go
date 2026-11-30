@@ -186,11 +186,7 @@ func checkCompatibleDatabaseSelection(left, right springmodel.ResolvedDatabase) 
 		return nil
 	}
 	if !strings.EqualFold(left.ServerResourceID, right.ServerResourceID) {
-		return exterrors.Validation(
-			"conflicting_service_database_configuration",
-			"Spring services in one project resolve to different PostgreSQL servers",
-			fmt.Sprintf("use one provisioned PostgreSQL Flexible Server for all %s services", springmodel.SpringHost),
-		)
+		return nil
 	}
 	if left.Username != "" && left.Username == right.Username {
 		if identityResourceID(left) != identityResourceID(right) {
@@ -509,16 +505,9 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 		}
 	}
 	baseCtx := ctx
-	ctx, err = deploy.BindServiceContext(baseCtx, pgServices[0].service.GetName())
-	if err != nil {
-		return err
-	}
-	if binding, present := ctx.Value(deploy.DeploymentBindingKey{}).(*deploy.DeploymentBinding); present {
-		values = binding.Values
-	}
 	if database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity {
-		database.AdministratorName = strings.TrimSpace(values[springmodel.DatabaseAdministratorNameEnv])
-		if !deploy.ValidAdministratorName(database.AdministratorName) ||
+		adminName := strings.TrimSpace(values[springmodel.DatabaseAdministratorNameEnv])
+		if !deploy.ValidAdministratorName(adminName) ||
 			!deploy.ValidAdministratorObjectID(strings.TrimSpace(values[springmodel.DatabaseAdministratorObjectIDEnv])) {
 			return exterrors.Configuration("the configured PostgreSQL User administrator identity is incomplete")
 		}
@@ -533,19 +522,6 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 			pendingBase.Values[springmodel.DatabaseAccessConfiguredEnv] = "pending"
 			baseCtx = context.WithValue(baseCtx, deploy.DeploymentBindingKey{}, &pendingBase)
 		}
-		if binding, present := ctx.Value(deploy.DeploymentBindingKey{}).(*deploy.DeploymentBinding); present {
-			pending := *binding
-			pending.Values = values
-			ctx = context.WithValue(ctx, deploy.DeploymentBindingKey{}, &pending)
-		}
-		if r.recoverAccess != nil {
-			if err := r.recoverAccess(ctx, envName, database, values); err != nil {
-				return err
-			}
-		}
-	}
-	if err := r.verifyAutomaticNetwork(ctx); err != nil {
-		return err
 	}
 	if r.outputs == nil {
 		return errors.New("current deployment output verification is unavailable")
@@ -571,18 +547,43 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 			}
 		}
 		svcValues["AZURE_ENV_NAME"] = envName
-		verifiedBinding, verifyErr := r.outputs.Verify(svcCtx, pgSvc.database, svcValues)
+		prepared = append(prepared, preparedPostgresTarget{
+			service: pgSvc.service, database: pgSvc.database,
+			ctx: svcCtx, values: svcValues,
+		})
+	}
+	if database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity && r.recoverAccess != nil {
+		adminName := strings.TrimSpace(values[springmodel.DatabaseAdministratorNameEnv])
+		recoveredServers := map[string]bool{}
+		for _, target := range prepared {
+			serverKey := strings.ToLower(strings.TrimSpace(target.database.ServerResourceID))
+			if serverKey == "" {
+				serverKey = strings.ToLower(strings.TrimSpace(target.values[springmodel.PostgresServerIDEnv]))
+			}
+			if recoveredServers[serverKey] {
+				continue
+			}
+			targetDB := target.database
+			targetDB.AdministratorName = adminName
+			if err := r.recoverAccess(target.ctx, envName, targetDB, target.values); err != nil {
+				return err
+			}
+			recoveredServers[serverKey] = true
+		}
+	}
+	for i := range prepared {
+		if err := r.verifyAutomaticNetwork(prepared[i].ctx); err != nil {
+			return err
+		}
+		verifiedBinding, verifyErr := r.outputs.Verify(prepared[i].ctx, prepared[i].database, prepared[i].values)
 		if verifyErr != nil {
 			return verifyErr
 		}
 		if verifiedBinding != nil {
-			svcValues = verifiedBinding.Values
-			svcCtx = context.WithValue(svcCtx, deploy.DeploymentBindingKey{}, verifiedBinding)
+			prepared[i].values = verifiedBinding.Values
+			prepared[i].ctx = context.WithValue(prepared[i].ctx, deploy.DeploymentBindingKey{}, verifiedBinding)
+			prepared[i].binding = verifiedBinding
 		}
-		prepared = append(prepared, preparedPostgresTarget{
-			service: pgSvc.service, database: pgSvc.database,
-			ctx: svcCtx, values: svcValues, binding: verifiedBinding,
-		})
 	}
 	values = prepared[0].values
 	ctx = prepared[0].ctx

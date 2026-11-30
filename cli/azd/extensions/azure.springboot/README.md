@@ -48,7 +48,7 @@ The extension infers each service's database mode from Spring Boot classpath pro
 
 - **Database-free**: Services with no database runtime dependencies or authored datasource settings skip all PostgreSQL prompts, outputs, and SQL setup — including alongside PostgreSQL services in multi-service projects.
 - **H2**: Pure H2 services skip PostgreSQL preparation. Multi-profile services that default to H2 locally while also declaring PostgreSQL + Azure Entra JDBC dependencies defer selection until provisioning/deployment.
-- **PostgreSQL (Entra Managed Identity)**: Supports system-assigned identity or one explicitly configured attached UAMI (`sslmode=verify-full`, no passwords). Multiple PostgreSQL `springbootapp` services in one project may target distinct databases, roles, and managed identities on the same Flexible Server.
+- **PostgreSQL (Entra Managed Identity)**: Supports system-assigned identity or one explicitly configured attached UAMI (`sslmode=verify-full`, no passwords). Multiple PostgreSQL `springbootapp` services in one project may target distinct databases, roles, and managed identities on the same Flexible Server or on separate Flexible Servers (via `SERVICE_<KEY>_DATABASE_SERVER_ID` / `_HOST` / `_OUTBOUND_IPS` root outputs).
 
 ## PostgreSQL Administrator Selection
 

@@ -159,6 +159,61 @@ func TestDeploymentBindsEachSpringServiceToItsOwnApplication(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestBindServiceContextSupportsPerServiceDatabaseOutputs(t *testing.T) {
+	ordersServer := "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-orders"
+	billingServer := "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-billing"
+	values := map[string]string{
+		"AZURE_RESOURCE_GROUP": "rg",
+		"CONTAINER_APP_ENVIRONMENT_ID": "/subscriptions/sub/resourceGroups/rg/providers/" +
+			"Microsoft.App/managedEnvironments/env",
+		"AZURE_CONTAINER_REGISTRY_ENDPOINT":    "registry.azurecr.io",
+		"SERVICE_ORDERS_DATABASE_SERVER_ID":    ordersServer,
+		"SERVICE_ORDERS_DATABASE_HOST":         "pg-orders.postgres.database.azure.com",
+		"SERVICE_ORDERS_DATABASE_OUTBOUND_IPS": `["1.2.3.4"]`,
+		"SERVICE_BILLING_DATABASE_SERVER_ID":   billingServer,
+		"SERVICE_BILLING_DATABASE_HOST":        "pg-billing.postgres.database.azure.com",
+	}
+	outputs := deploymentOutputsFromValues(values)
+	bound, err := boundDeploymentValues(values, outputs)
+	require.NoError(t, err)
+	require.NotContains(t, bound, springmodel.PostgresServerIDEnv)
+
+	binding := &DeploymentBinding{
+		Values:  bound,
+		Outputs: outputs,
+		Apps: map[string]*armappcontainers.ContainerApp{
+			"orders": {
+				ID: new("/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/containerApps/orders"),
+			},
+			"billing": {
+				ID: new("/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/containerApps/billing"),
+			},
+		},
+	}
+	baseCtx := context.WithValue(t.Context(), DeploymentBindingKey{}, binding)
+
+	ordersCtx, err := BindServiceContext(baseCtx, "orders")
+	require.NoError(t, err)
+	ordersBound := ordersCtx.Value(DeploymentBindingKey{}).(*DeploymentBinding)
+	require.Equal(t, ordersServer, ordersBound.Values[springmodel.PostgresServerIDEnv])
+	require.Equal(t, "pg-orders.postgres.database.azure.com", ordersBound.Values[springmodel.PostgresHostEnv])
+	require.Equal(t, "pg-orders", ordersBound.Values[springmodel.PostgresServerNameEnv])
+	require.Equal(t, "SERVICE_ORDERS_DATABASE_OUTBOUND_IPS", ordersBound.OutboundIPsOutputKey)
+
+	billingCtx, err := BindServiceContext(baseCtx, "billing")
+	require.NoError(t, err)
+	billingBound := billingCtx.Value(DeploymentBindingKey{}).(*DeploymentBinding)
+	require.Equal(t, billingServer, billingBound.Values[springmodel.PostgresServerIDEnv])
+	require.Equal(t, "pg-billing.postgres.database.azure.com", billingBound.Values[springmodel.PostgresHostEnv])
+	require.Equal(t, "pg-billing", billingBound.Values[springmodel.PostgresServerNameEnv])
+	require.Empty(t, billingBound.OutboundIPsOutputKey)
+
+	// Partial per-service database output (server ID without host) must fail closed.
+	delete(binding.Outputs, "SERVICE_BILLING_DATABASE_HOST")
+	_, err = BindServiceContext(baseCtx, "billing")
+	require.ErrorContains(t, err, "must both be emitted together")
+}
+
 type bindingTestCredential struct{}
 
 func (bindingTestCredential) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {

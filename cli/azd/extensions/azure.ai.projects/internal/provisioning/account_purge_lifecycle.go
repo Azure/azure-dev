@@ -63,6 +63,42 @@ func (p *FoundryProvisioningProvider) validateAccountPurgeRecord(record *account
 	return nil
 }
 
+func (p *FoundryProvisioningProvider) accountPurgeValidationError(
+	record *accountPurgeRecord, reason string,
+) error {
+	savedEnvironment, savedLayer, savedGroup := "unavailable", "unavailable", "unavailable"
+	if record != nil {
+		savedEnvironment = record.EnvironmentName
+		savedLayer = record.LayerName
+		if !record.IsLayer {
+			savedLayer = "none"
+		}
+		if id, err := arm.ParseResourceID(record.ResourceGroupID); err == nil &&
+			strings.EqualFold(id.ResourceType.String(), "Microsoft.Resources/resourceGroups") {
+			savedGroup = id.String()
+		}
+	}
+	currentLayer := p.infraName
+	if !p.isLayer {
+		currentLayer = "none"
+	}
+	currentGroup := "/subscriptions/" + p.subID + "/resourceGroups/" + p.rgName
+	message := fmt.Sprintf(
+		"invalid recovery state at %s: %s\nSaved target: environment=%q, layer=%q, resource group=%q\n"+
+			"Current target: environment=%q, layer=%q, resource group=%q",
+		accountPurgeConfigKey, reason, savedEnvironment, savedLayer, savedGroup,
+		p.envName, currentLayer, currentGroup,
+	)
+	suggestion := fmt.Sprintf(
+		"Restore the saved environment, subscription, resource group, and layer configuration, then retry `azd down`. "+
+			"If the recovery state is corrupted, restore it from a valid backup. If no valid backup is available, "+
+			"verify and complete cleanup of the recorded resources manually before removing the key with "+
+			"`azd env config unset %s`.",
+		accountPurgeConfigKey,
+	)
+	return exterrors.Validation(exterrors.CodeInvalidServiceConfig, message, suggestion)
+}
+
 func (p *FoundryProvisioningProvider) validateAccountPurgeACRBinding(binding *synthesis.ACRBinding) error {
 	if err := synthesis.ValidateACRBinding(binding, "create", p.synthesisEnv["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"]); err != nil {
 		return fmt.Errorf("invalid account purge recovery state registry binding: %w", err)
@@ -110,13 +146,13 @@ func (p *FoundryProvisioningProvider) loadAccountPurge(ctx context.Context) erro
 	decoder := json.NewDecoder(bytes.NewReader(response.GetValue()))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&record); err != nil {
-		return fmt.Errorf("invalid account purge recovery state: %w", err)
+		return p.accountPurgeValidationError(&record, fmt.Sprintf("cannot decode the saved record: %v", err))
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return errors.New("invalid account purge recovery state: expected one object")
+		return p.accountPurgeValidationError(&record, "expected exactly one JSON object")
 	}
 	if err := p.validateAccountPurgeRecord(&record); err != nil {
-		return err
+		return p.accountPurgeValidationError(&record, err.Error())
 	}
 	p.accountPurge = &record
 	return nil

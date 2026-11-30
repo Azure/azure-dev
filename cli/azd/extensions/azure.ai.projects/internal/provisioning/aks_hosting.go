@@ -51,26 +51,34 @@ type byoLocalPreparation struct {
 	explicitKubeletID     string
 }
 
-func existingProjectTemplateACRMode(source *templateSource) string {
+func existingProjectTemplateACRMode(source *templateSource) (string, error) {
 	if raw := parameterValue(source, "acrMode"); raw != nil || templateDeclaresParameter(source, "acrMode") {
 		mode, _ := raw.(string)
-		return mode
+		return mode, nil
 	}
 	outputs, _ := source.armTemplate["outputs"].(map[string]any)
 	for key, entry := range outputs {
 		if strings.EqualFold(key, "AZD_FOUNDRY_ACR_MODE") {
 			output, _ := entry.(map[string]any)
-			if mode, ok := output["value"].(string); ok && !strings.HasPrefix(strings.TrimSpace(mode), "[") {
-				return mode
+			parameters, err := byoPlanParameters(source)
+			if err != nil {
+				return "", err
 			}
+			resolver := &templatePlanResolver{offline: true}
+			env := resolver.environment(source.armTemplate, parameters, planScope{}, "compiled template", "")
+			mode, _ := planString(env.value(output["value"]))
+			return mode, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func (p *FoundryProvisioningProvider) rejectFallbackBYORegistry(source *templateSource) error {
 	if p != nil && p.brownfieldEndpoint != "" {
-		mode := existingProjectTemplateACRMode(source)
+		mode, err := existingProjectTemplateACRMode(source)
+		if err != nil {
+			return err
+		}
 		if !strings.EqualFold(mode, "create") && !strings.EqualFold(mode, "reuse-connect") {
 			return nil
 		}
@@ -84,9 +92,9 @@ func (p *FoundryProvisioningProvider) rejectFallbackBYORegistry(source *template
 	}
 	includeAcr, _ := byoParameterValue(source, "includeAcr").(bool)
 	existingACR, _ := parameterValue(source, "existingAcrResourceId").(string)
-	hasExternal := strings.TrimSpace(existingACR) != "" ||
-		(p != nil && (p.acrPending != nil || (p.acrBinding != nil && p.acrBinding.Mode == "reuse-connect")))
-	if !includeAcr && !hasExternal {
+	hasRegistry := strings.TrimSpace(existingACR) != "" ||
+		(p != nil && (p.acrPending != nil || p.acrBinding != nil))
+	if !includeAcr && !hasRegistry {
 		return nil
 	}
 	return exterrors.Validation(

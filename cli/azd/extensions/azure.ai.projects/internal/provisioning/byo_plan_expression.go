@@ -298,7 +298,10 @@ func (e *planEnvironment) evaluateCopyLoop(loop map[string]any) (string, any, st
 	value := e.value(loop["count"])
 	number, ok := value.(float64)
 	if !ok || number < 0 || number > 128 || number != math.Trunc(number) {
-		return name, planUnknown{reason: "property copy count cannot be resolved within the local plan limit (128)"}, ""
+		return name, planUnknown{
+			reason:   "property copy count cannot be resolved within the local plan limit (128)",
+			bindings: planBindings(value) | e.scanBindings(func() any { return e.value(loop["input"]) }),
+		}, ""
 	}
 	count := int(number)
 	items := make([]any, count)
@@ -415,7 +418,9 @@ func (e *planEnvironment) variable(name string) any {
 					if loopName, missing := planString(e.value(loop["name"])); missing == "" &&
 						strings.EqualFold(loopName, name) {
 						_, expanded, _ := e.evaluateCopyLoop(loop)
-						e.variables[key] = expanded
+						if e.resolver == nil || e.resolver.skippedCount == beforeSkipped {
+							e.variables[key] = expanded
+						}
 						return expanded
 					}
 				}

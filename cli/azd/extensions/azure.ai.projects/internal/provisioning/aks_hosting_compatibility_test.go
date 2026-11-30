@@ -480,6 +480,57 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 	}
 }
 
+func TestBYOFallbackRegistryRouting(t *testing.T) {
+	for _, mode := range []string{"create", "reuse-connect", "none", "already-connected"} {
+		for _, output := range []string{mode, "[variables('registryMode')]", "[parameters('selectedMode')]"} {
+			t.Run(mode+"/"+output, func(t *testing.T) {
+				source := &templateSource{
+					armTemplate: map[string]any{
+						"variables": map[string]any{"registryMode": "[parameters('selectedMode')]"},
+						"outputs": map[string]any{
+							"AZD_FOUNDRY_ACR_MODE": map[string]any{"type": "string", "value": output},
+						},
+					},
+					parameters: map[string]any{"selectedMode": map[string]any{"value": mode}},
+				}
+				p := &FoundryProvisioningProvider{brownfieldEndpoint: offlineProjectEndpoint}
+				err := p.rejectFallbackBYORegistry(source)
+				if mode == "create" || mode == "reuse-connect" {
+					require.ErrorContains(t, err, "acrMode create or reuse-connect")
+				} else {
+					require.NoError(t, err)
+				}
+				source.parameters["acrMode"] = map[string]any{"value": "none"}
+				require.NoError(t, p.rejectFallbackBYORegistry(source), "explicit mode takes precedence")
+			})
+		}
+	}
+
+	t.Run("parameter encoding errors propagate", func(t *testing.T) {
+		p := &FoundryProvisioningProvider{brownfieldEndpoint: offlineProjectEndpoint}
+		source := &templateSource{
+			armTemplate: map[string]any{"outputs": map[string]any{
+				"AZD_FOUNDRY_ACR_MODE": map[string]any{"type": "string", "value": "[parameters('selectedMode')]"},
+			}},
+			parameters: map[string]any{"selectedMode": map[string]any{"value": func() {}}},
+		}
+		require.ErrorContains(t, p.rejectFallbackBYORegistry(source), "encode actual merged BYO plan parameters")
+	})
+
+	for _, mode := range []string{"create", "reuse-connect"} {
+		t.Run("retained "+mode, func(t *testing.T) {
+			p := &FoundryProvisioningProvider{acrBinding: &synthesis.ACRBinding{Mode: mode}}
+			source := &templateSource{
+				armTemplate: map[string]any{},
+				parameters:  map[string]any{"includeAcr": map[string]any{"value": false}},
+			}
+			require.ErrorContains(t, p.rejectFallbackBYORegistry(source), "requires agentHosting.enabled=true")
+			p.acrBinding = nil
+			require.NoError(t, p.rejectFallbackBYORegistry(source))
+		})
+	}
+}
+
 func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	const registryID = "/subscriptions/target-sub/resourceGroups/shared/providers/" +
 		"Microsoft.ContainerRegistry/registries/registry"

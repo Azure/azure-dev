@@ -4,6 +4,7 @@
 package provisioning
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 
@@ -102,6 +103,69 @@ func TestBYOPlanCopyLoops(t *testing.T) {
 	}}}, nil, planScope{}, "root", "test")
 	loopResolver.walk(loopEnv, "", 0)
 	assert.IsType(t, planUnknown{}, loopEnv.resources["acc"].env.value("[copyIndex('accounts')]"))
+}
+
+func TestBYOPlanUnresolvedCopyBindings(t *testing.T) {
+	for _, count := range []any{
+		"[parameters('hostingPrincipalId')]", "[parameters('runtimeCount')]", -1.0, 1.5, 129.0,
+	} {
+		for _, variable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("count=%v/variable=%t", count, variable), func(t *testing.T) {
+				loop := map[string]any{
+					"name": "principals", "count": count,
+					"input": "[parameters('workloadPrincipalId')]",
+				}
+				env := (&templatePlanResolver{}).environment(
+					map[string]any{"variables": map[string]any{"copy": []any{loop}}},
+					map[string]func() any{
+						"hostingprincipalid": func() any {
+							return planUnknown{reason: "automatic hosting principal", bindings: planBindingHostingPrincipal}
+						},
+						"workloadprincipalid": func() any {
+							return planUnknown{reason: "automatic workload principal", bindings: planBindingWorkloadPrincipal}
+						},
+					}, planScope{}, "root", "test",
+				)
+				var result any
+				if variable {
+					result = env.variable("principals")
+				} else {
+					result = planField(env.value(map[string]any{"copy": []any{loop}}), "principals")
+				}
+				assert.IsType(t, planUnknown{}, result)
+				expected := planBindingWorkloadPrincipal
+				if count == "[parameters('hostingPrincipalId')]" {
+					expected |= planBindingHostingPrincipal
+				}
+				assert.Equal(t, expected, planBindings(result))
+			})
+		}
+	}
+}
+
+func TestBYOPlanCopiedVariableReevaluatesAfterBindingScan(t *testing.T) {
+	resolver := &templatePlanResolver{}
+	env := resolver.environment(map[string]any{"variables": map[string]any{"copy": []any{map[string]any{
+		"name": "names", "count": 1.0, "input": "[uniqueString('cluster')]",
+	}}}}, nil, planScope{}, "root", "test")
+	calls := 0
+	env.function = func(name string, args []string) any {
+		if resolver.skipFunctions {
+			return resolver.function(name, args)
+		}
+		calls++
+		return "resolved-cluster"
+	}
+	var scanned any
+	env.scanBindings(func() any {
+		scanned = env.variable("names")
+		return scanned
+	})
+	require.IsType(t, []any{}, scanned)
+	assert.IsType(t, planUnknown{}, scanned.([]any)[0])
+	assert.Equal(t, []any{"resolved-cluster"}, env.variable("names"))
+	assert.Equal(t, []any{"resolved-cluster"}, env.variable("names"))
+	assert.Equal(t, 1, calls, "normal evaluation is cached, but speculative evaluation is not")
 }
 
 func TestBYOPlanConsumedParameters(t *testing.T) {

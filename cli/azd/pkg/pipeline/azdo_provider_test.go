@@ -5,20 +5,27 @@ package pipeline
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdo"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
+	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
 	"github.com/azure/azure-dev/cli/azd/pkg/errorhandler"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
+	"github.com/azure/azure-dev/cli/azd/pkg/tools/git"
 	"github.com/azure/azure-dev/cli/azd/test/mocks"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockenv"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockexec"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
 	"github.com/azure/azure-dev/cli/azd/test/ostest"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -327,6 +334,108 @@ func Test_afterPushError(t *testing.T) {
 	require.Contains(t, suggestion.Message, "401 unauthorized")
 	require.Contains(t, suggestion.Suggestion, "check the existing runs")
 	require.ErrorIs(t, err, cause)
+}
+
+// The push succeeds, the build policy is created, and Azure DevOps rejects the queue request with the reason in
+// ValidationResults. pushGitRepo must push once, and the error must keep the reason and the queue remediation.
+func Test_pushGitRepo_queueRejectedAfterPolicy(t *testing.T) {
+	t.Setenv(azdo.AzDoPatName, "test-pat")
+	const queueRejected = `{"$id":"1","message":"Could not queue the build because there were validation errors ` +
+		`or warnings.","typeKey":"BuildRequestValidationFailedException","customProperties":{"ValidationResults":[` +
+		`{"result":"error","message":"/azure-dev.yml (Line: 40, Col: 7): A task is missing. The pipeline references ` +
+		`a task called 'setup-azd'."}]}}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		path := r.URL.Path
+		locationUrl := "http://" + r.Host + "/policy-then-queue-rejected"
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(strings.ToLower(path), "/_apis/resourceareas"):
+			_, _ = w.Write([]byte(`{"count":2,"value":[{"id":"fb13a388-40dd-4a04-b530-013a739c72ef",` +
+				`"name":"Policy","locationUrl":"` + locationUrl + `"},` +
+				`{"id":"965220d5-5bb9-42cf-8d67-9b146df2a5a4","name":"Build","locationUrl":"` + locationUrl + `"}]}`))
+		case r.Method == http.MethodOptions:
+			_, _ = w.Write([]byte(`{"count":4,"value":[` +
+				`{"id":"dad91cbe-d183-45f8-9c6e-9c1164472121","area":"policy","resourceName":"configurations",` +
+				`"routeTemplate":"{project}/_apis/policy/configurations","resourceVersion":1,"minVersion":"1.0",` +
+				`"maxVersion":"7.1","releasedVersion":"7.1"},` +
+				`{"id":"44096322-2d3d-466a-bb30-d1b7de69f61f","area":"policy","resourceName":"types",` +
+				`"routeTemplate":"{project}/_apis/policy/types","resourceVersion":1,"minVersion":"1.0",` +
+				`"maxVersion":"7.1","releasedVersion":"7.1"},` +
+				`{"id":"0cd358e1-9217-4d94-8269-1c1ee6f93dcf","area":"build","resourceName":"builds",` +
+				`"routeTemplate":"{project}/_apis/build/builds","resourceVersion":7,"minVersion":"1.0",` +
+				`"maxVersion":"7.1","releasedVersion":"7.1"},` +
+				`{"id":"e81700f7-3be2-46de-8624-2eb35882fcaa","area":"Location","resourceName":"ResourceAreas",` +
+				`"routeTemplate":"_apis/{resource}/{areaId}","resourceVersion":1,"minVersion":"1.0",` +
+				`"maxVersion":"7.1","releasedVersion":"7.1"}]}`))
+		case strings.Contains(path, "/policy/types"):
+			_, _ = w.Write([]byte(`{"count":1,"value":[` +
+				`{"id":"fa4e907d-c16b-4a4c-9dfa-4916e5d171ab","displayName":"Build"}]}`))
+		case strings.Contains(path, "/policy/configurations") && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"count":0,"value":[]}`))
+		case strings.Contains(path, "/policy/configurations"):
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":1,"settings":{}}`))
+		case r.Method == http.MethodPost && strings.Contains(path, "/build/builds"):
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(queueRejected))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"message":"unexpected request"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	mockContext := mocks.NewMockContext(t.Context())
+	azdCtx := azdcontext.NewAzdContextWithDirectory(t.TempDir())
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return args.Cmd == "git" && slices.Contains(args.Args, "add")
+	}).Respond(exec.NewRunResult(0, "", ""))
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return args.Cmd == "git" && slices.Contains(args.Args, "commit")
+	}).Respond(exec.NewRunResult(0, "", ""))
+	pushes := 0
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return args.Cmd == "git" && slices.Contains(args.Args, "push")
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		pushes++
+		return exec.NewRunResult(0, "", ""), nil
+	})
+
+	buildDefinitionId := 1
+	provider := getAzdoScmProviderTestHarness(mockinput.NewMockConsole())
+	provider.commandRunner = mockContext.CommandRunner
+	provider.azdoConnection = azuredevops.NewPatConnection(server.URL+"/policy-then-queue-rejected", "pat")
+	provider.repoDetails = &AzdoRepositoryDetails{
+		projectId:       "12345",
+		repoId:          "9876",
+		orgName:         "fake_org",
+		buildDefinition: &build.BuildDefinition{Id: &buildDefinitionId},
+	}
+	pm := &PipelineManager{
+		azdCtx:      azdCtx,
+		gitCli:      git.NewCli(mockContext.CommandRunner),
+		scmProvider: provider,
+		args:        &PipelineManagerArgs{PipelineRemoteName: "origin"},
+	}
+	gitRepo := &gitRepositoryDetails{
+		gitProjectPath: t.TempDir(),
+		details:        &AzdoRepositoryDetails{orgName: "fake_org"},
+		remote:         "https://dev.azure.com/fake_org/proj/_git/repo",
+	}
+
+	err := pm.pushGitRepo(t.Context(), gitRepo, "main")
+
+	require.Error(t, err)
+	require.Equal(t, 1, pushes, "a queue rejection after a successful push must not push again")
+	_, noRetry := errors.AsType[*noRetryError](err)
+	require.True(t, noRetry, "the queue failure must be marked as not retryable")
+	suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+	require.True(t, ok)
+	require.Contains(t, suggestion.Message, "The changes were pushed")
+	require.Contains(t, suggestion.Message, "could not queue the pipeline run")
+	require.Contains(t, suggestion.Message, "task called 'setup-azd'")
+	require.Contains(t, suggestion.Suggestion, "setup-azd")
 }
 
 func getEmptyAzdoScmProviderTestHarness(envManager environment.Manager, console input.Console) *AzdoScmProvider {

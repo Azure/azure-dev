@@ -1085,12 +1085,17 @@ func TestPrintOptimizeResults_StrategyDashForMixedMutations(t *testing.T) {
 func TestSubmitJobSavesBaselineOnlyWhenAccepted(t *testing.T) {
 	t.Setenv("AZD_SERVER", "")
 	for _, tt := range []struct {
-		name    string
-		status  int
-		body    string
-		wantErr string
+		name        string
+		requestType string
+		status      int
+		body        string
+		wantErr     string
 	}{
 		{name: "accepted", status: http.StatusAccepted, body: `{"id":"job-1","status":"queued"}`},
+		{
+			name: "accepted prompt optimization keeps local baseline", requestType: "prompt_optimization",
+			status: http.StatusAccepted, body: `{"id":"job-1","status":"queued"}`,
+		},
 		{
 			name: "rejected", status: http.StatusBadRequest,
 			body:    `{"error":{"code":"invalid_request","message":"model_search_space is invalid"}}`,
@@ -1106,11 +1111,20 @@ func TestSubmitJobSavesBaselineOnlyWhenAccepted(t *testing.T) {
 			defer server.Close()
 			cfg, err := LoadOptimizeConfig(writeTestFile(t, t.TempDir(), "optimization.json", gaOptimizationTestConfig))
 			require.NoError(t, err)
+			if tt.requestType != "" {
+				cfg.Request.OptimizationConfiguration.Type = tt.requestType
+			}
 			root := t.TempDir()
 			action := &OptimizeAction{flags: &optimizeFlags{}, client: newTestOptimizeClient(server.URL)}
 
 			_, _, err = action.submitJob(t.Context(), &bytes.Buffer{}, server.URL, cfg, root)
 			baselinePath := filepath.Join(root, filepath.FromSlash(optconfig.BaselineConfigRelPath()))
+			if tt.requestType == "prompt_optimization" {
+				require.NoError(t, err)
+				assert.NoFileExists(t, baselinePath)
+				assert.Empty(t, cfg.Agent.ConfigFile)
+				return
+			}
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				assert.FileExists(t, baselinePath)

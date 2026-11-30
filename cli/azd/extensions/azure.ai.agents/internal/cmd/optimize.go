@@ -991,7 +991,9 @@ func (a *OptimizeAction) submitJob(
 	}
 
 	// Save the baseline only for accepted jobs so a rejected request leaves no local state.
-	if agentProject != "" && !a.promptAgent && !cfg.isSkillOptimization() {
+	// Only agent_optimization requests carry a baseline resolved from the local project.
+	if agentProject != "" && !a.promptAgent && !cfg.isSkillOptimization() &&
+		(cfg.Request == nil || cfg.Request.OptimizationConfiguration.Type == "agent_optimization") {
 		if err := cfg.saveBaseline(agentProject, optimizeReq); err != nil {
 			fmt.Fprintf(out, "  warning: failed to save baseline config: %s\n", err)
 		} else {

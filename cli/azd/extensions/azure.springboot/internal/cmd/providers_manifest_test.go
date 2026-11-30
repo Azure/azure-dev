@@ -14,13 +14,10 @@ import (
 
 func TestConfigureExtensionHostMatchesManifest(t *testing.T) {
 	manifestPath := filepath.Join("..", "..", "extension.yaml")
-	configure := func(host *azdext.ExtensionHost) {
-		configureExtensionHost(host, false)
-	}
-	require.NoError(t, azdext.VerifyProvidersMatchManifest(configure, manifestPath))
+	require.NoError(t, azdext.VerifyProvidersMatchManifest(configureExtensionHost, manifestPath))
 
 	host := azdext.NewExtensionHost(nil)
-	configure(host)
+	configureExtensionHost(host)
 	require.Len(t, host.ServiceTargets(), 1)
 	require.Equal(t, "springbootapp", host.ServiceTargets()[0].Host)
 	require.NotEqual(t, "azure.springboot", host.ServiceTargets()[0].Host)

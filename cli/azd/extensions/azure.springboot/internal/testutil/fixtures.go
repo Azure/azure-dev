@@ -29,7 +29,12 @@ func CreateMavenProject(t *testing.T) (*azdext.ProjectConfig, *azdext.ServiceCon
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".mvn", "wrapper"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o700))
-	for _, p := range []string{"pom.xml", "mvnw", filepath.Join(".mvn", "wrapper", "maven-wrapper.properties")} {
+	for _, p := range []string{
+		"pom.xml",
+		"mvnw",
+		"mvnw.cmd",
+		filepath.Join(".mvn", "wrapper", "maven-wrapper.properties"),
+	} {
 		// #nosec G304 -- fixed relative paths inside t.TempDir().
 		require.NoError(t, os.WriteFile(filepath.Join(root, p), []byte("fixture"), 0o600))
 	}

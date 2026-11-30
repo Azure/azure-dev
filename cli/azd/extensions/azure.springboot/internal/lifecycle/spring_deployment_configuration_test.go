@@ -221,6 +221,7 @@ func TestMultiModuleProjectResolvesPostgresAndDatabaseFreeServices(t *testing.T)
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".mvn", "wrapper"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw.cmd"), []byte("wrapper"), 0o600))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
 	))
@@ -372,6 +373,7 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".mvn", "wrapper"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw.cmd"), []byte("wrapper"), 0o600))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
 	))
@@ -660,6 +662,26 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 	collisionCtx := context.WithValue(t.Context(), deploy.DeploymentBindingKey{}, collisionBinding)
 	_, _, err = runtime.resolveProject(collisionCtx, project, collisionBinding.Values, false, true)
 	require.ErrorContains(t, err, "cannot share one PostgreSQL role login")
+}
+
+func TestPreProvisionRejectsDuplicateNormalizedServiceKeys(t *testing.T) {
+	project, service := testutil.AutomaticPostgresProject(t)
+	service.Name = "api-web"
+	duplicate := &azdext.ServiceConfig{
+		Name:         "api_web",
+		Host:         springmodel.SpringHost,
+		RelativePath: ".",
+	}
+	project.Services = map[string]*azdext.ServiceConfig{
+		"api-web": service,
+		"api_web": duplicate,
+	}
+
+	store := &fakeEnvironmentStore{name: "dev", data: map[string]string{}}
+	runtime := &Runtime{environments: store}
+	err := runtime.PreProvision(t.Context(), &azdext.ProjectEventArgs{Project: project})
+	require.ErrorContains(t, err, "normalize to the same environment key")
+	require.Empty(t, store.writes)
 }
 
 type delegatingOutputVerifier struct {

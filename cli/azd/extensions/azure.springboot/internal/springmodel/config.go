@@ -151,6 +151,30 @@ func SpringServices(project *azdext.ProjectConfig) []*azdext.ServiceConfig {
 	return services
 }
 
+// ValidateUniqueServiceKeys rejects distinct Spring services whose names normalize to the same environment key.
+func ValidateUniqueServiceKeys(project *azdext.ProjectConfig) error {
+	services := SpringServices(project)
+	seen := make(map[string]string, len(services))
+	for _, service := range services {
+		name := service.GetName()
+		key := environment.Key(name)
+		if prior, exists := seen[key]; exists && prior != name {
+			return exterrors.Validation(
+				"duplicate_service_environment_key",
+				fmt.Sprintf(
+					"Spring services %q and %q normalize to the same environment key %q",
+					prior,
+					name,
+					key,
+				),
+				"rename one of the services in azure.yaml so each service has a distinct environment key",
+			)
+		}
+		seen[key] = name
+	}
+	return nil
+}
+
 func ValidateAzureResourceID(
 	service *azdext.ServiceConfig,
 	field string,

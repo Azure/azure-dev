@@ -25,7 +25,7 @@ func NewRootCommand() *cobra.Command {
 	root.SetHelpCommand(&cobra.Command{Hidden: true})
 
 	root.AddCommand(azdext.NewListenCommand(func(host *azdext.ExtensionHost) {
-		configureExtensionHost(host, extCtx.NoPrompt)
+		configureExtensionHostWithNoPrompt(host, extCtx.NoPrompt)
 	}))
 	versionCmd := azdext.NewVersionCommand(extensionID, version.Version, &extCtx.OutputFormat)
 	versionCmd.Hidden = true

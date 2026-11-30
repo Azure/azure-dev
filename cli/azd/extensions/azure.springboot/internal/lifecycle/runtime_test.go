@@ -327,7 +327,7 @@ func TestMixedProjectKeepsDatabaseFreeServiceIndependent(t *testing.T) {
 			root := filepath.Join(project.Path, "database")
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "src", "main", "resources"), 0o700))
 			require.NoError(t, os.MkdirAll(filepath.Join(root, ".mvn", "wrapper"), 0o700))
-			for _, name := range []string{"mvnw", filepath.Join(".mvn", "wrapper", "maven-wrapper.properties")} {
+			for _, name := range []string{"mvnw", "mvnw.cmd", filepath.Join(".mvn", "wrapper", "maven-wrapper.properties")} {
 				require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600))
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(root, "pom.xml"), []byte(`<project><dependencies>

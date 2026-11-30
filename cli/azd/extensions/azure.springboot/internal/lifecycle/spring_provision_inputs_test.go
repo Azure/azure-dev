@@ -18,6 +18,7 @@ func TestAutomaticProvisionInputsValidateAuthoredBindings(t *testing.T) {
 		name        string
 		document    string
 		h2          bool
+		pending     bool
 		noDatabase  bool
 		wantManaged bool
 		wantError   bool
@@ -57,12 +58,21 @@ func TestAutomaticProvisionInputsValidateAuthoredBindings(t *testing.T) {
 			document: `{"parameters":{
 				"databaseAdministratorName":{"value":"${DATABASE_ADMIN_NAME}"},
 				"databaseAdministratorObjectId":{"value":"${DATABASE_ADMIN_OBJECT_ID}"}}}`},
-		{name: "H2 local default with deferred managed identity bindings prepares PostgreSQL", h2: true,
+		{name: "positive H2 preserves selection with deferred administrator bindings", h2: true,
+			document: `{"parameters":{
+				"databaseAdministratorName":{"value":"${DATABASE_ADMIN_NAME=azd-preprovision-pending}"},
+				"databaseAdministratorObjectId":{
+					"value":"${DATABASE_ADMIN_OBJECT_ID=00000000-0000-0000-0000-000000000000}"}}}`},
+		{name: "pending H2 local default with deferred managed identity bindings prepares PostgreSQL",
+			h2: true, pending: true,
 			document: `{"parameters":{
 				"databaseAdministratorName":{"value":"${DATABASE_ADMIN_NAME=azd-preprovision-pending}"},
 				"databaseAdministratorObjectId":{
 					"value":"${DATABASE_ADMIN_OBJECT_ID=00000000-0000-0000-0000-000000000000}"}}}`,
 			wantManaged: true},
+		{name: "pending H2 local default without PostgreSQL bindings preserves H2",
+			h2: true, pending: true,
+			document: `{"parameters":{"location":{"value":"${AZURE_LOCATION}"}}}`},
 		{name: "database-free without parameters", noDatabase: true},
 		{name: "database-free generic parameters", noDatabase: true,
 			document: `{"parameters":{"location":{"value":"${AZURE_LOCATION}"}}}`},
@@ -83,7 +93,7 @@ func TestAutomaticProvisionInputsValidateAuthoredBindings(t *testing.T) {
 				Authentication: springmodel.DatabaseAuthenticationManagedIdentity,
 			}
 			if test.h2 {
-				selected = springmodel.ResolvedDatabase{Type: springmodel.DatabaseH2}
+				selected = springmodel.ResolvedDatabase{Type: springmodel.DatabaseH2, SelectionPending: test.pending}
 			}
 			if test.noDatabase {
 				selected = springmodel.ResolvedDatabase{Type: springmodel.DatabaseNone}

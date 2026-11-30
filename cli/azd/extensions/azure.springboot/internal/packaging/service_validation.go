@@ -4,9 +4,11 @@
 package packaging
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -87,6 +89,19 @@ func validateJavaBuildInProject(projectRoot, serviceRoot, serviceName string) er
 }
 
 func findContainedMavenWrapper(projectRoot, serviceRoot, serviceName string) error {
+	return findContainedMavenWrapperForOS(projectRoot, serviceRoot, serviceName, runtime.GOOS)
+}
+
+func mavenWrapperNamesForOS(goos string) (required string, executable []string, checked []string) {
+	if goos == "windows" {
+		return "mvnw.cmd",
+			[]string{"mvnw.com", "mvnw.exe", "mvnw.bat", "mvnw.cmd"},
+			[]string{"mvnw.com", "mvnw.exe", "mvnw.bat", "mvnw.cmd", "mvnw"}
+	}
+	return "mvnw", []string{"mvnw"}, []string{"mvnw"}
+}
+
+func findContainedMavenWrapperForOS(projectRoot, serviceRoot, serviceName, goos string) error {
 	resolvedProject, err := filepath.Abs(projectRoot)
 	if err != nil {
 		return err
@@ -108,20 +123,54 @@ func findContainedMavenWrapper(projectRoot, serviceRoot, serviceName string) err
 		return err
 	}
 
+	requiredWrapper, executableWrappers, checkedWrappers := mavenWrapperNamesForOS(goos)
 	wrapperProps := filepath.Join(".mvn", "wrapper", "maven-wrapper.properties")
-	missingPath := "mvnw"
+	missingPath := requiredWrapper
 	for current := resolvedService; ; current = filepath.Dir(current) {
 		info, statErr := os.Lstat(current)
 		if statErr != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			break
 		}
-		hasMvnw := springmodel.RegularContainedFile(resolvedProject, filepath.Join(current, "mvnw"))
+
+		// Reject any nearer wrapper entry that cannot be verified as a regular contained file
+		// so native Maven lookup cannot execute a nearer symlinked or shadowed wrapper.
+		hasNearerExecutable := false
+		for _, candidate := range checkedWrappers {
+			candidatePath := filepath.Join(current, candidate)
+			_, lstatErr := os.Lstat(candidatePath)
+			if errors.Is(lstatErr, os.ErrNotExist) {
+				continue
+			}
+			if lstatErr != nil || !springmodel.RegularContainedFile(resolvedProject, candidatePath) {
+				return exterrors.Validation(
+					"unsupported_spring_project",
+					fmt.Sprintf("service %q has an invalid or outside-project Maven wrapper %q", serviceName, candidate),
+					"use a regular Maven Wrapper checked into the azd project",
+				)
+			}
+			if slices.Contains(executableWrappers, candidate) {
+				hasNearerExecutable = true
+			}
+		}
+
+		hasRequired := springmodel.RegularContainedFile(resolvedProject, filepath.Join(current, requiredWrapper))
 		hasProps := springmodel.RegularContainedFile(resolvedProject, filepath.Join(current, wrapperProps))
-		if hasMvnw && hasProps {
+		if hasRequired && hasProps {
 			return nil
 		}
-		if hasMvnw && !hasProps {
-			missingPath = wrapperProps
+		if hasRequired && !hasProps {
+			return exterrors.Validation(
+				"unsupported_spring_project",
+				fmt.Sprintf("service %q is missing required Maven project path %q", serviceName, wrapperProps),
+				"use a Maven Wrapper Spring Boot project",
+			)
+		}
+		if hasNearerExecutable {
+			return exterrors.Validation(
+				"unsupported_spring_project",
+				fmt.Sprintf("service %q is missing required Maven project path %q", serviceName, requiredWrapper),
+				"use a Maven Wrapper Spring Boot project",
+			)
 		}
 		if os.SameFile(info, projectInfo) || filepath.Dir(current) == current {
 			break

@@ -13,7 +13,11 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
-func configureExtensionHost(host *azdext.ExtensionHost, noPrompt bool) {
+func configureExtensionHost(host *azdext.ExtensionHost) {
+	configureExtensionHostWithNoPrompt(host, false)
+}
+
+func configureExtensionHostWithNoPrompt(host *azdext.ExtensionHost, noPrompt bool) {
 	runtime := lifecycle.NewRuntime(host.Client(), noPrompt)
 
 	host.

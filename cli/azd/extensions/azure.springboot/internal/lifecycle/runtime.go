@@ -118,6 +118,9 @@ func (r *Runtime) resolveProject(
 	validateFiles bool,
 	requireLate bool,
 ) ([]*resolvedService, springmodel.ResolvedDatabase, error) {
+	if err := springmodel.ValidateUniqueServiceKeys(project); err != nil {
+		return nil, springmodel.ResolvedDatabase{}, err
+	}
 	services := springmodel.SpringServices(project)
 	if len(services) == 0 {
 		return nil, springmodel.ResolvedDatabase{}, nil
@@ -229,6 +232,9 @@ func (r *Runtime) ValidateService(
 			return readErr
 		}
 		project = response.GetProject()
+	}
+	if err := springmodel.ValidateUniqueServiceKeys(project); err != nil {
+		return err
 	}
 	_, err = r.resolveService(ctx, project, service, nil, values, false)
 	return err
@@ -678,6 +684,9 @@ func (r *Runtime) PreBuild(ctx context.Context, args *azdext.ServiceEventArgs) e
 	if args == nil || args.Project == nil || args.Service == nil {
 		return exterrors.Validation("missing_service_config", "service build configuration is missing", "check azure.yaml")
 	}
+	if err := springmodel.ValidateUniqueServiceKeys(args.Project); err != nil {
+		return err
+	}
 	_, values, err := r.environments.Values(ctx)
 	if err != nil {
 		return err
@@ -703,6 +712,9 @@ func (r *Runtime) reconcileService(ctx context.Context, args *azdext.ServiceEven
 		return exterrors.Validation(
 			"missing_service_config", "service deployment configuration is missing", "check azure.yaml",
 		)
+	}
+	if err := springmodel.ValidateUniqueServiceKeys(args.Project); err != nil {
+		return err
 	}
 	envName, values, err := r.environments.Values(ctx)
 	if err != nil {

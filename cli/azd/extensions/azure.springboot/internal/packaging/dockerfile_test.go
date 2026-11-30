@@ -23,7 +23,12 @@ func createMavenProject(t *testing.T) (*azdext.ProjectConfig, *azdext.ServiceCon
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".mvn", "wrapper"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o700))
-	for _, path := range []string{"pom.xml", "mvnw", filepath.Join(".mvn", "wrapper", "maven-wrapper.properties")} {
+	for _, path := range []string{
+		"pom.xml",
+		"mvnw",
+		"mvnw.cmd",
+		filepath.Join(".mvn", "wrapper", "maven-wrapper.properties"),
+	} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, path), []byte("fixture"), 0o600))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "pom.xml"), []byte(`<project><dependencies><dependency>
@@ -75,6 +80,7 @@ func TestServicePathSupportsMultiModuleAncestorMavenWrapper(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, ".mvn", "wrapper"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(moduleDir, "src"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "mvnw"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "mvnw.cmd"), []byte("wrapper"), 0o600))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(projectRoot, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
 	))
@@ -93,13 +99,65 @@ func TestServicePathSupportsMultiModuleAncestorMavenWrapper(t *testing.T) {
 
 	// Wrapper outside projectRoot must not satisfy contained lookup.
 	require.NoError(t, os.Remove(filepath.Join(projectRoot, "mvnw")))
+	require.NoError(t, os.Remove(filepath.Join(projectRoot, "mvnw.cmd")))
 	require.NoError(t, os.MkdirAll(filepath.Join(outer, ".mvn", "wrapper"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(outer, "mvnw"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(outer, "mvnw.cmd"), []byte("wrapper"), 0o600))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(outer, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
 	))
 	_, err = ServicePath(project, service)
 	require.ErrorContains(t, err, "missing required Maven project path")
+}
+
+func TestFindContainedMavenWrapperRejectsNearerSymlinkAndIncompleteWrapper(t *testing.T) {
+	outer := t.TempDir()
+	outsideWrapper := filepath.Join(outer, "outside-mvnw")
+	require.NoError(t, os.WriteFile(outsideWrapper, []byte("outside"), 0o600))
+
+	projectRoot := filepath.Join(outer, "reactor")
+	moduleDir := filepath.Join(projectRoot, "service")
+	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, ".mvn", "wrapper"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(moduleDir, "src"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "mvnw"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "mvnw.cmd"), []byte("wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(projectRoot, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
+	))
+
+	// A nearer wrapper missing maven-wrapper.properties must fail instead of falling through to ancestor.
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "mvnw"), []byte("nearer"), 0o600))
+	err := findContainedMavenWrapperForOS(projectRoot, moduleDir, "service", "linux")
+	require.ErrorContains(t, err, "maven-wrapper.properties")
+	require.NoError(t, os.Remove(filepath.Join(moduleDir, "mvnw")))
+
+	// A nearer symlinked wrapper must fail closed even when the ancestor has a valid wrapper.
+	linkPath := filepath.Join(moduleDir, "mvnw")
+	if symErr := os.Symlink(outsideWrapper, linkPath); symErr != nil {
+		t.Skipf("symlinks are unavailable: %v", symErr)
+	}
+	err = findContainedMavenWrapperForOS(projectRoot, moduleDir, "service", "linux")
+	require.ErrorContains(t, err, "invalid or outside-project Maven wrapper")
+	err = findContainedMavenWrapperForOS(projectRoot, moduleDir, "service", "windows")
+	require.ErrorContains(t, err, "invalid or outside-project Maven wrapper")
+}
+
+func TestFindContainedMavenWrapperValidatesPlatformSpecificWrapper(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".mvn", "wrapper"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw"), []byte("unix-wrapper"), 0o600))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, ".mvn", "wrapper", "maven-wrapper.properties"), []byte("props"), 0o600,
+	))
+
+	require.NoError(t, findContainedMavenWrapperForOS(root, root, "petclinic", "linux"))
+
+	// Missing mvnw.cmd must fail on Windows even when Unix mvnw exists.
+	err := findContainedMavenWrapperForOS(root, root, "petclinic", "windows")
+	require.ErrorContains(t, err, `missing required Maven project path "mvnw.cmd"`)
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "mvnw.cmd"), []byte("win-wrapper"), 0o600))
+	require.NoError(t, findContainedMavenWrapperForOS(root, root, "petclinic", "windows"))
 }
 
 func TestServicePathRejectsLinkedDirectoryOutsideProject(t *testing.T) {

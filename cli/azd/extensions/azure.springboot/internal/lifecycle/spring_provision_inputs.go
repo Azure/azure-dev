@@ -52,13 +52,14 @@ func automaticProvisionInputs(
 	if !osutil.IsPathContained(root, name) {
 		return springmodel.ResolvedDatabase{}, exterrors.Configuration("the Bicep parameter path is outside the project")
 	}
-	if !selected.SelectionPending && selected.Type == springmodel.DatabaseNone {
+	if !selected.SelectionPending &&
+		(selected.Type == springmodel.DatabaseH2 || selected.Type == springmodel.DatabaseNone) {
 		return selected, nil
 	}
 	resolved, err := filepath.EvalSymlinks(name)
 	if err != nil || !osutil.IsPathContained(root, resolved) {
-		if !selected.SelectionPending && selected.Type == springmodel.DatabaseH2 {
-			return selected, nil
+		if selected.Type == springmodel.DatabaseH2 {
+			return springmodel.ResolvedDatabase{Type: springmodel.DatabaseH2}, nil
 		}
 		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the Bicep parameter file cannot be verified for database bootstrap",
@@ -92,15 +93,6 @@ func automaticProvisionInputs(
 		objectBinding.Value == databaseAdministratorIDBinding
 	deferredManaged := nameBinding.Value == databaseAdministratorNameDeferredBinding &&
 		objectBinding.Value == databaseAdministratorIDDeferredBinding
-	if !selected.SelectionPending && selected.Type == springmodel.DatabaseH2 {
-		if deferredManaged {
-			return springmodel.ResolvedDatabase{
-				Type:           springmodel.DatabasePostgreSQL,
-				Authentication: springmodel.DatabaseAuthenticationManagedIdentity,
-			}, nil
-		}
-		return selected, nil
-	}
 	if managed && (!hasName || !hasObject || (!directManaged && !deferredManaged)) {
 		return springmodel.ResolvedDatabase{}, exterrors.Configuration(
 			"the Bicep developer administrator inputs do not match supported bindings",
@@ -118,6 +110,9 @@ func automaticProvisionInputs(
 			Type:           springmodel.DatabasePostgreSQL,
 			Authentication: springmodel.DatabaseAuthenticationManagedIdentity,
 		}, nil
+	}
+	if selected.Type == springmodel.DatabaseH2 {
+		return springmodel.ResolvedDatabase{Type: springmodel.DatabaseH2}, nil
 	}
 	if selected.Type == springmodel.DatabasePostgreSQL || selected.SelectionPending {
 		return springmodel.ResolvedDatabase{}, exterrors.Configuration(

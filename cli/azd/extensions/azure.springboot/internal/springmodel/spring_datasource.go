@@ -136,6 +136,9 @@ func InferDatasource(
 		if !dependencies.H2 || (driver != "" && driver != "org.h2.Driver") {
 			return nil, configurationError("the H2 datasource does not match the application runtime dependencies")
 		}
+		if !requireFinal && dependencies.PostgreSQL && dependencies.AzureJDBC {
+			return &DiscoveredDatasource{Engine: DatabaseH2, SelectionPending: true}, nil
+		}
 		return &DiscoveredDatasource{Engine: DatabaseH2}, nil
 	}
 	if !dependencies.PostgreSQL || (driver != "" && driver != "org.postgresql.Driver") {

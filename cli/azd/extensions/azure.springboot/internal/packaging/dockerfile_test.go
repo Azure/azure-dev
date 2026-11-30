@@ -189,13 +189,35 @@ func TestPrepareContainerContextStagesMavenJarAndCleansOwnedFiles(t *testing.T) 
 	require.NoFileExists(t, filepath.Join(project.Path, "Dockerfile"))
 }
 
+func TestPrepareContainerContextSelectsMatchingJavaLTSRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		major     uint16
+		wantImage string
+	}{
+		{name: "java-17", major: java17ClassMajorVersion, wantImage: "FROM mcr.microsoft.com/openjdk/jdk:17-ubuntu"},
+		{name: "java-21", major: java21ClassMajorVersion, wantImage: "FROM mcr.microsoft.com/openjdk/jdk:21-ubuntu"},
+		{name: "java-25", major: java25ClassMajorVersion, wantImage: "FROM mcr.microsoft.com/openjdk/jdk:25-ubuntu"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, service := createMavenProject(t)
+			staged, err := PrepareContainerContext(t.Context(), project, service, mavenPackageContext(t, mavenJar(t, tc.major)))
+			require.NoError(t, err)
+			defer func() { require.NoError(t, staged.Cleanup()) }()
+			recipe, err := os.ReadFile(staged.recipePath)
+			require.NoError(t, err)
+			require.Contains(t, string(recipe), tc.wantImage)
+		})
+	}
+}
+
 func TestPrepareContainerContextRejectsJavaBytecodeNewerThanRuntime(t *testing.T) {
 	project, service := createMavenProject(t)
-	serviceContext := mavenPackageContext(t, mavenJar(t, 65))
+	serviceContext := mavenPackageContext(t, mavenJar(t, 70))
 
 	_, err := PrepareContainerContext(t.Context(), project, service, serviceContext)
-	require.ErrorContains(t, err, "requires Java 21")
-	require.ErrorContains(t, err, "generated runtime uses Java 17")
+	require.ErrorContains(t, err, "requires Java 26")
+	require.ErrorContains(t, err, "Java 17, 21, and 25 LTS")
 }
 
 func TestPrepareContainerContextRejectsInvalidJar(t *testing.T) {

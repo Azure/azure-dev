@@ -7,8 +7,8 @@ For architecture, package layout, deployment binding rules, and security invaria
 ## Prerequisites
 
 - **azd** `1.37.2` or newer
-- **JDK 17+** (application classes must compile to Java <= 17 bytecode)
-- **Docker** (for building the generated `mcr.microsoft.com/openjdk/jdk:17-ubuntu` image)
+- **JDK 17+** (application classes targeting Java 17, 21, or 25 LTS are supported automatically)
+- **Docker** (for building the generated `mcr.microsoft.com/openjdk/jdk:{17,21,25}-ubuntu` image)
 - **Bicep** (`azd` can install it automatically when missing)
 - **Go 1.26.4+** (only when building the extension from source)
 
@@ -39,7 +39,7 @@ services:
 ```
 
 - `springbootapp` accepts standard `azd` service properties only and rejects unknown top-level keys before authentication or Azure calls.
-- Packaging runs core `azd`'s native Maven build and stages `app.jar` with an extension-owned non-root Java 17 `Dockerfile` in an isolated temporary directory; project `Dockerfile` and `.dockerignore` files are ignored.
+- Packaging runs core `azd`'s native Maven build and stages `app.jar` with an extension-owned non-root Java 17/21/25 LTS `Dockerfile` (auto-selected from compiled bytecode) in an isolated temporary directory; project `Dockerfile` and `.dockerignore` files are ignored.
 - Service deployment uses a project-owned Bicep module (`service.module`, defaulting to the service name inside `infra.path`) with `<module>.bicep` and `<module>.parameters.json`.
 
 ## Supported Database Modes

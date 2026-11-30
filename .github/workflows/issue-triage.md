@@ -166,7 +166,7 @@ Objective: Reduce maintainer effort spent classifying new issues without mislabe
    - `Feature` for a request to add or change user-facing behavior
    - `Task` for maintenance, documentation, testing, investigation, refactoring, release, process work, or a pure usage or support question
    - if the issue does not provide enough actionable information to determine intent with high confidence, leave the issue type unset
-   - if the issue type is unset and existing `bug`, `enhancement`, or `question` labels conflict with the proposed type or with one another, leave the issue type and those labels unchanged and call `noop` to report the disagreement; `question` is consistent with `Task` only for pure usage or support questions
+   - on `workflow_dispatch`, if the issue type is unset and existing `bug`, `enhancement`, or `question` labels conflict with the proposed type or with one another, leave the issue type and those labels unchanged and call `noop` to report the disagreement; `question` is consistent with `Task` only for pure usage or support questions
 5. Add only existing labels that are clearly supported by the issue:
    - request a label only when confidence is `HIGH`; omit labels supported only by a possible or indirect relationship
    - apply each label directly; do not set `suggest`, which only proposes the label for human review
@@ -182,14 +182,14 @@ Objective: Reduce maintainer effort spent classifying new issues without mislabe
 
 ## Re-triage of an existing issue
 
-When the issue already has an issue type or labels, which happens when a maintainer dispatches this workflow for an existing issue, reconcile its classification instead of starting over:
+For `workflow_dispatch`, apply these rules even if the issue has no type or labels. They take precedence over the Task rules when they conflict. For `issues: opened`, follow the Task rules and do not remove labels:
 
 - Do not run on a closed issue or a pull request. Call `noop` stating why.
 - Preserve an existing issue type. Fill a missing issue type only under the rules above.
 - Make the type label match the existing issue type: add `bug` for `Bug`, `enhancement` for `Feature`, and nothing for `Task` unless it is a pure usage or support question that needs `question`.
 - Remove `bug`, `enhancement`, or `question` only when it directly contradicts the existing issue type, for example `bug` on a `Feature`. Do not remove any other label.
 - Add missing `area/*`, `ext-*`, or other allowed labels only under the HIGH confidence rules above. Do not add a second label for a component that is already labeled.
-- Call `noop` only when the existing metadata is already consistent and complete under these rules. If you believe an existing issue type or area/extension label is wrong, do not change it; call `noop` and state the specific contradiction so a maintainer can decide.
+- Call `noop` when no metadata change is needed. If you believe an existing issue type or area/extension label is wrong, do not change it; call `noop` and state the specific contradiction so a maintainer can decide. You may report the contradiction alongside other permitted metadata changes.
 - Immediately before emitting any output, re-read the issue's labels, issue type, and state. If they changed since your first read, re-evaluate against the current metadata and do not emit a change a maintainer has already made or reversed.
 
 ## Extension routing

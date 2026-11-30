@@ -201,7 +201,8 @@ func TestPrepareContainerContextSelectsMatchingJavaLTSRuntime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			project, service := createMavenProject(t)
-			staged, err := PrepareContainerContext(t.Context(), project, service, mavenPackageContext(t, mavenJar(t, tc.major)))
+			pkgCtx := mavenPackageContext(t, mavenJar(t, tc.major))
+			staged, err := PrepareContainerContext(t.Context(), project, service, pkgCtx)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, staged.Cleanup()) }()
 			recipe, err := os.ReadFile(staged.recipePath)

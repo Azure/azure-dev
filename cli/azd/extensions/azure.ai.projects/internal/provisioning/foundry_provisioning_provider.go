@@ -2056,6 +2056,10 @@ func (p *FoundryProvisioningProvider) Destroy(
 		}
 		recordedGroupMissing = !exists
 	}
+	if recordedGroupMissing && p.acrBinding == nil && p.accountPurge.ACRBinding != nil {
+		p.acrBinding = p.accountPurge.ACRBinding
+		p.acrBindingRecovered = true
+	}
 	if p.brownfieldEndpoint == "" {
 		mode, recorded, err := synthesis.ResolveGreenfieldACRSelection(synthesis.Input{
 			RawAzureYAML: p.projectYAML, Env: p.synthesisEnv, ResourceGroupName: p.rgName, ACRBinding: p.acrBinding,

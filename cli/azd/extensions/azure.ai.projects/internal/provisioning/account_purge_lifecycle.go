@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
 	"azure.ai.projects/internal/exterrors"
+	"azure.ai.projects/synthesis"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -26,12 +28,13 @@ import (
 const accountPurgeConfigKey = "extensions.ai-projects.accountPurge"
 
 type accountPurgeRecord struct {
-	Version         int                  `json:"version"`
-	EnvironmentName string               `json:"environmentName"`
-	IsLayer         bool                 `json:"isLayer"`
-	LayerName       string               `json:"layerName"`
-	ResourceGroupID string               `json:"resourceGroupId"`
-	Accounts        []accountPurgeTarget `json:"accounts"`
+	Version         int                   `json:"version"`
+	EnvironmentName string                `json:"environmentName"`
+	IsLayer         bool                  `json:"isLayer"`
+	LayerName       string                `json:"layerName"`
+	ResourceGroupID string                `json:"resourceGroupId"`
+	Accounts        []accountPurgeTarget  `json:"accounts"`
+	ACRBinding      *synthesis.ACRBinding `json:"acrBinding,omitempty"`
 }
 
 type accountPurgeTarget struct {
@@ -51,6 +54,29 @@ func (p *FoundryProvisioningProvider) validateAccountPurgeRecord(record *account
 		if err := p.validateAccountPurgeTarget(account); err != nil {
 			return err
 		}
+	}
+	if record.ACRBinding != nil {
+		if err := p.validateAccountPurgeACRBinding(record.ACRBinding); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *FoundryProvisioningProvider) validateAccountPurgeACRBinding(binding *synthesis.ACRBinding) error {
+	if err := synthesis.ValidateACRBinding(binding, "create", p.synthesisEnv["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"]); err != nil {
+		return fmt.Errorf("invalid account purge recovery state registry binding: %w", err)
+	}
+	registry, registryErr := arm.ParseResourceID(binding.RegistryResourceID)
+	project, projectErr := arm.ParseResourceID(binding.ProjectResourceID)
+	if registryErr != nil || projectErr != nil ||
+		!strings.EqualFold(registry.SubscriptionID, p.subID) ||
+		!strings.EqualFold(registry.ResourceGroupName, p.rgName) ||
+		!strings.EqualFold(project.SubscriptionID, p.subID) ||
+		!strings.EqualFold(project.ResourceGroupName, p.rgName) ||
+		p.synthesisEnv["AZURE_AI_PROJECT_ID"] != "" &&
+			!strings.EqualFold(project.String(), p.synthesisEnv["AZURE_AI_PROJECT_ID"]) {
+		return errors.New("account purge recovery state registry binding does not match the current project and resource group")
 	}
 	return nil
 }
@@ -129,10 +155,19 @@ func (p *FoundryProvisioningProvider) persistAccountPurge(
 		}
 		appendTarget(target)
 	}
+	if p.acrBinding != nil && p.acrBinding.Mode == "create" {
+		if record.ACRBinding != nil &&
+			(!strings.EqualFold(record.ACRBinding.RegistryResourceID, p.acrBinding.RegistryResourceID) ||
+				!strings.EqualFold(record.ACRBinding.ProjectResourceID, p.acrBinding.ProjectResourceID) ||
+				!strings.EqualFold(record.ACRBinding.PrincipalID, p.acrBinding.PrincipalID)) {
+			return errors.New("account purge recovery state registry binding does not match the current registry binding")
+		}
+		record.ACRBinding = p.acrBinding
+	}
 	if err := p.validateAccountPurgeRecord(&record); err != nil {
 		return err
 	}
-	if p.accountPurge == nil || !slices.Equal(record.Accounts, p.accountPurge.Accounts) {
+	if !reflect.DeepEqual(&record, p.accountPurge) {
 		if p.azdClient == nil {
 			return errors.New("cannot persist account purge recovery state without an azd environment")
 		}

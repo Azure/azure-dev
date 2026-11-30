@@ -364,19 +364,43 @@ func TestDestroyBYOAKSPurgeSaveFailurePreventsAccountDeletion(t *testing.T) {
 }
 
 func TestDestroyBYOAKSPurgeClearFailureRemainsRecoverable(t *testing.T) {
+	t.Setenv(synthesis.ACRReuseEnvVar, "false")
 	f := newHostingDestroyRecoveryFixture()
+	registryID := strings.Replace(testACRID, "/shared/", "/foundry/", 1)
+	f.env.get["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = registryID
+	f.env.get["AZD_FOUNDRY_ACR_MODE"] = "create"
+	f.env.get["AZURE_AI_PROJECT_ID"] = hostingDestroyProjectA
+	f.env.get["AZURE_CONTAINER_REGISTRY_ENDPOINT"] = "registry.azurecr.io"
+	binding, err := json.Marshal(&synthesis.ACRBinding{
+		Version: 1, Mode: "create", RegistryResourceID: registryID,
+		ProjectResourceID: hostingDestroyProjectA, PrincipalID: "project-principal",
+	})
+	require.NoError(t, err)
+	f.env.config = map[string][]byte{synthesis.ACRBindingConfigKey: binding}
 	f.onRequest = func(event string) {
 		if strings.HasPrefix(event, "DELETE /subscriptions/sub/providers/Microsoft.Resources/deployments/") {
-			f.env.configErr = errors.New("cannot clear purge scope")
+			f.env.configUnsetErr = errors.New("cannot clear purge scope")
+			f.env.configUnsetErrPath = hostingDestroyPurgeKey
 		}
 	}
 	result, err := f.provider(t).Destroy(t.Context(),
 		&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
-	require.ErrorContains(t, err, "cannot clear purge scope")
+	require.ErrorContains(t, err, "clear completed account purge recovery state")
 	require.Nil(t, result)
 	require.True(t, f.groupGone)
 	require.NotEmpty(t, f.env.config[hostingDestroyPurgeKey])
-	f.env.configErr, f.onRequest = nil, nil
+	require.NotContains(t, f.env.config, synthesis.ACRBindingConfigKey)
+	f.env.configUnsetErr, f.onRequest = nil, nil
+	f.groupGone = false
+	eventCount := len(f.events)
+	result, err = f.provider(t).Destroy(t.Context(),
+		&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
+	require.ErrorContains(t, err, "cannot establish ownership of the recorded registry")
+	require.Nil(t, result)
+	for _, event := range f.events[eventCount:] {
+		assert.NotContains(t, event, "DELETE ", "a recreated group must not use the recovery binding")
+	}
+	f.groupGone = true
 	result, err = f.provider(t).Destroy(t.Context(),
 		&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
 	require.NoError(t, err)
@@ -417,12 +441,25 @@ func TestDestroyBYOAKSPurge404RequiresDeletedAccountAbsence(t *testing.T) {
 }
 
 func TestDestroyBYOAKSPurgeRecoveryRejectsOtherScopes(t *testing.T) {
-	for _, change := range []string{"environment", "layer", "subscription", "group", "account", "location", "version"} {
+	t.Setenv(synthesis.ACRReuseEnvVar, "true")
+	for _, change := range []string{
+		"environment", "layer", "subscription", "group", "account", "location", "version",
+		"registry-group", "registry-mode", "registry-output", "project-group", "project-output",
+	} {
 		t.Run(change, func(t *testing.T) {
 			f := newHostingDestroyRecoveryFixture()
 			record := accountPurgeRecord{
 				Version: 1, EnvironmentName: "test", ResourceGroupID: hostingDestroyGroupID,
 				Accounts: []accountPurgeTarget{{ResourceID: hostingDestroyAccountA, Name: "custom-account-a", Location: "eastus2"}},
+			}
+			if strings.Contains(change, "registry-") || strings.Contains(change, "project-") {
+				registryID := strings.Replace(testACRID, "/shared/", "/foundry/", 1)
+				f.env.get["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = registryID
+				f.env.get["AZURE_AI_PROJECT_ID"] = hostingDestroyProjectA
+				record.ACRBinding = &synthesis.ACRBinding{
+					Version: 1, Mode: "create", RegistryResourceID: registryID,
+					ProjectResourceID: hostingDestroyProjectA, PrincipalID: "project-principal",
+				}
 			}
 			switch change {
 			case "environment":
@@ -439,6 +476,18 @@ func TestDestroyBYOAKSPurgeRecoveryRejectsOtherScopes(t *testing.T) {
 				record.Accounts[0].Location = "eastus2/other"
 			case "version":
 				record.Version = 2
+			case "registry-group":
+				record.ACRBinding.RegistryResourceID = testACRID
+				f.env.get["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = testACRID
+			case "registry-mode":
+				record.ACRBinding.Mode = "reuse-connect"
+			case "registry-output":
+				f.env.get["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = testACRID
+			case "project-group":
+				record.ACRBinding.ProjectResourceID = strings.Replace(hostingDestroyProjectA, "/foundry/", "/external/", 1)
+				f.env.get["AZURE_AI_PROJECT_ID"] = record.ACRBinding.ProjectResourceID
+			case "project-output":
+				f.env.get["AZURE_AI_PROJECT_ID"] = hostingDestroyProjectB
 			}
 			data, err := json.Marshal(record)
 			require.NoError(t, err)
@@ -534,6 +583,11 @@ func TestDestroyBYOAKSPurgeRetainsRecoveredCreateACRWithoutPreview(t *testing.T)
 	require.False(t, f.live[hostingDestroyAccountA])
 	require.NotEmpty(t, f.env.config[synthesis.ACRBindingConfigKey])
 	require.NotEmpty(t, f.env.config[hostingDestroyPurgeKey])
+	var saved accountPurgeRecord
+	require.NoError(t, json.Unmarshal(f.env.config[hostingDestroyPurgeKey], &saved))
+	require.NotNil(t, saved.ACRBinding)
+	assert.Equal(t, registryID, saved.ACRBinding.RegistryResourceID)
+	assert.Equal(t, hostingDestroyProjectA, saved.ACRBinding.ProjectResourceID)
 	f.failAt = ""
 	retry := f.provider(t)
 	retry.acrRequest = request

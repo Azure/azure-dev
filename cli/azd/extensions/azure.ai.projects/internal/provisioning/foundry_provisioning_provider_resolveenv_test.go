@@ -45,7 +45,8 @@ type resolveEnvStubEnvServer struct {
 	configSetN   int
 	configUnsetN int
 
-	configUnsetErr error
+	configUnsetErr     error
+	configUnsetErrPath string
 }
 
 func (s *resolveEnvStubEnvServer) GetConfig(
@@ -79,7 +80,7 @@ func (s *resolveEnvStubEnvServer) UnsetConfig(
 	if s.configErr != nil {
 		return nil, s.configErr
 	}
-	if s.configUnsetErr != nil {
+	if s.configUnsetErr != nil && (s.configUnsetErrPath == "" || s.configUnsetErrPath == req.Path) {
 		return nil, s.configUnsetErr
 	}
 	delete(s.config, req.Path)

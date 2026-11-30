@@ -33,7 +33,7 @@ func TestInteractiveGuard_RejectsNoPrompt(t *testing.T) {
 	require.ErrorIs(t, err, internal.ErrInteractiveRequired)
 	suggestionErr, ok := errors.AsType[*internal.ErrorWithSuggestion](err)
 	require.True(t, ok)
-	require.Equal(t, "Run 'azd pipeline config --no-prompt=false' in an interactive terminal.", suggestionErr.Suggestion)
+	require.Equal(t, "Run the same command, with '--no-prompt=false', in an interactive terminal.", suggestionErr.Suggestion)
 }
 
 func TestInteractiveGuard_AllowsInteractive(t *testing.T) {

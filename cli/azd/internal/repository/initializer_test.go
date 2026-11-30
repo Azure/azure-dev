@@ -33,6 +33,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockenv"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockexec"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
+	"github.com/azure/azure-dev/cli/azd/test/ostest"
 	cp "github.com/otiai10/copy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -1476,6 +1477,68 @@ func Test_Initializer_Initialize_AzdIgnoreRemoteTemplate(t *testing.T) {
 	// Verify standard azd assets
 	require.FileExists(t, filepath.Join(projectDir, ".gitignore"))
 	require.DirExists(t, azdCtx.EnvironmentDirectory())
+}
+
+func Test_Initializer_Initialize_RemoteTemplateSkipsSymlinks(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	sourceTemplate := filepath.Join(base, "template")
+	projectDir := filepath.Join(base, "project")
+	victim := filepath.Join(base, "victim.txt")
+	require.NoError(t, os.Mkdir(sourceTemplate, 0755))
+	require.NoError(t, os.Mkdir(projectDir, 0755))
+	require.NoError(t, os.WriteFile(victim, []byte("unchanged"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceTemplate, "azure.yaml"), []byte("name: test\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceTemplate, "README.md"), []byte("# Test\n"), 0600))
+	ostest.Symlink(t, victim, filepath.Join(sourceTemplate, ".gitignore"))
+	ostest.Symlink(t, filepath.Join("..", "victim.txt"), filepath.Join(sourceTemplate, "relative-link"))
+	ostest.Symlink(t, base, filepath.Join(sourceTemplate, ".azure"))
+
+	// An existing project file with the same name as a template link must not be reported as a duplicate.
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "relative-link"), []byte("mine"), 0600))
+
+	realRunner := exec.NewCommandRunner(nil)
+	mockRunner := mockexec.NewMockCommandRunner()
+	const repoURL = "https://github.com/Azure-Samples/symlink-test"
+	mockRunner.When(func(args exec.RunArgs, command string) bool { return true }).
+		RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			if slices.Contains(args.Args, "clone") && slices.Contains(args.Args, repoURL) {
+				stagingDir := args.Args[len(args.Args)-1]
+				// The default copy options preserve symlinks, like git clone.
+				require.NoError(t, cp.Copy(sourceTemplate, stagingDir))
+				_, err := realRunner.Run(t.Context(), exec.NewRunArgs("git", "-C", stagingDir, "init"))
+				require.NoError(t, err)
+				return exec.NewRunResult(0, "", ""), nil
+			}
+			return realRunner.Run(t.Context(), args)
+		})
+
+	azdCtx := azdcontext.NewAzdContextWithDirectory(projectDir)
+	i := NewInitializer(
+		mockinput.NewMockConsole(),
+		git.NewCli(mockRunner),
+		dotnet.NewCli(mockRunner),
+		alpha.NewFeaturesManagerWithConfig(config.NewEmptyConfig()),
+		lazy.From[environment.Manager](&mockenv.MockEnvManager{}),
+	)
+	err := i.Initialize(t.Context(), azdCtx, &templates.Template{RepositoryPath: repoURL}, "")
+	require.NoError(t, err)
+
+	content, err := os.ReadFile(victim)
+	require.NoError(t, err)
+	require.Equal(t, "unchanged", string(content))
+
+	content, err = os.ReadFile(filepath.Join(projectDir, "relative-link"))
+	require.NoError(t, err)
+	require.Equal(t, "mine", string(content))
+
+	for _, name := range []string{".gitignore", ".azure"} {
+		info, err := os.Lstat(filepath.Join(projectDir, name))
+		require.NoError(t, err)
+		require.Zero(t, info.Mode()&os.ModeSymlink, "%s should not be a symlink", name)
+	}
+	require.FileExists(t, filepath.Join(projectDir, "README.md"))
 }
 
 func Test_Initializer_Initialize_AzdIgnoreLocalTemplate(t *testing.T) {

@@ -175,7 +175,10 @@ func (i *Initializer) Initialize(
 		return err
 	}
 
-	options := copy.Options{}
+	options := copy.Options{
+		// Templates are untrusted; skip symlinks so they cannot point project files outside the project.
+		OnSymlink: func(string) copy.SymlinkAction { return copy.Skip },
+	}
 	if skipStagingFiles != nil {
 		options.Skip = func(fileInfo os.FileInfo, src, dest string) (bool, error) {
 			if _, shouldSkip := skipStagingFiles[src]; shouldSkip {
@@ -965,7 +968,8 @@ func determineDuplicates(source string, target string) ([]string, error) {
 			return walkErr
 		}
 
-		if d.IsDir() {
+		// Symlinks are not copied, so they cannot overwrite anything.
+		if d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
 

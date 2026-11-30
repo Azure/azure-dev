@@ -63,3 +63,4 @@ Exclude all markdown files except `README.md`:
 - **No-op when absent**: If no `.azdignore` file exists, all template files are copied as usual.
 - **Security**: Symlinked `.azdignore` files are rejected. Path traversal patterns (e.g., `../`)
   cannot escape the template directory. Files exceeding 1 MB are rejected.
+- **Symbolic links**: Symbolic links in local and Git templates are not copied into the project.

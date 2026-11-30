@@ -9,13 +9,14 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/optconfig"
+	"azureaiagent/internal/pkg/agents/optimize_api"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/fatih/color"
@@ -369,37 +370,81 @@ func hasModelConfig(oc optconfig.OptimizationConfig) bool {
 	return ok
 }
 
+// promptOptimizeGoal asks whether to improve quality or reduce cost. Improve quality returns an
+// empty goal so the service default applies.
+func promptOptimizeGoal(ctx context.Context, azdClient *azdext.AzdClient) (string, error) {
+	if azdClient == nil {
+		return "", nil
+	}
+	choices := []*azdext.SelectChoice{
+		{Label: "Improve quality", Value: ""},
+		{Label: "Reduce cost (search cheaper models that preserve quality)", Value: optimize_api.GoalReduceCost},
+	}
+	defaultIndex := int32(0)
+	resp, err := azdClient.Prompt().Select(ctx, &azdext.SelectRequest{
+		Options: &azdext.SelectOptions{
+			Message:       "Select an optimization goal",
+			Choices:       choices,
+			SelectedIndex: &defaultIndex,
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("prompting for optimization goal: %w", err)
+	}
+	if resp.Value == nil {
+		return "", nil
+	}
+	return choices[int(*resp.Value)].Value, nil
+}
+
 // resolveOptimizeTargetModels prompts the user to select model candidates
 // for optimization. Fetches actual deployments from the
-// Foundry project and allows multi-select.
+// Foundry project and allows multi-select. When required (reduce_cost),
+// the opt-in question is skipped and at least one model must be selected.
 func resolveOptimizeTargetModels(
 	ctx context.Context,
 	azdClient *azdext.AzdClient,
 	cfg *OptimizeConfig,
 	envName string,
+	required bool,
 ) error {
 	if azdClient == nil {
+		if required {
+			return exterrors.Validation(exterrors.CodeInvalidParameter,
+				"goal reduce_cost requires target models but cannot prompt",
+				"pass --target-model <deployment> (repeatable)")
+		}
 		return nil
 	}
 
 	currentModel := cfg.Agent.Model
 
-	resp, promptErr := azdClient.Prompt().Confirm(ctx, &azdext.ConfirmRequest{
-		Options: &azdext.ConfirmOptions{
-			Message:      "Would you like to specify target models for optimization?",
-			DefaultValue: new(bool), // default false
-		},
-	})
-	if promptErr != nil || !resp.GetValue() {
-		return nil
+	if !required {
+		resp, promptErr := azdClient.Prompt().Confirm(ctx, &azdext.ConfirmRequest{
+			Options: &azdext.ConfirmOptions{
+				Message:      "Would you like to specify target models for optimization?",
+				DefaultValue: new(bool), // default false
+			},
+		})
+		if promptErr != nil || !resp.GetValue() {
+			return nil
+		}
 	}
 
 	// Fetch deployed models from the Foundry project.
 	choices := buildOptimizeModelChoices(ctx, azdClient, currentModel, envName)
+	if required && len(choices) == 0 {
+		return exterrors.Validation(exterrors.CodeInvalidParameter,
+			"goal reduce_cost requires a model deployment other than the current model, but none was found",
+			"deploy another model in the Foundry project, or pass --target-model <deployment>")
+	}
 
 	message := "Select target models for optimization"
+	if required {
+		message = "Select cheaper target models to compare"
+	}
 	if currentModel != "" {
-		message = fmt.Sprintf("Select target models for optimization (baseline: %s, excluded)", currentModel)
+		message = fmt.Sprintf("%s (baseline: %s, excluded)", message, currentModel)
 	}
 
 	multiResp, multiErr := azdClient.Prompt().MultiSelect(ctx, &azdext.MultiSelectRequest{
@@ -418,11 +463,11 @@ func resolveOptimizeTargetModels(
 	}
 
 	if len(models) > 0 {
-		modelJSON, _ := json.Marshal(models)
-		if cfg.Options.OptimizationConfig == nil {
-			cfg.Options.OptimizationConfig = make(optconfig.OptimizationConfig)
-		}
-		cfg.Options.OptimizationConfig["model_search_space"] = modelJSON
+		setModelSearchSpace(cfg, models)
+	} else if required {
+		return exterrors.Validation(exterrors.CodeInvalidParameter,
+			"goal reduce_cost requires at least one target model",
+			"select at least one model, or pass --target-model <deployment>")
 	}
 
 	return nil

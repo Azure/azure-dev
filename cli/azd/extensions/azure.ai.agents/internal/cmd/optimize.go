@@ -11,19 +11,28 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/agents/optconfig"
 	"azureaiagent/internal/pkg/agents/optimize_api"
 	projectpkg "azureaiagent/internal/project"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
@@ -114,6 +123,92 @@ func resolveOptimizeAgent(ctx context.Context, flagValue, envName string, noProm
 	return nil, fmt.Errorf("agent name is required: use --agent <name>, or run from an azd project after 'azd deploy'")
 }
 
+// resolveRequestAgent resolves the local agent for an optimization request file. --agent selects the
+// service; otherwise the agent service deployed under the request's agent name is preferred, then the
+// project's default agent service. It returns nil when there is no local agent service to use.
+func (a *OptimizeAction) resolveRequestAgent(ctx context.Context, requestAgent string) (*optimizeAgentContext, error) {
+	serviceName := a.flags.agent
+	hasAgentServices := false
+	if azdClient, err := azdext.NewAzdClient(); err == nil {
+		defer azdClient.Close()
+		if resp, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{}); err == nil && resp.Project != nil {
+			for _, svc := range resp.Project.Services {
+				hasAgentServices = hasAgentServices || svc.Host == AiAgentHost
+			}
+			if serviceName == "" && hasAgentServices {
+				serviceName = findAgentServiceByName(ctx, azdClient, resp.Project, a.envName, requestAgent)
+			}
+		}
+	}
+	if !hasAgentServices && a.flags.agent == "" {
+		return nil, nil
+	}
+	resolved, err := resolveOptimizeAgent(ctx, serviceName, a.envName, a.noPrompt)
+	if err != nil && a.flags.agent == "" {
+		return nil, fmt.Errorf("resolving the local agent for the optimization request: %w\n\n"+
+			"Use --agent <service> to select the agent service in azure.yaml", err)
+	}
+	return resolved, err
+}
+
+// findAgentServiceByName returns the agent service whose deployed agent name matches agentName.
+func findAgentServiceByName(
+	ctx context.Context,
+	azdClient *azdext.AzdClient,
+	project *azdext.ProjectConfig,
+	envName, agentName string,
+) string {
+	if agentName == "" {
+		return ""
+	}
+	env := getExistingEnvironment(ctx, envName, azdClient)
+	if env == nil {
+		return ""
+	}
+	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
+		svc := project.Services[name]
+		if svc.Host != AiAgentHost {
+			continue
+		}
+		value, err := azdClient.Environment().GetValue(ctx, &azdext.GetEnvRequest{
+			EnvName: env.Name,
+			Key:     fmt.Sprintf("AGENT_%s_NAME", toServiceKey(svc.Name)),
+		})
+		if err == nil && value.Value == agentName {
+			return svc.Name
+		}
+	}
+	return ""
+}
+
+// warnRequestAgentOverride reports when the resolved local agent replaces the request file's target.
+func (a *OptimizeAction) warnRequestAgentOverride(requested optconfig.AgentRef, resolved *optimizeAgentContext) {
+	switch {
+	case requested.Name != resolved.agentName && a.flags.agent != "":
+		a.warn("--agent selects agent %q; ignoring target_configuration.name %q from the request file",
+			resolved.agentName, requested.Name)
+	case requested.Name != resolved.agentName:
+		a.warn("the request file targets agent %q, but the local agent project (service %q) is deployed as %q; "+
+			"optimizing %q", requested.Name, resolved.serviceName, resolved.agentName, resolved.agentName)
+	case requested.Version != "" && requested.Version != resolved.agentVersion:
+		localVersion := resolved.agentVersion
+		if localVersion == "" {
+			localVersion = "latest"
+		}
+		a.warn("the request file pins version %q of agent %q, but the local agent project is deployed as "+
+			"version %q; using the local version to match the local baseline",
+			requested.Version, resolved.agentName, localVersion)
+	}
+}
+
+// warn writes a non-fatal notice for the user.
+func (a *OptimizeAction) warn(format string, args ...any) {
+	if a.noticeWriter == nil {
+		return
+	}
+	fmt.Fprintln(a.noticeWriter, output.WithWarningFormat("WARNING: "+format, args...))
+}
+
 // optimizeFlags holds CLI flags for the optimize (submit) command.
 type optimizeFlags struct {
 	output            string
@@ -126,6 +221,8 @@ type optimizeFlags struct {
 	optimizationModel string   // model for optimization reasoning (gpt-5 family)
 	evaluators        []string // built-in or custom evaluator names
 	maxCandidates     int      // max optimization candidates to generate
+	goal              string   // improve_quality or reduce_cost
+	targetModels      []string // model deployments to search as candidate serving models
 	noWait            bool     // return immediately after submission
 	pollInterval      int      // polling interval in seconds
 	optimizeConnectionFlags
@@ -148,6 +245,8 @@ Use --config for an optimization request file (YAML or JSON).
 Skill optimization requires --config with type skill_optimization and a trace window.
 It uses recorded feedback without requiring a dataset or a new evaluation run.
 Generated skill versions are not automatically attached or deployed to an agent.
+Use --goal reduce_cost with --target-model to search for cheaper serving models;
+interactive runs prompt for the goal and target models when the flags are omitted.
 Omitted optional optimization settings use service defaults.
 Legacy agent eval.yaml files are not supported.`,
 		Example: `  # Optimize (auto-detect agent from azd project)
@@ -164,6 +263,9 @@ Legacy agent eval.yaml files are not supported.`,
 
   # Reuse an evaluation from the new evaluation workflow
   azd ai agent optimize --eval quality --optimize-model optimizer-deployment
+
+  # Reduce cost by searching cheaper serving models
+  azd ai agent optimize --goal reduce_cost --target-model gpt-4.1-mini --target-model gpt-4.1-nano
 
   # Subcommands
   azd ai agent optimize status <id> --watch
@@ -205,6 +307,10 @@ Legacy agent eval.yaml files are not supported.`,
 		"Built-in or custom evaluator name (repeatable; required when not set in config)")
 	cmd.Flags().IntVar(&flags.maxCandidates, "max-candidates", 0,
 		"Maximum number of optimization candidates to generate (must be >= 1; service default when omitted)")
+	cmd.Flags().StringVar(&flags.goal, "goal", "",
+		"Optimization goal: improve_quality or reduce_cost (service default improve_quality)")
+	cmd.Flags().StringSliceVar(&flags.targetModels, "target-model", nil,
+		"Model deployment to search as a candidate serving model (repeatable or comma-separated)")
 	cmd.Flags().BoolVar(&flags.noWait, "no-wait", false, "Submit job and return immediately without waiting for completion")
 	cmd.Flags().IntVar(&flags.pollInterval, "poll-interval", 10, "Polling interval in seconds")
 	flags.optimizeConnectionFlags.register(cmd)
@@ -307,6 +413,44 @@ func (a *OptimizeAction) Run(ctx context.Context, cmd *cobra.Command) error {
 // resolveConfig loads a GA request or reuses a canonical eval configuration.
 // Returns the config, its source path
 // (empty if using defaults), and the agent project directory.
+// resolveSkillRequestAgent keeps a skill request's authored evaluation target unless --agent selects another one.
+func (a *OptimizeAction) resolveSkillRequestAgent(
+	ctx context.Context,
+	cfg *OptimizeConfig,
+) (*OptimizeConfig, string, string, error) {
+	resolved, err := resolveOptimizeAgent(ctx, a.flags.agent, a.envName, true)
+	if err != nil && a.flags.agent != "" {
+		return nil, "", "", err
+	}
+	if err != nil {
+		return cfg, a.flags.configFile, "", nil
+	}
+	a.warnLocalSkills(resolved.agentProject)
+	if a.flags.agent == "" && cfg.Agent.Name != resolved.agentName {
+		a.warn("the request file targets agent %q, but the local agent project (service %q) is deployed as %q; "+
+			"using %q from the request file. Use --agent %s to target the local agent",
+			cfg.Agent.Name, resolved.serviceName, resolved.agentName, cfg.Agent.Name, resolved.serviceName)
+		return cfg, a.flags.configFile, "", nil
+	}
+	if a.flags.agent == "" && cfg.Agent.Version != "" && resolved.agentVersion != "" &&
+		cfg.Agent.Version != resolved.agentVersion {
+		a.warn("the request file pins version %q of agent %q, but the local agent project is deployed as "+
+			"version %q; using version %q from the request file",
+			cfg.Agent.Version, cfg.Agent.Name, resolved.agentVersion, cfg.Agent.Version)
+	}
+	if err := projectpkg.RequireAgentFeatures(resolved.service, resolved.project.GetPath(), a.noticeWriter); err != nil {
+		return nil, "", "", err
+	}
+	a.serviceName = resolved.serviceName
+	a.promptAgent = resolved.promptAgent
+	if a.flags.agent != "" {
+		cfg.Agent.Name = resolved.agentName
+		cfg.Agent.Version = resolved.agentVersion
+	}
+
+	return cfg, a.flags.configFile, resolved.agentProject, nil
+}
+
 func (a *OptimizeAction) resolveConfig(
 	ctx context.Context,
 ) (cfg *OptimizeConfig, configSource, agentProject string, err error) {
@@ -316,30 +460,42 @@ func (a *OptimizeAction) resolveConfig(
 			return nil, "", "", fmt.Errorf("%w\n\nCheck that the file path is correct and contains valid YAML", err)
 		}
 		if cfg.isSkillOptimization() && cfg.Request.TargetConfiguration == nil {
+			if resolved, err := resolveOptimizeAgent(ctx, a.flags.agent, a.envName, true); err == nil {
+				a.warnLocalSkills(resolved.agentProject)
+			}
 			return cfg, a.flags.configFile, "", nil
 		}
+		if cfg.isSkillOptimization() {
+			return a.resolveSkillRequestAgent(ctx, cfg)
+		}
 
-		// Explicit GA target identities and pins are authoritative.
-		resolved, resolveErr := resolveOptimizeAgent(ctx, a.flags.agent, a.envName, true)
-		if resolveErr != nil && a.flags.agent != "" {
-			return nil, "", "", resolveErr
+		// The local agent project defines a hosted agent's baseline, so its identity wins over the file's.
+		resolved, err := a.resolveRequestAgent(ctx, cfg.Agent.Name)
+		if err != nil {
+			return nil, "", "", err
 		}
-		if resolveErr == nil && (a.flags.agent != "" || cfg.Agent.Name == resolved.agentName) {
-			if err := projectpkg.RequireAgentFeatures(
-				resolved.service,
-				resolved.project.GetPath(),
-				a.noticeWriter,
-			); err != nil {
-				return nil, "", "", err
-			}
-			agentProject = resolved.agentProject
-			a.serviceName = resolved.serviceName
-			a.promptAgent = resolved.promptAgent
-			if a.flags.agent != "" {
-				cfg.Agent.Name = resolved.agentName
-				cfg.Agent.Version = resolved.agentVersion
-			}
+		if resolved != nil {
+			a.warnRequestAgentOverride(cfg.Agent, resolved)
+			cfg.Agent.Name = resolved.agentName
+			cfg.Agent.Version = resolved.agentVersion
 		}
+		if resolved == nil || resolved.agentProject == "" {
+			if cfg.Request.OptimizationConfiguration.Type == "agent_optimization" {
+				a.warn("no local agent project was found; the request file's baseline_agent_configuration " +
+					"is sent as authored")
+			}
+			return cfg, a.flags.configFile, "", nil
+		}
+		if err := projectpkg.RequireAgentFeatures(
+			resolved.service,
+			resolved.project.GetPath(),
+			a.noticeWriter,
+		); err != nil {
+			return nil, "", "", err
+		}
+		agentProject = resolved.agentProject
+		a.serviceName = resolved.serviceName
+		a.promptAgent = resolved.promptAgent
 
 		return cfg, a.flags.configFile, agentProject, nil
 	}
@@ -464,6 +620,9 @@ func (a *OptimizeAction) applyOverrides(
 		cfg.Options.MaxCandidates = &a.flags.maxCandidates
 	}
 	if cfg.Request != nil {
+		if hasProject && !a.promptAgent {
+			a.mergeRequestBaseline(ctx, cfg, agentProject)
+		}
 		return cfg.Validate()
 	}
 
@@ -491,6 +650,7 @@ func (a *OptimizeAction) applyOverrides(
 		if err := promptOptimizeConfigConfirmation(ctx, azdClient, cfg, agentProject); err != nil {
 			return err
 		}
+		cfg.DeriveTargetAttributes = azdClient != nil
 	}
 
 	// Resolve relative skill_dir against agent project directory.
@@ -531,11 +691,9 @@ func (a *OptimizeAction) applyOverrides(
 		}
 	}
 
-	// Resolve optimization_config.model: prompt user if not set.
-	if !a.promptAgent && !hasModelConfig(cfg.Options.OptimizationConfig) && !a.noPrompt {
-		if err := resolveOptimizeTargetModels(ctx, azdClient, cfg, a.envName); err != nil {
-			return err
-		}
+	// Resolve the goal and model_search_space: flags first, then prompts.
+	if err := a.resolveGoalAndTargetModels(ctx, azdClient, cfg); err != nil {
+		return err
 	}
 
 	// Resolve optimization_model: prompt user if not set.
@@ -551,6 +709,64 @@ func (a *OptimizeAction) applyOverrides(
 	}
 
 	return nil
+}
+
+// resolveGoalAndTargetModels applies --goal and --target-model, prompting for whichever is missing.
+// A reduce_cost goal requires at least one target model.
+func (a *OptimizeAction) resolveGoalAndTargetModels(
+	ctx context.Context,
+	azdClient *azdext.AzdClient,
+	cfg *OptimizeConfig,
+) error {
+	if len(a.flags.targetModels) > 0 {
+		setModelSearchSpace(cfg, targetModelSearchSpace(a.flags.targetModels))
+	}
+	cfg.Goal = a.flags.goal
+	if cfg.Goal == "" && !a.noPrompt {
+		goal, err := promptOptimizeGoal(ctx, azdClient)
+		if err != nil {
+			return err
+		}
+		cfg.Goal = goal
+	}
+	if hasModelConfig(cfg.Options.OptimizationConfig) {
+		return nil
+	}
+	reduceCost := cfg.Goal == optimize_api.GoalReduceCost
+	if a.noPrompt {
+		if reduceCost {
+			return exterrors.Validation(exterrors.CodeInvalidParameter,
+				"--goal reduce_cost requires at least one --target-model when prompts are disabled",
+				"pass --target-model <deployment> (repeatable), or use --config with "+
+					"agent_optimization_space.model_search_space")
+		}
+		return nil
+	}
+	if a.promptAgent && !reduceCost {
+		return nil
+	}
+	return resolveOptimizeTargetModels(ctx, azdClient, cfg, a.envName, reduceCost)
+}
+
+// targetModelSearchSpace trims and de-duplicates --target-model values.
+func targetModelSearchSpace(models []string) []string {
+	var result []string
+	for _, model := range models {
+		model = strings.TrimSpace(model)
+		if !slices.ContainsFunc(result, func(existing string) bool { return strings.EqualFold(existing, model) }) {
+			result = append(result, model)
+		}
+	}
+	return result
+}
+
+// setModelSearchSpace stores candidate serving models in the optimization settings.
+func setModelSearchSpace(cfg *OptimizeConfig, models []string) {
+	modelJSON, _ := json.Marshal(models)
+	if cfg.Options.OptimizationConfig == nil {
+		cfg.Options.OptimizationConfig = make(optconfig.OptimizationConfig)
+	}
+	cfg.Options.OptimizationConfig["model_search_space"] = modelJSON
 }
 
 // mergeAgentBaseline resolves the baseline agent config and merges missing
@@ -579,8 +795,93 @@ func mergeAgentBaseline(cfg *OptimizeConfig, agentProject string) {
 	}
 }
 
-// submitJob builds the optimization request, saves the baseline config,
-// submits the job, and prints initial status.
+// mergeRequestBaseline resolves a hosted agent's baseline from the local agent project, because the
+// service cannot read a hosted agent's prompt, skills, or tools. Local values replace authored
+// baseline_agent_configuration values; authored values fill only parts the local project lacks.
+func (a *OptimizeAction) mergeRequestBaseline(ctx context.Context, cfg *OptimizeConfig, agentProject string) {
+	authored := cfg.Request.OptimizationConfiguration.BaselineAgentConfiguration
+	if authored == nil {
+		authored = &optimize_api.BaselineAgentConfiguration{}
+	}
+	cfg.Agent.Model = ""
+	cfg.Agent.Instruction = optconfig.InstructionRef{}
+	mergeAgentBaseline(cfg, agentProject)
+	if cfg.SkillDir == "" {
+		cfg.SkillDir = localSkillDir(agentProject)
+	}
+	for _, path := range []*string{&cfg.Agent.Instruction.File, &cfg.SkillDir, &cfg.ToolsFile} {
+		if *path != "" && !filepath.IsAbs(*path) {
+			*path = filepath.Join(agentProject, *path)
+		}
+	}
+	if cfg.Agent.Model == "" {
+		if azdClient, err := azdext.NewAzdClient(); err == nil {
+			defer azdClient.Close()
+			cfg.Agent.Model = getDeployedModelFromEnv(ctx, azdClient, a.envName)
+		}
+	}
+
+	var replaced []string
+	if cfg.Agent.Model == "" {
+		cfg.Agent.Model = authored.CurrentModel
+	} else if authored.CurrentModel != "" && authored.CurrentModel != cfg.Agent.Model {
+		replaced = append(replaced, "current_model")
+	}
+	if cfg.Agent.Instruction.IsEmpty() {
+		cfg.Agent.Instruction.Value = authored.SystemPrompt
+	} else if authored.SystemPrompt != "" {
+		//nolint:gosec // the instruction path comes from the local agent project baseline
+		if local, err := os.ReadFile(cfg.Agent.Instruction.File); err == nil && string(local) != authored.SystemPrompt {
+			replaced = append(replaced, "system_prompt")
+		}
+	}
+	if cfg.SkillDir != "" && authored.Skills != nil {
+		if local, err := loadSkillsFromDir(cfg.SkillDir); err == nil && !sameJSON(local, authored.Skills) {
+			replaced = append(replaced, "skills")
+		}
+	}
+	if cfg.ToolsFile != "" && authored.Tools != nil {
+		if local, _, err := loadToolDefinitions(cfg.ToolsFile); err == nil && !sameJSON(local, authored.Tools) {
+			replaced = append(replaced, "tools")
+		}
+	}
+	if len(replaced) > 0 {
+		a.warn("baseline_agent_configuration %s in the request file differ from the local agent project; "+
+			"using the local values", strings.Join(replaced, ", "))
+	}
+}
+
+// localSkillDir returns the agent project's local skills directory, if any.
+func localSkillDir(agentProject string) string {
+	if agentProject == "" {
+		return ""
+	}
+	for _, name := range []string{"skills", "skill"} {
+		dir := filepath.Join(agentProject, name)
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+	}
+	return ""
+}
+
+// warnLocalSkills reports that skill optimization ignores the local agent project's skills directory.
+func (a *OptimizeAction) warnLocalSkills(agentProject string) {
+	if dir := localSkillDir(agentProject); dir != "" {
+		a.warn("skill optimization uses the Foundry skills referenced in the request file; local skills in %q "+
+			"are not uploaded or updated. Published skill versions must be attached to the agent explicitly", dir)
+	}
+}
+
+// sameJSON reports whether two values have identical JSON encodings.
+func sameJSON(left, right any) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	return leftErr == nil && rightErr == nil && bytes.Equal(leftJSON, rightJSON)
+}
+
+// submitJob builds the optimization request, submits the job, saves the
+// baseline config once the service accepts it, and prints initial status.
 func (a *OptimizeAction) submitJob(
 	ctx context.Context,
 	out io.Writer,
@@ -621,9 +922,18 @@ func (a *OptimizeAction) submitJob(
 		fmt.Fprintf(out, "  warning: %s\n", w)
 	}
 
-	// Save baseline config before starting optimization.
-	hasProject := agentProject != ""
-	if hasProject && !a.promptAgent && !cfg.isSkillOptimization() {
+	resp, err := client.StartOptimize(ctx, optimizeReq)
+	if err != nil {
+		// The service owns request validation, so surface its response as-is.
+		if _, ok := errors.AsType[*azcore.ResponseError](err); ok || exterrors.IsCancellation(err) {
+			return nil, nil, exterrors.ServiceFromAzure(err, exterrors.OpStartOptimize)
+		}
+		return nil, nil, fmt.Errorf(
+			"failed to submit optimization job: %w\n\nCheck that the project endpoint is reachable", err)
+	}
+
+	// Save the baseline only for accepted jobs so a rejected request leaves no local state.
+	if agentProject != "" && !a.promptAgent && !cfg.isSkillOptimization() {
 		if err := cfg.saveBaseline(agentProject, optimizeReq); err != nil {
 			fmt.Fprintf(out, "  warning: failed to save baseline config: %s\n", err)
 		} else {
@@ -633,12 +943,6 @@ func (a *OptimizeAction) submitJob(
 				cfg.Agent.ConfigFile = baselineMetaPath
 			}
 		}
-	}
-
-	resp, err := client.StartOptimize(ctx, optimizeReq)
-	if err != nil {
-		return nil, nil, fmt.Errorf(
-			"failed to submit optimization job: %w\n\nCheck that the project endpoint is reachable", err)
 	}
 
 	fmt.Fprintf(out, "  Job ID: %s\n", color.CyanString(optimizeTerminalText(resp.ID)))
@@ -712,6 +1016,7 @@ func pollOptimizeJob(
 	// append new rows when new candidates complete.
 	printedCandidates := 0
 	headerPrinted := false
+	showCost := false
 	hasStatusLine := false
 
 	// Create azdClient once for eval URL lookups across all candidates.
@@ -757,7 +1062,11 @@ func pollOptimizeJob(
 			// Eval and Strategy columns are always shown during polling.
 			if !headerPrinted && len(candidates) > 0 {
 				headerPrinted = true
-				header, sep := candidateTableHeader(true, true)
+				showCost = status.OptimizationConfiguration.Goal == optimize_api.GoalReduceCost ||
+					slices.ContainsFunc(candidates, func(c optimize_api.CandidateResult) bool {
+						return c.CostPerTask() != nil
+					})
+				header, sep := candidateTableHeaderWithCost(true, showCost, true)
 				fmt.Fprintln(out, header)
 				fmt.Fprintln(out, sep)
 			}
@@ -781,9 +1090,9 @@ func pollOptimizeJob(
 						evalCell = terminalHyperlink(url, "View")
 					}
 				}
-				line := formatCandidateRow(
-					candidateDisplayName(c.Name, isBest), c.Score(),
-					evalCell, c.MutationKeys(), true, true)
+				line := formatCandidateRowWithCost(
+					candidateDisplayName(c.Name, isBest), c.Score(), c.CostPerTask(),
+					evalCell, c.MutationKeys(), true, showCost, true)
 				writeCandidateRow(out, line, isBest)
 			}
 			printedCandidates = len(candidates)
@@ -867,14 +1176,17 @@ func printOptimizeResults(ctx context.Context, out io.Writer, status *optimize_a
 	// Show the Strategy column only when at least one candidate reports the
 	// mutated agent attributes. It is placed last so it can grow freely.
 	hasStrategy := false
+	hasCost := false
 	for _, c := range candidates {
 		if len(c.MutationKeys()) > 0 {
 			hasStrategy = true
-			break
+		}
+		if c.CostPerTask() != nil {
+			hasCost = true
 		}
 	}
 
-	header, sep := candidateTableHeader(hasEvalLinks, hasStrategy)
+	header, sep := candidateTableHeaderWithCost(hasEvalLinks, hasCost, hasStrategy)
 	fmt.Fprintln(out, header)
 	fmt.Fprintln(out, sep)
 
@@ -886,9 +1198,9 @@ func printOptimizeResults(ctx context.Context, out io.Writer, status *optimize_a
 				evalCell = terminalHyperlink(url, "View")
 			}
 		}
-		line := formatCandidateRow(
-			candidateDisplayName(c.Name, isBest), c.Score(),
-			evalCell, c.MutationKeys(), hasEvalLinks, hasStrategy)
+		line := formatCandidateRowWithCost(
+			candidateDisplayName(c.Name, isBest), c.Score(), c.CostPerTask(),
+			evalCell, c.MutationKeys(), hasEvalLinks, hasCost, hasStrategy)
 		writeCandidateRow(out, line, isBest)
 	}
 

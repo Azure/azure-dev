@@ -59,9 +59,68 @@ func TestOptimizeGAConfigRoundTripAndAuthority(t *testing.T) {
 	require.NoError(t, err)
 	data, err := json.Marshal(request)
 	require.NoError(t, err)
-	assert.JSONEq(t, gaOptimizationTestConfig, string(data),
-		"authored identities, versions and nested settings must survive")
+	// The local agent project's deployed version replaces the authored pin; other settings survive.
+	assert.JSONEq(t, strings.Replace(gaOptimizationTestConfig, `"version":"4"`, `"version":"8"`, 1), string(data),
+		"authored nested settings must survive")
 	require.Empty(t, envServer.setKeys)
+}
+
+func TestOptimizeRequestFileResolvesLocalAgent(t *testing.T) {
+	for _, tt := range []struct {
+		name, requestAgent, agentFlag, wantService, wantName, wantVersion, wantWarning, wantErr string
+	}{
+		{name: "matches deployed agent name", requestAgent: "helper-agent",
+			wantService: "helper", wantName: "helper-agent", wantVersion: "4"},
+		{name: "version pin follows local deployment", requestAgent: "deployed-agent",
+			wantService: "assistant", wantName: "deployed-agent", wantVersion: "8",
+			wantWarning: `pins version "4" of agent "deployed-agent"`},
+		{name: "agent flag wins", requestAgent: "remote-agent", agentFlag: "assistant",
+			wantService: "assistant", wantName: "deployed-agent", wantVersion: "8",
+			wantWarning: `--agent selects agent "deployed-agent"; ignoring target_configuration.name "remote-agent"`},
+		{name: "unmatched agent needs a selection", requestAgent: "remote-agent",
+			wantErr: "Use --agent <service>"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			config := strings.Replace(gaOptimizationTestConfig, `"deployed-agent"`, `"`+tt.requestAgent+`"`, 1)
+			configPath := writeTestFile(t, root, "optimization.json", config)
+			assistant := optimizeTestDirectService(t, root)
+			helper := optimizeTestDirectService(t, root)
+			helper.Name = "helper"
+			projectServer := &recordingProjectServer{
+				projectPath: root, existing: map[string]*azdext.ServiceConfig{"assistant": assistant, "helper": helper},
+			}
+			envServer := &testEnvironmentServiceServer{
+				environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
+				values: map[string]map[string]string{"dev": {
+					"AGENT_ASSISTANT_NAME": "deployed-agent", "AGENT_ASSISTANT_VERSION": "8",
+					"AGENT_HELPER_NAME": "helper-agent", "AGENT_HELPER_VERSION": "4",
+				}},
+			}
+			t.Setenv("AZD_SERVER", newProjectRecorderServer(t, projectServer, envServer))
+			var notices bytes.Buffer
+			action := &OptimizeAction{
+				flags:   &optimizeFlags{configFile: configPath, agent: tt.agentFlag},
+				envName: "dev", noPrompt: true, noticeWriter: &notices,
+			}
+
+			cfg, _, project, err := action.resolveConfig(t.Context())
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, root, project)
+			assert.Equal(t, tt.wantService, action.serviceName)
+			assert.Equal(t, tt.wantName, cfg.Agent.Name)
+			assert.Equal(t, tt.wantVersion, cfg.Agent.Version)
+			if tt.wantWarning == "" {
+				assert.Empty(t, notices.String())
+			} else {
+				assert.Contains(t, notices.String(), tt.wantWarning)
+			}
+		})
+	}
 }
 
 func TestOptimizeGAConfigOmittedOptions(t *testing.T) {
@@ -115,12 +174,17 @@ func TestOptimizeGAConfigOmittedOptions(t *testing.T) {
 				search.MaxCandidates = new(tt.maxCandidates)
 				expected.OptimizationConfiguration.CandidateSearchConfiguration = &search
 			}
+			// The service requires both objects for agent_optimization, so empty ones are sent.
+			expectedConfig := &expected.OptimizationConfiguration
+			if expectedConfig.CandidateSearchConfiguration == nil {
+				expectedConfig.CandidateSearchConfiguration = &optimize_api.CandidateSearchConfiguration{}
+			}
+			expectedConfig.AgentOptimizationSpace = &optimize_api.OptimizationSpace{}
 			expectedJSON, err := json.Marshal(expected)
 			require.NoError(t, err)
 			actual, err := json.Marshal(request)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(expectedJSON), string(actual))
-			assert.Nil(t, request.OptimizationConfiguration.AgentOptimizationSpace)
 			original, err := json.Marshal(cfg.Request)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(authored), string(original), "conversion must not mutate the authored request")
@@ -128,7 +192,7 @@ func TestOptimizeGAConfigOmittedOptions(t *testing.T) {
 	}
 }
 
-func TestDefaultOptimizeConfigOmitsOptionalSettings(t *testing.T) {
+func TestDefaultOptimizeConfigSendsRequiredObjects(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name       string
@@ -171,11 +235,56 @@ func TestDefaultOptimizeConfigOmitsOptionalSettings(t *testing.T) {
 				"candidate_search_configuration": tt.wantSearch, "agent_optimization_space": tt.wantSpace,
 			} {
 				if expected == "" {
-					assert.NotContains(t, fields, key)
-				} else {
-					assert.JSONEq(t, expected, string(fields[key]))
+					expected = "{}"
 				}
+				require.Contains(t, fields, key)
+				assert.JSONEq(t, expected, string(fields[key]))
 			}
+		})
+	}
+}
+
+func TestOptimizeConfigDerivesConfirmedTargetAttributes(t *testing.T) {
+	t.Parallel()
+	skills := json.RawMessage(`[{"name":"help","description":"Help","body":"Be helpful"}]`)
+	tools := json.RawMessage(`[{"type":"function","function":{"name":"lookup"}}]`)
+	for _, tt := range []struct {
+		name        string
+		derive      bool
+		instruction string
+		settings    map[string]json.RawMessage
+		want        string
+	}{
+		{name: "auto when not confirmed", instruction: "Be precise", want: `{}`},
+		{name: "instructions only", derive: true, instruction: "Be precise",
+			want: `{"target_attributes":["instructions"]}`},
+		{name: "blank instructions are not targeted", derive: true, instruction: "  ",
+			settings: map[string]json.RawMessage{"skills": skills},
+			want:     `{"target_attributes":["skills"]}`},
+		{
+			name: "all confirmed parts", derive: true, instruction: "Be precise",
+			settings: map[string]json.RawMessage{
+				"skills": skills, "tools": tools, "model_search_space": json.RawMessage(`["small"]`),
+			},
+			want: `{"target_attributes":["instructions","skills","tools","model"],"model_search_space":["small"]}`,
+		},
+		{name: "explicit attributes win", derive: true, instruction: "Be precise",
+			settings: map[string]json.RawMessage{"target_attributes": json.RawMessage(`["instructions"]`),
+				"tools": tools},
+			want: `{"target_attributes":["instructions"]}`},
+		{name: "nothing to target stays auto", derive: true, want: `{}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := defaultOptimizeConfig("agent")
+			cfg.DeriveTargetAttributes = tt.derive
+			cfg.Agent.Instruction.Value = tt.instruction
+			cfg.Options.OptimizationConfig = tt.settings
+			request, _, err := cfg.ToRequest()
+			require.NoError(t, err)
+			actual, err := json.Marshal(request.OptimizationConfiguration.AgentOptimizationSpace)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(actual))
 		})
 	}
 }
@@ -210,6 +319,26 @@ func TestOptimizeGAConfigPreservesRawTestCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, config, string(serialized))
 	assert.Contains(t, string(serialized), `"id":9007199254740993`)
+}
+
+func TestOptimizeGAConfigPreservesGenerationJobIDs(t *testing.T) {
+	t.Parallel()
+	config := strings.NewReplacer(
+		`"training_set":{"type":"target_completion","source":{"type":"dataset_reference","name":"golden","version":"2"}}`,
+		`"training_set":{"type":"user_conversation_simulation",`+
+			`"source":{"type":"dataset_reference","name":"golden","version":"2","data_generation_job_id":"datagen-1"},`+
+			`"default_simulation_configuration":{"max_num_turns":4}}`,
+		`"initialization_parameters":{"model":"judge"}}`,
+		`"initialization_parameters":{"model":"judge"},"evaluator_generation_job_id":"evalgen-1"}`,
+	).Replace(gaOptimizationTestConfig)
+	path := writeTestFile(t, t.TempDir(), "optimization.json", config)
+	cfg, err := LoadOptimizeConfig(path)
+	require.NoError(t, err)
+	request, _, err := cfg.ToRequest()
+	require.NoError(t, err)
+	serialized, err := json.Marshal(request)
+	require.NoError(t, err)
+	assert.JSONEq(t, config, string(serialized))
 }
 
 func TestOptimizeReusesEvalFileRefs(t *testing.T) {
@@ -254,8 +383,10 @@ evals:
 	require.NoError(t, err)
 	assert.Empty(t, warnings)
 	evaluation := request.OptimizationConfiguration.EvaluationConfiguration
-	assert.Nil(t, request.OptimizationConfiguration.CandidateSearchConfiguration)
-	assert.Nil(t, request.OptimizationConfiguration.AgentOptimizationSpace)
+	// The service requires both objects for agent_optimization; empty objects keep service defaults.
+	assert.Equal(t, &optimize_api.CandidateSearchConfiguration{},
+		request.OptimizationConfiguration.CandidateSearchConfiguration)
+	assert.Equal(t, &optimize_api.OptimizationSpace{}, request.OptimizationConfiguration.AgentOptimizationSpace)
 	require.Len(t, evaluation.TrainingSet.Source.TestCases, 1)
 	assert.JSONEq(t, strings.Split(rows, "\n")[0], string(evaluation.TrainingSet.Source.TestCases[0]))
 	assert.Equal(t, "6", evaluation.Evaluators[0].Version)

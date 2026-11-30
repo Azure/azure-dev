@@ -38,6 +38,11 @@ type OptimizeConfig struct {
 	TrainingSet   *optimize_api.SetInput        `yaml:"-"`
 	ValidationSet *optimize_api.SetInput        `yaml:"-"`
 	MaxSamples    int                           `yaml:"-"`
+	// DeriveTargetAttributes sends the interactively confirmed baseline parts as explicit
+	// target attributes instead of letting the service auto-detect them.
+	DeriveTargetAttributes bool `yaml:"-"`
+	// Goal is the optimization goal selected by --goal or interactively; empty uses the service default.
+	Goal string `yaml:"-"`
 }
 
 // LoadOptimizeConfig reads a GA v1 optimization request from YAML or JSON.
@@ -122,9 +127,9 @@ func optimizeConfigFromRequest(request *optimize_api.OptimizeRequest) *OptimizeC
 func (c *OptimizeConfig) Validate() error {
 	if c.isSkillOptimization() {
 		if c.Options == nil || !validSkillIdentity(c.Options.OptimizationModel, 256) ||
-			strings.ContainsAny(c.Options.OptimizationModel, `/\?#`) {
-			return fmt.Errorf("optimization_model must be a deployment name of at most 256 characters " +
-				"without surrounding whitespace, control, path, or query characters: " +
+			strings.ContainsAny(c.Options.OptimizationModel, `\?#`) {
+			return fmt.Errorf("optimization_model must be a deployment name or connection/deployment reference " +
+				"of at most 256 characters without surrounding whitespace, control, or query characters: " +
 				"set --optimize-model or optimization_model_configuration.model")
 		}
 		_, _, err := c.ToRequest()
@@ -222,11 +227,21 @@ func (c *OptimizeConfig) ToRequest() (*optimize_api.OptimizeRequest, []string, e
 	if config.Type == "prompt_optimization" {
 		return &req, nil, nil
 	}
+	if c.Goal != "" {
+		config.Goal = c.Goal
+	}
 	evaluation := optimize_api.EvaluationConfiguration{}
 	if config.EvaluationConfiguration != nil {
 		evaluation = *config.EvaluationConfiguration
 	}
+	generatedBy := make(map[string]string)
+	for _, evaluator := range evaluation.Evaluators {
+		generatedBy[evaluator.Name+"@"+evaluator.Version] = evaluator.EvaluatorGenerationJobID
+	}
 	evaluation.Evaluators = evaluatorRefs(c.Evaluators)
+	for i, evaluator := range evaluation.Evaluators {
+		evaluation.Evaluators[i].EvaluatorGenerationJobID = generatedBy[evaluator.Name+"@"+evaluator.Version]
+	}
 	evaluation.EvaluationModel.Model = options.EvalModel
 	evaluation.MaxConcurrentAgentRuns = options.MaxConcurrentAgentRuns
 	setType := "target_completion"
@@ -269,15 +284,19 @@ func (c *OptimizeConfig) ToRequest() (*optimize_api.OptimizeRequest, []string, e
 		cases := evaluation.TrainingSet.Source.TestCases
 		evaluation.TrainingSet.Source.TestCases = cases[:min(len(cases), c.MaxSamples)]
 	}
-	if config.CandidateSearchConfiguration != nil || options.MaxCandidates != nil || options.MaxStalls != nil {
-		search := optimize_api.CandidateSearchConfiguration{}
-		if config.CandidateSearchConfiguration != nil {
-			search = *config.CandidateSearchConfiguration
-		}
-		search.MaxCandidates = options.MaxCandidates
-		search.MaxConsecutiveFailedCandidateScreens = options.MaxStalls
-		config.CandidateSearchConfiguration = &search
+	// agent_optimization requires candidate_search_configuration and agent_optimization_space;
+	// empty objects select service defaults and auto-detected targets.
+	search := optimize_api.CandidateSearchConfiguration{}
+	if config.CandidateSearchConfiguration != nil {
+		search = *config.CandidateSearchConfiguration
 	}
+	if options.MaxCandidates != nil {
+		search.MaxCandidates = options.MaxCandidates
+	}
+	if options.MaxStalls != nil {
+		search.MaxConsecutiveFailedCandidateScreens = options.MaxStalls
+	}
+	config.CandidateSearchConfiguration = &search
 	baseline := optimize_api.BaselineAgentConfiguration{}
 	if config.BaselineAgentConfiguration != nil {
 		baseline = *config.BaselineAgentConfiguration
@@ -341,11 +360,32 @@ func (c *OptimizeConfig) ToRequest() (*optimize_api.OptimizeRequest, []string, e
 	if baseline.CurrentModel != "" || baseline.SystemPrompt != "" || baseline.Skills != nil || baseline.Tools != nil {
 		config.BaselineAgentConfiguration = &baseline
 	}
-	if config.AgentOptimizationSpace != nil ||
-		space.TargetAttributes != nil || space.ModelSearchSpace != nil {
-		config.AgentOptimizationSpace = &space
+	if c.DeriveTargetAttributes && space.TargetAttributes == nil {
+		space.TargetAttributes = baselineTargetAttributes(&baseline, space.ModelSearchSpace)
 	}
+	config.AgentOptimizationSpace = &space
 	return &req, warnings, nil
+}
+
+// baselineTargetAttributes lists the agent parts that can be optimized from the outgoing baseline
+// and model search space. It returns nil when nothing qualifies so the service can auto-detect.
+func baselineTargetAttributes(
+	baseline *optimize_api.BaselineAgentConfiguration, modelSearchSpace []string,
+) []string {
+	var attributes []string
+	if strings.TrimSpace(baseline.SystemPrompt) != "" {
+		attributes = append(attributes, "instructions")
+	}
+	if len(baseline.Skills) > 0 {
+		attributes = append(attributes, "skills")
+	}
+	if len(baseline.Tools) > 0 {
+		attributes = append(attributes, "tools")
+	}
+	if len(modelSearchSpace) > 0 {
+		attributes = append(attributes, "model")
+	}
+	return attributes
 }
 
 // datasetRefToAPI converts a DatasetRef into the API Dataset payload. A local

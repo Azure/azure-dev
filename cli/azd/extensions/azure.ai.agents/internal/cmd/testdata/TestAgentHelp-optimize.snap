@@ -7,6 +7,8 @@ Use --config for an optimization request file (YAML or JSON).
 Skill optimization requires --config with type skill_optimization and a trace window.
 It uses recorded feedback without requiring a dataset or a new evaluation run.
 Generated skill versions are not automatically attached or deployed to an agent.
+Use --goal reduce_cost with --target-model to search for cheaper serving models;
+interactive runs prompt for the goal and target models when the flags are omitted.
 Omitted optional optimization settings use service defaults.
 Legacy agent eval.yaml files are not supported.
 
@@ -31,11 +33,13 @@ Flags
       --eval-config string      : Evaluation configuration from 'azd ai eval init'
   -m, --eval-model string       : Model for evaluation-driven agent optimization
       --evaluator stringArray   : Built-in or custom evaluator name (repeatable; required when not set in config)
+      --goal string             : Optimization goal: improve_quality or reduce_cost (service default improve_quality)
       --max-candidates int      : Maximum number of optimization candidates to generate (must be >= 1; service default when omitted)
       --no-wait                 : Submit job and return immediately without waiting for completion
       --optimize-model string   : Model for optimization reasoning (gpt-5 family recommended; required)
       --poll-interval int       : Polling interval in seconds (default 10)
   -p, --project-endpoint string : Foundry project endpoint URL
+      --target-model strings    : Model deployment to search as a candidate serving model (repeatable or comma-separated)
 
 Global Flags
   -C, --cwd string         : Sets the current working directory
@@ -60,6 +64,9 @@ Examples
 
   Reuse an evaluation from the new evaluation workflow
     azd ai agent optimize --eval quality --optimize-model optimizer-deployment
+
+  Reduce cost by searching cheaper serving models
+    azd ai agent optimize --goal reduce_cost --target-model gpt-4.1-mini --target-model gpt-4.1-nano
 
   Subcommands
     azd ai agent optimize status <id> --watch

@@ -207,7 +207,10 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		console := mockinput.NewMockConsole()
 		runner := mockexec.NewMockCommandRunner()
 		runner.When(func(args exec.RunArgs, command string) bool {
-			return args.Cmd == "git" && strings.Contains(command, "push")
+			return args.Cmd == "git" && strings.Contains(command, "get-url --push")
+		}).Respond(exec.RunResult{Stdout: "https://test-pat@dev.azure.com/fake_org/proj/_git/repo\n"})
+		runner.When(func(args exec.RunArgs, command string) bool {
+			return args.Cmd == "git" && strings.Contains(command, "push") && !strings.Contains(command, "get-url")
 		}).SetError(errors.New("exit code: 1"))
 		provider := getAzdoScmProviderTestHarness(console)
 		provider.commandRunner = runner
@@ -270,14 +273,24 @@ func Test_azdo_provider_GitPush_usesEffectivePushUrl(t *testing.T) {
 		noRetry bool
 	}{
 		{"push URL without the PAT keeps the retry", "https://dev.azure.com/fake_org/proj/_git/repo", false},
-		{"push URL with the PAT stops the retry", "https://fake_org@dev.azure.com/fake_org/proj/_git/repo", true},
+		{"push URL with the PAT stops the retry", "https://test-pat@dev.azure.com/fake_org/proj/_git/repo", true},
+		{"alias rewritten only to the org URL keeps retry", "https://fake_org@dev.azure.com/fake_org/proj/_git/repo", false},
+		{"mixed effective URLs keep retry", "https://test-pat@dev.azure.com/repo\nhttps://dev.azure.com/other", false},
+		{"empty resolution keeps retry", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(azdo.AzDoPatName, "test-pat")
 			runner := mockexec.NewMockCommandRunner()
 			runner.When(func(args exec.RunArgs, command string) bool {
 				return args.Cmd == "git" && strings.Contains(command, "get-url --push")
-			}).Respond(exec.RunResult{Stdout: tc.pushUrl + "\n"})
+			}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				require.NotNil(t, args.DebugLogging)
+				require.False(t, *args.DebugLogging)
+				require.Contains(t, args.SensitiveData, "test-pat")
+				require.Contains(t, args.Args, "url.https://test-pat@dev.azure.com/.insteadOf=https://fake_org@dev.azure.com/")
+				require.Contains(t, args.Args, "--all")
+				return exec.RunResult{Stdout: tc.pushUrl + "\n"}, nil
+			})
 			runner.When(func(args exec.RunArgs, command string) bool {
 				return args.Cmd == "git" && strings.Contains(command, "push") && !strings.Contains(command, "get-url")
 			}).SetError(errors.New("exit code: 1"))

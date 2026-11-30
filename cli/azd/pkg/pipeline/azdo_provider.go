@@ -608,15 +608,27 @@ func gitInsteadOfConfig(
 	return remoteAndPatUrl, originalUrl
 }
 
-// pushUrl returns the URL git pushes to for the remote, which differs from the fetch URL when a separate push URL is
-// configured. It falls back to the fetch URL when git cannot say.
-func (p *AzdoScmProvider) pushUrl(ctx context.Context, gitRepo *gitRepositoryDetails, remoteName string) string {
-	res, err := p.commandRunner.Run(ctx, exec.NewRunArgs(
-		"git", "-C", gitRepo.gitProjectPath, "remote", "get-url", "--push", remoteName))
-	if url := strings.TrimSpace(res.Stdout); err == nil && url != "" {
-		return url
+// pushUsesPat reports whether every effective push URL uses the PAT injected by gitInsteadOfConfig.
+// Use exactly the push's rewrite configuration and keep retries available when resolution fails.
+// The resolved URLs can contain credentials, so do not log command output.
+func (p *AzdoScmProvider) pushUsesPat(ctx context.Context, gitRepo *gitRepositoryDetails, remoteName, pat, remoteAndPatUrl, originalUrl string) bool {
+	if pat == "" {
+		return false
 	}
-	return gitRepo.remote
+	res, err := p.commandRunner.Run(ctx, exec.NewRunArgsWithSensitiveData("git",
+		[]string{"-C", gitRepo.gitProjectPath, "-c", fmt.Sprintf("%s.insteadOf=%s", remoteAndPatUrl, originalUrl),
+			"remote", "get-url", "--push", "--all", remoteName},
+		[]string{pat}).WithDebugLogging(false))
+	if err != nil || strings.TrimSpace(res.Stdout) == "" {
+		return false
+	}
+	patPrefix := strings.TrimPrefix(remoteAndPatUrl, "url.")
+	for _, url := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(url), patPrefix) {
+			return false
+		}
+	}
+	return true
 }
 
 // noRetryError marks a failure that pushing again cannot fix: a push that Azure DevOps rejected while the PAT was in
@@ -681,7 +693,7 @@ func (p *AzdoScmProvider) GitPush(
 					"before you push again. If a branch policy requires a pull request, "+
 					"push the change to another branch and open a pull request into '%s'.", branchName),
 		}
-		if !strings.HasPrefix(p.pushUrl(ctx, gitRepo, remoteName), originalUrl) {
+		if !p.pushUsesPat(ctx, gitRepo, remoteName, pat, remoteAndPatUrl, originalUrl) {
 			// The PAT is only injected for push URLs written as https://<org>@dev.azure.com/. Any other form can use a
 			// cached git credential, which the next attempt may refresh, so pushGitRepo may retry it.
 			return pushErr

@@ -45,6 +45,7 @@ type hostingDestroyRecoveryFixture struct {
 	projectGone, groupGone bool
 	failAt, failureMode    string
 	lookupMode             string
+	groupEnvTag            string
 	ordinary, layer        bool
 	onRequest              func(string)
 	events, purged         []string
@@ -57,6 +58,7 @@ func newHostingDestroyRecoveryFixture() *hostingDestroyRecoveryFixture {
 		}},
 		live:        map[string]bool{hostingDestroyAccountA: true, hostingDestroyAccountB: true},
 		softDeleted: map[string]bool{},
+		groupEnvTag: "test",
 	}
 }
 
@@ -113,7 +115,7 @@ func (f *hostingDestroyRecoveryFixture) provider(t *testing.T) *FoundryProvision
 					return missing()
 				}
 				if request.Method == http.MethodGet {
-					return reply(http.StatusOK, map[string]any{"tags": map[string]any{"azd-env-name": "test"}})
+					return reply(http.StatusOK, map[string]any{"tags": map[string]any{"azd-env-name": f.groupEnvTag}})
 				}
 				require.Equal(t, http.MethodDelete, request.Method)
 				f.groupGone = true
@@ -257,6 +259,77 @@ func TestDestroyBYOAKSPurgeRecoversAcrossExecutions(t *testing.T) {
 			require.NotNil(t, result)
 			assert.Equal(t, []string{hostingDestroyAccountA, hostingDestroyAccountB}, f.purged,
 				"retry must purge both already-deleted and remaining accounts")
+			assert.NotContains(t, f.env.config, hostingDestroyPurgeKey)
+		})
+	}
+}
+
+func TestDestroyBYOAKSPurgeLayerRecoversAcrossExecutions(t *testing.T) {
+	t.Setenv(synthesis.ACRReuseEnvVar, "false")
+	t.Setenv(synthesis.BYOAKSEnvVar, "false")
+	for _, tt := range []struct {
+		name, failAt string
+		groupGone    bool
+	}{
+		{name: "before resource group deletion", failAt: "DELETE " + hostingDestroyAccountB},
+		{name: "after resource group deletion", groupGone: true,
+			failAt: "DELETE /subscriptions/sub/providers/Microsoft.CognitiveServices/locations/westus2/" +
+				"resourceGroups/foundry/deletedAccounts/custom-account-b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHostingDestroyRecoveryFixture()
+			f.layer = true
+			f.env.get[envKeyResourceGroup] = "root-group"
+			f.env.get[envKeyFoundryRG] = "foundry"
+			f.env.get[envKeyFoundryRGOwner] = hostingDestroyGroupID
+			f.failAt = tt.failAt
+			result, err := f.provider(t).Destroy(t.Context(),
+				&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
+			require.ErrorContains(t, err, "cleanup denied")
+			require.Nil(t, result)
+			require.Equal(t, tt.groupGone, f.groupGone)
+			require.False(t, f.live[hostingDestroyAccountA])
+			require.NotEmpty(t, f.env.config[hostingDestroyPurgeKey])
+
+			saved := string(f.env.config[hostingDestroyPurgeKey])
+			var record accountPurgeRecord
+			require.NoError(t, json.Unmarshal([]byte(saved), &record))
+			assert.Equal(t, "test", record.EnvironmentName)
+			assert.True(t, record.IsLayer)
+			assert.Equal(t, "foundry", record.LayerName)
+			assert.Equal(t, hostingDestroyGroupID, record.ResourceGroupID)
+			assert.ElementsMatch(t, []accountPurgeTarget{
+				{ResourceID: hostingDestroyAccountA, Name: "custom-account-a", Location: "eastus2"},
+				{ResourceID: hostingDestroyAccountB, Name: "custom-account-b", Location: "westus2"},
+			}, record.Accounts)
+
+			f.failAt = ""
+			assertOwnershipRejected := func(message string) {
+				t.Helper()
+				eventCount := len(f.events)
+				result, err := f.provider(t).Destroy(t.Context(),
+					&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
+				require.ErrorContains(t, err, message)
+				require.Nil(t, result)
+				assert.Equal(t, saved, string(f.env.config[hostingDestroyPurgeKey]))
+				for _, event := range f.events[eventCount:] {
+					assert.False(t, strings.HasPrefix(event, "DELETE "), "invalid ownership must prevent deletion")
+				}
+			}
+			f.env.get[envKeyFoundryRGOwner] = "/subscriptions/sub/resourceGroups/other"
+			assertOwnershipRejected("does not record ownership")
+			f.env.get[envKeyFoundryRGOwner] = hostingDestroyGroupID
+			if !tt.groupGone {
+				f.groupEnvTag = "other-environment"
+				assertOwnershipRejected("not tagged for azd environment")
+				f.groupEnvTag = "test"
+			}
+
+			result, err = f.provider(t).Destroy(t.Context(),
+				&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			assert.Equal(t, []string{hostingDestroyAccountA, hostingDestroyAccountB}, f.purged)
 			assert.NotContains(t, f.env.config, hostingDestroyPurgeKey)
 		})
 	}

@@ -22,8 +22,7 @@ import (
 
 func TestAutomaticPreProvisionPreparesOnlyBoundAdministratorInputs(t *testing.T) {
 	for _, key := range []string{
-		springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv, springmodel.DatabaseAdministratorNameEnv,
-		springmodel.DatabaseAdministratorObjectIDEnv, "DATABASE_ADMIN_NAME", "DATABASE_ADMIN_OBJECT_ID",
+		springmodel.DatabaseAdministratorNameEnv, springmodel.DatabaseAdministratorObjectIDEnv,
 	} {
 		clearProcessValue(t, key)
 	}
@@ -40,10 +39,8 @@ func TestAutomaticPreProvisionPreparesOnlyBoundAdministratorInputs(t *testing.T)
 	require.Equal(t, "developer@example.test", store.data["DATABASE_ADMIN_NAME"])
 	require.Equal(t, testutil.TestSpringClientID, store.data["DATABASE_ADMIN_OBJECT_ID"])
 	for _, key := range []string{
-		springmodel.DatabaseTypeEnv, springmodel.DatabaseAuthenticationEnv,
-		springmodel.DatabaseNameEnv, springmodel.DatabaseUsernameEnv,
 		springmodel.ProvisionedDatabaseTypeEnv, springmodel.ProvisionedDatabaseAccessEnv,
-		springmodel.DatabaseAccessConfiguredEnv, springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv,
+		springmodel.DatabaseAccessConfiguredEnv,
 	} {
 		require.NotContains(t, store.data, key)
 	}
@@ -58,8 +55,7 @@ func TestAutomaticPreProvisionPreparesOnlyBoundAdministratorInputs(t *testing.T)
 
 func TestAutomaticPreProvisionDoesNotRequireRunnerImage(t *testing.T) {
 	for _, key := range []string{
-		springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv, springmodel.DatabaseAdministratorNameEnv,
-		springmodel.DatabaseAdministratorObjectIDEnv, "DATABASE_ADMIN_NAME", "DATABASE_ADMIN_OBJECT_ID",
+		springmodel.DatabaseAdministratorNameEnv, springmodel.DatabaseAdministratorObjectIDEnv,
 	} {
 		clearProcessValue(t, key)
 	}
@@ -458,8 +454,6 @@ func TestMultiDatabasePostgresServicesReconcileAndEnforcePerServiceAccess(t *tes
 	envValues := map[string]string{
 		springmodel.AzureSubscriptionIDEnv:           subscription,
 		springmodel.AzureResourceGroupEnv:            "rg",
-		"DATABASE_ADMIN_NAME":                        "admin@example.com",
-		"DATABASE_ADMIN_OBJECT_ID":                   adminOID,
 		springmodel.DatabaseAdministratorNameEnv:     "admin@example.com",
 		springmodel.DatabaseAdministratorObjectIDEnv: adminOID,
 		springmodel.DatabaseUserAccessTenantIDEnv:    tenantID,

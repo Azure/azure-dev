@@ -67,7 +67,7 @@ func TestOriginalOutputBindingsAreOperationLocal(t *testing.T) {
 		"CONTAINER_APP_ENVIRONMENT_ID": "/subscriptions/sub/resourceGroups/rg/providers/" +
 			"Microsoft.App/managedEnvironments/env",
 		"AZURE_CONTAINER_REGISTRY_ENDPOINT": "registry.azurecr.io",
-		springmodel.DatabaseNameEnv:         "petclinic",
+		springmodel.PostgresDatabaseEnv:     "petclinic",
 	}
 	outputs := deploymentOutputsFromValues(values)
 	bound, err := boundDeploymentValues(values, outputs)

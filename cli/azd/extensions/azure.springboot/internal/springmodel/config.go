@@ -23,15 +23,9 @@ import (
 
 const (
 	SpringHost                            = "springbootapp"
-	DatabaseTypeEnv                       = "SPRING_DATABASE_TYPE"
-	DatabaseAuthenticationEnv             = "SPRING_DATABASE_AUTHENTICATION"
-	DatabaseNameEnv                       = "SPRING_DATABASE_NAME"
-	DatabaseUsernameEnv                   = "SPRING_DATABASE_USERNAME"
-	DatabaseAdministratorNameEnv          = "SPRING_DATABASE_ADMINISTRATOR_NAME"
-	DatabaseAdministratorObjectIDEnv      = "SPRING_DATABASE_ADMINISTRATOR_OBJECT_ID"
+	DatabaseAdministratorNameEnv          = "DATABASE_ADMIN_NAME"
+	DatabaseAdministratorObjectIDEnv      = "DATABASE_ADMIN_OBJECT_ID"
 	DatabaseUserAccessTenantIDEnv         = "SPRING_DATABASE_USER_ACCESS_TENANT_ID"
-	DatabasePasswordEnv                   = "SPRING_DATABASE_PASSWORD"
-	DatabaseAppPasswordEnv                = "SPRING_DATABASE_APP_PASSWORD"
 	ProvisionedDatabaseTypeEnv            = "SPRING_DATABASE_PROVISIONED_TYPE"
 	ProvisionedDatabaseAccessEnv          = "SPRING_DATABASE_PROVISIONED_ACCESS"
 	DatabaseAccessConfiguredEnv           = "SPRING_DATABASE_ACCESS_CONFIGURED"

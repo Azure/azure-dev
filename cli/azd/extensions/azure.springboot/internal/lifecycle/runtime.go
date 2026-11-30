@@ -265,120 +265,89 @@ func (r *Runtime) PreProvision(ctx context.Context, args *azdext.ProjectEventArg
 	if err != nil {
 		return err
 	}
-	if preparation.Type == springmodel.DatabaseNone {
+	if preparation.Type != springmodel.DatabasePostgreSQL {
 		return nil
 	}
 	writes := map[string]string{}
-	switch preparation.Type {
-	case springmodel.DatabaseH2:
-		for _, name := range []string{
-			springmodel.DatabasePasswordEnv,
-			springmodel.DatabaseAppPasswordEnv,
-			springmodel.DatabaseAuthenticationEnv,
-			springmodel.DatabaseNameEnv,
-			springmodel.DatabaseUsernameEnv,
-			springmodel.DatabaseAdministratorNameEnv,
-		} {
-			if environmentValuePresent(values, os.LookupEnv, name) {
-				return exterrors.Validation(
-					"postgres_configuration_not_supported_for_h2",
-					fmt.Sprintf("%s cannot be supplied when the database type is h2", name),
-					"remove PostgreSQL credentials and access bindings or select postgresql",
-				)
-			}
-		}
-	case springmodel.DatabasePostgreSQL:
-		for _, name := range []string{springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv} {
-			if environmentValuePresent(values, os.LookupEnv, name) {
-				return exterrors.Validation(
-					"password_not_supported_for_managed_identity",
-					fmt.Sprintf("%s cannot be supplied for managedidentity auth", name),
-					"remove administrator and application passwords from the selected environment and process",
-				)
-			}
-		}
-		administrator, resolveErr := resolveAdministratorInputs(values)
-		if resolveErr != nil {
-			return resolveErr
-		}
-		if r.noPrompt && administrator.Name == "" {
-			return exterrors.Validation(
-				"missing_database_administrator_name",
-				"a PostgreSQL Entra administrator name is required in no-prompt mode",
-				"provide DATABASE_ADMIN_NAME; optionally provide DATABASE_ADMIN_OBJECT_ID to select another User",
-			)
-		}
-		subscriptionID := strings.TrimSpace(values[springmodel.AzureSubscriptionIDEnv])
-		if subscriptionID == "" {
-			return exterrors.Validation(
-				"missing_azure_subscription",
-				"AZURE_SUBSCRIPTION_ID is required to prepare the database administrator",
-				"select the target azd subscription before provisioning",
-			)
-		}
-		identity, resolveErr := r.identities.Resolve(ctx, subscriptionID)
-		if resolveErr != nil {
-			return resolveErr
-		}
-		if administrator.ObjectID == "" {
-			administrator.ObjectID = identity.ObjectID
-			if !r.noPrompt {
-				administrator.ObjectID, resolveErr = r.promptAdministratorInput(ctx, &azdext.PromptOptions{
-					Message:      "PostgreSQL Entra administrator User object ID:",
-					HelpMessage:  "Use the signed-in User or enter another User's object ID in the subscription tenant.",
-					DefaultValue: identity.ObjectID, Required: true,
-				}, deploy.ValidAdministratorObjectID)
-				if resolveErr != nil {
-					return resolveErr
-				}
-			}
-		}
-		if administrator.Name == "" {
-			administrator.Name, resolveErr = r.promptAdministratorInput(ctx, &azdext.PromptOptions{
-				Message:     "PostgreSQL Entra administrator principal name:",
-				HelpMessage: "Enter the selected User's PostgreSQL login name; azd does not verify directory ownership.",
-				Required:    true,
-			}, func(value string) bool {
-				return deploy.ValidAdministratorName(value) && value != "azd-preprovision-pending"
-			})
+	administrator, resolveErr := resolveAdministratorInputs(values)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	if r.noPrompt && administrator.Name == "" {
+		return exterrors.Validation(
+			"missing_database_administrator_name",
+			"a PostgreSQL Entra administrator name is required in no-prompt mode",
+			"provide DATABASE_ADMIN_NAME; optionally provide DATABASE_ADMIN_OBJECT_ID to select another User",
+		)
+	}
+	subscriptionID := strings.TrimSpace(values[springmodel.AzureSubscriptionIDEnv])
+	if subscriptionID == "" {
+		return exterrors.Validation(
+			"missing_azure_subscription",
+			"AZURE_SUBSCRIPTION_ID is required to prepare the database administrator",
+			"select the target azd subscription before provisioning",
+		)
+	}
+	identity, resolveErr := r.identities.Resolve(ctx, subscriptionID)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	if administrator.ObjectID == "" {
+		administrator.ObjectID = identity.ObjectID
+		if !r.noPrompt {
+			administrator.ObjectID, resolveErr = r.promptAdministratorInput(ctx, &azdext.PromptOptions{
+				Message:      "PostgreSQL Entra administrator User object ID:",
+				HelpMessage:  "Use the signed-in User or enter another User's object ID in the subscription tenant.",
+				DefaultValue: identity.ObjectID, Required: true,
+			}, deploy.ValidAdministratorObjectID)
 			if resolveErr != nil {
 				return resolveErr
 			}
 		}
-		for _, binding := range []struct {
-			name          string
-			value         string
-			caseSensitive bool
-		}{
-			{springmodel.DatabaseAdministratorNameEnv, administrator.Name, true},
-			{springmodel.DatabaseAdministratorObjectIDEnv, administrator.ObjectID, false},
-			{springmodel.DatabaseUserAccessTenantIDEnv, identity.UserAccessTenantID, false},
-			{"DATABASE_ADMIN_NAME", administrator.Name, true},
-			{"DATABASE_ADMIN_OBJECT_ID", administrator.ObjectID, false},
-		} {
-			conflicts := func(existing string) bool {
-				if binding.caseSensitive {
-					return existing != binding.value
-				}
-				return !strings.EqualFold(existing, binding.value)
-			}
-			if existing, present := values[binding.name]; present &&
-				binding.name != springmodel.DatabaseUserAccessTenantIDEnv && conflicts(existing) {
-				return exterrors.Validation(
-					"conflicting_database_administrator_inputs",
-					fmt.Sprintf("%s conflicts with the selected administrator", binding.name),
-					"remove conflicting administrator inputs before provisioning",
-				)
-			}
-			if existing, present := os.LookupEnv(binding.name); present && conflicts(existing) {
-				return exterrors.Validation(
-					"conflicting_database_administrator_inputs",
-					fmt.Sprintf("%s conflicts with the prepared administrator or access tenant", binding.name),
-					"remove the conflicting process override before provisioning",
-				)
-			}
-			writes[binding.name] = binding.value
+	}
+	if administrator.Name == "" {
+		administrator.Name, resolveErr = r.promptAdministratorInput(ctx, &azdext.PromptOptions{
+			Message:     "PostgreSQL Entra administrator principal name:",
+			HelpMessage: "Enter the selected User's PostgreSQL login name; azd does not verify directory ownership.",
+			Required:    true,
+		}, func(value string) bool {
+			return deploy.ValidAdministratorName(value) && value != "azd-preprovision-pending"
+		})
+		if resolveErr != nil {
+			return resolveErr
 		}
+	}
+	for _, binding := range []struct {
+		name          string
+		value         string
+		caseSensitive bool
+	}{
+		{springmodel.DatabaseAdministratorNameEnv, administrator.Name, true},
+		{springmodel.DatabaseAdministratorObjectIDEnv, administrator.ObjectID, false},
+		{springmodel.DatabaseUserAccessTenantIDEnv, identity.UserAccessTenantID, false},
+	} {
+		conflicts := func(existing string) bool {
+			if binding.caseSensitive {
+				return existing != binding.value
+			}
+			return !strings.EqualFold(existing, binding.value)
+		}
+		if existing, present := values[binding.name]; present &&
+			binding.name != springmodel.DatabaseUserAccessTenantIDEnv && conflicts(existing) {
+			return exterrors.Validation(
+				"conflicting_database_administrator_inputs",
+				fmt.Sprintf("%s conflicts with the selected administrator", binding.name),
+				"remove conflicting administrator inputs before provisioning",
+			)
+		}
+		if existing, present := os.LookupEnv(binding.name); present && conflicts(existing) {
+			return exterrors.Validation(
+				"conflicting_database_administrator_inputs",
+				fmt.Sprintf("%s conflicts with the prepared administrator or access tenant", binding.name),
+				"remove the conflicting process override before provisioning",
+			)
+		}
+		writes[binding.name] = binding.value
 	}
 
 	return persistEnvironmentWrites(ctx, r.environments, envName, values, writes)
@@ -431,9 +400,7 @@ func resolveAdministratorInputs(values map[string]string) (administratorInputs, 
 		isID bool
 	}{
 		{springmodel.DatabaseAdministratorNameEnv, false},
-		{"DATABASE_ADMIN_NAME", false},
 		{springmodel.DatabaseAdministratorObjectIDEnv, true},
-		{"DATABASE_ADMIN_OBJECT_ID", true},
 	} {
 		candidates := []string{}
 		if value, present := values[field.name]; present {
@@ -464,25 +431,13 @@ func resolveAdministratorInputs(values map[string]string) (administratorInputs, 
 				return administratorInputs{}, exterrors.Validation(
 					"conflicting_database_administrator_inputs",
 					fmt.Sprintf("%s conflicts with another explicit administrator input", field.name),
-					"make DATABASE_ADMIN_* and SPRING_DATABASE_ADMINISTRATOR_* identify the same User administrator",
+					"ensure environment and process DATABASE_ADMIN_* values identify the same User administrator",
 				)
 			}
 			*selected = candidate
 		}
 	}
 	return administrator, nil
-}
-
-func environmentValuePresent(
-	values map[string]string,
-	lookupProcess func(string) (string, bool),
-	name string,
-) bool {
-	if _, present := values[name]; present {
-		return true
-	}
-	_, present := lookupProcess(name)
-	return present
 }
 
 func persistEnvironmentWrites(

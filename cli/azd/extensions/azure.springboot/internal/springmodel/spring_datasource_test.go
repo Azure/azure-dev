@@ -195,26 +195,38 @@ func TestSpringDatasourceDoesNotDefaultFailuresToH2(t *testing.T) {
 	require.Equal(t, DatabaseH2, intent.Engine)
 	require.False(t, intent.SelectionPending)
 
-	// Pure H2 without PostgreSQL+AzureJDBC runtime dependencies stays non-pending during preprovision.
-	pureH2, err := InferDatasource(datasourceProperties(t, "spring.datasource.url=jdbc:h2:mem:petclinic"),
-		Dependencies{H2: true}, false)
-	require.NoError(t, err)
-	require.Equal(t, DatabaseH2, pureH2.Engine)
-	require.False(t, pureH2.SelectionPending)
+	// Pure H2 without PostgreSQL+Azure Entra runtime dependencies stays non-pending during preprovision.
+	for _, deps := range []Dependencies{
+		{H2: true},
+		{H2: true, PostgreSQL: true},
+	} {
+		pureH2, err := InferDatasource(datasourceProperties(t, "spring.datasource.url=jdbc:h2:mem:petclinic"), deps, false)
+		require.NoError(t, err)
+		require.Equal(t, DatabaseH2, pureH2.Engine)
+		require.False(t, pureH2.SelectionPending)
+	}
 
-	// H2 local default with PostgreSQL+AzureJDBC runtime dependencies marks selection pending until deployment.
-	multiDriverH2, err := InferDatasource(datasourceProperties(t, "spring.datasource.url=jdbc:h2:mem:petclinic"),
-		Dependencies{H2: true, PostgreSQL: true, AzureJDBC: true}, false)
-	require.NoError(t, err)
-	require.Equal(t, DatabaseH2, multiDriverH2.Engine)
-	require.True(t, multiDriverH2.SelectionPending)
+	// H2 local default with PostgreSQL + Azure Entra dependencies (azure-identity-extensions or
+	// spring-cloud-azure-starter-jdbc-postgresql) marks selection pending until deployment.
+	for _, deps := range []Dependencies{
+		{H2: true, PostgreSQL: true, AzureIdentity: true},
+		{H2: true, PostgreSQL: true, AzureJDBC: true},
+	} {
+		multiDriverH2, err := InferDatasource(
+			datasourceProperties(t, "spring.datasource.url=jdbc:h2:mem:petclinic"), deps, false,
+		)
+		require.NoError(t, err)
+		require.Equal(t, DatabaseH2, multiDriverH2.Engine)
+		require.True(t, multiDriverH2.SelectionPending)
 
-	// Final verification with an H2 runtime config stays definitively H2.
-	finalH2, err := InferDatasource(datasourceProperties(t, "spring.datasource.url=jdbc:h2:mem:petclinic"),
-		Dependencies{H2: true, PostgreSQL: true, AzureJDBC: true}, true)
-	require.NoError(t, err)
-	require.Equal(t, DatabaseH2, finalH2.Engine)
-	require.False(t, finalH2.SelectionPending)
+		// Final verification with an H2 runtime config stays definitively H2.
+		finalH2, err := InferDatasource(
+			datasourceProperties(t, "spring.datasource.url=jdbc:h2:mem:petclinic"), deps, true,
+		)
+		require.NoError(t, err)
+		require.Equal(t, DatabaseH2, finalH2.Engine)
+		require.False(t, finalH2.SelectionPending)
+	}
 }
 
 func TestSpringDatasourcePositivelyIdentifiesDatabaseFreeApplications(t *testing.T) {

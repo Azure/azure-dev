@@ -1,18 +1,20 @@
-# Azure Spring Boot extension
+# Azure Spring Boot Extension (`azure.springboot`)
 
-`azure.springboot` packages Maven-based Java Spring Boot applications for Azure
-Container Apps, deploys project-owned Bicep service modules, and prepares
-Entra-authenticated PostgreSQL application access. This extension is currently
-in **preview**: use azd 1.37.2 or newer and install the extension before
-initializing or deploying a `host: springbootapp` project.
+`azure.springboot` is a **preview** provider extension (`azd >= 1.37.2`) that adds `host: springbootapp` for Maven-based Java Spring Boot services on Azure Container Apps. It uses standard `azd` workflows (`azd init`, `up`, `provision`, `package`, `deploy`, `down`) with no custom CLI verbs and no user-authored `Dockerfile`.
 
-See the [extension design](docs/design.md) for automatic datasource discovery,
-packaging, deployment, and PostgreSQL access verification.
+For architecture, package layout, deployment binding rules, and security invariants, see [docs/design.md](docs/design.md).
 
-## Local development installation
+## Prerequisites
 
-Install Go 1.26.4 or newer and azd 1.37.2 or newer. From this extension's directory
-in the matching development checkout, build and explicitly install a local bundle:
+- **azd** `1.37.2` or newer
+- **JDK 17+** (application classes must compile to Java <= 17 bytecode)
+- **Docker** (for building the generated `mcr.microsoft.com/openjdk/jdk:17-ubuntu` image)
+- **Bicep** (`azd` can install it automatically when missing)
+- **Go 1.26.4+** (only when building the extension from source)
+
+## Local Development Installation
+
+From `cli/azd/extensions/azure.springboot/`, build and install a local bundle:
 
 ```shell
 azd extension install microsoft.azd.extensions --version 0.14.0
@@ -22,32 +24,11 @@ azd extension install azure-springboot-local.zip --force
 azd extension show azure.springboot
 ```
 
-The final command should report `Source: bundle` and the installed version.
-No `azd x publish` or local registry setup is needed. `azd x build` alone copies
-binaries but does not register a first-time installation.
-Use the same azd executable and profile for installation and template initialization.
-If `AZD_CONFIG_DIR` is set, use an absolute path so changing directories does not
-select another profile.
+The final command should report `Source: bundle` and the installed version. Use the same `azd` executable and profile (`AZD_CONFIG_DIR` as an absolute path if customized) for installation and project commands.
 
-These commands provide the complete development extension. PostgreSQL setup
-runs locally during provisioning; no bootstrap image, container Job, image
-publication, or release-only build input is required.
+## Quickstart (`azure.yaml`)
 
-## Packaging
-
-The host JDK 17+ and checked-in Maven Wrapper build the Spring Boot JAR via
-azd's native Maven packager. Application classes must target Java 17 or earlier;
-packaging rejects newer bytecode before container staging. The extension stages
-the JAR with its Java 17 runtime recipe (`mcr.microsoft.com/openjdk/jdk:17-ubuntu`)
-in an isolated temporary context and sends it through azd's container pipeline.
-Project `Dockerfile` and `.dockerignore` files are not read or modified.
-
-Packaging requires Docker and a supported Maven Wrapper project at the service's
-`project` path. Maven services require `pom.xml` and `src` at the service path,
-with `mvnw` and `.mvn/wrapper/maven-wrapper.properties` at the service path or a
-contained ancestor directory within the azd project (supporting multi-module
-Maven reactors). Deployment also requires Bicep (azd can install it when
-missing). Application SQL and infrastructure remain project-owned.
+Point each Spring Boot service to a Maven Wrapper project containing `pom.xml`, `src/`, and a checked-in platform wrapper (`mvnw` on Unix, `mvnw.cmd` on Windows) plus `.mvn/wrapper/maven-wrapper.properties` at the service root or a contained ancestor directory (supporting multi-module Maven reactors):
 
 ```yaml
 services:
@@ -57,177 +38,44 @@ services:
     host: springbootapp
 ```
 
-## Service configuration and datasource discovery
+- `springbootapp` accepts standard `azd` service properties only and rejects unknown top-level keys before authentication or Azure calls.
+- Packaging runs core `azd`'s native Maven build and stages `app.jar` with an extension-owned non-root Java 17 `Dockerfile` in an isolated temporary directory; project `Dockerfile` and `.dockerignore` files are ignored.
+- Service deployment uses a project-owned Bicep module (`service.module`, defaulting to the service name inside `infra.path`) with `<module>.bicep` and `<module>.parameters.json`.
 
-`springbootapp` is an automatic-only host. A service may use the standard azd
-fields needed to identify the project, language, host, module, resource, output,
-environment, hooks, and dependencies. Any other authored top-level service
-property is rejected before authentication, environment writes, file staging,
-or Azure mutations. The error lists offending property names without printing
-their values.
+## Supported Database Modes
 
-The extension reads standard Spring classpath properties/YAML, active profiles,
-imports, and deployed Container App environment variables. Final deployment
-validation uses the packaged Spring Boot JAR's classpath resources and runtime
-libraries. H2 requires positive runtime datasource evidence; test-only H2,
-missing configuration, or a PostgreSQL error never becomes H2.
+The extension infers each service's database mode from Spring Boot classpath properties/YAML, active profiles, POM/JAR dependencies, and deployed Container App environment settings (see [Datasource Discovery](docs/design.md#datasource-discovery-internalspringmodel)):
 
-Database-free applications are supported when configuration and dependency
-evidence positively establish that no database integration is present. JDBC,
-JPA, R2DBC, unsupported database libraries, authored database settings, unresolved
-selectors, and incomplete dependency evidence are not treated as database-free.
-These apps keep normal Java/container packaging and deployment verification,
-but do not require PostgreSQL outputs, administrator inputs, a User login,
-SQL access or database firewall preparation. No
-`SPRING_DATABASE_TYPE=none` value is exported. A database-free service also
-remains independent of PostgreSQL services in the same project.
+- **Database-free**: Services with no database runtime dependencies or authored datasource settings skip all PostgreSQL prompts, outputs, and SQL setup — including alongside PostgreSQL services in multi-service projects.
+- **H2**: Pure H2 services skip PostgreSQL preparation. Multi-profile services that default to H2 locally while also declaring PostgreSQL + Azure Entra JDBC dependencies defer selection until provisioning/deployment.
+- **PostgreSQL (Entra Managed Identity)**: Supports system-assigned identity or one explicitly configured attached UAMI (`sslmode=verify-full`, no passwords). Multiple PostgreSQL `springbootapp` services in one project may target distinct databases, roles, and managed identities on the same Flexible Server.
 
-Unresolved infrastructure-dependent profile, configuration-location, and
-datasource selectors remain pending during preparation. Final resolution must
-succeed before access setup. `spring.config.import: [optional:]configserver:...`
-is honored when `spring.cloud.config.enabled=false`, when a module has no
-database dependencies, or when higher-precedence Container App environment /
-launch overrides explicitly supply `spring.datasource.url` and `username`.
-Multiple PostgreSQL `springbootapp` services in one project may target distinct
-databases, roles, and managed identities on the same provisioned PostgreSQL
-Flexible Server (distinct identities cannot share one PostgreSQL role login).
-Deployed reads never substitute host external files for container files.
+## PostgreSQL Administrator Selection
 
-Discovery supports standard Spring Boot datasource auto-configuration, not
-arbitrary custom Java configuration, non-Java bootstrap, mounted application
-files, or custom launch scripts.
+### Interactive (`azd up` / `azd provision`)
 
-PostgreSQL datasources must use Entra managed-identity authentication. Automatic
-Entra setup requires an effective supported JDBC integration, either the
-Container App system identity or an explicitly selected attached UAMI,
-Entra-only server authentication, and verify-full TLS. An omitted client ID
-selects system-assigned identity; an explicitly configured empty or unresolved
-client ID is rejected. Password-authenticated PostgreSQL datasources and a
-passwordless flag without an effective plugin are rejected.
+Run `azd up` normally — no manual environment variables are required. After `azd`'s standard subscription/location prompts, `preprovision` prompts for:
+1. A missing PostgreSQL Entra **User object ID** (defaulting to the signed-in `azd` User).
+2. The selected User's **principal name**.
 
-The extension maps a verified system-assigned or attached user-assigned identity
-to an ordinary non-admin PostgreSQL login. A configured User remains the Entra
-administrator independently of the deploying User.
+Valid configured `DATABASE_ADMIN_OBJECT_ID` and `DATABASE_ADMIN_NAME` values bypass prompts and persist across users. Fresh PostgreSQL templates must use the deferred `main.parameters.json` bindings documented in [docs/design.md](docs/design.md#deferred-administrator-bindings-preprovision).
 
-### Administrator selection
+### Non-Interactive (`--no-prompt`)
 
-Start interactive provisioning normally:
+Provide `DATABASE_ADMIN_NAME` (and optionally `DATABASE_ADMIN_OBJECT_ID` to select another User; omitted IDs default to the signed-in User) alongside normal `azd` subscription/location inputs before running `azd up --no-prompt` or `azd provision --no-prompt`. An `azd` User login is required on the Entra PostgreSQL path (service principals are not supported).
 
-```shell
-azd up
-```
+## Operational Notes
 
-azd selects the environment, subscription, and location through its normal host
-experience; no manual subscription `azd env set` is required. For PostgreSQL
-Entra authentication, the extension then prompts for a missing User object ID,
-defaulting to azd's current User in the selected subscription's resource tenant,
-and for the selected User's missing principal name. You can enter another
-User's object ID instead of accepting the default. These prompts also apply to
-standalone `azd provision`.
+- **Local `postprovision` SQL setup**: Privileged `pgaadauth` role creation and least-privilege `public`-schema grants run locally during `postprovision` over hostname-verified TLS. Your network must permit outbound **TCP 5432** to Azure PostgreSQL.
+- **Temporary bootstrap access & recovery**: The extension temporarily opens an owned `0.0.0.0–255.255.255.255` firewall rule (and temporary caller admin if needed), records ownership under `.azure/spring-postgres-bootstrap/`, and verifies removal before marking readiness. Do not delete `.azure/spring-postgres-bootstrap/` while cleanup recovery is pending; rerun `azd provision` to recover interrupted runs.
+- **Application-owned schema**: Bootstrap verifies the app's managed-identity login and least-privilege grants (`CONNECT` on the database plus `USAGE`/`CREATE` on `public`), not application table creation. Spring startup owns schema/data SQL (`spring.sql.init.mode=always`). `predeploy` verifies readiness and fingerprints without running admin SQL; rerun `azd provision` to reconcile SQL drift.
+- **Internal state**: Do not hand-edit or copy `SPRING_DATABASE_USER_ACCESS_TENANT_ID`, `SPRING_DATABASE_ACCESS_CONFIGURED`, or `SPRING_DATABASE_PROVISIONED_*` across environments.
 
-Valid configured `DATABASE_ADMIN_OBJECT_ID` and `DATABASE_ADMIN_NAME` values
-bypass their respective prompts. A name alone never selects another principal.
-The existing
-`SPRING_DATABASE_ADMINISTRATOR_NAME`/`SPRING_DATABASE_ADMINISTRATOR_OBJECT_ID`
-aliases remain supported; supplied aliases and process/environment values must
-agree. Unsupported password variables (`SPRING_DATABASE_PASSWORD` and
-`SPRING_DATABASE_APP_PASSWORD`) are rejected so credentials never silently
-coexist with Entra managed-identity authentication. Empty/zero/malformed IDs,
-empty names, placeholders and conflicting configured inputs fail before identity
-lookup or extension environment writes. Invalid prompt responses can be
-corrected; cancellation saves no partial administrator selection. Accepted
-values are persisted for later operations.
+## Testing
 
-The extension does not obtain a name from access-token claims, Microsoft Graph,
-Azure CLI, or the object ID. `principalName` is required on the tested PostgreSQL
-API path; it is not silently omitted or replaced by a generated label. Prompt
-validation checks input format, not directory identity.
-
-With `--no-prompt`, supply the administrator name through the supported
-environment inputs before provisioning. An absent object ID uses the host's
-current User; supply the object ID too when selecting another User. Missing
-names fail deterministically before identity lookup or extension preparation
-writes. Native azd subscription/location inputs must also be available for
-automation. No-prompt policy comes from azd's SDK, not subprocess TTY detection.
-The PostgreSQL Entra path still requires an azd User login; provisioning with
-a service principal is not supported on that path.
-
-Supported `preprovision`/`postprovision` lifecycle handlers own preparation;
-templates must not duplicate it in `preup` or provision hooks. Normal azd
-subscription/location selection remains host-owned. Identity and credential
-tenant resolution use host account APIs and the existing azd User login, not a
-second Azure CLI login. Saved administrator inputs survive a different deployer;
-host-resolved user-access tenant state (`SPRING_DATABASE_USER_ACCESS_TENANT_ID`)
-is refreshed for that deployer's login and must not be set manually or copied
-across environments.
-Live verification checks the exact ARM resource/object ID, User type, server
-authentication tenant and supplied name; name matching alone is not identity
-proof. The template owns resources, sizing and parameter bindings. Fresh
-environments need the exact deferred administrator parameter bindings described
-in the [design](docs/design.md), because Bicep initializes before
-`preprovision` and resolves the prepared values again before deployment.
-Non-Spring projects, database-free Spring apps, and H2 do not require
-administrator preparation. Docker remains necessary
-for application-container packaging, not administrator selection.
-
-## Application-owned startup initialization
-
-All extension-managed app accounts use the fixed **`app-owned-v2`** access
-policy: database CONNECT, public-schema USAGE/CREATE, and table read/write and
-sequence privileges as applicable. It grants no database CREATE/TEMPORARY,
-administrator membership or database ownership. The app owns objects it
-creates, including the ability to ALTER/DROP those objects. This replaces the
-old DML-only guarantee.
-
-The extension verifies identity, grants, deployment binding and connectivity;
-bootstrap readiness does **not** mean application tables already exist.
-Spring startup runs the existing schema/seed SQL with
-`spring.sql.init.mode=always`; Hibernate DDL remains `none`. There is no separate
-initializer, receipt, baseline-once promise or initialization completion gate.
-Startup/restart can rerun SQL and reset/reseed data; the upstream SQL is not
-claimed to be perfectly idempotent.
-
-Existing administrator-owned or foreign application objects are rejected,
-not adopted or transferred. Old DML-only readiness markers are insufficient.
-Use a fresh database/environment or a separately approved migration. Changing
-target, auth mode, username or identity likewise needs explicit migration.
-For automatic managed-identity deployments, only `postprovision` performs
-privileged SQL. The extension verifies the current deployment and public
-PostgreSQL endpoint, temporarily opens an owned firewall rule covering
-`0.0.0.0` through `255.255.255.255`, and connects from the local machine using
-hostname-verified TLS. The local network must permit outbound TCP 5432;
-a firewall rule cannot bypass a corporate network restriction or Azure Policy.
-This intentionally permits any IPv4 source during bootstrap; Entra
-authentication and TLS remain required.
-
-The selected User remains the persistent administrator. An existing caller
-administrator is verified and its actual login alias is used without changing
-or deleting that registration. Otherwise, the extension temporarily registers
-the signed-in User with a separate session login. It removes only that owned
-registration after closing SQL sessions. The app keeps its ordinary managed
-identity login and exact Container Apps runtime firewall rules.
-
-Both temporary resources are cleaned up with bounded, cancellation-independent
-operations, and their absence is checked before readiness is saved. Cleanup
-failure fails provisioning. Ownership records and a local process lock under
-`.azure/spring-postgres-bootstrap/` support recovery by a later `azd provision`
-from the same project. Do not remove that state while cleanup is outstanding.
-A killed process can leave access open: there is no automatic expiration, and
-an accepted firewall deletion is not an instantaneous enforcement boundary.
-Changed or unowned resources are not deleted.
-
-`predeploy` checks current provisioning readiness, deployment/datasource
-bindings, and runtime network policy without administrator SQL. There is no
-postdeploy SQL handler or immediate post-startup SQL ownership audit; rerun
-`azd provision` for reconciliation. Templates must provision only the exact
-Container Apps runtime firewall rules, not a persistent broad bootstrap rule.
-
-## Commands and validation
-
-Use separate `azd init`, `up`, `package`, `deploy`/redeploy and `down`
-operations. Local image packaging does not require provisioning. The extension
-test suite is self-contained and does not vendor application repositories:
+The extension test suite is self-contained and does not vendor external application repositories:
 
 ```shell
 go test ./...
 ```
+

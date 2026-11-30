@@ -121,9 +121,9 @@ func TestProjectLifecycleSkipsProjectsWithoutSpringServices(t *testing.T) {
 
 func TestPreProvisionPreservesSelectedAdministratorWhenUserChanges(t *testing.T) {
 	for _, key := range []string{
-		springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv, springmodel.DatabaseAdministratorNameEnv,
-		springmodel.DatabaseAdministratorObjectIDEnv, springmodel.DatabaseUserAccessTenantIDEnv,
-		"DATABASE_ADMIN_NAME", "DATABASE_ADMIN_OBJECT_ID",
+		springmodel.DatabaseAdministratorNameEnv,
+		springmodel.DatabaseAdministratorObjectIDEnv,
+		springmodel.DatabaseUserAccessTenantIDEnv,
 	} {
 		clearProcessValue(t, key)
 	}
@@ -136,18 +136,18 @@ func TestPreProvisionPreservesSelectedAdministratorWhenUserChanges(t *testing.T)
 	}{
 		{name: "default-object-id"},
 		{name: "explicit-separate-user", configured: selectedID},
-		{name: "case-insensitive-aliases", configured: strings.ToUpper(selectedID)},
+		{name: "uppercase-object-id", configured: strings.ToUpper(selectedID)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			project, _ := testutil.AutomaticPostgresProject(t)
 			values := map[string]string{
-				springmodel.AzureSubscriptionIDEnv: "subscription", "DATABASE_ADMIN_NAME": "selected@example.test",
+				springmodel.AzureSubscriptionIDEnv:       "subscription",
+				springmodel.DatabaseAdministratorNameEnv: "selected@example.test",
 			}
 			expectedID := testutil.TestSpringClientID
 			if test.configured != "" {
 				expectedID = test.configured
-				values["DATABASE_ADMIN_OBJECT_ID"] = test.configured
-				values[springmodel.DatabaseAdministratorObjectIDEnv] = strings.ToLower(test.configured)
+				values[springmodel.DatabaseAdministratorObjectIDEnv] = test.configured
 			}
 			store := &fakeEnvironmentStore{name: "dev", data: values}
 			identities := &fakeDeveloperIdentityResolver{identity: &deploy.DeveloperIdentity{
@@ -157,7 +157,6 @@ func TestPreProvisionPreservesSelectedAdministratorWhenUserChanges(t *testing.T)
 			args := &azdext.ProjectEventArgs{Project: project}
 			require.NoError(t, runtime.PreProvision(t.Context(), args))
 			require.Equal(t, 1, identities.calls)
-			require.True(t, strings.EqualFold(expectedID, store.data["DATABASE_ADMIN_OBJECT_ID"]))
 			require.True(t, strings.EqualFold(expectedID, store.data[springmodel.DatabaseAdministratorObjectIDEnv]))
 			require.Equal(t, "selected@example.test", store.data[springmodel.DatabaseAdministratorNameEnv])
 			require.Equal(t, nextDeployerID, store.data[springmodel.DatabaseUserAccessTenantIDEnv])
@@ -180,9 +179,9 @@ func TestPreProvisionPreservesSelectedAdministratorWhenUserChanges(t *testing.T)
 
 func TestPreProvisionPromptsForMissingAdministratorInputsBeforePersisting(t *testing.T) {
 	for _, key := range []string{
-		springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv, springmodel.DatabaseAdministratorNameEnv,
-		springmodel.DatabaseAdministratorObjectIDEnv, springmodel.DatabaseUserAccessTenantIDEnv,
-		"DATABASE_ADMIN_NAME", "DATABASE_ADMIN_OBJECT_ID",
+		springmodel.DatabaseAdministratorNameEnv,
+		springmodel.DatabaseAdministratorObjectIDEnv,
+		springmodel.DatabaseUserAccessTenantIDEnv,
 	} {
 		clearProcessValue(t, key)
 	}
@@ -281,7 +280,6 @@ func databaseFreeApplication() *armappcontainers.ContainerApp {
 func TestDatabaseFreeLifecycleDoesNotAcquirePostgresRequirements(t *testing.T) {
 	project, service := databaseFreeProject(t)
 	t.Setenv("DATABASE_ADMIN_NAME", "")
-	t.Setenv(springmodel.DatabasePasswordEnv, "irrelevant-to-this-application")
 	store := &fakeEnvironmentStore{name: "dev", data: map[string]string{}}
 	identities := &fakeDeveloperIdentityResolver{err: errors.New("PostgreSQL identity must not be resolved")}
 	binding := &deploy.DeploymentBinding{
@@ -384,9 +382,9 @@ func TestMixedProjectKeepsDatabaseFreeServiceIndependent(t *testing.T) {
 }
 func TestPreProvisionRejectsInvalidInputsOrUnavailableUserWithoutWrites(t *testing.T) {
 	for _, key := range []string{
-		springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv, springmodel.DatabaseAdministratorNameEnv,
-		springmodel.DatabaseAdministratorObjectIDEnv, springmodel.DatabaseUserAccessTenantIDEnv,
-		"DATABASE_ADMIN_NAME", "DATABASE_ADMIN_OBJECT_ID",
+		springmodel.DatabaseAdministratorNameEnv,
+		springmodel.DatabaseAdministratorObjectIDEnv,
+		springmodel.DatabaseUserAccessTenantIDEnv,
 	} {
 		clearProcessValue(t, key)
 	}
@@ -404,15 +402,10 @@ func TestPreProvisionRejectsInvalidInputsOrUnavailableUserWithoutWrites(t *testi
 			"DATABASE_ADMIN_OBJECT_ID": "00000000-0000-0000-0000-000000000000",
 		}},
 		{name: "invalid-id", values: map[string]string{"DATABASE_ADMIN_OBJECT_ID": "private-invalid-value"}},
-		{
-			name:   "name-alias-conflict",
-			values: map[string]string{springmodel.DatabaseAdministratorNameEnv: "other@example.test"},
-		},
-		{name: "id-alias-conflict", values: map[string]string{
-			"DATABASE_ADMIN_OBJECT_ID":                   testutil.TestSpringClientID,
-			springmodel.DatabaseAdministratorObjectIDEnv: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-		}},
 		{name: "process-conflict", process: map[string]string{"DATABASE_ADMIN_NAME": "other@example.test"}},
+		{name: "id-process-conflict",
+			values:  map[string]string{"DATABASE_ADMIN_OBJECT_ID": testutil.TestSpringClientID},
+			process: map[string]string{"DATABASE_ADMIN_OBJECT_ID": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}},
 		{name: "invalid-process-tenant", process: map[string]string{
 			springmodel.DatabaseUserAccessTenantIDEnv: "private-invalid-value",
 		}},

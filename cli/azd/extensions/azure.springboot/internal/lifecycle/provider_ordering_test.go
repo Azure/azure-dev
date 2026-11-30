@@ -125,9 +125,8 @@ func TestBicepProviderResolvesPreparedAdministratorThroughProvisionLifecycle(t *
 	require.NoError(t, os.WriteFile(filepath.Join(configDir, "bin", bicepName), []byte("mock executable"), 0o600))
 	for _, key := range []string{
 		springmodel.AzureSubscriptionIDEnv, "AZURE_LOCATION",
-		springmodel.DatabasePasswordEnv, springmodel.DatabaseAppPasswordEnv,
 		springmodel.DatabaseAdministratorNameEnv, springmodel.DatabaseAdministratorObjectIDEnv,
-		springmodel.DatabaseUserAccessTenantIDEnv, "DATABASE_ADMIN_NAME", "DATABASE_ADMIN_OBJECT_ID",
+		springmodel.DatabaseUserAccessTenantIDEnv,
 	} {
 		clearProcessValue(t, key)
 	}

@@ -382,13 +382,18 @@ func (p *AgentServiceTargetProvider) deployPromptAgent(
 		progress(fmt.Sprintf("Using model deployment %q for %q", model, managed.Model))
 	}
 	managed.Model = model
+	if err := resolvePromptMemoryModels(
+		managed.Memory, p.serviceConfig, p.projectServices, p.projectPath, env,
+	); err != nil {
+		return nil, err
+	}
 
 	if _, mapErr := ResolvePromptTargetFromEnv(settings, env); mapErr != nil {
 		return nil, mapErr
 	}
 	if strings.TrimSpace(settings.ProjectEndpoint) == "" {
 		return nil, exterrors.Dependency(
-			exterrors.CodeInvalidServiceConfig,
+			exterrors.CodeMissingAiProjectEndpoint,
 			"a Foundry project endpoint is required to deploy a prompt agent",
 			"run `azd provision` to create the Foundry project",
 		)

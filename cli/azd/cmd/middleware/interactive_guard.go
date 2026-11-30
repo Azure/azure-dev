@@ -35,7 +35,7 @@ func (m *InteractiveGuardMiddleware) Run(ctx context.Context, next NextFn) (*act
 				internal.ErrInteractiveRequired, m.options.CommandPath,
 				"Prompts are disabled by --no-prompt, and automatically in CI/CD and AI-agent environments.",
 			),
-			Suggestion: fmt.Sprintf("Run the same command, with '--no-prompt=false', in an interactive terminal.", m.options.CommandPath),
+			Suggestion: "Run the same command, with '--no-prompt=false', in an interactive terminal.",
 		}
 	}
 

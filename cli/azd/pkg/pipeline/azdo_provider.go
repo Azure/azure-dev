@@ -611,7 +611,11 @@ func gitInsteadOfConfig(
 // pushUsesPat reports whether every effective push URL uses the PAT injected by gitInsteadOfConfig.
 // Use exactly the push's rewrite configuration and keep retries available when resolution fails.
 // The resolved URLs can contain credentials, so do not log command output.
-func (p *AzdoScmProvider) pushUsesPat(ctx context.Context, gitRepo *gitRepositoryDetails, remoteName, pat, remoteAndPatUrl, originalUrl string) bool {
+func (p *AzdoScmProvider) pushUsesPat(
+	ctx context.Context,
+	gitRepo *gitRepositoryDetails,
+	remoteName, pat, remoteAndPatUrl, originalUrl string,
+) bool {
 	if pat == "" {
 		return false
 	}
@@ -686,7 +690,7 @@ func (p *AzdoScmProvider) GitPush(
 		// Queuing the pipeline after a failed push would run the old code and report success.
 		pushErr := &errorhandler.ErrorWithSuggestion{
 			Err: fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
-			Message: "The push to Azure DevOps failed, so the pipeline was not queued. " +
+			Message: "The push to Azure DevOps failed, so azd did not queue the pipeline. " +
 				"Azure DevOps may not have received the new commit.",
 			Suggestion: fmt.Sprintf(
 				"Read the git output above and check the branch and its pipeline runs in Azure DevOps "+

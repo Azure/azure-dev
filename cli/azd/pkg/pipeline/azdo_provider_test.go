@@ -287,7 +287,8 @@ func Test_azdo_provider_GitPush_usesEffectivePushUrl(t *testing.T) {
 				require.NotNil(t, args.DebugLogging)
 				require.False(t, *args.DebugLogging)
 				require.Contains(t, args.SensitiveData, "test-pat")
-				require.Contains(t, args.Args, "url.https://test-pat@dev.azure.com/.insteadOf=https://fake_org@dev.azure.com/")
+				require.Contains(t, args.Args,
+					"url.https://test-pat@dev.azure.com/.insteadOf=https://fake_org@dev.azure.com/")
 				require.Contains(t, args.Args, "--all")
 				return exec.RunResult{Stdout: tc.pushUrl + "\n"}, nil
 			})

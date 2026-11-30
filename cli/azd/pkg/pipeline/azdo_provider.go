@@ -608,6 +608,17 @@ func gitInsteadOfConfig(
 	return remoteAndPatUrl, originalUrl
 }
 
+// pushUrl returns the URL git pushes to for the remote, which differs from the fetch URL when a separate push URL is
+// configured. It falls back to the fetch URL when git cannot say.
+func (p *AzdoScmProvider) pushUrl(ctx context.Context, gitRepo *gitRepositoryDetails, remoteName string) string {
+	res, err := p.commandRunner.Run(ctx, exec.NewRunArgs(
+		"git", "-C", gitRepo.gitProjectPath, "remote", "get-url", "--push", remoteName))
+	if url := strings.TrimSpace(res.Stdout); err == nil && url != "" {
+		return url
+	}
+	return gitRepo.remote
+}
+
 // noRetryError marks a failure that pushing again cannot fix: a push that Azure DevOps rejected while the PAT was in
 // the push URL (so there is no cached credential to refresh), or a step that failed after `git push` had already
 // succeeded. pushGitRepo does not retry it.
@@ -670,8 +681,8 @@ func (p *AzdoScmProvider) GitPush(
 					"before you push again. If a branch policy requires a pull request, "+
 					"push the change to another branch and open a pull request into '%s'.", branchName),
 		}
-		if !strings.HasPrefix(gitRepo.remote, originalUrl) {
-			// The PAT is only injected for remotes written as https://<org>@dev.azure.com/. Any other form can use a
+		if !strings.HasPrefix(p.pushUrl(ctx, gitRepo, remoteName), originalUrl) {
+			// The PAT is only injected for push URLs written as https://<org>@dev.azure.com/. Any other form can use a
 			// cached git credential, which the next attempt may refresh, so pushGitRepo may retry it.
 			return pushErr
 		}

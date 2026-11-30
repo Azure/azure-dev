@@ -263,6 +263,42 @@ func Test_azdo_provider_GitPush_keepsRetryWithoutPatInUrl(t *testing.T) {
 	}
 }
 
+func Test_azdo_provider_GitPush_usesEffectivePushUrl(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pushUrl string
+		noRetry bool
+	}{
+		{"push URL without the PAT keeps the retry", "https://dev.azure.com/fake_org/proj/_git/repo", false},
+		{"push URL with the PAT stops the retry", "https://fake_org@dev.azure.com/fake_org/proj/_git/repo", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(azdo.AzDoPatName, "test-pat")
+			runner := mockexec.NewMockCommandRunner()
+			runner.When(func(args exec.RunArgs, command string) bool {
+				return args.Cmd == "git" && strings.Contains(command, "get-url --push")
+			}).Respond(exec.RunResult{Stdout: tc.pushUrl + "\n"})
+			runner.When(func(args exec.RunArgs, command string) bool {
+				return args.Cmd == "git" && strings.Contains(command, "push") && !strings.Contains(command, "get-url")
+			}).SetError(errors.New("exit code: 1"))
+			provider := getAzdoScmProviderTestHarness(mockinput.NewMockConsole())
+			provider.commandRunner = runner
+			// The fetch URL carries the org prefix in both cases; only the push URL differs.
+			gitRepo := &gitRepositoryDetails{
+				gitProjectPath: t.TempDir(),
+				details:        &AzdoRepositoryDetails{orgName: "fake_org"},
+				remote:         "https://fake_org@dev.azure.com/fake_org/proj/_git/repo",
+			}
+
+			err := provider.GitPush(t.Context(), gitRepo, "origin", "main")
+
+			require.Error(t, err)
+			_, noRetry := errors.AsType[*noRetryError](err)
+			require.Equal(t, tc.noRetry, noRetry)
+		})
+	}
+}
+
 func Test_afterPushError(t *testing.T) {
 	cause := errors.New("401 unauthorized")
 

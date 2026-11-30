@@ -2110,7 +2110,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 		p.rgExplicit = true
 	}
 	if !p.rgExplicit {
-		if p.acrPending != nil || p.acrBinding != nil {
+		if p.accountPurge == nil && (p.acrPending != nil || p.acrBinding != nil) {
 			return p.destroyOrphanACRAccess(ctx, options)
 		}
 		rgKey := envKeyResourceGroup
@@ -2127,7 +2127,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 	}
 	if p.isLayer {
 		if err := verifyLayerResourceGroupOwnership(p.foundryRGOwnerID, p.subID, p.rgName); err != nil {
-			if p.acrPending != nil || p.acrBinding != nil {
+			if p.accountPurge == nil && (p.acrPending != nil || p.acrBinding != nil) {
 				return p.destroyOrphanACRAccess(ctx, options)
 			}
 			return nil, err

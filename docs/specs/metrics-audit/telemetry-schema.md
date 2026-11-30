@@ -311,25 +311,25 @@ command completion, per-step outcome, category, or summary event is emitted.
 | `azure.ai.agents` | `ext.agent.harness` | SystemMetadata | FeatureInsight | `N/A` | No | No | `none`, `github_copilot_preview`, `microsoft_copilot_preview`, or `other` on `agent.context.resolved`; preserves the recognized Copilot harness name after lowercasing and trimming whitespace. Empty values emit `none`; unrecognized values emit `other` |
 | `azure.ai.agents` | `ext.agent.operation` | SystemMetadata | FeatureInsight | `N/A` | No | No | Fixed extension command path on `agent.context.resolved` |
 | `azure.ai.agents` | `ext.agent.container.mode` | SystemMetadata | FeatureInsight | `N/A` | No | No | Optional for hosted agents on `agent.context.resolved`: `build`, `code`, `passthrough`, `passthrough_auth`, or `unknown` (including deployment-definition overrides that cannot be resolved in this project context); omitted for non-hosted agents |
-| `azure.ai.agents` | `ext.agent.memory.snapshot` | SystemMetadata | FeatureInsight | `N/A` | No | No | Fixed string `true` only on the existing hosted provider Deploy `agent.phase.completed` after resolving a definition with snapshots explicitly enabled. Use the same event's phase outcome/duration/attempt ID, never a whole-command result. Omitted for disabled, unspecified, unresolved or non-hosted definitions, context events, other phases and steps; absence does not mean disabled |
+| `azure.ai.agents` (pending) | `ext.agent.memory.snapshot` | SystemMetadata | FeatureInsight | `N/A` | No | No | **Pending Agents implementation**: fixed string `true` only on the existing hosted provider Deploy `agent.phase.completed` after resolving a definition with snapshots explicitly enabled. Use the same event's phase outcome/duration/attempt ID, never a whole-command result. All other events omit it; absence does not mean disabled |
 | `azure.ai.agents` | `ext.agent.invoke.protocol` | SystemMetadata | FeatureInsight | `N/A` | No | No | Currently `responses`, `invocations`, or `a2a` on `agent.invoke.selected`; emitted from the resolved invocable protocol, with no separate telemetry allowlist |
 | `azure.ai.agents` | `ext.agent.invoke.long_running` | SystemMetadata | FeatureInsight | `N/A` | No | No | String-encoded boolean `true` or `false` on `agent.invoke.selected` |
 | `azure.ai.agents` | `ext.agent.invoke.no_wait` | SystemMetadata | FeatureInsight | `N/A` | No | No | String-encoded boolean `true` or `false` on `agent.invoke.selected` |
 | `azure.ai.agents` | `ext.agent.init.step.id` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Fixed business-step identifier on `agent.init.step`; vocabulary below |
 | `azure.ai.agents` | `ext.agent.init.step.sequence` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String-encoded start order, 1–96 within one Init invocation, on `agent.init.step`; repeated calls retain their ID and get new sequence numbers |
 | `azure.ai.agents` | `ext.agent.init.step.duration_ms` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Nonnegative monotonic elapsed milliseconds, string encoded with three decimal places, on `agent.init.step`; convert to a number for percentiles |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.name` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String enum: `project_authoring`, `model_deployment_authoring`, `provision`, `package`, `publish`, `deploy`; both phase events, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.scope` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String enum: `command` (projects authoring handler) or `provider` (extension method); both phase events, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.attempt_id` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Generated opaque random string per invocation, not derived from user/resource identifiers; both phase events, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.start_time` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | UTC RFC3339Nano string at actual phase start; `agent.phase.completed`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.end_time` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | UTC RFC3339Nano string at actual return, captured before reporting; `agent.phase.completed`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.duration_ms` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Nonnegative inclusive monotonic elapsed milliseconds, string encoded with three decimal places; `agent.phase.completed`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.outcome` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String enum: `success`, `error`, `canceled`, `timeout`, for the observed operation only; `agent.phase.completed`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.step.id` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Fixed string identifier from the phase-step vocabulary below; `agent.phase.step`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.step.sequence` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String-encoded integer start order, 1-24 per attempt; repeated IDs get new sequences; `agent.phase.step`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.step.start_offset_ms` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Nonnegative monotonic offset from phase start in milliseconds, string encoded with three decimal places; `agent.phase.step`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.step.duration_ms` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Nonnegative inclusive monotonic step elapsed milliseconds, string encoded with three decimal places; `agent.phase.step`, pending #10811 |
-| `azure.ai.agents` / `azure.ai.projects` (pending) | `ext.agent.phase.step.dropped_count` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String-encoded nonnegative integer counting step starts beyond the local 24-step buffer, not transport/host loss; `agent.phase.completed`, pending #10811 |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.name` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String enum: `project_authoring`, `model_deployment_authoring`, `provision`, `package`, `publish`, `deploy`; both phase events |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.scope` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String enum: `command` (projects authoring handler) or `provider` (extension method); both phase events |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.attempt_id` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Generated opaque random string per invocation, not derived from user/resource identifiers; both phase events |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.start_time` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | UTC RFC3339Nano string at actual phase start; `agent.phase.completed` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.end_time` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | UTC RFC3339Nano string at actual return, captured before reporting; `agent.phase.completed` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.duration_ms` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Nonnegative inclusive monotonic elapsed milliseconds, string encoded with three decimal places; `agent.phase.completed` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.outcome` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String enum: `success`, `error`, `canceled`, `timeout`, for the observed operation only; `agent.phase.completed` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.step.id` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Fixed string identifier from the phase-step vocabulary below; `agent.phase.step` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.step.sequence` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String-encoded integer start order, 1-24 per attempt; repeated IDs get new sequences; `agent.phase.step` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.step.start_offset_ms` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Nonnegative monotonic offset from phase start in milliseconds, string encoded with three decimal places; `agent.phase.step` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.step.duration_ms` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | Nonnegative inclusive monotonic step elapsed milliseconds, string encoded with three decimal places; `agent.phase.step` |
+| `azure.ai.agents` / `azure.ai.projects` | `ext.agent.phase.step.dropped_count` | SystemMetadata | PerformanceAndHealth | `N/A` | No | No | String-encoded nonnegative integer counting step starts beyond the local 24-step buffer, not transport/host loss; `agent.phase.completed` |
 | `azure.ai.agents` | `ext.route` | SystemMetadata | FeatureInsight | `N/A` | No | No | `inspector`, `playground`, or `suppressed` on `local_client.route.selected` |
 | `azure.ai.inspector` | `ext.stage` | SystemMetadata | FeatureInsight | `N/A` | No | No | `ui_ready` on `inspector.funnel.stage` |
 | `azure.ai.inspector` | `ext.outcome` | SystemMetadata | FeatureInsight | `N/A` | No | No | `succeeded` on `inspector.funnel.stage` |
@@ -364,15 +364,17 @@ operation ID. Event emission and the detailed guide are introduced separately in
 [the agent Init implementation PR](https://github.com/Azure/azure-dev/pull/10548);
 the field declarations alone do not enable reporting.
 
-#### Reserved project and provider phase timing contract
+<a id="reserved-project-and-provider-phase-timing-contract"></a>
 
-Reporting via `ext.usage` with `extension.event=agent.phase.completed` and
-`agent.phase.step` is **pending [#10811](https://github.com/Azure/azure-dev/pull/10811)**.
+#### Project and provider phase timing contract
+
+Agents and Projects implement `agent.phase.completed` and `agent.phase.step`
+on `ext.usage` in source. Release availability and ingestion are verified separately.
 Both events share phase name, scope, and attempt ID. The completion carries actual
 start/end, phase duration/outcome, and local dropped count; steps carry ID,
 sequence, start offset, and duration. Field registration alone emits neither event.
 
-Planned scopes are `command` for the projects extension's project-add and
+Scopes are `command` for the projects extension's project-add and
 deployment-add handlers (`project_authoring`, `model_deployment_authoring`),
 `provider` for Foundry provisioning `Deploy` (`provision`), and `provider` for the
 agents extension's `Package`, `Publish`, and `Deploy` methods. The latter methods
@@ -421,9 +423,9 @@ The following rules define the runtime and source-governance boundaries:
 
 <!-- cspell:ignore byom -->
 
-First-party event contracts (reserved phase reporting is pending #10811):
+First-party event contracts:
 
-Agents versions that support the refinement classify outcomes using request
+The pending Agents extension change refines outcome classification using request
 termination state: nil returned errors stay `success`; explicit deadline/network
 timeouts stay `timeout`; other errored returns on terminated requests are `timeout`
 for deadline causes and `canceled` otherwise. Remaining errors use the returned-error
@@ -435,8 +437,8 @@ and do not replace the original business error.
 | Extension | `extension.event` | Trigger | Extension attributes |
 |-----------|-------------------|---------|----------------------|
 | `azure.ai.agents` | `agent.context.resolved` | An agent command or lifecycle operation resolves an `azure.ai.agent` service; one event per distinct kind/harness/container-mode classification in the invocation, before the corresponding operation completes | `ext.agent.kind`: `hosted`, `prompt`, `prompt-voice`, `voice`, `workflow`, or `unknown`; `ext.agent.harness`: `none`, `github_copilot_preview`, `microsoft_copilot_preview`, or `other`; `ext.agent.operation`: fixed extension command path; optional `ext.agent.container.mode` on hosted agents: `build`, `code`, `passthrough`, `passthrough_auth`, or `unknown`. `build` does not distinguish ACR ownership; `passthrough` does not prove an image is public; `passthrough_auth` records a configured Foundry registry connection, not successful authentication. No identifiers or customer content |
-| `azure.ai.agents` / `azure.ai.projects` | `agent.phase.completed` | Observed authoring handler or provider method returns, including error/cancellation/timeout | `ext.agent.phase.name`, `.scope`, `.attempt_id`, `.start_time`, `.end_time`, `.duration_ms`, `.outcome`, `.step.dropped_count`; string properties as declared above, not a core command completion. Agents versions that implement snapshot telemetry additionally carry `ext.agent.memory.snapshot=true` (`FeatureInsight`) on resolved hosted `deploy` / `provider` completions only when snapshots are explicitly enabled; all other completions and steps omit it. The Agents-only request-termination outcome refinement is described above |
-| `azure.ai.agents` / `azure.ai.projects` | `agent.phase.step` | **Pending #10811**: completed business steps buffered until phase return | `ext.agent.phase.name`, `.scope`, `.attempt_id`, `.step.id`, `.step.sequence`, `.step.start_offset_ms`, `.step.duration_ms`; all strings, no step outcomes or customer content |
+| `azure.ai.agents` / `azure.ai.projects` | `agent.phase.completed` | Observed authoring handler or provider method returns, including error/cancellation/timeout | `ext.agent.phase.name`, `.scope`, `.attempt_id`, `.start_time`, `.end_time`, `.duration_ms`, `.outcome`, `.step.dropped_count`; string properties as declared above, not a core command completion. `ext.agent.memory.snapshot` and the Agents-only outcome refinement are pending the Agents extension change |
+| `azure.ai.agents` / `azure.ai.projects` | `agent.phase.step` | Completed business steps buffered until phase return | `ext.agent.phase.name`, `.scope`, `.attempt_id`, `.step.id`, `.step.sequence`, `.step.start_offset_ms`, `.step.duration_ms`; all strings, no step outcomes or customer content |
 | `azure.ai.agents` | `agent.invoke.selected` | A remote `invoke` passes input and protocol validation and resolves its target; project-backed routes must resolve a hosted agent, while explicit `--agent-endpoint` routes have no project kind to verify. Once per selected route before the invoke request, including later failures. Resolution can authenticate or probe a brownfield agent first, so earlier failures are not counted. Local and non-hosted project routes are excluded | `ext.agent.invoke.protocol`: resolved invocable protocol (currently `responses`, `invocations`, or `a2a`); `ext.agent.invoke.long_running` and `ext.agent.invoke.no_wait`: string-encoded `true` or `false`. Long-running/no-wait modes are remote Responses only; `no_wait=true` requires `long_running=true`. No names, IDs, endpoints, prompts, or outcomes |
 | `microsoft.azd.demo` | `demo.telemetry.reported` | The user runs `azd demo telemetry` | `ext.demo.mode`: fixed enum `sample`; `ext.demo.outcome`: fixed enum `completed` |
 | `azure.ai.agents` | `local_client.route.selected` | `azd ai agent run` resolves the service and protocol profile; this precedes client availability, agent startup, and client launch | `ext.route`: fixed enum `inspector`, `playground`, or `suppressed`; suppression takes precedence |

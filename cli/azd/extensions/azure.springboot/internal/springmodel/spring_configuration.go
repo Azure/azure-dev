@@ -228,6 +228,13 @@ func LoadConfiguration(ctx context.Context, input ConfigInput) (*Configuration, 
 func springConfigOverrides(environment map[string]string) (springProperties, error) {
 	result := springProperties{}
 	for _, key := range slices.Sorted(maps.Keys(environment)) {
+		if compactSpringKey(key) == compactSpringKey("SPRING_APPLICATION_JSON") &&
+			strings.TrimSpace(environment[key]) != "" {
+			return nil, configurationError(
+				"SPRING_APPLICATION_JSON overrides are unsupported; " +
+					"configure Spring properties using standard environment variables",
+			)
+		}
 		if strings.HasPrefix(compactSpringKey(key), compactSpringKey(hikariPropertiesPrefix)) {
 			return nil, configurationError("Hikari driver map environment names cannot preserve case-sensitive driver keys")
 		}
@@ -530,7 +537,7 @@ func (l *springConfigLoader) loadFile(location, relative string, optional, profi
 			return configurationError("cloud-platform activated Spring documents require runtime configuration evidence")
 		}
 		maps.Copy(l.values, normalized)
-		for _, imported := range splitSpringList(document["spring.config.import"]) {
+		for _, imported := range normalized.list("spring.config.import") {
 			if err := l.loadLocation(imported, path, []string{"application"}, ""); err != nil {
 				return err
 			}
@@ -667,6 +674,15 @@ func (c *Configuration) resolveSelectorList(key string) ([]string, bool, error) 
 }
 
 func (c *Configuration) activeProfiles() ([]string, error) {
+	groupPrefix := compactSpringKey("spring.profiles.group.")
+	for key := range c.properties {
+		if strings.HasPrefix(key, groupPrefix) {
+			return nil, configurationError(
+				"spring.profiles.group declarations are unsupported; " +
+					"list active profiles explicitly in spring.profiles.active",
+			)
+		}
+	}
 	profiles, pending, err := c.resolveSelectorList("spring.profiles.active")
 	if err != nil {
 		return nil, err

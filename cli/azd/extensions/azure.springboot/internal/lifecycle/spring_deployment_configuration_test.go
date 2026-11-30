@@ -79,15 +79,14 @@ func TestH2PreProvisionDoesNotRequireBootstrap(t *testing.T) {
 	require.NoError(t, runtime.PreProvision(t.Context(), &azdext.ProjectEventArgs{Project: project}))
 }
 
-func TestDeployedSpringConfigurationResolvesActualSecretReferencesAndLaunchArguments(t *testing.T) {
+func TestDeployedSpringConfigurationResolvesActualSecretReferencesAndRejectsLaunchOverrides(t *testing.T) {
 	app := &armappcontainers.ContainerApp{Properties: &armappcontainers.ContainerAppProperties{
 		Template: &armappcontainers.Template{Containers: []*armappcontainers.Container{{
 			Env: []*armappcontainers.EnvironmentVar{
 				{Name: new("POSTGRES_URL"), Value: new("jdbc:postgresql://actual.example/petclinic")},
 				{Name: new("SPRING_DATASOURCE_PASSWORD"), SecretRef: new("database-password")},
 			},
-			Command: []*string{new("java"), new("-Dspring.profiles.active=prod"), new("-jar"), new("/app/application.jar")},
-			Args:    []*string{new("--spring.datasource.username=actual_app")},
+			Command: []*string{new("java"), new("-jar"), new("/app/application.jar")},
 		}}},
 	}}
 	input, err := deployedSpringInput(t.Context(), app, func(context.Context) (map[string]string, error) {
@@ -98,9 +97,37 @@ func TestDeployedSpringConfigurationResolvesActualSecretReferencesAndLaunchArgum
 	_, err = deployedSpringInput(t.Context(), app, nil)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "database-password")
-	app.Properties.Template.Containers[0].Command = []*string{new("sh"), new("-c"), new("custom-launch")}
-	_, err = deployedSpringInput(t.Context(), app, nil)
-	require.ErrorContains(t, err, "custom application launch")
+
+	// Reject JVM -D overrides, Args-only overrides, and custom shell commands.
+	for name, override := range map[string]struct {
+		command []*string
+		args    []*string
+	}{
+		"jvm-D-override": {
+			command: []*string{new("java"), new("-Dspring.profiles.active=prod"), new("-jar"), new("/app/application.jar")},
+		},
+		"spring-cli-args-with-command": {
+			command: []*string{new("java"), new("-jar"), new("/app/application.jar")},
+			args:    []*string{new("--spring.datasource.username=actual_app")},
+		},
+		"args-only-override": {
+			args: []*string{new("--spring.profiles.active=prod")},
+		},
+		"custom-shell-launch": {
+			command: []*string{new("sh"), new("-c"), new("custom-launch")},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := &armappcontainers.ContainerApp{Properties: &armappcontainers.ContainerAppProperties{
+				Template: &armappcontainers.Template{Containers: []*armappcontainers.Container{{
+					Command: override.command,
+					Args:    override.args,
+				}}},
+			}}
+			_, err := deployedSpringInput(t.Context(), candidate, nil)
+			require.ErrorContains(t, err, "custom application launch")
+		})
+	}
 }
 
 func TestAutomaticDiscoveryBindsActualAttachedIdentityBeforeReturningFinalSelection(t *testing.T) {

@@ -55,7 +55,7 @@ func deployedSpringInput(
 			input.Environment[name] = *variable.Value
 		}
 	}
-	if len(container.Command) != 0 {
+	if len(container.Command) != 0 || len(container.Args) != 0 {
 		var command []string
 		for _, argument := range append(slices.Clone(container.Command), container.Args...) {
 			if argument == nil {
@@ -63,11 +63,14 @@ func deployedSpringInput(
 			}
 			command = append(command, *argument)
 		}
-		jar := slices.Index(command, "-jar")
-		if len(command) < 3 || command[0] != "java" || jar < 1 || jar+1 >= len(command) ||
-			command[jar+1] != "/app/application.jar" {
+		if len(container.Command) == 0 ||
+			len(command) != 3 ||
+			command[0] != "java" ||
+			command[1] != "-jar" ||
+			command[2] != "/app/application.jar" {
 			return input, exterrors.Configuration(
-				"custom application launch scripts cannot establish effective Spring configuration",
+				"custom application launch commands, JVM flags, and command-line arguments are unsupported; " +
+					"configure Spring settings via Container App environment variables",
 			)
 		}
 	}

@@ -171,6 +171,7 @@ func TestSpringConfigurationRejectsUnsafeOrAmbiguousSources(t *testing.T) {
 		"unsupported scheme": "spring.config.import=optional:vault:credential",
 		"placeholder cycle":  "spring.datasource.url=${loop}\nloop=${spring.datasource.url}",
 		"aliases":            "spring.datasource.username=one\nspring.datasource.user-name=two",
+		"profile groups":     "spring.profiles.active=production\nspring.profiles.group.production=postgres\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := springConfigFixture(t, map[string]string{"src/main/resources/application.properties": content})
@@ -182,6 +183,36 @@ func TestSpringConfigurationRejectsUnsafeOrAmbiguousSources(t *testing.T) {
 			require.NotContains(t, err.Error(), "credential")
 		})
 	}
+
+	t.Run("SPRING_APPLICATION_JSON rejected", func(t *testing.T) {
+		root := springConfigFixture(t, map[string]string{
+			"src/main/resources/application.properties": "spring.datasource.url=jdbc:h2:mem:petclinic\n",
+		})
+		_, err := LoadConfiguration(t.Context(), ConfigInput{
+			Root: root,
+			Environment: map[string]string{
+				"SPRING_APPLICATION_JSON": `{"spring":{"datasource":{"url":"jdbc:postgresql://pg.example/petclinic"}}}`,
+			},
+		})
+		require.ErrorContains(t, err, "SPRING_APPLICATION_JSON")
+	})
+
+	t.Run("YAML list spring.config.import loads imported datasource", func(t *testing.T) {
+		root := springConfigFixture(t, map[string]string{
+			"src/main/resources/application.yml": "spring:\n  config:\n    import:\n      - classpath:database.yml\n",
+			"src/main/resources/database.yml": "spring:\n  datasource:\n" +
+				"    url: jdbc:postgresql://pg.example:5432/petclinic?sslmode=verify-full\n" +
+				"    username: imported_app\n",
+		})
+		configuration, err := LoadConfiguration(t.Context(), ConfigInput{Root: root})
+		require.NoError(t, err)
+		urlValue, _, err := configuration.resolve("spring.datasource.url", false)
+		require.NoError(t, err)
+		require.Equal(t, "jdbc:postgresql://pg.example:5432/petclinic?sslmode=verify-full", urlValue)
+		userValue, _, err := configuration.resolve("spring.datasource.username", false)
+		require.NoError(t, err)
+		require.Equal(t, "imported_app", userValue)
+	})
 }
 
 func TestSpringConfigServerImportHonorsOverridePrecedenceAndDisableFlag(t *testing.T) {

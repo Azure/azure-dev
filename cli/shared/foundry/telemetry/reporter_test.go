@@ -34,6 +34,24 @@ func TestReporterForwardsEvent(t *testing.T) {
 	require.Equal(t, Event{Name: "resource.created", Attributes: map[string]string{"mode": "declarative"}}, received)
 }
 
+func TestReporterUsesBackgroundContextWhenNil(t *testing.T) {
+	t.Parallel()
+
+	started := time.Now()
+	called := false
+	reporter := NewReporter(func(ctx context.Context, _ Event) error {
+		called = true
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		require.WithinRange(t, deadline, started.Add(time.Second), time.Now().Add(time.Second))
+		return nil
+	}, nil)
+
+	var nilContext context.Context
+	reporter.Report(nilContext, Event{Name: "resource.created"})
+	require.True(t, called)
+}
+
 func TestReporterBoundsSendWithoutRetry(t *testing.T) {
 	t.Parallel()
 

@@ -20,6 +20,7 @@ type Event struct {
 
 // Reporter records usage events without affecting the caller's command result.
 type Reporter interface {
+	// Report uses a background context when ctx is nil.
 	Report(ctx context.Context, event Event)
 }
 
@@ -32,7 +33,8 @@ type Options struct {
 	// Timeout bounds a send. Non-positive values use the one-second default.
 	Timeout time.Duration
 	// Debug logs failures without attribute values or transport error details.
-	// A nil Debug disables logging.
+	// An adapter that needs to log a bounded transport status code should do so
+	// in SendFunc and leave Debug nil to avoid duplicate logs.
 	Debug func(message string, args ...any)
 }
 
@@ -58,6 +60,9 @@ func NewReporter(send SendFunc, options *Options) Reporter {
 func (r *reporter) Report(ctx context.Context, event Event) {
 	if r.send == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	reportCtx, cancel := context.WithTimeout(ctx, r.timeout)

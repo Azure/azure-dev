@@ -43,6 +43,10 @@ send, not as a transport error. azd still owns host admission, field
 classification, and privacy review. Keep product event builders and their
 static attribute keys in the extension that owns them.
 
+To preserve azd debug diagnostics, log the event name and bounded gRPC status
+code inside the adapter's `SendFunc` and leave `Options.Debug` unset to avoid
+duplicate logs. Do not log attribute values or raw transport errors.
+
 When migrating from the legacy azd reporter, wait for a released shared module
 tag containing `telemetry/` before updating consumers. Preserve the existing
 azd SDK API for consumers that still import it and verify that the core

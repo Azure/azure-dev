@@ -89,6 +89,11 @@ func validateOptimizeCommandFlags(cmd *cobra.Command, flags *optimizeFlags, args
 			"use --goal improve_quality or --goal reduce_cost")
 	}
 	if cmd.Flags().Changed("target-model") {
+		// An explicit empty value such as --target-model "" parses to an empty slice.
+		if len(flags.targetModels) == 0 {
+			return exterrors.Validation(exterrors.CodeInvalidParameter,
+				"--target-model must not be empty", "supply a model deployment name or omit the flag")
+		}
 		for _, model := range flags.targetModels {
 			if strings.TrimSpace(model) == "" {
 				return exterrors.Validation(exterrors.CodeInvalidParameter,

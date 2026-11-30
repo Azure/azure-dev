@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -710,6 +711,8 @@ func TestOptimizeGoalAndTargetModelFlagValidation(t *testing.T) {
 	}{
 		{"invalid goal", []string{"--goal", "faster"}, "--goal must be"},
 		{"empty target model", []string{"--target-model", " "}, "--target-model must not be empty"},
+		{"empty quoted target model", []string{"--target-model", ""}, "--target-model must not be empty"},
+		{"empty assigned target model", []string{"--target-model="}, "--target-model must not be empty"},
 		{"goal with config", []string{"--config", configFile, "--goal", "reduce_cost"},
 			"--goal cannot be combined with --config"},
 		{"target model with config", []string{"--config", configFile, "--target-model", "mini"},
@@ -768,12 +771,15 @@ func TestApplyOverrides_HostedRequestFileUsesLocalBaseline(t *testing.T) {
 		name, baseline, wantPrompt string
 		wantSkills                 int
 		wantWarning                string
+		wantModel                  string
 	}{
-		{"fills omitted values", `{"current_model":"baseline"}`, "Local prompt.", 1, ""},
+		{"fills omitted values", `{"current_model":"baseline"}`, "Local prompt.", 1, "", "baseline"},
 		{"local values win", `{"current_model":"baseline","system_prompt":"Authored.","skills":[]}`,
-			"Local prompt.", 1, "baseline_agent_configuration system_prompt, skills in the request file"},
+			"Local prompt.", 1, "baseline_agent_configuration system_prompt, skills in the request file", "baseline"},
 		{"matching authored values are not reported",
-			`{"current_model":"baseline","system_prompt":"Local prompt."}`, "Local prompt.", 1, ""},
+			`{"current_model":"baseline","system_prompt":"Local prompt."}`, "Local prompt.", 1, "", "baseline"},
+		{"environment default fills a missing model", `{"system_prompt":"Local prompt."}`,
+			"Local prompt.", 1, "", "env-default"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -789,7 +795,8 @@ func TestApplyOverrides_HostedRequestFileUsesLocalBaseline(t *testing.T) {
 			require.NoError(t, err)
 
 			var notices bytes.Buffer
-			action := &OptimizeAction{flags: &optimizeFlags{}, noPrompt: true, noticeWriter: &notices}
+			action := &OptimizeAction{flags: &optimizeFlags{}, noPrompt: true, noticeWriter: &notices,
+				deployedModel: func(context.Context) string { return "env-default" }}
 			require.NoError(t, action.applyOverrides(t.Context(), cfg, project))
 			request, _, err := cfg.ToRequest()
 			require.NoError(t, err)
@@ -801,7 +808,7 @@ func TestApplyOverrides_HostedRequestFileUsesLocalBaseline(t *testing.T) {
 
 			baseline := request.OptimizationConfiguration.BaselineAgentConfiguration
 			require.NotNil(t, baseline)
-			assert.Equal(t, "baseline", baseline.CurrentModel)
+			assert.Equal(t, tt.wantModel, baseline.CurrentModel)
 			assert.Equal(t, tt.wantPrompt, baseline.SystemPrompt)
 			require.NotNil(t, baseline.Skills)
 			assert.Len(t, baseline.Skills, tt.wantSkills)
@@ -1118,4 +1125,28 @@ func TestSubmitJobSavesBaselineOnlyWhenAccepted(t *testing.T) {
 			assert.Empty(t, cfg.Agent.ConfigFile)
 		})
 	}
+}
+
+func TestPromptAgentServingModelResolvesDeployment(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, model string
+		env         map[string]string
+		want        string
+	}{
+		{"literal deployment", "gpt-4.1", nil, "gpt-4.1"},
+		{"environment reference", "${PROMPT_MODEL}", map[string]string{"PROMPT_MODEL": "gpt-4o"}, "gpt-4o"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service := &azdext.ServiceConfig{Name: "agent", Host: AiAgentHost,
+				AdditionalProperties: mustStruct(t, map[string]any{
+					"kind": "prompt", "name": "agent", "model": tt.model, "instructions": "Help.",
+				})}
+			project := &azdext.ProjectConfig{Path: t.TempDir(),
+				Services: map[string]*azdext.ServiceConfig{"agent": service}}
+			assert.Equal(t, tt.want, promptAgentServingModel(project, service, tt.env))
+		})
+	}
+	assert.Empty(t, promptAgentServingModel(nil, nil, nil))
 }

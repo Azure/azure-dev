@@ -180,11 +180,11 @@ func TestResolveOptimizeTargetModels_NilClient(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{Options: &optconfig.Options{}}
-	err := resolveOptimizeTargetModels(t.Context(), nil, cfg, "", false)
+	err := resolveOptimizeTargetModels(t.Context(), nil, cfg, "", "", false)
 	assert.NoError(t, err) // silently skips
 	assert.Nil(t, cfg.Options.OptimizationConfig)
 
-	err = resolveOptimizeTargetModels(t.Context(), nil, cfg, "", true)
+	err = resolveOptimizeTargetModels(t.Context(), nil, cfg, "", "", true)
 	assert.ErrorContains(t, err, "cannot prompt")
 }
 

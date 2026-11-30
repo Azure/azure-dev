@@ -28,6 +28,7 @@ import (
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/agents/optconfig"
 	"azureaiagent/internal/pkg/agents/optimize_api"
+	"azureaiagent/internal/pkg/paths"
 	projectpkg "azureaiagent/internal/project"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -242,6 +243,12 @@ When run without a subcommand, submits an optimization job.
 Use --eval to reuse an agent-targeted evaluation from an azure.ai.eval service,
 or --eval-config to select an evaluation configuration file.
 Use --config for an optimization request file (YAML or JSON).
+In an azd project, agent and prompt requests target the local agent service
+(selected with --agent or matched by deployed name): its deployed name and version
+replace the request's target, and a hosted agent's local baseline replaces authored
+baseline values, with a warning, even with --no-prompt. Outside a project, or for
+skill requests without --agent, the request's target is sent as authored.
+Optimization can call the agent's tools with its permissions.
 Skill optimization requires --config with type skill_optimization and a trace window.
 It uses recorded feedback without requiring a dataset or a new evaluation run.
 Generated skill versions are not automatically attached or deployed to an agent.
@@ -328,6 +335,9 @@ Legacy agent eval.yaml files are not supported.`,
 	return cmd
 }
 
+// optimizeLearnMoreURL documents what agent optimization runs and changes.
+const optimizeLearnMoreURL = "https://learn.microsoft.com/azure/foundry/agents/how-to/optimize-agent-targets"
+
 // OptimizeAction implements the optimize (submit job) command.
 type OptimizeAction struct {
 	flags        *optimizeFlags
@@ -335,8 +345,12 @@ type OptimizeAction struct {
 	noPrompt     bool
 	serviceName  string // azd service name for per-agent env key derivation
 	promptAgent  bool   // deployed prompt agents use the service-side definition
+	project      *azdext.ProjectConfig
+	service      *azdext.ServiceConfig
 	client       *optimize_api.OptimizeClient
 	noticeWriter io.Writer
+	// deployedModel returns the environment's default model deployment; nil uses the azd environment.
+	deployedModel func(ctx context.Context) string
 }
 
 // Run resolves inputs, submits a GA optimization job, and optionally polls for results.
@@ -362,8 +376,11 @@ func (a *OptimizeAction) Run(ctx context.Context, cmd *cobra.Command) error {
 			"  Skills are not automatically attached or deployed to an agent.\n\n", color.CyanString("Note:"))
 	} else {
 		fmt.Fprintf(out, "\n  %s Optimization creates candidate agents as draft versions.\n"+
-			"  Your live agent versions are not affected until you explicitly deploy a candidate.\n\n",
+			"  Your live agent versions are not affected until you explicitly deploy a candidate.\n",
 			color.CyanString("Note:"))
+		fmt.Fprintf(out, "  %s\n  Learn more: %s\n\n",
+			output.WithWarningFormat("Your agent's tools and permissions may be used during optimization."),
+			optimizeLearnMoreURL)
 	}
 	endpoint, err := a.flags.resolve(ctx, a.envName)
 	if err != nil {
@@ -496,6 +513,7 @@ func (a *OptimizeAction) resolveConfig(
 		agentProject = resolved.agentProject
 		a.serviceName = resolved.serviceName
 		a.promptAgent = resolved.promptAgent
+		a.project, a.service = resolved.project, resolved.service
 
 		return cfg, a.flags.configFile, agentProject, nil
 	}
@@ -510,6 +528,7 @@ func (a *OptimizeAction) resolveConfig(
 	agentProject = resolved.agentProject
 	a.serviceName = resolved.serviceName
 	a.promptAgent = resolved.promptAgent
+	a.project, a.service = resolved.project, resolved.service
 
 	var choices []optimizeEvalChoice
 	if a.flags.evalConfigFile != "" {
@@ -745,7 +764,36 @@ func (a *OptimizeAction) resolveGoalAndTargetModels(
 	if a.promptAgent && !reduceCost {
 		return nil
 	}
-	return resolveOptimizeTargetModels(ctx, azdClient, cfg, a.envName, reduceCost)
+	currentModel := cfg.Agent.Model
+	if a.promptAgent && azdClient != nil {
+		// Prompt agents send no baseline model, so resolve the serving model only to exclude it from the picker.
+		envValues, _ := promptEnvValues(ctx, azdClient, a.envName)
+		currentModel = promptAgentServingModel(a.project, a.service, envValues)
+	}
+	return resolveOptimizeTargetModels(ctx, azdClient, cfg, a.envName, currentModel, reduceCost)
+}
+
+// promptAgentServingModel resolves a prompt agent's model deployment the same way deploy does.
+// It returns an empty string when the model cannot be resolved.
+func promptAgentServingModel(
+	project *azdext.ProjectConfig,
+	service *azdext.ServiceConfig,
+	envValues map[string]string,
+) string {
+	if project == nil || service == nil {
+		return ""
+	}
+	serviceDir, _ := paths.JoinAllowRoot(project.Path, service.RelativePath)
+	definition, isPrompt, err := promptDefinitionForService(service, project.Path, serviceDir)
+	if err != nil || !isPrompt {
+		return ""
+	}
+	model, err := projectpkg.ResolvePromptAgentModel(
+		definition.Model, service, project.GetServices(), project.Path, envValues)
+	if err != nil {
+		return ""
+	}
+	return model
 }
 
 // targetModelSearchSpace trims and de-duplicates --target-model values.
@@ -814,17 +862,14 @@ func (a *OptimizeAction) mergeRequestBaseline(ctx context.Context, cfg *Optimize
 			*path = filepath.Join(agentProject, *path)
 		}
 	}
-	if cfg.Agent.Model == "" {
-		if azdClient, err := azdext.NewAzdClient(); err == nil {
-			defer azdClient.Close()
-			cfg.Agent.Model = getDeployedModelFromEnv(ctx, azdClient, a.envName)
-		}
-	}
-
 	var replaced []string
-	if cfg.Agent.Model == "" {
+	switch {
+	case cfg.Agent.Model == "" && authored.CurrentModel != "":
 		cfg.Agent.Model = authored.CurrentModel
-	} else if authored.CurrentModel != "" && authored.CurrentModel != cfg.Agent.Model {
+	case cfg.Agent.Model == "":
+		// The environment-wide default is only a fallback when neither baseline names a model.
+		cfg.Agent.Model = a.environmentModel(ctx)
+	case authored.CurrentModel != "" && authored.CurrentModel != cfg.Agent.Model:
 		replaced = append(replaced, "current_model")
 	}
 	if cfg.Agent.Instruction.IsEmpty() {
@@ -849,6 +894,19 @@ func (a *OptimizeAction) mergeRequestBaseline(ctx context.Context, cfg *Optimize
 		a.warn("baseline_agent_configuration %s in the request file differ from the local agent project; "+
 			"using the local values", strings.Join(replaced, ", "))
 	}
+}
+
+// environmentModel returns the azd environment's default model deployment, if any.
+func (a *OptimizeAction) environmentModel(ctx context.Context) string {
+	if a.deployedModel != nil {
+		return a.deployedModel(ctx)
+	}
+	azdClient, err := azdext.NewAzdClient()
+	if err != nil {
+		return ""
+	}
+	defer azdClient.Close()
+	return getDeployedModelFromEnv(ctx, azdClient, a.envName)
 }
 
 // localSkillDir returns the agent project's local skills directory, if any.

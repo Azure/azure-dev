@@ -2302,6 +2302,23 @@ optimization_configuration:
     model_search_space: [gpt-4.1-mini, gpt-4.1-nano]
 ```
 
+## Optimization request files and the local agent
+
+In an azd project, an agent or prompt optimization `--config` request targets the
+local agent service: the one selected with `--agent`, the one whose deployed name
+matches the request, or the only agent service. Its deployed name and version
+replace the request's `target_configuration`, with a warning when they differ.
+For hosted agents, the local baseline (`.agent_configs/baseline`, then `skills/`)
+replaces authored `baseline_agent_configuration` values, including with
+`--no-prompt`; authored values fill only parts the local project lacks, and
+`AZURE_AI_MODEL_DEPLOYMENT_NAME` is used only when neither names a model.
+Outside an azd project, the request is sent as authored. Skill optimization
+requests keep their authored target unless `--agent` selects a service.
+
+Optimization runs your agent, so its tools and permissions may be used during
+optimization. See
+[Optimize agent instructions, skills, tools, and models](https://learn.microsoft.com/azure/foundry/agents/how-to/optimize-agent-targets).
+
 ## Skill optimization from traces
 
 Use the existing optimization job API to learn reusable skills from recorded agent

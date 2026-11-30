@@ -399,13 +399,14 @@ func promptOptimizeGoal(ctx context.Context, azdClient *azdext.AzdClient) (strin
 
 // resolveOptimizeTargetModels prompts the user to select model candidates
 // for optimization. Fetches actual deployments from the
-// Foundry project and allows multi-select. When required (reduce_cost),
+// Foundry project, excludes currentModel, and allows multi-select. When required (reduce_cost),
 // the opt-in question is skipped and at least one model must be selected.
 func resolveOptimizeTargetModels(
 	ctx context.Context,
 	azdClient *azdext.AzdClient,
 	cfg *OptimizeConfig,
 	envName string,
+	currentModel string,
 	required bool,
 ) error {
 	if azdClient == nil {
@@ -416,8 +417,6 @@ func resolveOptimizeTargetModels(
 		}
 		return nil
 	}
-
-	currentModel := cfg.Agent.Model
 
 	if !required {
 		resp, promptErr := azdClient.Prompt().Confirm(ctx, &azdext.ConfirmRequest{

@@ -4,6 +4,12 @@ When run without a subcommand, submits an optimization job.
 Use --eval to reuse an agent-targeted evaluation from an azure.ai.eval service,
 or --eval-config to select an evaluation configuration file.
 Use --config for an optimization request file (YAML or JSON).
+In an azd project, agent and prompt requests target the local agent service
+(selected with --agent or matched by deployed name): its deployed name and version
+replace the request's target, and a hosted agent's local baseline replaces authored
+baseline values, with a warning, even with --no-prompt. Outside a project, or for
+skill requests without --agent, the request's target is sent as authored.
+Optimization can call the agent's tools with its permissions.
 Skill optimization requires --config with type skill_optimization and a trace window.
 It uses recorded feedback without requiring a dataset or a new evaluation run.
 Generated skill versions are not automatically attached or deployed to an agent.

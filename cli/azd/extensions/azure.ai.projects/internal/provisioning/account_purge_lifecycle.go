@@ -43,6 +43,55 @@ type accountPurgeTarget struct {
 	Location   string `json:"location"`
 }
 
+func (p *FoundryProvisioningProvider) confirmProvisionWithAccountPurge(ctx context.Context) error {
+	if p.azdClient == nil {
+		return nil
+	}
+	saved, err := p.azdClient.Environment().GetConfig(ctx, &azdext.GetConfigRequest{
+		EnvName: p.envName, Path: accountPurgeConfigKey,
+	})
+	if err != nil {
+		return fmt.Errorf("read account purge recovery state before provisioning: %w", err)
+	}
+	if !saved.GetFound() {
+		return nil
+	}
+	const warning = "A cleanup recovery record remains from a previous azd down. " +
+		"Continuing may cause future cleanup to use the previous Account list or fail if the record no longer matches " +
+		"the current configuration.\n\n" +
+		"We recommend completing the previous cleanup with azd down, or azd down --purge for permanent deletion.\n" +
+		"If the record is no longer needed, cancel provisioning and remove it manually:\n" +
+		"azd env config unset " + accountPurgeConfigKey + " --environment \"<environment>\"\n\n" +
+		"Removing the record does not clean up cloud resources, and its recovery information will be lost."
+	confirmationRequired := exterrors.Validation(
+		exterrors.CodeInvalidServiceConfig,
+		"provisioning with a cleanup recovery record requires interactive confirmation",
+		warning+"\n\nRe-run interactively to confirm whether to continue provisioning.",
+	)
+	if azdext.DetectInteractive().NoPrompt {
+		return confirmationRequired
+	}
+	response, err := p.azdClient.Prompt().Confirm(ctx, &azdext.ConfirmRequest{
+		Options: &azdext.ConfirmOptions{
+			Message:      warning + "\n\nContinue provisioning?",
+			DefaultValue: new(false),
+		},
+	})
+	if err != nil {
+		if exterrors.IsCancellation(err) {
+			return exterrors.Cancelled("provisioning cancelled")
+		}
+		if exterrors.IsPromptRequired(err) {
+			return confirmationRequired
+		}
+		return fmt.Errorf("prompting to provision with account purge recovery state: %w", err)
+	}
+	if !response.GetValue() {
+		return exterrors.Cancelled("provisioning cancelled")
+	}
+	return nil
+}
+
 func (p *FoundryProvisioningProvider) validateAccountPurgeRecord(record *accountPurgeRecord) error {
 	if record.Version != 1 || p.envName == "" || record.EnvironmentName != p.envName ||
 		record.IsLayer != p.isLayer || record.LayerName != p.infraName ||
@@ -218,8 +267,6 @@ func (p *FoundryProvisioningProvider) persistAccountPurge(
 		}
 		p.accountPurge = &record
 	}
-	// A recovered create-mode registry binding must also survive deletion of
-	// its Project, including when the registry-reuse preview is disabled.
 	return p.persistRecoveredACRBinding(ctx)
 }
 

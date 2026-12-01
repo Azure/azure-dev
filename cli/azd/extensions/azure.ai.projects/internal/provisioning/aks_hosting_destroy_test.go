@@ -654,15 +654,17 @@ func TestDestroyBYOAKSPurgeRetainsRecoveredCreateACRWithoutPreview(t *testing.T)
 	require.ErrorContains(t, err, "cleanup denied")
 	require.Nil(t, result)
 	require.False(t, f.live[hostingDestroyAccountA])
-	require.NotEmpty(t, f.env.config[synthesis.ACRBindingConfigKey])
+	require.NotContains(t, f.env.config, synthesis.ACRBindingConfigKey)
 	require.NotEmpty(t, f.env.config[hostingDestroyPurgeKey])
 	var saved accountPurgeRecord
 	require.NoError(t, json.Unmarshal(f.env.config[hostingDestroyPurgeKey], &saved))
 	require.NotNil(t, saved.ACRBinding)
 	assert.Equal(t, registryID, saved.ACRBinding.RegistryResourceID)
 	assert.Equal(t, hostingDestroyProjectA, saved.ACRBinding.ProjectResourceID)
+	assert.Equal(t, "project-principal", saved.ACRBinding.PrincipalID)
 	f.failAt = ""
 	retry := f.provider(t)
+	require.Nil(t, retry.acrBinding, "normal lifecycle loading must not read a teardown-only binding")
 	retry.acrRequest = request
 	result, err = retry.Destroy(t.Context(),
 		&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})

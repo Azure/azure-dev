@@ -1496,6 +1496,9 @@ func (p *FoundryProvisioningProvider) Deploy(
 			Outputs: p.existingProjectReuseOutputs(),
 		}}, nil
 	}
+	if err := p.confirmProvisionWithAccountPurge(ctx); err != nil {
+		return nil, err
+	}
 	progress("Preparing Foundry provisioning template...")
 
 	// provision.network_mode telemetry: none | byo | managed. Lets us measure

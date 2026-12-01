@@ -12,6 +12,15 @@
     ]
   },
   {
+    "model": "meta-models/Muse-Glimmer-30B",
+    "renderers": [
+      "muse_glimmer",
+      "muse_glimmer_xhigh",
+      "muse_glimmer_medium",
+      "muse_glimmer_low"
+    ]
+  },
+  {
     "model": "Qwen/Qwen3.8-27B",
     "renderers": [
       "qwen3_8_low_reasoning",

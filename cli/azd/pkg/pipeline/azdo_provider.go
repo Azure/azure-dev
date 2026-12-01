@@ -728,9 +728,10 @@ func (p *AzdoScmProvider) GitPush(
 		pushErr := &errorhandler.ErrorWithSuggestion{
 			Err:     fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
 			Message: "Couldn't confirm that the push to Azure DevOps succeeded, so azd didn't queue a pipeline run.",
-			Suggestion: "Check git's output above and the branch in Azure DevOps. If the commit is there, check its " +
-				"pipeline runs before you start another one. If the branch requires a pull request, run " +
-				"'git push <remote> HEAD:<new-branch>' in the project's repository and open a pull request.",
+			Suggestion: fmt.Sprintf("Check git's output above and the branch in Azure DevOps. If the commit is there, "+
+				"check its pipeline runs before you start another one. If '%s' requires a pull request, run "+
+				"'git push %s HEAD:<new-branch>' in the project's repository and open a pull request into '%s'.",
+				branchName, remoteName, branchName),
 		}
 		if !p.pushUsesPat(ctx, gitRepo, remoteName, pat, remoteAndPatUrl, originalUrl) {
 			// The PAT is only injected for push URLs written as https://<org>@dev.azure.com/. Any other form can use a

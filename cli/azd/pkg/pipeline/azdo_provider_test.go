@@ -238,6 +238,8 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		require.Contains(t, suggestion.Message, "Couldn't confirm that the push to Azure DevOps succeeded")
 		require.Contains(t, suggestion.Err.Error(), "git push origin main")
 		require.Contains(t, suggestion.Suggestion, "pull request")
+		require.Contains(t, suggestion.Suggestion, "'git push origin HEAD:<new-branch>'")
+		require.Contains(t, suggestion.Suggestion, "into 'main'")
 	})
 }
 

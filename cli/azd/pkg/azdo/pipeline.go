@@ -391,6 +391,11 @@ func queueValidationMessages(err error) []string {
 	return messages
 }
 
+// IsQueueRejected reports whether Azure DevOps rejected the queue request and returned validation results for it.
+func IsQueueRejected(err error) bool {
+	return len(queueValidationMessages(err)) > 0
+}
+
 // IsMissingSetupAzdTask identifies the missing task in Azure DevOps validation results.
 func IsMissingSetupAzdTask(err error) bool {
 	for _, message := range queueValidationMessages(err) {

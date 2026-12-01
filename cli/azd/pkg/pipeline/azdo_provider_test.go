@@ -235,7 +235,7 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		require.True(t, noRetry, "a rejected push with the PAT in the URL cannot be fixed by pushing again")
 		suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 		require.True(t, ok)
-		require.Contains(t, suggestion.Message, "Couldn't push changes to Azure DevOps")
+		require.Contains(t, suggestion.Message, "Couldn't confirm that the push to Azure DevOps succeeded")
 		require.Contains(t, suggestion.Err.Error(), "git push origin main")
 		require.Contains(t, suggestion.Suggestion, "pull request")
 	})
@@ -267,7 +267,7 @@ func Test_azdo_provider_GitPush_keepsRetryWithoutPatInUrl(t *testing.T) {
 			require.False(t, noRetry, "git may have used a cached credential that a retry can refresh")
 			suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 			require.True(t, ok)
-			require.Contains(t, suggestion.Message, "Couldn't push changes to Azure DevOps")
+			require.Contains(t, suggestion.Message, "Couldn't confirm that the push to Azure DevOps succeeded")
 		})
 	}
 }
@@ -452,11 +452,18 @@ func Test_queueErrorWithSuggestion(t *testing.T) {
 	require.NotContains(t, suggestion.Suggestion, "Install azd")
 	require.Empty(t, suggestion.Links)
 
+	require.Contains(t, suggestion.Message, "couldn't queue the pipeline run.")
+	require.Contains(t, suggestion.Suggestion, "run the pipeline in Azure DevOps")
+
 	err = queueErrorWithSuggestion(errors.New("unrelated failure mentioning 'setup-azd'"))
 	suggestion, ok = errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 	require.True(t, ok)
 	require.NotContains(t, suggestion.Suggestion, "Install azd")
 	require.Empty(t, suggestion.Links)
+	// Without validation results Azure DevOps may already have accepted the run, so do not tell the user to queue again.
+	require.Contains(t, suggestion.Message, "couldn't confirm that the pipeline run was queued")
+	require.Contains(t, suggestion.Suggestion, "run history")
+	require.NotContains(t, suggestion.Suggestion, "run the pipeline in Azure DevOps")
 }
 
 func getEmptyAzdoScmProviderTestHarness(envManager environment.Manager, console input.Console) *AzdoScmProvider {

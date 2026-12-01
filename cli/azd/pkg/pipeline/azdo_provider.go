@@ -652,19 +652,21 @@ func afterPushError(step string, err error) error {
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 		Err:     fmt.Errorf("%s: %w", step, err),
 		Message: fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
-		Suggestion: "Fix the error below. The commit is already pushed, so check the branch's build validation " +
-			"policy in Azure DevOps before you run 'azd pipeline config' again.",
+		Suggestion: "Fix the error below, then check the branch's build validation policy in Azure DevOps and " +
+			"run the pipeline there. Running 'azd pipeline config' again would push the branch again, which a " +
+			"protected branch can reject.",
 	}}
 }
 
-// queueErrorWithSuggestion reports a queue request that Azure DevOps rejected after the push succeeded. Only a
-// missing 'setup-azd' task gets the extension advice; any other reason is shown as Azure DevOps gave it.
+// queueErrorWithSuggestion reports a queue request that failed after the push succeeded. A missing 'setup-azd' task
+// gets the extension advice. A rejection with other validation results is shown as Azure DevOps gave it. Any other
+// failure may have been accepted by Azure DevOps before the error, so the user is told to check the run history.
 func queueErrorWithSuggestion(err error) error {
 	message := "Changes were pushed, but azd couldn't queue the pipeline run."
-	suggestion := "Fix the error below, then check the pipeline's run history in Azure DevOps before you start " +
-		"another run, because Azure DevOps may already have accepted this one."
+	suggestion := "Fix the error below, then run the pipeline in Azure DevOps."
 	var links []errorhandler.ErrorLink
-	if azdo.IsMissingSetupAzdTask(err) {
+	switch {
+	case azdo.IsMissingSetupAzdTask(err):
 		message = "Changes were pushed, but azd couldn't queue the pipeline run because the 'setup-azd' task " +
 			"isn't installed."
 		suggestion = "Install the 'Install azd' extension (ms-azuretools.azd) in your Azure DevOps organization, " +
@@ -672,6 +674,10 @@ func queueErrorWithSuggestion(err error) error {
 			"commented-out Bash install step in azure-dev.yml."
 		links = []errorhandler.ErrorLink{{URL: "https://marketplace.visualstudio.com/items?itemName=ms-azuretools.azd",
 			Title: "Install azd (Azure DevOps extension)"}}
+	case !azdo.IsQueueRejected(err):
+		message = "Changes were pushed, but azd couldn't confirm that the pipeline run was queued."
+		suggestion = "Check the pipeline's run history in Azure DevOps before you start another run, because " +
+			"Azure DevOps may have accepted this one."
 	}
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 		Err:        fmt.Errorf("queuing the pipeline run: %w", err),
@@ -711,13 +717,13 @@ func (p *AzdoScmProvider) GitPush(
 	).WithInteractive(true)
 	if _, err := p.commandRunner.Run(ctx, runArgs); err != nil {
 		// Queuing the pipeline after a failed push would run the old code and report success.
+		// A failed push may still have reached the server, so the message does not say the remote is unchanged.
 		pushErr := &errorhandler.ErrorWithSuggestion{
 			Err:     fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
-			Message: "Couldn't push changes to Azure DevOps, so azd didn't queue a pipeline run.",
-			Suggestion: fmt.Sprintf(
-				"Check git's output above. If '%s' requires a pull request, push to a new branch with "+
-					"'git -C %q push %s HEAD:<new-branch>' and open a pull request.",
-				branchName, gitRepo.gitProjectPath, remoteName),
+			Message: "Couldn't confirm that the push to Azure DevOps succeeded, so azd didn't queue a pipeline run.",
+			Suggestion: "Check git's output above and the branch in Azure DevOps. If the commit is there, check its " +
+				"pipeline runs before you start another one. If the branch requires a pull request, run " +
+				"'git push <remote> HEAD:<new-branch>' in the project's repository and open a pull request.",
 		}
 		if !p.pushUsesPat(ctx, gitRepo, remoteName, pat, remoteAndPatUrl, originalUrl) {
 			// The PAT is only injected for push URLs written as https://<org>@dev.azure.com/. Any other form can use a

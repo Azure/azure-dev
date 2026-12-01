@@ -14,7 +14,6 @@ on:
   roles: all
 concurrency:
   group: "gh-aw-${{ github.workflow }}-${{ github.event.issue.number || github.event.inputs.issue_number || github.run_id }}"
-  job-discriminator: ${{ github.event.issue.number || github.event.inputs.issue_number || github.run_id }}
 permissions:
   contents: read
   copilot-requests: write

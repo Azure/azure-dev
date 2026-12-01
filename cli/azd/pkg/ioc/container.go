@@ -36,12 +36,9 @@ var (
 // of the same singleton are not synchronized.
 //
 // WARNING: a resolver must NEVER register a new dependency into the container. Finish registering
-// before you resolve. Registering from inside a resolver deadlocks when the resolver is run by
-// [NestedContainer.RegisterSingletonAndInvoke]. In any other case, the resolution that's already
-// running can't see the new registration.
+// before you resolve. The resolution that's already running can't see the new registration.
 type NestedContainer struct {
-	// bindingsMu protects inner and scopedBindings. It is held while an eager singleton resolver runs,
-	// but not while lazy resolvers run.
+	// bindingsMu protects inner and scopedBindings. It is never held while a resolver runs.
 	bindingsMu sync.RWMutex
 
 	// scopedBindings are bindings that we'll "replay" when we clone and create a new scope under
@@ -265,32 +262,6 @@ func (c *NestedContainer) MustRegisterSingleton(resolveFn any) {
 	if err := c.RegisterSingleton(resolveFn); err != nil {
 		panic(err)
 	}
-}
-
-// RegisterSingletonAndInvoke instantiates a singleton before registering it.
-// If the resolver fails, any existing registration remains in place.
-// WARNING: the resolver runs while registration is locked. It must not register a new dependency, or
-// call back into the container in any other way, or it deadlocks. See [NestedContainer].
-func (c *NestedContainer) RegisterSingletonAndInvoke(resolveFn any) error {
-	resultType := extractResolverType(resolveFn)
-	if resultType == nil {
-		return errInvalidResolver
-	}
-
-	c.bindingsMu.Lock()
-	defer c.bindingsMu.Unlock()
-
-	clonedContainer := cloneForRegistration(c.inner, resultType)
-
-	// we need to lock around this call because it can (if it's the first call) mutate the
-	// 'name' map (c[type][name]). To make that safe, we resolve the singleton using our
-	// copy of the container and then swap it in.
-	if err := clonedContainer.Singleton(resolveFn); err != nil {
-		return err
-	}
-
-	c.inner = clonedContainer
-	return nil
 }
 
 // Registers a named resolver with a singleton lifetime

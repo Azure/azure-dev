@@ -573,39 +573,6 @@ func Test_extractResolverType(t *testing.T) {
 	})
 }
 
-// ---------- RegisterSingletonAndInvoke ----------
-
-func Test_RegisterSingletonAndInvoke(t *testing.T) {
-	t.Parallel()
-
-	t.Run("Success", func(t *testing.T) {
-		t.Parallel()
-		c := NewNestedContainer(nil)
-		err := c.RegisterSingletonAndInvoke(func() *counterService {
-			return &counterService{calls: 7}
-		})
-		require.NoError(t, err)
-
-		var inst *counterService
-		err = c.Resolve(&inst)
-		require.NoError(t, err)
-		require.Equal(t, 7, inst.calls)
-	})
-
-	t.Run("ErrorOnInvalidResolver", func(t *testing.T) {
-		t.Parallel()
-		c := NewNestedContainer(nil)
-		err := c.RegisterSingletonAndInvoke("not-a-func")
-		require.Error(t, err)
-	})
-
-	t.Run("ErrorOnResolverWithoutResult", func(t *testing.T) {
-		t.Parallel()
-		c := NewNestedContainer(nil)
-		require.ErrorIs(t, c.RegisterSingletonAndInvoke(func() {}), errInvalidResolver)
-	})
-}
-
 // ---------- RegisterSingleton (error-returning) ----------
 
 func Test_Singleton_CachedAcrossLaterRegistrations(t *testing.T) {

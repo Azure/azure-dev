@@ -4,7 +4,6 @@
 package ioc
 
 import (
-	"errors"
 	"sync"
 	"testing"
 
@@ -131,58 +130,4 @@ func TestNewScopeWhileRegistering(t *testing.T) {
 	require.NoError(t, laterScope.Resolve(&laterInstance))
 	require.NotNil(t, laterInstance)
 	require.NotSame(t, parentInstance, laterInstance)
-}
-
-func TestEagerRegistrationPublishesConcurrentRegistrations(t *testing.T) {
-	c := NewNestedContainer(nil)
-	type eagerService struct{}
-	type lazyService struct{}
-
-	var eagerErr, lazyErr error
-	runConcurrently(func() {
-		eagerErr = c.RegisterSingletonAndInvoke(func() eagerService { return eagerService{} })
-	}, func() {
-		lazyErr = c.RegisterTransient(func() lazyService { return lazyService{} })
-	})
-
-	require.NoError(t, eagerErr)
-	require.NoError(t, lazyErr)
-
-	var eager eagerService
-	require.NoError(t, c.Resolve(&eager))
-	var lazy lazyService
-	require.NoError(t, c.Resolve(&lazy))
-}
-
-func TestFailedEagerReplacementKeepsPriorBinding(t *testing.T) {
-	c := NewNestedContainer(nil)
-	type service struct{ name string }
-	prior := new(service{name: "prior"})
-	RegisterInstance(c, prior)
-
-	resolverErr := errors.New("replacement failed")
-	err := c.RegisterSingletonAndInvoke(func() (*service, error) {
-		return nil, resolverErr
-	})
-	require.ErrorIs(t, err, resolverErr)
-
-	var resolved *service
-	require.NoError(t, c.Resolve(&resolved))
-	require.Same(t, prior, resolved)
-}
-
-func TestEagerReplacementResolvesPriorBindingThroughTransient(t *testing.T) {
-	c := NewNestedContainer(nil)
-	type service struct{ name string }
-	type dependency struct{ service *service }
-	RegisterInstance(c, new(service{name: "prior"}))
-	c.MustRegisterTransient(func(s *service) dependency { return dependency{service: s} })
-
-	require.NoError(t, c.RegisterSingletonAndInvoke(func(dep dependency) *service {
-		return new(service{name: dep.service.name + " replacement"})
-	}))
-
-	var resolved *service
-	require.NoError(t, c.Resolve(&resolved))
-	require.Equal(t, "prior replacement", resolved.name)
 }

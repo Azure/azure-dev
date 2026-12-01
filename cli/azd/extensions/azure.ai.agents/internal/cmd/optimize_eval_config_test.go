@@ -782,6 +782,7 @@ func TestOptimizeRequestFileCrossProject(t *testing.T) {
 			wantVersion: "8"},
 		{name: "other project keeps the authored request",
 			projectEndpoint: "https://other.services.ai.azure.com/api/projects/prod", wantCross: true, wantVersion: "4"},
+		//nolint:gosec // G101: fake URL credentials are used only to verify the endpoint is not echoed.
 		{name: "other project rejects --agent", agentFlag: "assistant",
 			projectEndpoint: "https://user:secret@other.services.ai.azure.com/api/projects/prod?sig=token",
 			wantCross:       true, wantErr: "targets a different Foundry project"},

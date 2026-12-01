@@ -162,11 +162,23 @@ endpoint URL.
 
 **Contract**: Registration and resolution can run concurrently, for example
 extension gRPC services registering providers while another extension's request
-resolves services. 
+resolves services. Registration publishes a modified copy of the bindings, so a
+resolve never reads a map that is being written.
+
+> [!WARNING]
+> **A resolver must never register a new dependency into the container.** Finish
+> registering before you resolve. If a resolver run by `RegisterSingletonAndInvoke`
+> registers, it deadlocks, because that resolver runs while the write lock is held.
+> In any other resolver, the registration isn't visible to the resolution that's
+> already running, because each `Resolve`, `Invoke`, or `Fill` call uses one
+> snapshot of the bindings.
 
 **Issues**: 
 Problem: concurrent first resolution of the same singleton (including a scoped binding within one scope) races on the binding's instance cache.
 Workaround: Resolve shared instances before starting concurrent work.
+
+Problem: `RegisterSingletonAndInvoke` runs its resolver while holding the write lock, so a resolver that calls back into the container in any way deadlocks.
+Workaround: None needed today. Its only caller registers `FlagsResolver` functions, which depend only on `*cobra.Command` and `*internal.GlobalCommandOptions`.
 
 ---
 

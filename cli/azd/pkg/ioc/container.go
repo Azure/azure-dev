@@ -5,6 +5,8 @@
 // 1. Easier usage of lazy type resolvers and ability to register specific type instances
 // 2. Support for hierarchical/nested containers to resolve types from parent containers
 // 3. Helper methods for easier/streamlined usage of of the IoC container
+//
+// WARNING: a resolver must never register a new dependency into the container. See [NestedContainer].
 package ioc
 
 import (
@@ -32,6 +34,11 @@ var (
 // Used for more complex registration scenarios such as scop based registration/resolution.
 // Registration and resolution are safe for concurrent use, except that concurrent first resolutions
 // of the same singleton are not synchronized.
+//
+// WARNING: a resolver must NEVER register a new dependency into the container. Finish registering
+// before you resolve. Registering from inside a resolver deadlocks when the resolver is run by
+// [NestedContainer.RegisterSingletonAndInvoke]. In any other case, the resolution that's already
+// running can't see the new registration.
 type NestedContainer struct {
 	// bindingsMu protects inner and scopedBindings. It is held while an eager singleton resolver runs,
 	// but not while lazy resolvers run.
@@ -246,12 +253,14 @@ func (c *NestedContainer) Fill(structure any) error {
 
 // Registers a resolver with a singleton lifetime
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterSingleton(resolveFn any) error {
 	return c.register(resolveFn, "", lifetimeSingleton)
 }
 
 // Registers a resolver with a singleton lifetime
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterSingleton(resolveFn any) {
 	if err := c.RegisterSingleton(resolveFn); err != nil {
 		panic(err)
@@ -259,8 +268,9 @@ func (c *NestedContainer) MustRegisterSingleton(resolveFn any) {
 }
 
 // RegisterSingletonAndInvoke instantiates a singleton before registering it.
-// The resolver runs while registration is locked, so it must not call back into the container.
 // If the resolver fails, any existing registration remains in place.
+// WARNING: the resolver runs while registration is locked. It must not register a new dependency, or
+// call back into the container in any other way, or it deadlocks. See [NestedContainer].
 func (c *NestedContainer) RegisterSingletonAndInvoke(resolveFn any) error {
 	resultType := extractResolverType(resolveFn)
 	if resultType == nil {
@@ -285,12 +295,14 @@ func (c *NestedContainer) RegisterSingletonAndInvoke(resolveFn any) error {
 
 // Registers a named resolver with a singleton lifetime
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterNamedSingleton(name string, resolveFn any) error {
 	return c.register(resolveFn, name, lifetimeSingleton)
 }
 
 // Registers a named resolver with a singleton lifetime
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterNamedSingleton(name string, resolveFn any) {
 	if err := c.RegisterNamedSingleton(name, resolveFn); err != nil {
 		panic(err)
@@ -299,12 +311,14 @@ func (c *NestedContainer) MustRegisterNamedSingleton(name string, resolveFn any)
 
 // Registers a resolver with a transient lifetime (instance per resolution)
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterTransient(resolveFn any) error {
 	return c.register(resolveFn, "", lifetimeTransient)
 }
 
 // Registers a named resolver with a singleton lifetime and instantiates the instance
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterTransient(resolveFn any) {
 	if err := c.RegisterTransient(resolveFn); err != nil {
 		panic(err)
@@ -313,12 +327,14 @@ func (c *NestedContainer) MustRegisterTransient(resolveFn any) {
 
 // Registers a named resolver with a transient lifetime (instance per resolution)
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterNamedTransient(name string, resolveFn any) error {
 	return c.register(resolveFn, name, lifetimeTransient)
 }
 
 // Registers a named resolver with a transient lifetime (instance per resolution)
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterNamedTransient(name string, resolveFn any) {
 	if err := c.RegisterNamedTransient(name, resolveFn); err != nil {
 		panic(err)
@@ -329,6 +345,7 @@ func (c *NestedContainer) MustRegisterNamedTransient(name string, resolveFn any)
 // Ex: Each new cobra command will create a new scope
 // Scoped registrations are added as singletons in the current container then are reset in any new child containers
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterScoped(resolveFn any) error {
 	return c.register(resolveFn, "", lifetimeScoped)
 }
@@ -337,6 +354,7 @@ func (c *NestedContainer) RegisterScoped(resolveFn any) error {
 // Ex: Each new cobra command will create a new scope
 // Scoped registrations are added as singletons in the current container then are reset in any new child containers
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterScoped(resolveFn any) {
 	if err := c.RegisterScoped(resolveFn); err != nil {
 		panic(err)
@@ -346,6 +364,7 @@ func (c *NestedContainer) MustRegisterScoped(resolveFn any) {
 // Registers a named resolver with a scoped lifetime (instance per scope)
 // Ex: Each new cobra command will create a new scope
 // Scoped registrations are added as singletons in the current container then are reset in any new child containers
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterNamedScoped(name string, resolveFn any) error {
 	return c.register(resolveFn, name, lifetimeScoped)
 }
@@ -354,6 +373,7 @@ func (c *NestedContainer) RegisterNamedScoped(name string, resolveFn any) error 
 // Ex: Each new cobra command will create a new scope
 // Scoped registrations are added as singletons in the current container then are reset in any new child containers
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterNamedScoped(name string, resolveFn any) {
 	if err := c.RegisterNamedScoped(name, resolveFn); err != nil {
 		panic(err)

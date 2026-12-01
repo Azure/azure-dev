@@ -133,21 +133,6 @@ func TestNewScopeWhileRegistering(t *testing.T) {
 	require.NotSame(t, parentInstance, laterInstance)
 }
 
-func TestResolveNamedCanRegisterIntoSameContainer(t *testing.T) {
-	c := NewNestedContainer(nil)
-	c.MustRegisterNamedTransient("provider", func() (string, error) {
-		return "provider", c.RegisterTransient(func() int { return 42 })
-	})
-
-	var provider string
-	require.NoError(t, c.ResolveNamed("provider", &provider))
-	require.Equal(t, "provider", provider)
-
-	var number int
-	require.NoError(t, c.Resolve(&number))
-	require.Equal(t, 42, number)
-}
-
 func TestEagerRegistrationPublishesConcurrentRegistrations(t *testing.T) {
 	c := NewNestedContainer(nil)
 	type eagerService struct{}

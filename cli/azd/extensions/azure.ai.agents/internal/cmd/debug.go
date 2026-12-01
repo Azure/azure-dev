@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"azureaiagent/internal/exterrors"
@@ -17,11 +18,79 @@ import (
 	"github.com/spf13/pflag"
 )
 
-var connectionStringJSONRegex = regexp.MustCompile(`("[\w]*(?:CONNECTION_STRING|ConnectionString)":\s*)"[^"]*"`)
+const responseErrorSeparator = "--------------------------------------------------------------------------------"
 
-func sanitizeDebugLogMessage(msg string) string {
+var (
+	connectionStringJSONRegex = regexp.MustCompile(`("[\w]*(?:CONNECTION_STRING|ConnectionString)":\s*)"[^"]*"`)
+	safeResponseMetaPrefixes  = []string{
+		"response ",
+		"error code",
+		"x-ms-request-id:",
+		"x-ms-correlation-request-id:",
+		"x-ms-client-request-id:",
+		"x-request-id:",
+		"request-id:",
+		"apim-request-id:",
+		"traceparent:",
+	}
+)
+
+func sanitizeDebugLogMessage(event azcorelog.Event, msg string) string {
+	if event == azcorelog.EventResponseError {
+		return sanitizeResponseErrorLog(msg)
+	}
+	return sanitizeGeneralDebugLog(msg)
+}
+
+func sanitizeGeneralDebugLog(msg string) string {
 	msg = connectionStringJSONRegex.ReplaceAllString(msg, `${1}"REDACTED"`)
 	return exterrors.RedactText(msg)
+}
+
+// sanitizeResponseErrorLog strips raw response bodies from SDK error
+// logs and keeps safe request, status, code, and request ID lines.
+func sanitizeResponseErrorLog(msg string) string {
+	lines := strings.Split(msg, "\n")
+	var kept []string
+	separators := 0
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == responseErrorSeparator {
+			separators++
+			if separators >= 2 {
+				break
+			}
+			continue
+		}
+		if trimmed == "" {
+			continue
+		}
+		if (separators == 0 && len(kept) == 0) ||
+			isSafeResponseErrorMetadataLine(trimmed) {
+			kept = append(kept, sanitizeGeneralDebugLog(trimmed))
+		}
+	}
+	if separators == 0 {
+		kept = kept[:0]
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if isSafeResponseErrorMetadataLine(trimmed) {
+				kept = append(kept, sanitizeGeneralDebugLog(trimmed))
+			}
+		}
+	}
+	kept = append(kept, "[response body omitted]")
+	return strings.Join(kept, " | ")
+}
+
+func isSafeResponseErrorMetadataLine(line string) bool {
+	lower := strings.ToLower(line)
+	for _, prefix := range safeResponseMetaPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // setupDebugLogging configures debug logging for the extension.
@@ -55,7 +124,7 @@ func setupDebugLogging(flags *pflag.FlagSet) func() {
 
 	log.SetOutput(w)
 	azcorelog.SetListener(func(event azcorelog.Event, msg string) {
-		msg = sanitizeDebugLogMessage(msg)
+		msg = sanitizeDebugLogMessage(event, msg)
 		fmt.Fprintf(w, "[%s] %s: %s\n", time.Now().Format(time.RFC3339), event, msg)
 	})
 

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1434,9 +1435,9 @@ func TestCreateTelephonyBinding_PostsAgentScopedBinding(t *testing.T) {
 }
 
 func TestGetAgentTruncated200ClassifiesAsResponseRead(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts++
+		attempts.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", "100")
 		w.WriteHeader(http.StatusOK)
@@ -1470,7 +1471,7 @@ func TestGetAgentTruncated200ClassifiesAsResponseRead(t *testing.T) {
 
 	_, err := client.GetAgent(t.Context(), "test-agent", AgentEndpointAPIVersion, false)
 	require.Error(t, err)
-	require.Equal(t, 2, attempts)
+	require.Equal(t, int32(2), attempts.Load())
 
 	var readErr *exterrors.ResponseReadError
 	require.ErrorAs(t, err, &readErr)

@@ -367,7 +367,7 @@ func TestServiceFromAzureRedactsMultipleURLsWithOverlappingParts(t *testing.T) {
 	t.Run("earlier URL username overlaps later URL host with encoded SAS", func(t *testing.T) {
 		//nolint:gosec // Synthetic credentials test multi-URL redaction.
 		err := errors.New(
-			"primary https://acct:fake-password@host1.test/a failed; " +
+			"primary https://acct:fake-password@host1.test/a failed for acct; " +
 				"fallback https://acct.blob.core.windows.net/c/b?sig=fake%2B-sig%3D%3D&sv=2024-01 failed",
 		)
 
@@ -378,7 +378,8 @@ func TestServiceFromAzureRedactsMultipleURLsWithOverlappingParts(t *testing.T) {
 			assert.NotContains(t, msg, secret, "leaked %q in %q", secret, msg)
 		}
 		assert.Contains(t, msg, "https://host1.test/a")
-		assert.Contains(t, msg, ".blob.core.windows.net/c/b")
+		assert.Contains(t, msg, "failed for [redacted];")
+		assert.Contains(t, msg, "https://acct.blob.core.windows.net/c/b")
 	})
 
 	t.Run("earlier URL username equals scheme before later URL", func(t *testing.T) {
@@ -395,6 +396,8 @@ func TestServiceFromAzureRedactsMultipleURLsWithOverlappingParts(t *testing.T) {
 		for _, secret := range []string{"fake-password", "sig=", "fake%2B-sig%3D%3D", "frag-secret"} {
 			assert.NotContains(t, msg, secret, "leaked %q in %q", secret, msg)
 		}
+		assert.Contains(t, msg, "https://host1.test/a")
+		assert.Contains(t, msg, "https://host2.test/b")
 	})
 
 	t.Run("malformed nested URL prefix does not break later URL redaction", func(t *testing.T) {
@@ -445,6 +448,75 @@ func TestServiceFromAzureRedactsMixedCaseURLInResponse(t *testing.T) {
 	for _, value := range []string{"test-user", "test-password", "fake-signature", "fake-fragment"} {
 		assert.NotContains(t, serviceErr.Message, value)
 	}
+}
+
+func TestServiceFromAzureRedactsJSONEscapedAndNonJSONResponses(t *testing.T) {
+	t.Run("JSON response with escaped URLs and nested JSON", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for escaped URL test.
+		body := `{"error":{"code":"InvalidRequest",` +
+			`"message":"primary https:\/\/svc-user:fake-pw1@host1.test\/a\u003fsig=sig-one\u0023frag-one; ` +
+			`unicode https:\u002f\u002fsvc-user:fake-pw2\u0040host2.test/b\u003fsig=sig-two\u0026sv=2024; ` +
+			`hex-scheme \u0068ttps://svc-user:fake-pw3@host3.test/c?sig=sig-three; ` +
+			`fallback https://svc-user.blob.core.windows.net/c/b?sig=sig-four",` +
+			`"detail":"upstream {\"url\":\"https:\\/\\/svc-user:fake-pw4@host4.test\\/d\\u003fsig=sig-five\"}"}}`
+		err := runtime.NewResponseError(&http.Response{
+			StatusCode: http.StatusBadRequest,
+			Status:     "400 Bad Request",
+			Header:     http.Header{"X-Ms-Request-Id": {"req-json-1"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		})
+
+		got := ServiceFromAzure(err, OpCreateAgent)
+
+		var serviceErr *azdext.ServiceError
+		require.ErrorAs(t, got, &serviceErr)
+		assert.Contains(t, serviceErr.Message, "REQUEST ID: req-json-1")
+		assert.Contains(t, serviceErr.Message, "https://host1.test/a")
+		assert.Contains(t, serviceErr.Message, "https://host2.test/b")
+		assert.Contains(t, serviceErr.Message, "https://host3.test/c")
+		assert.Contains(t, serviceErr.Message, "https://host4.test/d")
+		assert.Contains(t, serviceErr.Message, "https://svc-user.blob.core.windows.net/c/b")
+		for _, secret := range []string{
+			"fake-pw1", "fake-pw2", "fake-pw3", "fake-pw4",
+			"sig-one", "sig-two", "sig-three", "sig-four", "sig-five",
+			"frag-one", "sv=2024",
+		} {
+			assert.NotContains(t, serviceErr.Message, secret)
+		}
+	})
+
+	t.Run("non-JSON response body is omitted with safe metadata", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for non-JSON test.
+		body := `{"error":{"message":"truncated https:\/\/acct:fake-pw@example.test\/pkg\u003fsig=leaked-sig`
+		err := runtime.NewResponseError(&http.Response{
+			StatusCode: http.StatusBadGateway,
+			Status:     "502 Bad Gateway",
+			Header:     http.Header{"X-Ms-Request-Id": {"req-502-xyz"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		})
+
+		got := ServiceFromAzure(err, OpGetAgent)
+
+		var serviceErr *azdext.ServiceError
+		require.ErrorAs(t, got, &serviceErr)
+		assert.Contains(t, serviceErr.Message, "RESPONSE 502: 502 Bad Gateway")
+		assert.Contains(t, serviceErr.Message, "REQUEST ID: req-502-xyz")
+		assert.Contains(t, serviceErr.Message, "Response body omitted (non-JSON)")
+		for _, secret := range []string{"fake-pw", "leaked-sig", "example.test"} {
+			assert.NotContains(t, serviceErr.Message, secret)
+		}
+	})
+
+	t.Run("RedactText redacts JSON-escaped URLs and delimiter escapes", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for escaped URL test.
+		input := `{"msg":"a https:\/\/u1:p1@h1.test\/p\u003fsig=s1\u0020https:\u002f\u002fu2:p2@h2.test/q\u0023f2\nnext"}`
+		got := RedactText(input)
+
+		assert.Equal(t, `{"msg":"a https://h1.test/p\u0020https://h2.test/q\nnext"}`, got)
+		for _, secret := range []string{"u1", "p1", "s1", "u2", "p2", "f2"} {
+			assert.NotContains(t, got, secret)
+		}
+	})
 }
 
 func TestServiceFromAzureRedactsSensitiveURLParts(t *testing.T) {

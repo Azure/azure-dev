@@ -167,12 +167,12 @@ func ServiceFromAzure(err error, operation string) error {
 				serviceName = respErr.RawResponse.Request.URL.Hostname()
 			}
 		}
-		code := respErr.ErrorCode
+		code := RedactText(respErr.ErrorCode)
 		if code == "" {
 			code = fmt.Sprintf("%d", respErr.StatusCode)
 		}
 		return &azdext.ServiceError{
-			Message:     fmt.Sprintf("%s: %s", operation, safeErrorMessage(respErr)),
+			Message:     fmt.Sprintf("%s: %s", operation, safeResponseErrorMessage(respErr)),
 			ErrorCode:   fmt.Sprintf("%s.%s", operation, code),
 			StatusCode:  respErr.StatusCode,
 			ServiceName: serviceName,

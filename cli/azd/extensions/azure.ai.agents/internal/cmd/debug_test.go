@@ -6,11 +6,13 @@ package cmd
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	azcorelog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -18,24 +20,49 @@ import (
 )
 
 func TestSanitizeDebugLogMessage(t *testing.T) {
-	//nolint:gosec // Synthetic credentials test debug log sanitization.
-	input := `RESPONSE 400 Bad Request
-x-ms-request-id: req-12345
-{"CONNECTION_STRING": "Endpoint=sb://test", "error": {"code": "BadRequest", "message": "failed https://acct:fake-pw@host1.test/a and hTtPs://acct.blob.core.windows.net/c/b?sig=fake%2B-sig%3D%3D#frag-token"}}`
+	t.Run("general response log redacts connection strings and URLs", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for redaction test.
+		input := "RESPONSE 400 Bad Request\n" +
+			"x-ms-request-id: req-12345\n" +
+			`{"CONNECTION_STRING": "Endpoint=sb://test", "error": {"code": "BadRequest", ` +
+			`"message": "failed https://acct:fake-pw@host1.test/a, ` +
+			`hTtPs://acct.blob.core.windows.net/c/b?sig=fake%2B-sig%3D%3D#frag-token, ` +
+			`and https:\/\/acct:fake-pw@host2.test\/pkg\u003fsig=esc-sig\u0023esc-frag"}}`
 
-	got := sanitizeDebugLogMessage(input)
+		got := sanitizeDebugLogMessage(azcorelog.EventResponse, input)
 
-	assert.Contains(t, got, "RESPONSE 400 Bad Request")
-	assert.Contains(t, got, "x-ms-request-id: req-12345")
-	assert.Contains(t, got, `"CONNECTION_STRING": "REDACTED"`)
-	assert.Contains(t, got, "https://host1.test/a")
-	assert.Contains(t, got, "https://acct.blob.core.windows.net/c/b")
-	for _, secret := range []string{"Endpoint=sb://test", "fake-pw", "sig=", "fake%2B-sig%3D%3D", "frag-token"} {
-		assert.NotContains(t, got, secret)
-	}
+		assert.Contains(t, got, "RESPONSE 400 Bad Request")
+		assert.Contains(t, got, "x-ms-request-id: req-12345")
+		assert.Contains(t, got, `"CONNECTION_STRING": "REDACTED"`)
+		assert.Contains(t, got, "https://host1.test/a")
+		assert.Contains(t, got, "https://acct.blob.core.windows.net/c/b")
+		assert.Contains(t, got, "https://host2.test/pkg")
+		for _, secret := range []string{
+			"Endpoint=sb://test", "fake-pw", "sig=", "fake%2B-sig%3D%3D",
+			"frag-token", "esc-sig", "esc-frag",
+		} {
+			assert.NotContains(t, got, secret)
+		}
+	})
+
+	t.Run("response error fallback omits body without separators", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for fallback test.
+		input := "RESPONSE 400: 400 Bad Request\n" +
+			"x-ms-request-id: req-fallback-1\n" +
+			`{"error":{"message":"https:\/\/acct:fake-pw@host.test\/p\u003fsig=secret"}}`
+
+		got := sanitizeDebugLogMessage(azcorelog.EventResponseError, input)
+
+		assert.Contains(t, got, "RESPONSE 400: 400 Bad Request")
+		assert.Contains(t, got, "x-ms-request-id: req-fallback-1")
+		assert.Contains(t, got, "[response body omitted]")
+		for _, leaked := range []string{"fake-pw", "secret", "host.test"} {
+			assert.NotContains(t, got, leaked)
+		}
+	})
 }
 
-func TestSetupDebugLoggingRedactsResponseErrorURLs(t *testing.T) {
+func TestSetupDebugLoggingOmitsResponseErrorBody(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Chdir(tmpDir)
 
@@ -46,12 +73,21 @@ func TestSetupDebugLoggingRedactsResponseErrorURLs(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	//nolint:gosec // Synthetic credentials test SDK response logging.
-	body := `{"error":{"code":"BadRequest","message":"cannot fetch https://acct:fake-pw@example.test/pkg?sig=fake%2B-sig%3D%3D#frag-secret"}}`
+	reqURL, err := url.Parse("https://req-user:req-pw@example.test/agents?sig=req-sig#req-frag")
+	require.NoError(t, err)
+	//nolint:gosec // Synthetic credentials test SDK response logging.
+	body := `{"error":{"code":"BadRequest","message":"cannot fetch ` +
+		`https:\/\/acct:fake-pw@example.test\/pkg\u003fsig=fake%2B-sig%3D%3D\u0023frag-secret ` +
+		`and https:\u002f\u002facct:fake-pw2@example.test/pkg2?sig=other-sig"}}`
 	resp := &http.Response{
 		StatusCode: http.StatusBadRequest,
 		Status:     "400 Bad Request",
 		Header:     http.Header{"X-Ms-Request-Id": {"req-abc-123"}},
 		Body:       io.NopCloser(strings.NewReader(body)),
+		Request: &http.Request{
+			Method: http.MethodPost,
+			URL:    reqURL,
+		},
 	}
 	_ = runtime.NewResponseError(resp)
 
@@ -65,9 +101,15 @@ func TestSetupDebugLoggingRedactsResponseErrorURLs(t *testing.T) {
 	require.NoError(t, err)
 	logText := string(logBytes)
 
+	assert.Contains(t, logText, "POST https://example.test/agents")
 	assert.Contains(t, logText, "400 Bad Request")
-	assert.Contains(t, logText, "https://example.test/pkg")
-	for _, secret := range []string{"fake-pw", "sig=", "fake%2B-sig%3D%3D", "frag-secret"} {
+	assert.Contains(t, logText, "ERROR CODE: BadRequest")
+	assert.Contains(t, logText, "[response body omitted]")
+	for _, secret := range []string{
+		"req-user", "req-pw", "req-sig", "req-frag",
+		"fake-pw", "fake-pw2", "sig=", "fake%2B-sig%3D%3D",
+		"other-sig", "frag-secret", "cannot fetch", "example.test/pkg",
+	} {
 		assert.NotContains(t, logText, secret)
 	}
 }

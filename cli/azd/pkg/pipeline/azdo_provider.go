@@ -650,11 +650,31 @@ func (e *noRetryError) Unwrap() error { return e.err }
 // were pushed and which step failed, so the user does not read it as a failed push.
 func afterPushError(step string, err error) error {
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
-		Err:     fmt.Errorf("%s: %w", step, err),
-		Message: fmt.Sprintf("The changes were pushed, but azd could not %s: %v", step, err),
-		Suggestion: "Fix the cause above. azd skipped its own queue request, but the push may already have started " +
-			"a run through the pipeline's trigger, so check the existing runs in Azure DevOps first; queue a run " +
-			"only if there is none.",
+		Err:        fmt.Errorf("%s: %w", step, err),
+		Message:    fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
+		Suggestion: "Fix the error below, then run 'azd pipeline config' again.",
+	}}
+}
+
+// queueErrorWithSuggestion reports a queue request that Azure DevOps rejected after the push succeeded. Only a
+// missing 'setup-azd' task gets the extension advice; any other reason is shown as Azure DevOps gave it.
+func queueErrorWithSuggestion(err error) error {
+	message := "Changes were pushed, but azd couldn't queue the pipeline run."
+	suggestion := "Fix the error below, then run the pipeline in Azure DevOps."
+	var links []errorhandler.ErrorLink
+	if azdo.IsMissingSetupAzdTask(err) {
+		message = "Changes were pushed, but azd couldn't queue the pipeline run because the 'setup-azd' task isn't installed."
+		suggestion = "Install the 'Install azd' extension (ms-azuretools.azd) in your Azure DevOps organization, " +
+			"then run the pipeline in Azure DevOps. Or, in a pull request, replace the 'setup-azd' step with the " +
+			"commented-out Bash install step in azure-dev.yml."
+		links = []errorhandler.ErrorLink{{URL: "https://marketplace.visualstudio.com/items?itemName=ms-azuretools.azd",
+			Title: "Install azd (Azure DevOps extension)"}}
+	}
+	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
+		Err:        fmt.Errorf("queuing the pipeline run: %w", err),
+		Message:    message,
+		Suggestion: suggestion,
+		Links:      links,
 	}}
 }
 
@@ -689,13 +709,11 @@ func (p *AzdoScmProvider) GitPush(
 	if _, err := p.commandRunner.Run(ctx, runArgs); err != nil {
 		// Queuing the pipeline after a failed push would run the old code and report success.
 		pushErr := &errorhandler.ErrorWithSuggestion{
-			Err: fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
-			Message: "The push to Azure DevOps failed, so azd did not queue the pipeline. " +
-				"Azure DevOps may not have received the new commit.",
+			Err:     fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
+			Message: "Couldn't push changes to Azure DevOps, so azd didn't queue a pipeline run.",
 			Suggestion: fmt.Sprintf(
-				"Read the git output above and check the branch and its pipeline runs in Azure DevOps "+
-					"before you push again. If a branch policy requires a pull request, "+
-					"push the change to another branch and open a pull request into '%s'.", branchName),
+				"Check git's output above. If '%s' requires a pull request, push to a new branch with "+
+					"'git push %s HEAD:<new-branch>' and open a pull request.", branchName, remoteName),
 		}
 		if !p.pushUsesPat(ctx, gitRepo, remoteName, pat, remoteAndPatUrl, originalUrl) {
 			// The PAT is only injected for push URLs written as https://<org>@dev.azure.com/. Any other form can use a
@@ -726,15 +744,7 @@ func (p *AzdoScmProvider) GitPush(
 		ctx, connection, p.repoDetails.projectId, p.repoDetails.buildDefinition, branchName)
 	if err != nil {
 		// The push has already succeeded here: say that the run could not be queued, and keep Azure DevOps' reason.
-		return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
-			Err:     fmt.Errorf("queuing the pipeline run: %w", err),
-			Message: fmt.Sprintf("The changes were pushed, but Azure DevOps could not queue the pipeline run: %v", err),
-			Suggestion: "If the message says the 'setup-azd' task is missing, " +
-				"install the Azure Developer CLI extension in your Azure DevOps organization. " +
-				"Alternatively, edit the pipeline YAML your Azure DevOps pipeline uses and replace the 'setup-azd' step " +
-				"with the Bash install step; azd generates that step commented out in .azdo/pipelines/azure-dev.yml " +
-				"for new projects, so an existing pipeline may not have it.",
-		}}
+		return queueErrorWithSuggestion(err)
 	}
 
 	return nil

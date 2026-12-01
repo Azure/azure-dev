@@ -235,10 +235,9 @@ func Test_azdo_provider_GitPush(t *testing.T) {
 		require.True(t, noRetry, "a rejected push with the PAT in the URL cannot be fixed by pushing again")
 		suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 		require.True(t, ok)
-		require.Contains(t, suggestion.Message, "push to Azure DevOps failed")
+		require.Contains(t, suggestion.Message, "Couldn't push changes to Azure DevOps")
 		require.Contains(t, suggestion.Err.Error(), "git push origin main")
 		require.Contains(t, suggestion.Suggestion, "pull request")
-		require.NotContains(t, suggestion.Message, "only on your machine")
 	})
 }
 
@@ -268,7 +267,7 @@ func Test_azdo_provider_GitPush_keepsRetryWithoutPatInUrl(t *testing.T) {
 			require.False(t, noRetry, "git may have used a cached credential that a retry can refresh")
 			suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 			require.True(t, ok)
-			require.Contains(t, suggestion.Message, "push to Azure DevOps failed")
+			require.Contains(t, suggestion.Message, "Couldn't push changes to Azure DevOps")
 		})
 	}
 }
@@ -329,10 +328,11 @@ func Test_afterPushError(t *testing.T) {
 	require.True(t, afterPush, "a failure after the push must not be retried")
 	suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 	require.True(t, ok)
-	require.Contains(t, suggestion.Message, "The changes were pushed")
+	require.Contains(t, suggestion.Message, "Changes were pushed")
 	require.Contains(t, suggestion.Message, "create the build validation policy")
-	require.Contains(t, suggestion.Message, "401 unauthorized")
-	require.Contains(t, suggestion.Suggestion, "check the existing runs")
+	require.NotContains(t, suggestion.Message, "401 unauthorized")
+	require.Contains(t, suggestion.Err.Error(), "401 unauthorized")
+	require.Contains(t, suggestion.Suggestion, "azd pipeline config")
 	require.ErrorIs(t, err, cause)
 }
 
@@ -345,10 +345,12 @@ func Test_pushGitRepo_queueRejectedAfterPolicy(t *testing.T) {
 		`{"result":"error","message":"/azure-dev.yml (Line: 40, Col: 7): A task is missing. The pipeline references ` +
 		`a task called 'setup-azd'."}]}}`
 
+	// The location URL comes from the test server's own address, never from the request, so no request data is echoed.
+	var serverURL string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		path := r.URL.Path
-		locationUrl := "http://" + r.Host + "/policy-then-queue-rejected"
+		locationUrl := serverURL + "/policy-then-queue-rejected"
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(strings.ToLower(path), "/_apis/resourceareas"):
 			_, _ = w.Write([]byte(`{"count":2,"value":[{"id":"fb13a388-40dd-4a04-b530-013a739c72ef",` +
@@ -384,6 +386,7 @@ func Test_pushGitRepo_queueRejectedAfterPolicy(t *testing.T) {
 			_, _ = w.Write([]byte(`{"message":"unexpected request"}`))
 		}
 	}))
+	serverURL = server.URL
 	t.Cleanup(server.Close)
 
 	mockContext := mocks.NewMockContext(t.Context())
@@ -432,10 +435,28 @@ func Test_pushGitRepo_queueRejectedAfterPolicy(t *testing.T) {
 	require.True(t, noRetry, "the queue failure must be marked as not retryable")
 	suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 	require.True(t, ok)
-	require.Contains(t, suggestion.Message, "The changes were pushed")
-	require.Contains(t, suggestion.Message, "could not queue the pipeline run")
-	require.Contains(t, suggestion.Message, "task called 'setup-azd'")
-	require.Contains(t, suggestion.Suggestion, "setup-azd")
+	require.Contains(t, suggestion.Message, "Changes were pushed")
+	require.Contains(t, suggestion.Message, "couldn't queue the pipeline run")
+	require.Contains(t, suggestion.Message, "'setup-azd' task isn't installed")
+	require.Contains(t, suggestion.Err.Error(), "task called 'setup-azd'")
+	require.Contains(t, suggestion.Suggestion, "Install azd")
+}
+
+func Test_queueErrorWithSuggestion(t *testing.T) {
+	properties := map[string]any{"ValidationResults": []any{map[string]any{
+		"message": "A task is missing. The pipeline references a task called 'Npm@1'.",
+	}}}
+	err := queueErrorWithSuggestion(azuredevops.WrappedError{CustomProperties: &properties})
+	suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+	require.True(t, ok)
+	require.NotContains(t, suggestion.Suggestion, "Install azd")
+	require.Empty(t, suggestion.Links)
+
+	err = queueErrorWithSuggestion(errors.New("unrelated failure mentioning 'setup-azd'"))
+	suggestion, ok = errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+	require.True(t, ok)
+	require.NotContains(t, suggestion.Suggestion, "Install azd")
+	require.Empty(t, suggestion.Links)
 }
 
 func getEmptyAzdoScmProviderTestHarness(envManager environment.Manager, console input.Console) *AzdoScmProvider {

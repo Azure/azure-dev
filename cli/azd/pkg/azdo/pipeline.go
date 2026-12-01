@@ -359,7 +359,7 @@ func QueueBuild(
 // withQueueValidationDetails appends the validation messages Azure DevOps returns with a rejected queue request.
 // The top-level message only says there were validation errors; the reason (for example a missing task) is in the
 // "ValidationResults" custom property. When the response has no such details, err is returned unchanged.
-func withQueueValidationDetails(err error) error {
+func queueValidationMessages(err error) []string {
 	var wrapped *azuredevops.WrappedError
 	if value, ok := errors.AsType[azuredevops.WrappedError](err); ok {
 		wrapped = &value
@@ -367,7 +367,7 @@ func withQueueValidationDetails(err error) error {
 		wrapped = ptr
 	}
 	if wrapped == nil || wrapped.CustomProperties == nil {
-		return err
+		return nil
 	}
 
 	var results []any
@@ -388,9 +388,23 @@ func withQueueValidationDetails(err error) error {
 			messages = append(messages, message)
 		}
 	}
+	return messages
+}
+
+// IsMissingSetupAzdTask identifies the missing task in Azure DevOps validation results.
+func IsMissingSetupAzdTask(err error) bool {
+	for _, message := range queueValidationMessages(err) {
+		if strings.Contains(message, "A task is missing") && strings.Contains(message, "'setup-azd'") {
+			return true
+		}
+	}
+	return false
+}
+
+func withQueueValidationDetails(err error) error {
+	messages := queueValidationMessages(err)
 	if len(messages) == 0 {
 		return err
 	}
-
-	return fmt.Errorf("%w: %s", err, strings.Join(messages, "; "))
+	return fmt.Errorf("%w\n%s", err, strings.Join(messages, "\n"))
 }

@@ -836,7 +836,8 @@ func TestMultiServerPostgresServicesRecoverVerifyAndReconcileIndependently(t *te
 		identity: &deploy.DeveloperIdentity{ObjectID: adminOID, UserAccessTenantID: tenantID},
 	}
 	liveVerifier := deploy.NewDeploymentOutputVerifier(nil)
-	var recoveredServers, verifiedNetworkServers, reconciled []string
+	var recoveredCalls int
+	var verifiedNetworkServers, reconciled []string
 	runtime := &Runtime{
 		environments: store,
 		identities:   identities,
@@ -848,8 +849,9 @@ func TestMultiServerPostgresServicesRecoverVerifyAndReconcileIndependently(t *te
 				return liveVerifier.Verify(ctx, db, v)
 			},
 		},
-		recoverAccess: func(_ context.Context, _ string, db springmodel.ResolvedDatabase, _ map[string]string) error {
-			recoveredServers = append(recoveredServers, db.ServerResourceID)
+		recoverPending: func(_ context.Context, envName string, _ map[string]string) error {
+			require.Equal(t, "dev", envName)
+			recoveredCalls++
 			return nil
 		},
 		prepareNetwork: func(_ context.Context, b *deploy.DeploymentBinding) error {
@@ -865,8 +867,8 @@ func TestMultiServerPostgresServicesRecoverVerifyAndReconcileIndependently(t *te
 	require.NoError(t, runtime.PreProvision(t.Context(), &azdext.ProjectEventArgs{Project: project}))
 	require.NoError(t, runtime.PostProvision(t.Context(), &azdext.ProjectEventArgs{Project: project}))
 
-	// Both servers recovered, both firewall inventories verified, and both roles reconciled (even with same app_user).
-	require.Equal(t, []string{billingServerID, ordersServerID}, recoveredServers)
+	// Pending recovery ran once up front, both firewall inventories verified, and both roles reconciled.
+	require.Equal(t, 1, recoveredCalls)
 	require.Equal(t, []string{billingServerID, ordersServerID}, verifiedNetworkServers)
 	require.Equal(t, []string{
 		billingServerID + ":billing:app_user",

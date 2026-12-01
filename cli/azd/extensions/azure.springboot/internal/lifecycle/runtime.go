@@ -27,7 +27,7 @@ type Runtime struct {
 	identities      deploy.DeveloperIdentityResolver
 	outputs         deploy.DeploymentOutputVerifier
 	configureAccess func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) error
-	recoverAccess   func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) error
+	recoverPending  func(context.Context, string, map[string]string) error
 	prepareNetwork  func(context.Context, *deploy.DeploymentBinding) error
 	noPrompt        bool
 	prompt          func(context.Context, *azdext.PromptOptions) (string, error)
@@ -42,7 +42,7 @@ func NewRuntime(client *azdext.AzdClient, noPrompt bool) *Runtime {
 		identities:      deploy.NewDeveloperIdentityResolver(client),
 		outputs:         deploy.NewDeploymentOutputVerifier(client),
 		configureAccess: reconciler.Reconcile,
-		recoverAccess:   reconciler.Recover,
+		recoverPending:  reconciler.RecoverPending,
 		prepareNetwork:  postgres.NewFirewallReconciler(client).PrepareAutomatic,
 		noPrompt:        noPrompt,
 		prompt: func(ctx context.Context, options *azdext.PromptOptions) (string, error) {
@@ -481,6 +481,13 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 	if err != nil {
 		return err
 	}
+	// Replay cleanup for any recorded temporary PostgreSQL bootstrap resources before classifying
+	// the current datasource so retries always clean up even if the datasource changed or broke.
+	if r.recoverPending != nil {
+		if err := r.recoverPending(ctx, envName, values); err != nil {
+			return err
+		}
+	}
 	services, database, err := r.resolveProject(ctx, args.Project, values, false, true)
 	if err != nil || len(services) == 0 {
 		return err
@@ -551,25 +558,6 @@ func (r *Runtime) PostProvision(ctx context.Context, args *azdext.ProjectEventAr
 			service: pgSvc.service, database: pgSvc.database,
 			ctx: svcCtx, values: svcValues,
 		})
-	}
-	if database.Authentication == springmodel.DatabaseAuthenticationManagedIdentity && r.recoverAccess != nil {
-		adminName := strings.TrimSpace(values[springmodel.DatabaseAdministratorNameEnv])
-		recoveredServers := map[string]bool{}
-		for _, target := range prepared {
-			serverKey := strings.ToLower(strings.TrimSpace(target.database.ServerResourceID))
-			if serverKey == "" {
-				serverKey = strings.ToLower(strings.TrimSpace(target.values[springmodel.PostgresServerIDEnv]))
-			}
-			if recoveredServers[serverKey] {
-				continue
-			}
-			targetDB := target.database
-			targetDB.AdministratorName = adminName
-			if err := r.recoverAccess(target.ctx, envName, targetDB, target.values); err != nil {
-				return err
-			}
-			recoveredServers[serverKey] = true
-		}
 	}
 	for i := range prepared {
 		if err := r.verifyAutomaticNetwork(prepared[i].ctx); err != nil {

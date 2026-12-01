@@ -5,10 +5,12 @@ package testutil
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"azurespringboot/internal/springmodel"
@@ -85,11 +87,19 @@ func SpringJarFixture(t *testing.T, entries [][2]string) string {
 	// #nosec G304 -- fixed filename inside t.TempDir().
 	file, err := os.Create(name)
 	require.NoError(t, err)
+	var emptyJar bytes.Buffer
+	emptyWriter := zip.NewWriter(&emptyJar)
+	require.NoError(t, emptyWriter.Close())
+
 	writer := zip.NewWriter(file)
 	for _, entry := range entries {
+		payload := []byte(entry[1])
+		if len(payload) == 0 && strings.HasPrefix(entry[0], "BOOT-INF/lib/") && strings.HasSuffix(entry[0], ".jar") {
+			payload = emptyJar.Bytes()
+		}
 		resource, createErr := writer.Create(entry[0])
 		require.NoError(t, createErr)
-		_, writeErr := resource.Write([]byte(entry[1]))
+		_, writeErr := resource.Write(payload)
 		require.NoError(t, writeErr)
 	}
 	require.NoError(t, writer.Close())

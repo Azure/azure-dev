@@ -320,7 +320,7 @@ func (t *serviceTarget) Deploy(
 		return nil, fmt.Errorf("resolving the deployed Container App: %w", err)
 	}
 	progress("Waiting for Spring Boot service readiness")
-	fqdn, err := t.resources.WaitReady(ctx, deployedTarget)
+	fqdn, err := t.resources.WaitReady(ctx, deployedTarget, imageName)
 	if err != nil {
 		return nil, err
 	}

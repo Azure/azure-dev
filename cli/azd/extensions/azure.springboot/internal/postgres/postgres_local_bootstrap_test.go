@@ -127,6 +127,11 @@ func newLocalBootstrapFixture(t *testing.T, callerID string) (
 		) {
 			return server, nil, nil
 		},
+		verifyServer: func(context.Context, string, string, map[string]string) (
+			*verifiedPostgresResources, azcore.TokenCredential, error,
+		) {
+			return server, nil, nil
+		},
 		resolveCaller: func(context.Context, string) (*deploy.DeveloperIdentity, error) {
 			return &deploy.DeveloperIdentity{ObjectID: callerID, UserAccessTenantID: localTestTenantID}, nil
 		},
@@ -433,4 +438,62 @@ func TestLocalPostgresAdministratorDeleteVerifiesOwnershipAndEmptySuccess(t *tes
 			}
 		})
 	}
+}
+
+func TestLocalPostgresRecoverPendingHandlesOwnedAndOtherEnvironments(t *testing.T) {
+	reconciler, cloud, _, path := newLocalBootstrapFixture(t, localTestCallerID)
+	serverID := "/subscriptions/sub/resourceGroups/rg/providers/" +
+		"Microsoft.DBforPostgreSQL/flexibleServers/server"
+	otherServerID := "/subscriptions/sub/resourceGroups/rg/providers/" +
+		"Microsoft.DBforPostgreSQL/flexibleServers/other-server"
+
+	ownedState := postgresLocalBootstrapState{
+		ServerID:        serverID,
+		Environment:     "dev",
+		Suffix:          "0123456789abcdef",
+		AdministratorID: serverID + "/administrators/" + localTestCallerID,
+		Administrator: &postgresBootstrapAdministrator{
+			PrincipalName: "azd-local-0123456789abcdef",
+			PrincipalType: "User",
+			TenantID:      localTestTenantID,
+		},
+	}
+	otherEnvState := postgresLocalBootstrapState{
+		ServerID:    otherServerID,
+		Environment: "prod",
+		Suffix:      "fedcba9876543210",
+	}
+
+	ownedBytes, err := json.Marshal(ownedState)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, ownedBytes, 0o600))
+
+	otherPath := filepath.Join(filepath.Dir(path), postgresBootstrapServerTagValue(otherServerID)+".json")
+	otherBytes, err := json.Marshal(otherEnvState)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(otherPath, otherBytes, 0o600))
+
+	cloud.firewalls[ownedState.firewallName()] = true
+	cloud.administrators[ownedState.AdministratorID] = *ownedState.Administrator
+
+	// Recovery succeeds even when DATABASE_ADMIN_OBJECT_ID is absent (e.g. switched off PostgreSQL).
+	require.NoError(t, reconciler.RecoverPending(t.Context(), "dev", map[string]string{}))
+	require.NoFileExists(t, path)
+	require.FileExists(t, otherPath)
+	require.Empty(t, cloud.firewalls)
+	_, tempAdminStillPresent := cloud.administrators[ownedState.AdministratorID]
+	require.False(t, tempAdminStillPresent)
+
+	// Ownership verification failure fails closed without deleting the record or mutating cloud.
+	require.NoError(t, os.WriteFile(path, ownedBytes, 0o600))
+	cloud.operations = nil
+	reconciler.verifyServer = func(context.Context, string, string, map[string]string) (
+		*verifiedPostgresResources, azcore.TokenCredential, error,
+	) {
+		return nil, nil, exterrors.Validation("postgres_resource_ownership_unverified", "unowned", "retry")
+	}
+	err = reconciler.RecoverPending(t.Context(), "dev", map[string]string{})
+	require.ErrorContains(t, err, "unowned")
+	require.FileExists(t, path)
+	require.Empty(t, cloud.operations)
 }

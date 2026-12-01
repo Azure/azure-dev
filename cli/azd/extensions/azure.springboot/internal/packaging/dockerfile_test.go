@@ -221,6 +221,64 @@ func TestPrepareContainerContextRejectsJavaBytecodeNewerThanRuntime(t *testing.T
 	require.ErrorContains(t, err, "Java 17, 21, and 25 LTS")
 }
 
+func TestPrepareContainerContextAccountsForBundledDependencyBytecode(t *testing.T) {
+	t.Run("java-17 app with stored java-21 dependency selects java-21", func(t *testing.T) {
+		project, service := createMavenProject(t)
+		depJar := nestedDependencyJar(t, map[string]uint16{"com/dep/Service.class": java21ClassMajorVersion})
+		jarBytes := mavenJarWithLibs(t, java17ClassMajorVersion, map[string]nestedJarSpec{
+			"BOOT-INF/lib/dep-21.jar": {data: depJar, method: zip.Store},
+		})
+		staged, err := PrepareContainerContext(t.Context(), project, service, mavenPackageContext(t, jarBytes))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, staged.Cleanup()) }()
+		recipe, err := os.ReadFile(staged.recipePath)
+		require.NoError(t, err)
+		require.Contains(t, string(recipe), "FROM mcr.microsoft.com/openjdk/jdk:21-ubuntu")
+	})
+
+	t.Run("java-17 app with deflated java-25 dependency selects java-25", func(t *testing.T) {
+		project, service := createMavenProject(t)
+		depJar := nestedDependencyJar(t, map[string]uint16{"com/dep/Modern.class": java25ClassMajorVersion})
+		jarBytes := mavenJarWithLibs(t, java17ClassMajorVersion, map[string]nestedJarSpec{
+			"BOOT-INF/lib/dep-25.jar": {data: depJar, method: zip.Deflate},
+		})
+		staged, err := PrepareContainerContext(t.Context(), project, service, mavenPackageContext(t, jarBytes))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, staged.Cleanup()) }()
+		recipe, err := os.ReadFile(staged.recipePath)
+		require.NoError(t, err)
+		require.Contains(t, string(recipe), "FROM mcr.microsoft.com/openjdk/jdk:25-ubuntu")
+	})
+
+	t.Run("multi-release dependency META-INF/versions does not bump baseline runtime", func(t *testing.T) {
+		project, service := createMavenProject(t)
+		depJar := nestedDependencyJar(t, map[string]uint16{
+			"com/dep/Base.class":                       java17ClassMajorVersion,
+			"META-INF/versions/25/com/dep/Base.class":  java25ClassMajorVersion,
+			"META-INF/versions/26/com/dep/Base2.class": 70,
+		})
+		jarBytes := mavenJarWithLibs(t, java17ClassMajorVersion, map[string]nestedJarSpec{
+			"BOOT-INF/lib/multi-release.jar": {data: depJar, method: zip.Store},
+		})
+		staged, err := PrepareContainerContext(t.Context(), project, service, mavenPackageContext(t, jarBytes))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, staged.Cleanup()) }()
+		recipe, err := os.ReadFile(staged.recipePath)
+		require.NoError(t, err)
+		require.Contains(t, string(recipe), "FROM mcr.microsoft.com/openjdk/jdk:17-ubuntu")
+	})
+
+	t.Run("java-26 dependency fails closed", func(t *testing.T) {
+		project, service := createMavenProject(t)
+		depJar := nestedDependencyJar(t, map[string]uint16{"com/dep/Future.class": 70})
+		jarBytes := mavenJarWithLibs(t, java17ClassMajorVersion, map[string]nestedJarSpec{
+			"BOOT-INF/lib/dep-26.jar": {data: depJar, method: zip.Store},
+		})
+		_, err := PrepareContainerContext(t.Context(), project, service, mavenPackageContext(t, jarBytes))
+		require.ErrorContains(t, err, "requires Java 26")
+	})
+}
+
 func TestPrepareContainerContextRejectsInvalidJar(t *testing.T) {
 	project, service := createMavenProject(t)
 
@@ -344,6 +402,34 @@ func mavenPackageContext(t *testing.T, content []byte) *azdext.ServiceContext {
 
 func mavenJar(t *testing.T, classMajorVersion uint16) []byte {
 	t.Helper()
+	return mavenJarWithLibs(t, classMajorVersion, nil)
+}
+
+type nestedJarSpec struct {
+	data   []byte
+	method uint16
+}
+
+func nestedDependencyJar(t *testing.T, classes map[string]uint16) []byte {
+	t.Helper()
+	var content bytes.Buffer
+	writer := zip.NewWriter(&content)
+	for name, major := range classes {
+		classFile, err := writer.Create(name)
+		require.NoError(t, err)
+		_, err = classFile.Write([]byte{
+			0xca, 0xfe, 0xba, 0xbe,
+			0x00, 0x00,
+			byte(major >> 8), byte(major & 0xff),
+		})
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return content.Bytes()
+}
+
+func mavenJarWithLibs(t *testing.T, classMajorVersion uint16, libs map[string]nestedJarSpec) []byte {
+	t.Helper()
 	var content bytes.Buffer
 	writer := zip.NewWriter(&content)
 	classFile, err := writer.Create("BOOT-INF/classes/com/example/Application.class")
@@ -354,6 +440,13 @@ func mavenJar(t *testing.T, classMajorVersion uint16) []byte {
 		byte(classMajorVersion >> 8), byte(classMajorVersion & 0xff),
 	})
 	require.NoError(t, err)
+	for name, spec := range libs {
+		header := &zip.FileHeader{Name: name, Method: spec.method}
+		libEntry, err := writer.CreateHeader(header)
+		require.NoError(t, err)
+		_, err = libEntry.Write(spec.data)
+		require.NoError(t, err)
+	}
 	require.NoError(t, writer.Close())
 	return content.Bytes()
 }

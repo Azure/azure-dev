@@ -7,7 +7,7 @@ For architecture, package layout, deployment binding rules, and security invaria
 ## Prerequisites
 
 - **azd** `1.37.2` or newer
-- **JDK 17+** (application classes targeting Java 17, 21, or 25 LTS are supported automatically)
+- **JDK 17+** (application and dependency bytecode targeting Java 17, 21, or 25 LTS is supported automatically)
 - **Docker** (for building the generated `mcr.microsoft.com/openjdk/jdk:{17,21,25}-ubuntu` image)
 - **Bicep** (`azd` can install it automatically when missing)
 - **Go 1.26.4+** (only when building the extension from source)

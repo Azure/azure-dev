@@ -560,8 +560,8 @@ func TestAutomaticPostProvisionVerifiesNetworkAndSetsPendingMarkerBeforeAccess(t
 					t.Fatal("automatic managed-identity deploy must not run administrator SQL")
 					return nil
 				}
-				runtime.recoverAccess = func(
-					context.Context, string, springmodel.ResolvedDatabase, map[string]string,
+				runtime.recoverPending = func(
+					context.Context, string, map[string]string,
 				) error {
 					t.Fatal("deploy must not recover or mutate temporary administrator registrations")
 					return nil
@@ -586,6 +586,93 @@ func TestAutomaticPostProvisionVerifiesNetworkAndSetsPendingMarkerBeforeAccess(t
 					require.ErrorIs(t, err, networkFailure)
 				}
 			}
+		})
+	}
+}
+
+func TestPostProvisionRecoversPendingBootstrapBeforeDatasourceValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		setup     func(t *testing.T, root string)
+		wantError bool
+	}{
+		{
+			name: "invalid-datasource",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "src", "main", "resources"), 0o700))
+				require.NoError(t, os.WriteFile(
+					filepath.Join(root, "src", "main", "resources", "application.properties"),
+					[]byte("spring.datasource.url=jdbc:mysql://db.example/app\n"),
+					0o600,
+				))
+			},
+			wantError: true,
+		},
+		{
+			name: "database-free",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(filepath.Join(root, "pom.xml"), []byte(`<project>
+  <dependencies>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
+  </dependencies>
+</project>`), 0o600))
+			},
+		},
+		{
+			name: "h2-only",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(filepath.Join(root, "pom.xml"), []byte(`<project>
+  <dependencies>
+    <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId></dependency>
+  </dependencies>
+</project>`), 0o600))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, service := testutil.CreateMavenProject(t)
+			tc.setup(t, project.Path)
+			store := &fakeEnvironmentStore{name: "dev", data: map[string]string{
+				springmodel.AzureSubscriptionIDEnv: "sub",
+				springmodel.AzureResourceGroupEnv:  "rg",
+				springmodel.ContainerAppIDEnv: "/subscriptions/sub/resourceGroups/rg/providers/" +
+					"Microsoft.App/containerApps/app",
+			}}
+			binding := &deploy.DeploymentBinding{
+				Values: maps.Clone(store.data),
+				App: &armappcontainers.ContainerApp{
+					ID: new(store.data[springmodel.ContainerAppIDEnv]),
+					Properties: &armappcontainers.ContainerAppProperties{
+						Template: &armappcontainers.Template{
+							Containers: []*armappcontainers.Container{{Name: new("app")}},
+						},
+					},
+				},
+			}
+			recovered := 0
+			runtime := &Runtime{
+				environments: store,
+				outputs: &delegatingOutputVerifier{
+					read: func(map[string]string) (*deploy.DeploymentBinding, error) { return binding, nil },
+				},
+				recoverPending: func(_ context.Context, envName string, _ map[string]string) error {
+					require.Equal(t, "dev", envName)
+					recovered++
+					return nil
+				},
+			}
+
+			err := runtime.PostProvision(t.Context(), &azdext.ProjectEventArgs{Project: project})
+			require.Equal(t, 1, recovered)
+			if tc.wantError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			_ = service
 		})
 	}
 }

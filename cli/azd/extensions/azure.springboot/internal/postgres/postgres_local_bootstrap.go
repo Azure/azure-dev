@@ -70,6 +70,8 @@ type postgresLocalCloud interface {
 type LocalAccessReconciler struct {
 	verifyResources func(context.Context, string, springmodel.ResolvedDatabase, map[string]string) (
 		*verifiedPostgresResources, azcore.TokenCredential, error)
+	verifyServer func(context.Context, string, string, map[string]string) (
+		*verifiedPostgresResources, azcore.TokenCredential, error)
 	resolveCaller func(context.Context, string) (*deploy.DeveloperIdentity, error)
 	newCloud      func(*verifiedPostgresResources, azcore.TokenCredential) (postgresLocalCloud, error)
 	sql           func(context.Context, *verifiedPostgresResources, azcore.TokenCredential,
@@ -90,11 +92,17 @@ type postgresLocalBootstrapState struct {
 func NewLocalAccessReconciler(local *AccessReconciler) *LocalAccessReconciler {
 	return &LocalAccessReconciler{
 		verifyResources: local.verifyResources,
-		resolveCaller:   deploy.NewDeveloperIdentityResolver(local.client).Resolve,
-		newCloud:        newAzurePostgresLocalCloud,
-		sql:             local.reconcileSQL,
-		suffix:          postgresBootstrapRandomSuffix,
-		wait:            sleepWithContext,
+		verifyServer: func(
+			ctx context.Context, envName, serverResourceID string, values map[string]string,
+		) (*verifiedPostgresResources, azcore.TokenCredential, error) {
+			resources, _, credential, err := local.verifyServerOwnership(ctx, envName, serverResourceID, values)
+			return resources, credential, err
+		},
+		resolveCaller: deploy.NewDeveloperIdentityResolver(local.client).Resolve,
+		newCloud:      newAzurePostgresLocalCloud,
+		sql:           local.reconcileSQL,
+		suffix:        postgresBootstrapRandomSuffix,
+		wait:          sleepWithContext,
 		stateDir: func() (string, error) {
 			projectDir, err := azdext.GetProjectDir()
 			if err != nil {
@@ -278,6 +286,85 @@ func (r *LocalAccessReconciler) Recover(
 	defer func() { resultErr = errors.Join(resultErr, unlock()) }()
 	return recoverLocalPostgresBootstrap(ctx, cloud, path, resources.ServerID, envName,
 		resources.ServerID+"/administrators/"+values[springmodel.DatabaseAdministratorObjectIDEnv])
+}
+
+// RecoverPending replays cleanup for any recorded local bootstrap state owned by envName
+// after verifying live PostgreSQL server ownership, without requiring a valid current datasource.
+func (r *LocalAccessReconciler) RecoverPending(
+	ctx context.Context, envName string, values map[string]string,
+) error {
+	directory, err := r.stateDir()
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading PostgreSQL bootstrap recovery directory: %w", err)
+	}
+	var errs error
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		if recoverErr := r.recoverPendingRecord(ctx, directory, entry.Name(), envName, values); recoverErr != nil {
+			errs = errors.Join(errs, recoverErr)
+		}
+	}
+	return errs
+}
+
+func (r *LocalAccessReconciler) recoverPendingRecord(
+	ctx context.Context, directory, fileName, envName string, values map[string]string,
+) (resultErr error) {
+	recordPath := filepath.Join(directory, fileName)
+	// #nosec G304 -- recordPath is a direct .json entry inside the project's .azure bootstrap directory.
+	data, err := os.ReadFile(recordPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading PostgreSQL bootstrap recovery state: %w", err)
+	}
+	var state postgresLocalBootstrapState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return fmt.Errorf("decoding PostgreSQL bootstrap recovery state: %w", err)
+	}
+	if state.Environment != "" && state.Environment != envName {
+		return nil
+	}
+	if strings.TrimSpace(state.ServerID) == "" ||
+		fileName != postgresBootstrapServerTagValue(state.ServerID)+".json" {
+		return exterrors.Configuration("the local PostgreSQL bootstrap recovery record has invalid ownership")
+	}
+	path, unlock, err := r.lockState(state.ServerID)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, unlock()) }()
+
+	// Re-check after acquiring the per-server lock in case another process already finished recovery.
+	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+		return nil
+	}
+	if r.verifyServer == nil {
+		return exterrors.Configuration("PostgreSQL server ownership verification is unavailable for bootstrap recovery")
+	}
+	resources, credential, err := r.verifyServer(ctx, envName, state.ServerID, values)
+	if err != nil {
+		return err
+	}
+	cloud, err := r.newCloud(resources, credential)
+	if err != nil {
+		return err
+	}
+	selectedID := ""
+	if adminObjectID := strings.TrimSpace(values[springmodel.DatabaseAdministratorObjectIDEnv]); adminObjectID != "" {
+		selectedID = resources.ServerID + "/administrators/" + adminObjectID
+	}
+	return recoverLocalPostgresBootstrap(ctx, cloud, path, resources.ServerID, envName, selectedID)
 }
 
 func isPostgresLocalReadinessError(err error) bool {

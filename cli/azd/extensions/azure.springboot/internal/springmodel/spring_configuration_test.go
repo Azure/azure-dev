@@ -327,3 +327,73 @@ func TestSpringConfigurationHonorsCancellation(t *testing.T) {
 	_, err := LoadConfiguration(ctx, ConfigInput{Root: t.TempDir()})
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestSpringConfigurationListOverridesReplaceLowerPriorityEntries(t *testing.T) {
+	t.Run("env scalar replaces YAML list", func(t *testing.T) {
+		root := springConfigFixture(t, map[string]string{
+			"src/main/resources/application.yml":              "spring:\n  profiles:\n    active:\n      - local\n",
+			"src/main/resources/application-local.properties": "spring.datasource.url=jdbc:h2:mem:local\n",
+			"src/main/resources/application-prod.properties":  "spring.datasource.url=jdbc:postgresql://pg.example/prod\n",
+		})
+		cfg, err := LoadConfiguration(t.Context(), ConfigInput{
+			Root:        root,
+			Environment: map[string]string{"SPRING_PROFILES_ACTIVE": "prod"},
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"prod"}, cfg.profiles)
+		urlValue, present, err := cfg.resolve("spring.datasource.url", false)
+		require.NoError(t, err)
+		require.True(t, present)
+		require.Equal(t, "jdbc:postgresql://pg.example/prod", urlValue)
+	})
+
+	t.Run("indexed env list replaces properties scalar", func(t *testing.T) {
+		root := springConfigFixture(t, map[string]string{
+			"src/main/resources/application.properties": "spring.profiles.active=local\n",
+		})
+		cfg, err := LoadConfiguration(t.Context(), ConfigInput{
+			Root:        root,
+			Environment: map[string]string{"SPRING_PROFILES_ACTIVE_0": "prod"},
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"prod"}, cfg.profiles)
+	})
+
+	t.Run("shorter indexed list replaces longer YAML list", func(t *testing.T) {
+		root := springConfigFixture(t, map[string]string{
+			"src/main/resources/application.yml": "spring:\n  profiles:\n    active:\n      - local\n      - dev\n",
+		})
+		cfg, err := LoadConfiguration(t.Context(), ConfigInput{
+			Root:        root,
+			Environment: map[string]string{"SPRING_PROFILES_ACTIVE_0": "prod"},
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"prod"}, cfg.profiles)
+	})
+
+	t.Run("empty override clears YAML list", func(t *testing.T) {
+		root := springConfigFixture(t, map[string]string{
+			"src/main/resources/application.yml": "spring:\n  profiles:\n    active:\n      - local\n",
+		})
+		cfg, err := LoadConfiguration(t.Context(), ConfigInput{
+			Root:        root,
+			Environment: map[string]string{"SPRING_PROFILES_ACTIVE": ""},
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"default"}, cfg.profiles)
+	})
+
+	t.Run("mixed scalar and indexed in one source fails closed", func(t *testing.T) {
+		root := springConfigFixture(t, map[string]string{
+			"src/main/resources/application.properties": "",
+		})
+		_, err := LoadConfiguration(t.Context(), ConfigInput{
+			Root: root,
+			Environment: map[string]string{
+				"SPRING_PROFILES_ACTIVE":   "prod",
+				"SPRING_PROFILES_ACTIVE_0": "dev",
+			},
+		})
+		require.ErrorContains(t, err, "conflicting scalar and indexed")
+	})
+}

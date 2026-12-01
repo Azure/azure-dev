@@ -64,16 +64,16 @@ func NewAccessReconciler(client *azdext.AzdClient) *AccessReconciler {
 	}
 }
 
-func (r *AccessReconciler) verifyResources(
+func (r *AccessReconciler) verifyServerOwnership(
 	ctx context.Context,
 	envName string,
-	database springmodel.ResolvedDatabase,
+	serverResourceID string,
 	values map[string]string,
-) (*verifiedPostgresResources, azcore.TokenCredential, error) {
-	serverID, err := arm.ParseResourceID(database.ServerResourceID)
+) (*verifiedPostgresResources, map[string]any, azcore.TokenCredential, error) {
+	serverID, err := arm.ParseResourceID(serverResourceID)
 	if err != nil ||
 		!strings.EqualFold(serverID.ResourceType.String(), "Microsoft.DBforPostgreSQL/flexibleServers") {
-		return nil, nil, exterrors.Validation(
+		return nil, nil, nil, exterrors.Validation(
 			"invalid_postgres_resource_id",
 			"database.serverResourceId is not a PostgreSQL Flexible Server resource ID",
 			"restore the PostgreSQL server resource ID from the current root deployment",
@@ -81,7 +81,7 @@ func (r *AccessReconciler) verifyResources(
 	}
 	if !strings.EqualFold(serverID.SubscriptionID, values[springmodel.AzureSubscriptionIDEnv]) ||
 		!strings.EqualFold(serverID.ResourceGroupName, values[springmodel.AzureResourceGroupEnv]) {
-		return nil, nil, exterrors.Validation(
+		return nil, nil, nil, exterrors.Validation(
 			"mismatched_postgres_resource_scope",
 			"the selected PostgreSQL server does not belong to the current subscription and resource group",
 			"restore the current root deployment outputs and selected environment",
@@ -89,45 +89,71 @@ func (r *AccessReconciler) verifyResources(
 	}
 	credential, err := deploy.CredentialForSubscription(ctx, r.client, serverID.SubscriptionID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	generic, err := armresources.NewClient(serverID.SubscriptionID, credential, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("creating Azure resources client: %w", err)
+		return nil, nil, nil, fmt.Errorf("creating Azure resources client: %w", err)
 	}
-	resourceResponse, err := generic.GetByID(ctx, database.ServerResourceID, postgresResourceAPIVersion, nil)
+	resourceResponse, err := generic.GetByID(ctx, serverResourceID, postgresResourceAPIVersion, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the selected PostgreSQL server: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading the selected PostgreSQL server: %w", err)
 	}
 	server := resourceResponse.GenericResource
 	properties, ok := server.Properties.(map[string]any)
 	fqdn, _ := properties["fullyQualifiedDomainName"].(string)
-	if server.ID == nil || !strings.EqualFold(*server.ID, database.ServerResourceID) || !ok || fqdn == "" {
-		return nil, nil, exterrors.Validation(
+	if server.ID == nil || !strings.EqualFold(*server.ID, serverResourceID) || !ok || fqdn == "" {
+		return nil, nil, nil, exterrors.Validation(
 			"postgres_resource_ownership_unverified",
 			"the selected PostgreSQL server identity or azd ownership could not be verified",
 			"restore the authored root deployment outputs or select the original azd environment",
 		)
 	}
 	if err := deploy.CheckResourceOwnership(ctx, r.client, envName, values, *server.ID, server.Tags); err != nil {
+		return nil, nil, nil, err
+	}
+	result := &verifiedPostgresResources{
+		SubscriptionID: serverID.SubscriptionID,
+		ResourceGroup:  serverID.ResourceGroupName,
+		ServerName:     serverID.Name,
+		ServerID:       serverResourceID,
+		Host:           strings.TrimSpace(fqdn),
+	}
+	network, _ := properties["network"].(map[string]any)
+	publicNetworkAccess, _ := network["publicNetworkAccess"].(string)
+	result.PublicNetworkAccessEnabled = strings.EqualFold(publicNetworkAccess, "Enabled")
+	return result, properties, credential, nil
+}
+
+func (r *AccessReconciler) verifyResources(
+	ctx context.Context,
+	envName string,
+	database springmodel.ResolvedDatabase,
+	values map[string]string,
+) (*verifiedPostgresResources, azcore.TokenCredential, error) {
+	result, properties, credential, err := r.verifyServerOwnership(ctx, envName, database.ServerResourceID, values)
+	if err != nil {
 		return nil, nil, err
 	}
-	host := strings.TrimSpace(fqdn)
-	if host == "" || !strings.EqualFold(host, strings.TrimSpace(values[springmodel.PostgresHostEnv])) {
+	if result.Host == "" || !strings.EqualFold(result.Host, strings.TrimSpace(values[springmodel.PostgresHostEnv])) {
 		return nil, nil, exterrors.Validation(
 			"mismatched_postgres_host",
 			"the current PostgreSQL hostname does not match the root deployment output",
 			"restore the PostgreSQL hostname from the current root deployment output",
 		)
 	}
-	databases, err := armpostgresqlflexibleservers.NewDatabasesClient(serverID.SubscriptionID, credential, nil)
+	generic, err := armresources.NewClient(result.SubscriptionID, credential, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("creating Azure resources client: %w", err)
+	}
+	databases, err := armpostgresqlflexibleservers.NewDatabasesClient(result.SubscriptionID, credential, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating PostgreSQL databases client: %w", err)
 	}
 	databaseResponse, err := databases.Get(
 		ctx,
-		serverID.ResourceGroupName,
-		serverID.Name,
+		result.ResourceGroup,
+		result.ServerName,
 		database.Name,
 		nil,
 	)
@@ -149,17 +175,6 @@ func (r *AccessReconciler) verifyResources(
 	authConfig, _ := properties["authConfig"].(map[string]any)
 	activeDirectoryAuth, _ := authConfig["activeDirectoryAuth"].(string)
 	passwordAuth, _ := authConfig["passwordAuth"].(string)
-
-	result := &verifiedPostgresResources{
-		SubscriptionID: serverID.SubscriptionID,
-		ResourceGroup:  serverID.ResourceGroupName,
-		ServerName:     serverID.Name,
-		ServerID:       database.ServerResourceID,
-		Host:           host,
-	}
-	network, _ := properties["network"].(map[string]any)
-	publicNetworkAccess, _ := network["publicNetworkAccess"].(string)
-	result.PublicNetworkAccessEnabled = strings.EqualFold(publicNetworkAccess, "Enabled")
 	if !strings.EqualFold(activeDirectoryAuth, "Enabled") ||
 		!strings.EqualFold(passwordAuth, "Disabled") {
 		return nil, nil, exterrors.Validation(

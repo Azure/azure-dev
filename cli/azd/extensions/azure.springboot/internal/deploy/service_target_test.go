@@ -44,7 +44,8 @@ func (d *packagingModuleDeployer) Deploy(
 }
 
 type packagingResources struct {
-	target *azdext.TargetResource
+	target        *azdext.TargetResource
+	expectedImage string
 }
 
 func (r *packagingResources) Resolve(
@@ -58,7 +59,8 @@ func (r *packagingResources) Endpoints(context.Context, *azdext.TargetResource) 
 	return []string{"https://actual.azurecontainerapps.io"}, nil
 }
 
-func (r *packagingResources) WaitReady(context.Context, *azdext.TargetResource) (string, error) {
+func (r *packagingResources) WaitReady(_ context.Context, _ *azdext.TargetResource, expectedImage string) (string, error) {
+	r.expectedImage = expectedImage
 	return "actual.azurecontainerapps.io", nil
 }
 

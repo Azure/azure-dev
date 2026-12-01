@@ -18,7 +18,10 @@ import (
 type fakeContainerAppReader struct {
 	mu        sync.Mutex
 	snapshots []*containerAppSnapshot
+	revisions map[string][]*containerAppRevisionSnapshot
+	revCalls  map[string]int
 	err       error
+	revErr    error
 	calls     int
 }
 
@@ -31,6 +34,26 @@ func (r *fakeContainerAppReader) Get(context.Context, string, string) (*containe
 	index := min(r.calls, len(r.snapshots)-1)
 	r.calls++
 	return r.snapshots[index], nil
+}
+
+func (r *fakeContainerAppReader) GetRevision(
+	_ context.Context, _, _, revisionName string,
+) (*containerAppRevisionSnapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.revErr != nil {
+		return nil, r.revErr
+	}
+	list := r.revisions[revisionName]
+	if len(list) == 0 {
+		return &containerAppRevisionSnapshot{Name: revisionName, ProvisioningState: "Provisioned"}, nil
+	}
+	if r.revCalls == nil {
+		r.revCalls = map[string]int{}
+	}
+	index := min(r.revCalls[revisionName], len(list)-1)
+	r.revCalls[revisionName]++
+	return list[index], nil
 }
 
 func TestContainerAppResourceResolveUsesPersistedCustomIdentity(t *testing.T) {
@@ -183,19 +206,31 @@ func TestContainerAppResourceResolveFailsClosedOnOwnershipAndResolverErrors(t *t
 }
 
 func TestContainerAppResourceWaitReadyAndEndpoints(t *testing.T) {
-	reader := &fakeContainerAppReader{snapshots: []*containerAppSnapshot{
-		{
-			LatestRevisionName:      "app--2",
-			LatestReadyRevisionName: "app--1",
-			ProvisioningState:       "Succeeded",
+	publishedImage := "myacr.azurecr.io/petclinic:20261201"
+	reader := &fakeContainerAppReader{
+		snapshots: []*containerAppSnapshot{
+			{
+				LatestRevisionName:      "app--2",
+				LatestReadyRevisionName: "app--1",
+				ProvisioningState:       "Succeeded",
+				TemplateImages:          []string{publishedImage},
+			},
+			{
+				LatestRevisionName:      "app--2",
+				LatestReadyRevisionName: "app--2",
+				ProvisioningState:       "Succeeded",
+				Fqdn:                    "app.example.test",
+				TemplateImages:          []string{publishedImage},
+			},
 		},
-		{
-			LatestRevisionName:      "app--2",
-			LatestReadyRevisionName: "app--2",
-			ProvisioningState:       "Succeeded",
-			Fqdn:                    "app.example.test",
+		revisions: map[string][]*containerAppRevisionSnapshot{
+			"app--2": {{
+				Name:              "app--2",
+				ProvisioningState: "Provisioned",
+				ContainerImages:   []string{"MyACR.azurecr.io/petclinic:20261201"},
+			}},
 		},
-	}}
+	}
 	resources := &azureContainerAppResourceService{
 		reader: func(context.Context, string) (containerAppReader, error) {
 			return reader, nil
@@ -209,7 +244,7 @@ func TestContainerAppResourceWaitReadyAndEndpoints(t *testing.T) {
 		ResourceName:      "app",
 	}
 
-	fqdn, err := resources.WaitReady(t.Context(), target)
+	fqdn, err := resources.WaitReady(t.Context(), target, publishedImage)
 	require.NoError(t, err)
 	require.Equal(t, "app.example.test", fqdn)
 	endpoints, err := resources.Endpoints(t.Context(), target)
@@ -217,11 +252,78 @@ func TestContainerAppResourceWaitReadyAndEndpoints(t *testing.T) {
 	require.Equal(t, []string{"https://app.example.test/"}, endpoints)
 }
 
+func TestContainerAppResourceWaitReadyVerifiesDeployedImage(t *testing.T) {
+	target := &azdext.TargetResource{
+		SubscriptionId:    "sub",
+		ResourceGroupName: "rg",
+		ResourceName:      "app",
+	}
+	t.Run("fails fast when settled template keeps old image", func(t *testing.T) {
+		reader := &fakeContainerAppReader{snapshots: []*containerAppSnapshot{{
+			LatestRevisionName:      "app--1",
+			LatestReadyRevisionName: "app--1",
+			ProvisioningState:       "Succeeded",
+			Fqdn:                    "app.example.test",
+			TemplateImages:          []string{"myacr.azurecr.io/petclinic:old"},
+		}}}
+		resources := &azureContainerAppResourceService{
+			reader:       func(context.Context, string) (containerAppReader, error) { return reader, nil },
+			pollInterval: time.Millisecond,
+			readyTimeout: time.Second,
+		}
+		_, err := resources.WaitReady(t.Context(), target, "myacr.azurecr.io/petclinic:new")
+		require.ErrorContains(t, err, "does not reference the published container image")
+	})
+
+	t.Run("waits until ready revision runs published image", func(t *testing.T) {
+		reader := &fakeContainerAppReader{
+			snapshots: []*containerAppSnapshot{
+				{
+					LatestRevisionName:      "app--1",
+					LatestReadyRevisionName: "app--1",
+					ProvisioningState:       "Succeeded",
+					Fqdn:                    "app.example.test",
+					TemplateImages:          []string{"myacr.azurecr.io/petclinic:new"},
+				},
+				{
+					LatestRevisionName:      "app--2",
+					LatestReadyRevisionName: "app--2",
+					ProvisioningState:       "Succeeded",
+					Fqdn:                    "app.example.test",
+					TemplateImages:          []string{"myacr.azurecr.io/petclinic:new"},
+				},
+			},
+			revisions: map[string][]*containerAppRevisionSnapshot{
+				"app--1": {{
+					Name:              "app--1",
+					ProvisioningState: "Provisioned",
+					ContainerImages:   []string{"myacr.azurecr.io/petclinic:old"},
+				}},
+				"app--2": {{
+					Name:              "app--2",
+					ProvisioningState: "Provisioned",
+					ContainerImages:   []string{"myacr.azurecr.io/petclinic:new"},
+				}},
+			},
+		}
+		resources := &azureContainerAppResourceService{
+			reader:       func(context.Context, string) (containerAppReader, error) { return reader, nil },
+			pollInterval: time.Millisecond,
+			readyTimeout: time.Second,
+		}
+		fqdn, err := resources.WaitReady(t.Context(), target, "myacr.azurecr.io/petclinic:new")
+		require.NoError(t, err)
+		require.Equal(t, "app.example.test", fqdn)
+		require.Equal(t, 2, reader.calls)
+	})
+}
+
 func TestContainerAppResourceWaitReadyHonorsCancellation(t *testing.T) {
 	reader := &fakeContainerAppReader{snapshots: []*containerAppSnapshot{{
 		LatestRevisionName:      "app--2",
 		LatestReadyRevisionName: "app--1",
 		ProvisioningState:       "Succeeded",
+		TemplateImages:          []string{"myacr.azurecr.io/petclinic:tag"},
 	}}}
 	resources := &azureContainerAppResourceService{
 		reader: func(context.Context, string) (containerAppReader, error) {
@@ -237,7 +339,7 @@ func TestContainerAppResourceWaitReadyHonorsCancellation(t *testing.T) {
 		SubscriptionId:    "sub",
 		ResourceGroupName: "rg",
 		ResourceName:      "app",
-	})
+	}, "myacr.azurecr.io/petclinic:tag")
 	require.ErrorIs(t, err, context.Canceled)
 }
 

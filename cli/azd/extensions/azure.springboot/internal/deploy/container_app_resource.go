@@ -45,7 +45,7 @@ type containerAppResourceService interface {
 		func() (*azdext.TargetResource, error),
 	) (*azdext.TargetResource, error)
 	Endpoints(context.Context, *azdext.TargetResource) ([]string, error)
-	WaitReady(context.Context, *azdext.TargetResource) (string, error)
+	WaitReady(context.Context, *azdext.TargetResource, string) (string, error)
 }
 
 type containerAppSnapshot struct {
@@ -58,10 +58,18 @@ type containerAppSnapshot struct {
 	LatestRevisionName      string
 	LatestReadyRevisionName string
 	ProvisioningState       string
+	TemplateImages          []string
+}
+
+type containerAppRevisionSnapshot struct {
+	Name              string
+	ProvisioningState string
+	ContainerImages   []string
 }
 
 type containerAppReader interface {
 	Get(context.Context, string, string) (*containerAppSnapshot, error)
+	GetRevision(context.Context, string, string, string) (*containerAppRevisionSnapshot, error)
 }
 
 type azureContainerAppResourceService struct {
@@ -324,6 +332,7 @@ func (s *azureContainerAppResourceService) Endpoints(
 func (s *azureContainerAppResourceService) WaitReady(
 	ctx context.Context,
 	target *azdext.TargetResource,
+	expectedImage string,
 ) (string, error) {
 	reader, err := s.reader(ctx, target.GetSubscriptionId())
 	if err != nil {
@@ -334,6 +343,7 @@ func (s *azureContainerAppResourceService) WaitReady(
 	ticker := time.NewTicker(s.pollInterval)
 	defer ticker.Stop()
 
+	expectedImage = strings.TrimSpace(expectedImage)
 	for {
 		app, err := reader.Get(readyContext, target.GetResourceGroupName(), target.GetResourceName())
 		if err != nil {
@@ -342,8 +352,34 @@ func (s *azureContainerAppResourceService) WaitReady(
 		if strings.EqualFold(app.ProvisioningState, "Failed") {
 			return "", errors.New("Container App provisioning failed")
 		}
+		if expectedImage != "" &&
+			isSettledProvisioningState(app.ProvisioningState) &&
+			!matchesContainerImage(app.TemplateImages, expectedImage) {
+			return "", exterrors.Validation(
+				"deployed_image_mismatch",
+				"the deployed Container App template does not reference the published container image",
+				"bind the service module image parameter to SERVICE_<SERVICE>_IMAGE_NAME and retry azd deploy",
+			)
+		}
 		if app.LatestRevisionName != "" && app.LatestReadyRevisionName == app.LatestRevisionName {
-			return app.Fqdn, nil
+			if expectedImage == "" {
+				return app.Fqdn, nil
+			}
+			revision, err := reader.GetRevision(
+				readyContext,
+				target.GetResourceGroupName(),
+				target.GetResourceName(),
+				app.LatestReadyRevisionName,
+			)
+			if err != nil {
+				return "", fmt.Errorf("reading Container App revision: %w", exterrors.NonDisclosureError(err))
+			}
+			if strings.EqualFold(revision.ProvisioningState, "Failed") {
+				return "", errors.New("Container App revision provisioning failed")
+			}
+			if matchesContainerImage(revision.ContainerImages, expectedImage) {
+				return app.Fqdn, nil
+			}
 		}
 		select {
 		case <-readyContext.Done():
@@ -351,6 +387,51 @@ func (s *azureContainerAppResourceService) WaitReady(
 		case <-ticker.C:
 		}
 	}
+}
+
+func isSettledProvisioningState(state string) bool {
+	return !strings.EqualFold(state, "InProgress") && !strings.EqualFold(state, "Updating")
+}
+
+func matchesContainerImage(images []string, expected string) bool {
+	normalizedExpected := normalizeContainerImageRef(expected)
+	if normalizedExpected == "" {
+		return false
+	}
+	for _, image := range images {
+		if normalizeContainerImageRef(image) == normalizedExpected {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeContainerImageRef(ref string) string {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return ""
+	}
+	host, rest, hasSlash := strings.Cut(trimmed, "/")
+	if hasSlash && (strings.ContainsAny(host, ".:") || strings.EqualFold(host, "localhost")) {
+		return strings.ToLower(host) + "/" + rest
+	}
+	return trimmed
+}
+
+func extractContainerImages(template *armappcontainers.Template) []string {
+	if template == nil {
+		return nil
+	}
+	images := make([]string, 0, len(template.Containers))
+	for _, container := range template.Containers {
+		if container == nil || container.Image == nil {
+			continue
+		}
+		if image := strings.TrimSpace(*container.Image); image != "" {
+			images = append(images, image)
+		}
+	}
+	return images
 }
 
 func (s *azureContainerAppResourceService) newReader(
@@ -365,11 +446,16 @@ func (s *azureContainerAppResourceService) newReader(
 	if err != nil {
 		return nil, fmt.Errorf("creating Container Apps client: %w", err)
 	}
-	return &azureContainerAppReader{client: client}, nil
+	revisions, err := armappcontainers.NewContainerAppsRevisionsClient(subscriptionID, credential, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating Container Apps revisions client: %w", err)
+	}
+	return &azureContainerAppReader{client: client, revisions: revisions}, nil
 }
 
 type azureContainerAppReader struct {
-	client *armappcontainers.ContainerAppsClient
+	client    *armappcontainers.ContainerAppsClient
+	revisions *armappcontainers.ContainerAppsRevisionsClient
 }
 
 func (r *azureContainerAppReader) Get(
@@ -406,6 +492,30 @@ func (r *azureContainerAppReader) Get(
 		if app.Properties.Configuration != nil && app.Properties.Configuration.Ingress != nil {
 			snapshot.Fqdn = valueOrEmpty(app.Properties.Configuration.Ingress.Fqdn)
 		}
+		snapshot.TemplateImages = extractContainerImages(app.Properties.Template)
+	}
+	return snapshot, nil
+}
+
+func (r *azureContainerAppReader) GetRevision(
+	ctx context.Context,
+	resourceGroup string,
+	resourceName string,
+	revisionName string,
+) (*containerAppRevisionSnapshot, error) {
+	response, err := r.revisions.GetRevision(ctx, resourceGroup, resourceName, revisionName, nil)
+	if err != nil {
+		return nil, err
+	}
+	revision := response.Revision
+	snapshot := &containerAppRevisionSnapshot{
+		Name: valueOrEmpty(revision.Name),
+	}
+	if revision.Properties != nil {
+		if revision.Properties.ProvisioningState != nil {
+			snapshot.ProvisioningState = string(*revision.Properties.ProvisioningState)
+		}
+		snapshot.ContainerImages = extractContainerImages(revision.Properties.Template)
 	}
 	return snapshot, nil
 }

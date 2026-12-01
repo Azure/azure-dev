@@ -95,7 +95,63 @@ func normalizeSpringProperties(raw springProperties) (springProperties, error) {
 		}
 		result[canonical] = raw[key]
 	}
+	if err := validateNoMixedListRepresentation(result); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func indexedPropertyBase(canonicalKey string) (string, bool) {
+	if strings.Contains(canonicalKey, ":") || !strings.HasSuffix(canonicalKey, "]") {
+		return "", false
+	}
+	open := strings.LastIndexByte(canonicalKey, '[')
+	if open <= 0 {
+		return "", false
+	}
+	index := canonicalKey[open+1 : len(canonicalKey)-1]
+	if index == "" {
+		return "", false
+	}
+	if _, err := strconv.ParseUint(index, 10, 32); err != nil {
+		return "", false
+	}
+	return canonicalKey[:open], true
+}
+
+func validateNoMixedListRepresentation(props springProperties) error {
+	for key := range props {
+		if base, isIndexed := indexedPropertyBase(key); isIndexed {
+			if _, hasScalar := props[base]; hasScalar {
+				return configurationError(
+					"Spring list property in one source contains conflicting scalar and indexed values",
+				)
+			}
+		}
+	}
+	return nil
+}
+
+// mergeSpringProperties merges higher-priority src into dst, replacing any lower-priority
+// scalar or indexed list entries for properties redefined in src.
+func mergeSpringProperties(dst, src springProperties) {
+	replacedBases := make(map[string]bool, len(src))
+	for key := range src {
+		replacedBases[key] = true
+		if base, isIndexed := indexedPropertyBase(key); isIndexed {
+			replacedBases[base] = true
+		}
+	}
+	for key := range dst {
+		if replacedBases[key] {
+			delete(dst, key)
+			continue
+		}
+		if base, isIndexed := indexedPropertyBase(key); isIndexed && replacedBases[base] {
+			delete(dst, key)
+		}
+	}
+	maps.Copy(dst, src)
 }
 
 func compactSpringKey(key string) string {
@@ -194,7 +250,7 @@ func LoadConfiguration(ctx context.Context, input ConfigInput) (*Configuration, 
 			}
 			return nil, err
 		}
-		maps.Copy(loader.values, overrides)
+		mergeSpringProperties(loader.values, overrides)
 		configuration := &Configuration{
 			properties: loader.values, overrides: overrides,
 			environment: input.Environment, allowPending: input.AllowPending,
@@ -243,6 +299,9 @@ func springConfigOverrides(environment map[string]string) (springProperties, err
 			return nil, configurationError("Spring environment aliases contain conflicting values")
 		}
 		result[canonical] = environment[key]
+	}
+	if err := validateNoMixedListRepresentation(result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -429,7 +488,7 @@ func (c *Configuration) hasOverride(keys ...string) bool {
 
 func (l *springConfigLoader) resolveSelector(value string) (string, error) {
 	properties := maps.Clone(l.values)
-	maps.Copy(properties, l.overrides)
+	mergeSpringProperties(properties, l.overrides)
 	config := &Configuration{properties: properties, environment: l.environment}
 	resolved, err := config.expand(value, l.allowPending, map[string]bool{})
 	if err != nil {
@@ -536,7 +595,7 @@ func (l *springConfigLoader) loadFile(location, relative string, optional, profi
 		if _, present := normalized.get("spring.config.activate.on-cloud-platform"); present {
 			return configurationError("cloud-platform activated Spring documents require runtime configuration evidence")
 		}
-		maps.Copy(l.values, normalized)
+		mergeSpringProperties(l.values, normalized)
 		for _, imported := range normalized.list("spring.config.import") {
 			if err := l.loadLocation(imported, path, []string{"application"}, ""); err != nil {
 				return err
@@ -643,6 +702,10 @@ func flattenSpringValues(prefix string, value any, properties springProperties) 
 			}
 		}
 	case []any:
+		if len(typed) == 0 {
+			properties[prefix] = ""
+			return nil
+		}
 		for i, item := range typed {
 			if err := flattenSpringValues(fmt.Sprintf("%s[%d]", prefix, i), item, properties); err != nil {
 				return err

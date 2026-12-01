@@ -5,6 +5,7 @@ package packaging
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -44,11 +45,14 @@ ENTRYPOINT ["java", "-jar", "/app/application.jar"]
 const (
 	stagingDirectoryPrefix = "azd-springboot"
 	// StagedJarName is the normalized executable JAR filename inside the staging context.
-	StagedJarName                = "app.jar"
-	springApplicationClassesPath = "BOOT-INF/classes/"
-	java17ClassMajorVersion      = 61
-	java21ClassMajorVersion      = 65
-	java25ClassMajorVersion      = 69
+	StagedJarName                 = "app.jar"
+	springApplicationClassesPath  = "BOOT-INF/classes/"
+	springApplicationLibsPath     = "BOOT-INF/lib/"
+	maxCompressedNestedJarBytes   = 64 << 20
+	maxTotalCompressedNestedBytes = 512 << 20
+	java17ClassMajorVersion       = 61
+	java21ClassMajorVersion       = 65
+	java25ClassMajorVersion       = 69
 )
 
 // StagedContainerContext wraps the isolated temporary build context for a Spring Boot image.
@@ -207,7 +211,20 @@ func selectSpringDockerfile(ctx context.Context, jarPath string) (recipe string,
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	archive, err := zip.OpenReader(jarPath)
+	// #nosec G304 -- jarPath is verified by FindSpringJar to be a regular contained app.jar.
+	jarFile, err := os.Open(jarPath)
+	if err != nil {
+		return "", fmt.Errorf("opening packaged app.jar: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, jarFile.Close())
+	}()
+
+	info, err := jarFile.Stat()
+	if err != nil {
+		return "", fmt.Errorf("reading packaged app.jar metadata: %w", err)
+	}
+	archive, err := zip.NewReader(jarFile, info.Size())
 	if err != nil {
 		return "", exterrors.Validation(
 			"invalid_maven_jar",
@@ -215,44 +232,36 @@ func selectSpringDockerfile(ctx context.Context, jarPath string) (recipe string,
 			"configure the build to produce an executable Spring Boot JAR and rerun azd package",
 		)
 	}
-	defer func() {
-		err = errors.Join(err, archive.Close())
-	}()
 
 	var maxMajor uint16
+	var totalCompressedBytes int64
 	for _, entry := range archive.File {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if !strings.HasPrefix(entry.Name, springApplicationClassesPath) ||
-			!strings.HasSuffix(entry.Name, ".class") {
+		if entry.FileInfo().IsDir() {
 			continue
 		}
-
-		classFile, err := entry.Open()
-		if err != nil {
-			return "", fmt.Errorf("opening packaged application class: %w", err)
-		}
-		var header [8]byte
-		_, readErr := io.ReadFull(classFile, header[:])
-		if err := errors.Join(readErr, classFile.Close()); err != nil {
-			return "", exterrors.Validation(
-				"invalid_maven_jar",
-				"a packaged application class is invalid",
-				"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
-			)
-		}
-		if binary.BigEndian.Uint32(header[:4]) != 0xcafebabe {
-			return "", exterrors.Validation(
-				"invalid_maven_jar",
-				"a packaged application class has an invalid class header",
-				"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
-			)
-		}
-
-		majorVersion := binary.BigEndian.Uint16(header[6:8])
-		if majorVersion > maxMajor {
-			maxMajor = majorVersion
+		switch {
+		case strings.HasPrefix(entry.Name, springApplicationClassesPath) && strings.HasSuffix(entry.Name, ".class"):
+			if strings.HasPrefix(strings.TrimPrefix(entry.Name, springApplicationClassesPath), "META-INF/") {
+				continue
+			}
+			majorVersion, readErr := readClassMajorVersion(entry)
+			if readErr != nil {
+				return "", readErr
+			}
+			if majorVersion > maxMajor {
+				maxMajor = majorVersion
+			}
+		case strings.HasPrefix(entry.Name, springApplicationLibsPath) && strings.HasSuffix(entry.Name, ".jar"):
+			majorVersion, scanErr := nestedJarMaxClassMajorVersion(ctx, jarFile, entry, &totalCompressedBytes)
+			if scanErr != nil {
+				return "", scanErr
+			}
+			if majorVersion > maxMajor {
+				maxMajor = majorVersion
+			}
 		}
 	}
 
@@ -275,6 +284,123 @@ func selectSpringDockerfile(ctx context.Context, jarPath string) (recipe string,
 			"set the Java compiler release to Java 17, 21, or 25 and rerun azd package",
 		)
 	}
+}
+
+func readClassMajorVersion(entry *zip.File) (uint16, error) {
+	classFile, err := entry.Open()
+	if err != nil {
+		return 0, fmt.Errorf("opening packaged class: %w", err)
+	}
+	var header [8]byte
+	_, readErr := io.ReadFull(classFile, header[:])
+	if err := errors.Join(readErr, classFile.Close()); err != nil {
+		return 0, exterrors.Validation(
+			"invalid_maven_jar",
+			"a packaged class is invalid",
+			"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
+		)
+	}
+	if binary.BigEndian.Uint32(header[:4]) != 0xcafebabe {
+		return 0, exterrors.Validation(
+			"invalid_maven_jar",
+			"a packaged class has an invalid class header",
+			"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
+		)
+	}
+	return binary.BigEndian.Uint16(header[6:8]), nil
+}
+
+func nestedJarMaxClassMajorVersion(
+	ctx context.Context,
+	outer io.ReaderAt,
+	entry *zip.File,
+	totalCompressedBytes *int64,
+) (uint16, error) {
+	var nested *zip.Reader
+	if entry.Method == zip.Store {
+		offset, err := entry.DataOffset()
+		if err != nil {
+			return 0, exterrors.Validation(
+				"invalid_maven_jar",
+				"a packaged dependency JAR cannot be located",
+				"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
+			)
+		}
+		// #nosec G115 -- UncompressedSize64 is validated against max int64 before conversion.
+		if entry.UncompressedSize64 > uint64(^uint64(0)>>1) {
+			return 0, exterrors.Validation(
+				"invalid_maven_jar",
+				"a packaged dependency JAR size is invalid",
+				"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
+			)
+		}
+		size := int64(entry.UncompressedSize64)
+		section := io.NewSectionReader(outer, offset, size)
+		nested, err = zip.NewReader(section, size)
+		if err != nil {
+			return 0, exterrors.Validation(
+				"invalid_maven_jar",
+				"a packaged dependency JAR is not a valid archive",
+				"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
+			)
+		}
+	} else {
+		rc, err := entry.Open()
+		if err != nil {
+			return 0, fmt.Errorf("opening packaged dependency JAR: %w", err)
+		}
+		remaining := maxTotalCompressedNestedBytes - *totalCompressedBytes
+		if remaining < 0 {
+			remaining = 0
+		}
+		limit := min(int64(maxCompressedNestedJarBytes), remaining)
+		data, readErr := io.ReadAll(io.LimitReader(rc, limit+1))
+		if err := errors.Join(readErr, rc.Close()); err != nil {
+			return 0, exterrors.Validation(
+				"invalid_maven_jar",
+				"a packaged dependency JAR cannot be read",
+				"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
+			)
+		}
+		if int64(len(data)) > limit {
+			return 0, exterrors.Validation(
+				"invalid_maven_jar",
+				"compressed packaged dependency JARs exceed the supported inspection size limit",
+				"package the Spring Boot JAR with standard uncompressed BOOT-INF/lib entries and rerun azd package",
+			)
+		}
+		*totalCompressedBytes += int64(len(data))
+		nested, err = zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return 0, exterrors.Validation(
+				"invalid_maven_jar",
+				"a packaged dependency JAR is not a valid archive",
+				"configure the build to produce a valid executable Spring Boot JAR and rerun azd package",
+			)
+		}
+	}
+
+	var maxMajor uint16
+	for _, nestedEntry := range nested.File {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		// Skip META-INF/ entries so JEP 238 multi-release classes under META-INF/versions/<N>/
+		// do not bump the baseline required Java runtime version.
+		if nestedEntry.FileInfo().IsDir() ||
+			strings.HasPrefix(nestedEntry.Name, "META-INF/") ||
+			!strings.HasSuffix(nestedEntry.Name, ".class") {
+			continue
+		}
+		majorVersion, err := readClassMajorVersion(nestedEntry)
+		if err != nil {
+			return 0, err
+		}
+		if majorVersion > maxMajor {
+			maxMajor = majorVersion
+		}
+	}
+	return maxMajor, nil
 }
 
 // PrepareContainerContext stages the packaged JAR and generated Java LTS Dockerfile in a fresh temp directory.

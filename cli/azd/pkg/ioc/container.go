@@ -25,6 +25,7 @@ var (
 	containerErrorRegex *regexp.Regexp = regexp.MustCompile("container:")
 
 	ErrResolveInstance error = errors.New("failed resolving instance from container")
+	errInvalidResolver       = errors.New("container: the resolver must be a non-nil function with a return value")
 )
 
 // NestedContainer is an IoC container that support nested containers
@@ -32,7 +33,8 @@ var (
 // Registration and resolution are safe for concurrent use, except that concurrent first resolutions
 // of the same singleton are not synchronized.
 type NestedContainer struct {
-	// bindingsMu protects inner and scopedBindings. It is not held while resolvers run.
+	// bindingsMu protects inner and scopedBindings. It is held while an eager singleton resolver runs,
+	// but not while lazy resolvers run.
 	bindingsMu sync.RWMutex
 
 	// scopedBindings are bindings that we'll "replay" when we clone and create a new scope under
@@ -136,23 +138,22 @@ func (c *NestedContainer) container() container.Container {
 	return currentContainer
 }
 
-// extractResolverType checks the resolveFn parameter to see if it matches
-// one of our valid signatures for resolver functions:
+// extractResolverType returns the first result type of a non-nil resolver function.
+// Valid resolver signatures are:
 //
-// func() (T, error)
-// func() (T)
+//	func() (T, error)
+//	func() T
 //
-// If the function is a valid resolver function it returns the type of the
-// first return value type. nil, otherwise.
+// Both forms can also take dependency arguments. The helper returns nil for a
+// nil value, a non-function, or a function with no results.
 func extractResolverType(resolveFn any) reflect.Type {
-	resolveType := reflect.TypeOf(resolveFn)
-
-	if resolveType == nil {
+	resolver := reflect.ValueOf(resolveFn)
+	if resolver.Kind() != reflect.Func || resolver.IsNil() {
 		return nil
 	}
 
-	// ie, a function that returns at least one value...
-	if resolveType.Kind() != reflect.Func || resolveType.NumOut() == 0 {
+	resolveType := resolver.Type()
+	if resolveType.NumOut() == 0 {
 		return nil
 	}
 
@@ -175,18 +176,15 @@ const (
 // register adds a lazy resolver to a copy of the registration map and publishes it on success.
 // An empty name denotes an unnamed registration. Scoped resolvers are recorded for child scopes.
 func (c *NestedContainer) register(resolveFn any, name string, lifetime registrationLifetime) error {
+	resultType := extractResolverType(resolveFn)
+	if resultType == nil {
+		return errInvalidResolver
+	}
+
 	c.bindingsMu.Lock()
 	defer c.bindingsMu.Unlock()
 
-	clonedContainer := maps.Clone(c.inner)
-
-	returnTypeOfResolver := extractResolverType(resolveFn)
-
-	// golobby writes into the inner map for the resolver's return type, which
-	// is shared with published copies.
-	if existing, ok := clonedContainer[returnTypeOfResolver]; ok {
-		clonedContainer[returnTypeOfResolver] = maps.Clone(existing)
-	}
+	clonedContainer := cloneForRegistration(c.inner, resultType)
 
 	if err := c.registerByLifetimeLocked(clonedContainer, resolveFn, name, lifetime); err != nil {
 		return err
@@ -194,6 +192,15 @@ func (c *NestedContainer) register(resolveFn any, name string, lifetime registra
 
 	c.inner = clonedContainer
 	return nil
+}
+
+// cloneForRegistration also copies the per-type map that golobby will modify.
+func cloneForRegistration(container container.Container, instanceType reflect.Type) container.Container {
+	cloned := maps.Clone(container)
+	if existing, ok := container[instanceType]; ok {
+		cloned[instanceType] = maps.Clone(existing)
+	}
+	return cloned
 }
 
 // registerByLifetimeLocked adds the resolver to the cloned map and records scoped registrations.
@@ -251,17 +258,29 @@ func (c *NestedContainer) MustRegisterSingleton(resolveFn any) {
 	}
 }
 
-// Registers a resolver with a singleton lifetime and instantiates the instance
-// Instance is stored in container cache is used for future resolutions
-// Returns an error if the resolver cannot instantiate the type
+// RegisterSingletonAndInvoke instantiates a singleton before registering it.
+// The resolver runs while registration is locked, so it must not call back into the container.
+// If the resolver fails, any existing registration remains in place.
 func (c *NestedContainer) RegisterSingletonAndInvoke(resolveFn any) error {
-	if err := c.RegisterSingleton(resolveFn); err != nil {
+	resultType := extractResolverType(resolveFn)
+	if resultType == nil {
+		return errInvalidResolver
+	}
+
+	c.bindingsMu.Lock()
+	defer c.bindingsMu.Unlock()
+
+	clonedContainer := cloneForRegistration(c.inner, resultType)
+
+	// we need to lock around this call because it can (if it's the first call) mutate the
+	// 'name' map (c[type][name]). To make that safe, we resolve the singleton using our
+	// copy of the container and then swap it in.
+	if err := clonedContainer.Singleton(resolveFn); err != nil {
 		return err
 	}
 
-	// Resolve after RegisterSingleton releases the lock, since the resolver may register into this container.
-	instance := reflect.New(reflect.TypeOf(resolveFn).Out(0))
-	return c.resolveOnlyContainer().Resolve(instance.Interface())
+	c.inner = clonedContainer
+	return nil
 }
 
 // Registers a named resolver with a singleton lifetime

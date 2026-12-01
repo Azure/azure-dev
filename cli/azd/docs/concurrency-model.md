@@ -162,16 +162,11 @@ endpoint URL.
 
 **Contract**: Registration and resolution can run concurrently, for example
 extension gRPC services registering providers while another extension's request
-resolves services. Each registration copies the outer map and any existing
-per-type map it modifies, then publishes the new map under the write lock.
-Resolution captures the map under a read lock and uses an interface without
-registration methods. Scope creation captures the map and
-the list of scoped registrations together. Readers release the lock before
-using the snapshot. Published maps are never modified in place, so a resolver
-can register into or resolve from the same container without holding the lock.
+resolves services. 
 
-**Not covered**: two goroutines resolving the same singleton for the first time
-can both construct it. Use `lazy.Lazy` when shared initialization must run once.
+**Issues**: 
+Problem: concurrent first resolution of the same singleton (including a scoped binding within one scope) races on the binding's instance cache.
+Workaround: Resolve shared instances before starting concurrent work.
 
 ---
 

@@ -6,6 +6,7 @@ package ioc
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -542,6 +543,36 @@ func Test_Fill(t *testing.T) {
 	})
 }
 
+func Test_extractResolverType(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ReturnsFirstResultType", func(t *testing.T) {
+		t.Parallel()
+		require.Equal(t, reflect.TypeFor[*counterService](), extractResolverType(newCounterService))
+
+		resolver := func(*counterService) (greeter, error) { return nil, nil }
+		require.Equal(t, reflect.TypeFor[greeter](), extractResolverType(resolver))
+	})
+
+	t.Run("RejectsValuesWithoutAResultType", func(t *testing.T) {
+		t.Parallel()
+		var typedNil func() *counterService
+		for _, tc := range []struct {
+			name     string
+			resolver any
+		}{
+			{name: "Nil"},
+			{name: "TypedNilFunction", resolver: typedNil},
+			{name: "NonFunction", resolver: "not-a-func"},
+			{name: "NoReturnValues", resolver: func() {}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				require.Nil(t, extractResolverType(tc.resolver))
+			})
+		}
+	})
+}
+
 // ---------- RegisterSingletonAndInvoke ----------
 
 func Test_RegisterSingletonAndInvoke(t *testing.T) {
@@ -566,6 +597,12 @@ func Test_RegisterSingletonAndInvoke(t *testing.T) {
 		c := NewNestedContainer(nil)
 		err := c.RegisterSingletonAndInvoke("not-a-func")
 		require.Error(t, err)
+	})
+
+	t.Run("ErrorOnResolverWithoutResult", func(t *testing.T) {
+		t.Parallel()
+		c := NewNestedContainer(nil)
+		require.ErrorIs(t, c.RegisterSingletonAndInvoke(func() {}), errInvalidResolver)
 	})
 }
 
@@ -592,6 +629,14 @@ func Test_RegisterSingleton_Error(t *testing.T) {
 	c := NewNestedContainer(nil)
 	err := c.RegisterSingleton("not-a-function")
 	require.Error(t, err)
+}
+
+func Test_RegisterSingleton_RejectsNilResolver(t *testing.T) {
+	t.Parallel()
+	c := NewNestedContainer(nil)
+	var typedNil func() *counterService
+	require.ErrorIs(t, c.RegisterSingleton(nil), errInvalidResolver)
+	require.ErrorIs(t, c.RegisterSingleton(typedNil), errInvalidResolver)
 }
 
 func Test_Register_RejectsUnknownLifetime(t *testing.T) {

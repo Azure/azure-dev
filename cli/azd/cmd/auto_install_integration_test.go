@@ -308,14 +308,14 @@ func TestExecuteWithAutoInstall_InteractiveRequirementBeforeExtensions(t *testin
 				require.ErrorIs(t, result.Err, internal.ErrInteractiveRequired)
 				suggestionErr, ok := errors.AsType[*internal.ErrorWithSuggestion](result.Err)
 				require.True(t, ok)
-				require.Equal(t, "Run 'azd pipeline config --no-prompt=false' in an interactive terminal.",
+				require.Equal(t, "Run the same command, with '--no-prompt=false', in an interactive terminal.",
 					suggestionErr.Suggestion)
 
 				// The UX middleware renders the error through the console, like any other command error.
 				require.Empty(t, stderr.String())
 				require.Equal(t, "\nERROR: interactive mode required: azd pipeline config can't run with prompts disabled. "+
 					"Prompts are disabled by --no-prompt, and automatically in CI/CD and AI-agent environments.\n\n"+
-					"Suggestion: Run 'azd pipeline config --no-prompt=false' in an interactive terminal.\n\n",
+					"Suggestion: Run the same command, with '--no-prompt=false', in an interactive terminal.\n\n",
 					stdout.String())
 			}
 		})

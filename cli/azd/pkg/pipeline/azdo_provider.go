@@ -655,7 +655,7 @@ func afterPushError(step string, branchName string, err error) error {
 		Suggestion: "Fix the error below. Then check in Azure DevOps that the 'main' branch has a build validation " +
 			"policy for this pipeline (create one on 'main' if it is missing). Check the run history for branch " +
 			fmt.Sprintf("'%s' first: the branch's push trigger may already have started a run, so run the pipeline "+
-				"there only if none started. ", branchName) +
+				"there if no run for this commit is active or has succeeded. ", branchName) +
 			"Running 'azd pipeline config' again would push the branch again, which a protected branch can reject.",
 	}}
 }
@@ -666,14 +666,15 @@ func afterPushError(step string, branchName string, err error) error {
 func queueErrorWithSuggestion(branchName string, err error) error {
 	message := "Changes were pushed, but azd couldn't queue the pipeline run."
 	suggestion := fmt.Sprintf("Fix the error below. Then check the run history for branch '%s' and run the pipeline "+
-		"there only if none started, because the branch's push trigger may already have started one.", branchName)
+		"there if no run for this commit is active or has succeeded; the push trigger may already have started one.", branchName)
 	var links []errorhandler.ErrorLink
 	switch {
 	case azdo.IsMissingSetupAzdTask(err):
 		message = "Changes were pushed, but azd couldn't queue the pipeline run because the 'setup-azd' task " +
 			"isn't installed."
 		suggestion = "Install the 'Install azd' extension (ms-azuretools.azd) in your Azure DevOps organization, " +
-			fmt.Sprintf("then check the run history for branch '%s' and run the pipeline there only if none started. ",
+			fmt.Sprintf("then check the run history for branch '%s' and run the pipeline there if no run for this "+
+				"commit is active or has succeeded. ",
 				branchName) +
 			"Or, in a pull request, replace the 'setup-azd' step with the commented-out Bash install step in azure-dev.yml."
 		links = []errorhandler.ErrorLink{{URL: "https://marketplace.visualstudio.com/items?itemName=ms-azuretools.azd",

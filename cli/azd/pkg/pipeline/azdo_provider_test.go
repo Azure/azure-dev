@@ -336,6 +336,7 @@ func Test_afterPushError(t *testing.T) {
 	require.Contains(t, suggestion.Suggestion, "create one on 'main' if it is missing")
 	require.Contains(t, suggestion.Suggestion, "for branch 'feature-branch'")
 	require.Contains(t, suggestion.Suggestion, "push trigger may already have started")
+	require.Contains(t, suggestion.Suggestion, "no run for this commit is active or has succeeded")
 	require.ErrorIs(t, err, cause)
 }
 
@@ -443,6 +444,7 @@ func Test_pushGitRepo_queueRejectedAfterPolicy(t *testing.T) {
 	require.Contains(t, suggestion.Message, "'setup-azd' task isn't installed")
 	require.Contains(t, suggestion.Err.Error(), "task called 'setup-azd'")
 	require.Contains(t, suggestion.Suggestion, "Install azd")
+	require.Contains(t, suggestion.Suggestion, "no run for this commit is active or has succeeded")
 }
 
 func Test_queueErrorWithSuggestion(t *testing.T) {
@@ -458,6 +460,7 @@ func Test_queueErrorWithSuggestion(t *testing.T) {
 	require.Contains(t, suggestion.Message, "couldn't queue the pipeline run.")
 	require.Contains(t, suggestion.Suggestion, "check the run history for branch 'feature-branch'")
 	require.Contains(t, suggestion.Suggestion, "push trigger may already have started")
+	require.Contains(t, suggestion.Suggestion, "no run for this commit is active or has succeeded")
 
 	err = queueErrorWithSuggestion("feature-branch", errors.New("unrelated failure mentioning 'setup-azd'"))
 	suggestion, ok = errors.AsType[*errorhandler.ErrorWithSuggestion](err)

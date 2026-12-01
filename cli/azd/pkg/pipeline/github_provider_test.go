@@ -165,10 +165,11 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 }
 
 func Test_gitHubWorkflowAuthReminder_matchesTerraformTemplate(t *testing.T) {
-	for authType, envLine := range map[PipelineAuthType]string{
+	envLines := map[PipelineAuthType]string{ //nolint:gosec // G101: workflow secret reference, not a credential
 		AuthTypeFederated:         `ARM_USE_OIDC: "true"`,
 		AuthTypeClientCredentials: "ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}",
-	} {
+	}
+	for authType, envLine := range envLines {
 		t.Run(string(authType), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "azure-dev.yml")
 			require.NoError(t, generatePipelineDefinition(path, projectProperties{

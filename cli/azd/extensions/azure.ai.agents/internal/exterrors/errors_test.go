@@ -509,12 +509,71 @@ func TestServiceFromAzureRedactsJSONEscapedAndNonJSONResponses(t *testing.T) {
 
 	t.Run("RedactText redacts JSON-escaped URLs and delimiter escapes", func(t *testing.T) {
 		//nolint:gosec // Synthetic credentials for escaped URL test.
-		input := `{"msg":"a https:\/\/u1:p1@h1.test\/p\u003fsig=s1\u0020https:\u002f\u002fu2:p2@h2.test/q\u0023f2\nnext"}`
+		input := `{"msg":"a https:\/\/u1:p1@h1.test\/p\u003F` + `sig=s1\u0020` +
+			`\u0068` + `tt` + `ps:\/\/u2:p2@h2.test\/q\u0023f2\u0020` +
+			`\u0048\u0054\u0054\u0050\u0053\u003a\u002f\u002fu3:p3@h3.test/r?sig=s3\n` +
+			`\\u0068` + `tt` + `ps:\\/\\/u4:p4@h4.test\\/s\\u003F` + `sig=s4\\nnext"}`
 		got := RedactText(input)
 
-		assert.Equal(t, `{"msg":"a https://h1.test/p\u0020https://h2.test/q\nnext"}`, got)
-		for _, secret := range []string{"u1", "p1", "s1", "u2", "p2", "f2"} {
+		assert.Equal(
+			t,
+			`{"msg":"a https://h1.test/p\u0020https://h2.test/q\u0020https://h3.test/r\nhttps://h4.test/s\\nnext"}`,
+			got,
+		)
+		for _, secret := range []string{"u1", "p1", "s1", "u2", "p2", "f2", "u3", "p3", "s3", "u4", "p4", "s4"} {
 			assert.NotContains(t, got, secret)
+		}
+	})
+
+	t.Run("residual scrub removes short and percent-encoded secrets", func(t *testing.T) {
+		//nolint:gosec // Synthetic test credentials.
+		err := errors.New(
+			"fetch https://svc%40u:p%40w@host.test/fabric/fragment" +
+				"?sig=abc&tok=fake%2b-sig%3d%3d&api-version=v1#xy%2fz " +
+				"failed: invalid sig=abc, token abc, raw fake%2b-sig%3d%3d, " +
+				"canonical fake%2B-sig%3D%3D, decoded fake+-sig==, " +
+				"user svc%40u / p%40w, frag #xy%2fz and xy/z in fabric fragment v1",
+		)
+
+		got := ServiceFromAzure(err, OpCreateAgent)
+		msg := azdext.ErrorMessage(got)
+
+		assert.Contains(t, msg, "https://host.test/fabric/fragment")
+		assert.Contains(t, msg, "in fabric fragment v1")
+		for _, secret := range []string{
+			"sig=abc", "token abc", "fake%2b-sig%3d%3d", "fake%2B-sig%3D%3D",
+			"fake+-sig==", "svc%40u", "svc@u", "p%40w", "p@w",
+			"#xy%2fz", "xy%2fz", "xy/z",
+		} {
+			assert.NotContains(t, msg, secret, "leaked %q in %q", secret, msg)
+		}
+	})
+
+	t.Run("ResponseError scrubs request URL secrets echoed in JSON body", func(t *testing.T) {
+		req, reqErr := http.NewRequest(
+			http.MethodGet,
+			"https://acct.blob.core.windows.net/c/b?sig=abc&tok=fake%2b-sig%3d%3d&api-version=2025-05-15",
+			nil,
+		)
+		require.NoError(t, reqErr)
+
+		//nolint:gosec // Synthetic test credentials.
+		body := `{"error":{"code":"AuthenticationFailed","message":` +
+			`"invalid sig=abc or token abc and raw fake%2b-sig%3d%3d in fabric"}}`
+		respErr := runtime.NewResponseError(&http.Response{
+			StatusCode: http.StatusForbidden,
+			Status:     "403 Forbidden",
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		})
+
+		got := ServiceFromAzure(respErr, OpGetAgent)
+		msg := azdext.ErrorMessage(got)
+
+		assert.Contains(t, msg, "GET https://acct.blob.core.windows.net/c/b")
+		assert.Contains(t, msg, "in fabric")
+		for _, secret := range []string{"sig=abc", "token abc", "fake%2b-sig%3d%3d", "fake+-sig=="} {
+			assert.NotContains(t, msg, secret, "leaked %q in %q", secret, msg)
 		}
 	})
 }

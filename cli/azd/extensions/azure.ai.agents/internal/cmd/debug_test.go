@@ -27,7 +27,8 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 			`{"CONNECTION_STRING": "Endpoint=sb://test", "error": {"code": "BadRequest", ` +
 			`"message": "failed https://acct:fake-pw@host1.test/a, ` +
 			`hTtPs://acct.blob.core.windows.net/c/b?sig=fake%2B-sig%3D%3D#frag-token, ` +
-			`and https:\/\/acct:fake-pw@host2.test\/pkg\u003fsig=esc-sig\u0023esc-frag"}}`
+			`https:\/\/acct:fake-pw@host2.test\/pkg\u003F` + `sig=esc-sig\u0023esc-frag, ` +
+			`and \u0068` + `tt` + `ps:\/\/acct:scheme-pw@host3.test\/path\u003F` + `sig=scheme-sig"}}`
 
 		got := sanitizeDebugLogMessage(azcorelog.EventResponse, input)
 
@@ -37,9 +38,10 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 		assert.Contains(t, got, "https://host1.test/a")
 		assert.Contains(t, got, "https://acct.blob.core.windows.net/c/b")
 		assert.Contains(t, got, "https://host2.test/pkg")
+		assert.Contains(t, got, "https://host3.test/path")
 		for _, secret := range []string{
-			"Endpoint=sb://test", "fake-pw", "sig=", "fake%2B-sig%3D%3D",
-			"frag-token", "esc-sig", "esc-frag",
+			"Endpoint=sb://test", "fake-pw", "scheme-pw", "sig=",
+			"fake%2B-sig%3D%3D", "frag-token", "esc-sig", "esc-frag", "scheme-sig",
 		} {
 			assert.NotContains(t, got, secret)
 		}

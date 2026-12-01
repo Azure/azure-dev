@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
@@ -30,7 +31,12 @@ const (
 
 var (
 	httpURLPattern = regexp.MustCompile(
-		`(?i)https?(?::|\\u003[aA])(?:/|\\/|\\u002[fF]){2}[^\s"'<>]+`,
+		`(?:[hH]|\\{1,2}u00[46]8)` +
+			`(?:[tT]|\\{1,2}u00[57]4){2}` +
+			`(?:[pP]|\\{1,2}u00[57]0)` +
+			`(?:[sS]|\\{1,2}u00[57]3)?` +
+			`(?::|\\{1,2}u003[aA])` +
+			`(?:/|\\{1,2}/|\\{1,2}u002[fF]){2}[^\s"'<>]+`,
 	)
 	safeRequestIDHeaders = []string{
 		"X-Ms-Request-Id",
@@ -129,6 +135,21 @@ func splitAtJSONDelimiterEscape(s string) (string, string) {
 		}
 		switch s[i+1] {
 		case '\\':
+			if i+2 < len(s) {
+				switch s[i+2] {
+				case 'n', 'r', 't', 'b', 'f', '"':
+					return s[:i], s[i:]
+				case 'u':
+					if i+7 <= len(s) {
+						code, err := strconv.ParseUint(s[i+3:i+7], 16, 16)
+						if err == nil && isURLBoundaryRune(rune(code)) {
+							return s[:i], s[i:]
+						}
+						i += 6
+						continue
+					}
+				}
+			}
 			i++
 		case 'n', 'r', 't', 'b', 'f', '"':
 			return s[:i], s[i:]
@@ -170,66 +191,248 @@ func decodeJSONEscapedURL(raw string) (string, bool) {
 	return current, true
 }
 
-func scrubURLSecrets(text, rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return text
-	}
-	if parsed.User != nil {
-		if password, ok := parsed.User.Password(); ok && password != "" {
-			text = strings.ReplaceAll(text, password, "[redacted]")
+type secretCandidate struct {
+	value   string
+	bounded bool
+}
+
+func collectURLSecretCandidates(redactedURLs []string) []secretCandidate {
+	byValue := make(map[string]bool)
+	add := func(val string, bounded bool) {
+		if val == "" || isNonSecretToken(val) {
+			return
 		}
-		if username := parsed.User.Username(); username != "" {
-			text = strings.ReplaceAll(text, username, "[redacted]")
+		if bounded && (len(val) < 2 || !containsAlphaNum(val)) {
+			return
+		}
+		if prevBounded, exists := byValue[val]; !exists || (prevBounded && !bounded) {
+			byValue[val] = bounded
 		}
 	}
-	for _, values := range parsed.Query() {
-		for _, value := range values {
-			if len(value) >= 8 {
-				text = strings.ReplaceAll(text, value, "[redacted]")
+	addValueForms := func(rawVal, decodedVal, canonicalVal string) {
+		for _, v := range []string{rawVal, decodedVal, canonicalVal} {
+			if v != "" {
+				add(v, len(v) < 8)
 			}
 		}
 	}
-	if len(parsed.Fragment) >= 8 {
-		text = strings.ReplaceAll(text, parsed.Fragment, "[redacted]")
+
+	for _, rawURL := range redactedURLs {
+		withoutFrag, rawFrag, hasFrag := strings.Cut(rawURL, "#")
+		withoutQuery, rawQuery, _ := strings.Cut(withoutFrag, "?")
+
+		if _, afterScheme, ok := strings.Cut(withoutQuery, "://"); ok {
+			authority := afterScheme
+			if slash := strings.IndexByte(authority, '/'); slash >= 0 {
+				authority = authority[:slash]
+			}
+			if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+				rawUserinfo := authority[:at]
+				rawUser, rawPass, hasPass := strings.Cut(rawUserinfo, ":")
+				decUser, userErr := url.PathUnescape(rawUser)
+				if userErr != nil {
+					decUser = rawUser
+				}
+				if hasPass {
+					decPass, passErr := url.PathUnescape(rawPass)
+					if passErr != nil {
+						decPass = rawPass
+					}
+					add(rawUserinfo, false)
+					add(decUser+":"+decPass, false)
+					for _, p := range []string{rawPass, decPass, url.PathEscape(decPass)} {
+						if p != "" {
+							add(p, len(p) < 4)
+						}
+					}
+				}
+				for _, u := range []string{rawUser, decUser, url.PathEscape(decUser)} {
+					if u != "" {
+						add(u, len(u) < 4)
+					}
+				}
+			}
+		}
+
+		for rawParam := range strings.SplitSeq(rawQuery, "&") {
+			if rawParam == "" {
+				continue
+			}
+			rawKey, rawVal, hasEq := strings.Cut(rawParam, "=")
+			decKey, keyErr := url.QueryUnescape(rawKey)
+			if keyErr != nil {
+				decKey = rawKey
+			}
+			if strings.EqualFold(decKey, "api-version") {
+				continue
+			}
+			if !hasEq {
+				addValueForms(rawKey, decKey, url.QueryEscape(decKey))
+				continue
+			}
+			if rawVal == "" {
+				continue
+			}
+			decVal, valErr := url.QueryUnescape(rawVal)
+			if valErr != nil {
+				decVal = rawVal
+			}
+			add(rawParam, false)
+			if decVal != "" {
+				add(decKey+"="+decVal, false)
+			}
+			addValueForms(rawVal, decVal, url.QueryEscape(decVal))
+		}
+
+		if hasFrag && rawFrag != "" {
+			decFrag, fragErr := url.PathUnescape(rawFrag)
+			if fragErr != nil {
+				decFrag = rawFrag
+			}
+			add("#"+rawFrag, false)
+			if decFrag != "" {
+				add("#"+decFrag, false)
+			}
+			addValueForms(rawFrag, decFrag, url.PathEscape(decFrag))
+		}
 	}
-	return text
+
+	candidates := make([]secretCandidate, 0, len(byValue))
+	for val, bounded := range byValue {
+		candidates = append(candidates, secretCandidate{
+			value:   val,
+			bounded: bounded,
+		})
+	}
+	slices.SortFunc(candidates, func(a, b secretCandidate) int {
+		if len(a.value) != len(b.value) {
+			return len(b.value) - len(a.value)
+		}
+		if a.bounded != b.bounded {
+			if !a.bounded {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.value, b.value)
+	})
+	return candidates
+}
+
+func isNonSecretToken(s string) bool {
+	return strings.EqualFold(s, "redacted") ||
+		strings.EqualFold(s, "http") ||
+		strings.EqualFold(s, "https") ||
+		s == "[redacted]" ||
+		s == redactedURLPlaceholder
+}
+
+func containsAlphaNum(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
+func hasTokenBoundaries(s string, start, end int) bool {
+	if start > 0 {
+		if s[start-1] == '%' && s[start] != '%' {
+			return false
+		}
+		prev, _ := utf8.DecodeLastRuneInString(s[:start])
+		if isWordRune(prev) {
+			return false
+		}
+	}
+	if end < len(s) {
+		next, _ := utf8.DecodeRuneInString(s[end:])
+		if isWordRune(next) {
+			return false
+		}
+	}
+	return true
+}
+
+func scrubSegmentWithCandidates(segment string, candidates []secretCandidate) string {
+	if segment == "" || len(candidates) == 0 {
+		return segment
+	}
+	var b strings.Builder
+	b.Grow(len(segment))
+	for i := 0; i < len(segment); {
+		if strings.HasPrefix(segment[i:], redactedURLPlaceholder) {
+			b.WriteString(redactedURLPlaceholder)
+			i += len(redactedURLPlaceholder)
+			continue
+		}
+		if strings.HasPrefix(segment[i:], "[redacted]") {
+			b.WriteString("[redacted]")
+			i += len("[redacted]")
+			continue
+		}
+		matched := false
+		for _, candidate := range candidates {
+			end := i + len(candidate.value)
+			if end <= len(segment) &&
+				segment[i:end] == candidate.value &&
+				(!candidate.bounded || hasTokenBoundaries(segment, i, end)) {
+				b.WriteString("[redacted]")
+				i = end
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			b.WriteByte(segment[i])
+			i++
+		}
+	}
+	return b.String()
 }
 
 // scrubOutsideURLSpans scrubs residual secrets outside already
 // sanitized HTTP(S) URL spans so hostnames and schemes stay intact.
 func scrubOutsideURLSpans(text string, redactedURLs []string) string {
-	if len(redactedURLs) == 0 {
+	candidates := collectURLSecretCandidates(redactedURLs)
+	if len(candidates) == 0 {
 		return text
 	}
-	scrub := func(segment string) string {
-		for _, rawURL := range redactedURLs {
-			segment = scrubURLSecrets(segment, rawURL)
-		}
-		return segment
-	}
+	return scrubOutsideURLSpansWithCandidates(text, candidates)
+}
+
+func scrubOutsideURLSpansWithCandidates(text string, candidates []secretCandidate) string {
 	matches := httpURLPattern.FindAllStringIndex(text, -1)
 	if len(matches) == 0 {
-		return scrub(text)
+		return scrubSegmentWithCandidates(text, candidates)
 	}
 	var b strings.Builder
 	b.Grow(len(text))
 	pos := 0
 	for _, m := range matches {
-		b.WriteString(scrub(text[pos:m[0]]))
+		b.WriteString(scrubSegmentWithCandidates(text[pos:m[0]], candidates))
 		raw := text[m[0]:m[1]]
-		trimmed := strings.TrimRight(raw, `.,;:)]}\`)
+		head, tail := splitAtJSONDelimiterEscape(raw)
+		trimmed := strings.TrimRight(head, `.,;:)]}\`)
 		b.WriteString(trimmed)
-		if len(trimmed) < len(raw) {
-			b.WriteString(scrub(raw[len(trimmed):]))
+		if len(trimmed) < len(head) {
+			b.WriteString(scrubSegmentWithCandidates(head[len(trimmed):], candidates))
+		}
+		if tail != "" {
+			b.WriteString(scrubOutsideURLSpansWithCandidates(tail, candidates))
 		}
 		pos = m[1]
 	}
-	b.WriteString(scrub(text[pos:]))
+	b.WriteString(scrubSegmentWithCandidates(text[pos:], candidates))
 	return b.String()
 }
 
-func redactJSONPayload(body []byte) (string, bool) {
+func redactJSONPayload(body []byte, extraRedactedURLs ...string) (string, bool) {
 	trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF}))
 	if len(trimmed) == 0 {
 		return "", false
@@ -245,13 +448,13 @@ func redactJSONPayload(body []byte) (string, bool) {
 		return "", false
 	}
 
-	var redactedURLs []string
+	redactedURLs := slices.Clone(extraRedactedURLs)
 	sanitized, ok := redactJSONValue(decoded, 0, &redactedURLs)
 	if !ok {
 		return "", false
 	}
-	if len(redactedURLs) > 0 {
-		sanitized, ok = scrubJSONValue(sanitized, 0, redactedURLs)
+	if candidates := collectURLSecretCandidates(redactedURLs); len(candidates) > 0 {
+		sanitized, ok = scrubJSONValue(sanitized, 0, candidates)
 		if !ok {
 			return "", false
 		}
@@ -303,17 +506,17 @@ func redactJSONValue(v any, depth int, redactedURLs *[]string) (any, bool) {
 	}
 }
 
-func scrubJSONValue(v any, depth int, redactedURLs []string) (any, bool) {
+func scrubJSONValue(v any, depth int, candidates []secretCandidate) (any, bool) {
 	if depth > maxJSONRedactDepth {
 		return nil, false
 	}
 	switch val := v.(type) {
 	case string:
-		return scrubOutsideURLSpans(val, redactedURLs), true
+		return scrubOutsideURLSpansWithCandidates(val, candidates), true
 	case []any:
 		out := make([]any, len(val))
 		for i, item := range val {
-			sanitized, ok := scrubJSONValue(item, depth+1, redactedURLs)
+			sanitized, ok := scrubJSONValue(item, depth+1, candidates)
 			if !ok {
 				return nil, false
 			}
@@ -323,8 +526,8 @@ func scrubJSONValue(v any, depth int, redactedURLs []string) (any, bool) {
 	case map[string]any:
 		out := make(map[string]any, len(val))
 		for _, k := range slices.Sorted(maps.Keys(val)) {
-			sk := scrubOutsideURLSpans(k, redactedURLs)
-			sv, ok := scrubJSONValue(val[k], depth+1, redactedURLs)
+			sk := scrubOutsideURLSpansWithCandidates(k, candidates)
+			sv, ok := scrubJSONValue(val[k], depth+1, candidates)
 			if !ok {
 				return nil, false
 			}
@@ -370,12 +573,18 @@ func safeResponseErrorMessage(respErr *azcore.ResponseError) string {
 		return strings.TrimRight(buf.String(), "\n")
 	}
 
+	var extraRedactedURLs []string
 	if respErr.RawResponse.Request != nil && respErr.RawResponse.Request.URL != nil {
+		rawReqURL := respErr.RawResponse.Request.URL.String()
+		redactedReqURL := RedactURL(rawReqURL)
+		if redactedReqURL != rawReqURL {
+			extraRedactedURLs = append(extraRedactedURLs, rawReqURL)
+		}
 		fmt.Fprintf(
 			&buf,
 			"%s %s\n",
 			respErr.RawResponse.Request.Method,
-			RedactURL(respErr.RawResponse.Request.URL.String()),
+			redactedReqURL,
 		)
 	} else {
 		buf.WriteString("Request information not available\n")
@@ -408,7 +617,7 @@ func safeResponseErrorMessage(respErr *azcore.ResponseError) string {
 	case len(bytes.TrimSpace(body)) == 0:
 		buf.WriteString("Response contained no body\n")
 	default:
-		if formatted, ok := redactJSONPayload(body); ok {
+		if formatted, ok := redactJSONPayload(body, extraRedactedURLs...); ok {
 			buf.WriteString(formatted + "\n")
 		} else {
 			buf.WriteString("Response body omitted (non-JSON)\n")

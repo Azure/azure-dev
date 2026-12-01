@@ -47,7 +47,8 @@ func NewFoundryMemoryStoreClient(
 	clientOptions := &policy.ClientOptions{
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{azsdk.MsCorrelationIdHeader, "X-Request-Id"},
-			IncludeBody:    true,
+			// Omit bodies that may contain user profile details.
+			IncludeBody: false,
 		},
 		PerCallPolicies: []policy.Policy{
 			runtime.NewBearerTokenPolicy(cred, []string{"https://ai.azure.com/.default"}, nil),

@@ -322,7 +322,7 @@ func Test_azdo_provider_GitPush_usesEffectivePushUrl(t *testing.T) {
 func Test_afterPushError(t *testing.T) {
 	cause := errors.New("401 unauthorized")
 
-	err := afterPushError("create the build validation policy", cause)
+	err := afterPushError("create the build validation policy", "feature-branch", cause)
 
 	_, afterPush := errors.AsType[*noRetryError](err)
 	require.True(t, afterPush, "a failure after the push must not be retried")
@@ -334,6 +334,7 @@ func Test_afterPushError(t *testing.T) {
 	require.Contains(t, suggestion.Err.Error(), "401 unauthorized")
 	require.Contains(t, suggestion.Suggestion, "azd pipeline config")
 	require.Contains(t, suggestion.Suggestion, "create one on 'main' if it is missing")
+	require.Contains(t, suggestion.Suggestion, "for branch 'feature-branch'")
 	require.ErrorIs(t, err, cause)
 }
 
@@ -447,16 +448,16 @@ func Test_queueErrorWithSuggestion(t *testing.T) {
 	properties := map[string]any{"ValidationResults": []any{map[string]any{
 		"message": "A task is missing. The pipeline references a task called 'Npm@1'.",
 	}}}
-	err := queueErrorWithSuggestion(azuredevops.WrappedError{CustomProperties: &properties})
+	err := queueErrorWithSuggestion("feature-branch", azuredevops.WrappedError{CustomProperties: &properties})
 	suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 	require.True(t, ok)
 	require.NotContains(t, suggestion.Suggestion, "Install azd")
 	require.Empty(t, suggestion.Links)
 
 	require.Contains(t, suggestion.Message, "couldn't queue the pipeline run.")
-	require.Contains(t, suggestion.Suggestion, "run the pipeline in Azure DevOps")
+	require.Contains(t, suggestion.Suggestion, "run the pipeline in Azure DevOps for branch 'feature-branch'")
 
-	err = queueErrorWithSuggestion(errors.New("unrelated failure mentioning 'setup-azd'"))
+	err = queueErrorWithSuggestion("feature-branch", errors.New("unrelated failure mentioning 'setup-azd'"))
 	suggestion, ok = errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 	require.True(t, ok)
 	require.NotContains(t, suggestion.Suggestion, "Install azd")

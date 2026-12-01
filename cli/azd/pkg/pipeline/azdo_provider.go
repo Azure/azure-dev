@@ -648,36 +648,37 @@ func (e *noRetryError) Unwrap() error { return e.err }
 
 // afterPushError reports a failure of a step that runs after `git push` succeeded: the message says that the changes
 // were pushed and which step failed, so the user does not read it as a failed push.
-func afterPushError(step string, err error) error {
+func afterPushError(step string, branchName string, err error) error {
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 		Err:     fmt.Errorf("%s: %w", step, err),
 		Message: fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
 		Suggestion: "Fix the error below. Then check in Azure DevOps that the 'main' branch has a build validation " +
-			"policy for this pipeline (create one on 'main' if it is missing), and run the pipeline there. Running " +
-			"'azd pipeline config' again would push the branch again, which a protected branch can reject.",
+			"policy for this pipeline (create one on 'main' if it is missing), and run the pipeline there for branch " +
+			fmt.Sprintf("'%s'. ", branchName) + "Running 'azd pipeline config' again would push the branch again, " +
+			"which a protected branch can reject.",
 	}}
 }
 
 // queueErrorWithSuggestion reports a queue request that failed after the push succeeded. A missing 'setup-azd' task
 // gets the extension advice. A rejection with other validation results is shown as Azure DevOps gave it. Any other
 // failure may have been accepted by Azure DevOps before the error, so the user is told to check the run history.
-func queueErrorWithSuggestion(err error) error {
+func queueErrorWithSuggestion(branchName string, err error) error {
 	message := "Changes were pushed, but azd couldn't queue the pipeline run."
-	suggestion := "Fix the error below, then run the pipeline in Azure DevOps."
+	suggestion := fmt.Sprintf("Fix the error below, then run the pipeline in Azure DevOps for branch '%s'.", branchName)
 	var links []errorhandler.ErrorLink
 	switch {
 	case azdo.IsMissingSetupAzdTask(err):
 		message = "Changes were pushed, but azd couldn't queue the pipeline run because the 'setup-azd' task " +
 			"isn't installed."
 		suggestion = "Install the 'Install azd' extension (ms-azuretools.azd) in your Azure DevOps organization, " +
-			"then run the pipeline in Azure DevOps. Or, in a pull request, replace the 'setup-azd' step with the " +
-			"commented-out Bash install step in azure-dev.yml."
+			fmt.Sprintf("then run the pipeline in Azure DevOps for branch '%s'. ", branchName) +
+			"Or, in a pull request, replace the 'setup-azd' step with the commented-out Bash install step in azure-dev.yml."
 		links = []errorhandler.ErrorLink{{URL: "https://marketplace.visualstudio.com/items?itemName=ms-azuretools.azd",
 			Title: "Install azd (Azure DevOps extension)"}}
 	case !azdo.IsQueueRejected(err):
 		message = "Changes were pushed, but azd couldn't confirm that the pipeline run was queued."
-		suggestion = "Check the pipeline's run history in Azure DevOps before you start another run, because " +
-			"Azure DevOps may have accepted this one."
+		suggestion = fmt.Sprintf("Check the pipeline's run history for branch '%s' in Azure DevOps before you start "+
+			"another run, because Azure DevOps may have accepted this one.", branchName)
 	}
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 		Err:        fmt.Errorf("queuing the pipeline run: %w", err),
@@ -736,7 +737,7 @@ func (p *AzdoScmProvider) GitPush(
 	// *** Queue pipeline
 	connection, err := p.getAzdoConnection(ctx)
 	if err != nil {
-		return afterPushError("connect to Azure DevOps", err)
+		return afterPushError("connect to Azure DevOps", branchName, err)
 	}
 	err = azdo.CreateBuildPolicy(
 		ctx,
@@ -747,14 +748,14 @@ func (p *AzdoScmProvider) GitPush(
 		p.env,
 	)
 	if err != nil {
-		return afterPushError("create the build validation policy", err)
+		return afterPushError("create the build validation policy", branchName, err)
 	}
 
 	err = azdo.QueueBuild(
 		ctx, connection, p.repoDetails.projectId, p.repoDetails.buildDefinition, branchName)
 	if err != nil {
 		// The push has already succeeded here: say that the run could not be queued, and keep Azure DevOps' reason.
-		return queueErrorWithSuggestion(err)
+		return queueErrorWithSuggestion(branchName, err)
 	}
 
 	return nil

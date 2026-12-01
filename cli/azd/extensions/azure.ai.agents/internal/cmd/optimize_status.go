@@ -131,7 +131,7 @@ func runOptimizeStatus(cmd *cobra.Command, flags *optimizeStatusFlags, operation
 	hasProject := isInAzdProject(cmd.Context())
 
 	if flags.watch && !optimize_api.IsTerminal(status.Status) {
-		finalStatus, err := pollOptimizeJob(cmd, client, flags.pollInterval, operationID, flags.envName, flags.output == "json")
+		finalStatus, err := pollOptimizeJob(cmd, client, flags.pollInterval, operationID, flags.envName, true, flags.output == "json")
 		if err != nil {
 			return err
 		}

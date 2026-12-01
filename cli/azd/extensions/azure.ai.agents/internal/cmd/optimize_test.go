@@ -1030,6 +1030,25 @@ func TestPrintOptimizeResults_ShowsCostColumn(t *testing.T) {
 	assert.Contains(t, out, "optimize apply --candidate c1")
 }
 
+func TestPrintOptimizeResultsForOtherProject(t *testing.T) {
+	t.Parallel()
+
+	status := &optimize_api.OptimizeJobStatus{
+		Result: &optimize_api.OptimizeResult{CandidateSummary: &optimize_api.CandidateSummary{BestID: "c1"}},
+		CandidateResults: []optimize_api.CandidateResult{
+			{CandidateID: "c1", Name: "candidate_1", Evaluation: &optimize_api.CandidateEvaluation{Score: new(0.9)}},
+		},
+	}
+
+	var buf strings.Builder
+	printOptimizeResultsForProject(t.Context(), &buf, status, true, "", "https://other.example/api/projects/p")
+	out := buf.String()
+
+	assert.NotContains(t, out, "optimize apply")
+	assert.Contains(t, out, "optimize deploy --candidate c1")
+	assert.Contains(t, out, "--project-endpoint https://other.example/api/projects/p")
+}
+
 func TestPrintOptimizeResults_NoStrategyColumnWhenNoMutations(t *testing.T) {
 	t.Parallel()
 

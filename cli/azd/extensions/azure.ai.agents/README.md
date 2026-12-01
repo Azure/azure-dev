@@ -2320,7 +2320,9 @@ requests keep their authored target unless `--agent` selects a service.
 
 When `--project-endpoint` targets a different Foundry project than the azd
 environment's `FOUNDRY_PROJECT_ENDPOINT`, a `--config` request is sent as authored
-and the job is not recorded in the local environment or baseline. Combining that
+and the job is not recorded in the local environment or baseline. The output shows
+`optimize status` and `optimize deploy` commands that include `--project-endpoint`
+instead of local evaluation links or `optimize apply`. Combining that
 endpoint with `--agent`, or omitting `--config`, is rejected because the local agent
 and baseline belong to the environment's project. When azd cannot list model
 deployments for the target project, pass `--target-model` instead of using the

@@ -783,8 +783,8 @@ func TestOptimizeRequestFileCrossProject(t *testing.T) {
 		{name: "other project keeps the authored request",
 			projectEndpoint: "https://other.services.ai.azure.com/api/projects/prod", wantCross: true, wantVersion: "4"},
 		{name: "other project rejects --agent", agentFlag: "assistant",
-			projectEndpoint: "https://other.services.ai.azure.com/api/projects/prod", wantCross: true,
-			wantErr: "targets a different Foundry project"},
+			projectEndpoint: "https://user:secret@other.services.ai.azure.com/api/projects/prod?sig=token",
+			wantCross:       true, wantErr: "targets a different Foundry project"},
 		{name: "other project rejects the local agent flow", noConfig: true,
 			projectEndpoint: "https://other.services.ai.azure.com/api/projects/prod", wantCross: true,
 			wantErr: "optimizing without --config uses the local agent"},
@@ -814,6 +814,9 @@ func TestOptimizeRequestFileCrossProject(t *testing.T) {
 			cfg, _, project, err := action.resolveConfig(t.Context())
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
+				for _, secret := range []string{"secret", "sig=", envEndpoint} {
+					assert.NotContains(t, err.Error(), secret, "endpoints must not be echoed")
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -832,9 +835,11 @@ func TestOptimizeRequestFileCrossProject(t *testing.T) {
 			}))
 			defer server.Close()
 			action.client = newTestOptimizeClient(server.URL)
-			_, _, err = action.submitJob(t.Context(), &bytes.Buffer{}, server.URL, cfg, project)
+			var out bytes.Buffer
+			_, _, err = action.submitJob(t.Context(), &out, server.URL, cfg, project)
 			require.NoError(t, err)
 			assert.Empty(t, envServer.setKeys, "a job in another project must not touch the local environment")
+			assert.Contains(t, out.String(), "azd ai agent optimize status job-1 --project-endpoint "+server.URL)
 		})
 	}
 }

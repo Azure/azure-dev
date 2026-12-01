@@ -412,8 +412,8 @@ func (a *OptimizeAction) deploymentsDiscoverable() bool {
 func (a *OptimizeAction) crossProjectError(reason string) error {
 	return exterrors.Validation(
 		exterrors.CodeConflictingArguments,
-		fmt.Sprintf("%s, but --project-endpoint %s targets a different Foundry project than the azd "+
-			"environment (%s)", reason, a.flags.projectEndpoint, a.envProjectEndpoint),
+		fmt.Sprintf("%s, but --project-endpoint targets a different Foundry project than the azd environment",
+			reason),
 		"use --config <request.yaml> without --agent to optimize an agent in that project, or select the "+
 			"matching azd environment with --environment",
 	)
@@ -473,7 +473,8 @@ func (a *OptimizeAction) Run(ctx context.Context, cmd *cobra.Command) error {
 	finalStatus := resp
 	polled := false
 	if !a.flags.noWait && !optimize_api.IsTerminal(resp.Status) {
-		finalStatus, err = pollOptimizeJob(cmd, client, a.flags.pollInterval, resp.ID, a.envName, jsonOutput)
+		finalStatus, err = pollOptimizeJob(
+			cmd, client, a.flags.pollInterval, resp.ID, a.envName, !a.crossProject, jsonOutput)
 		if err != nil {
 			return err
 		}
@@ -489,7 +490,11 @@ func (a *OptimizeAction) Run(ctx context.Context, cmd *cobra.Command) error {
 				return fmt.Errorf("failed to load optimization candidates: %w", err)
 			}
 		}
-		printOptimizeResults(ctx, out, finalStatus, hasProject, a.envName)
+		if a.crossProject {
+			printOptimizeResultsForProject(ctx, out, finalStatus, false, a.envName, endpoint)
+		} else {
+			printOptimizeResults(ctx, out, finalStatus, hasProject, a.envName)
+		}
 	}
 	return optimizeJobError(finalStatus)
 }
@@ -1142,6 +1147,8 @@ func (a *OptimizeAction) submitJob(
 
 	// A job in another project must not replace the local environment's job tracking.
 	if a.crossProject {
+		fmt.Fprintf(out, "  Check status: azd ai agent optimize status %s --project-endpoint %s\n\n",
+			optimizeTerminalText(resp.ID), endpoint)
 		return resp, client, nil
 	}
 	agentKeyName := optimizeEnvKeyName(a.serviceName, cfg.Agent.Name)
@@ -1189,6 +1196,7 @@ func pollOptimizeJob(
 	pollInterval int,
 	operationID string,
 	envName string,
+	evalLinks bool,
 	jsonOutput bool,
 ) (*optimize_api.OptimizeJobStatus, error) {
 	if jsonOutput {
@@ -1215,7 +1223,9 @@ func pollOptimizeJob(
 		evalAzdClient   *azdext.AzdClient
 		evalEnvResolved string
 	)
-	if c, err := azdext.NewAzdClient(); err == nil {
+	if !evalLinks {
+		// Eval links resolve against the azd environment's project, not the job's project.
+	} else if c, err := azdext.NewAzdClient(); err == nil {
 		evalAzdClient = c
 		if env := getExistingEnvironment(ctx, envName, c); env != nil {
 			evalEnvResolved = env.Name
@@ -1336,6 +1346,19 @@ func pollOptimizeJob(
 
 // printOptimizeResults prints the optimization results table and next-step commands.
 func printOptimizeResults(ctx context.Context, out io.Writer, status *optimize_api.OptimizeJobStatus, hasProject bool, envName string) {
+	printOptimizeResultsForProject(ctx, out, status, hasProject, envName, "")
+}
+
+// printOptimizeResultsForProject prints results for a job submitted to projectEndpoint. A non-empty
+// projectEndpoint means the job is in another project, so local eval links and apply hints are omitted.
+func printOptimizeResultsForProject(
+	ctx context.Context,
+	out io.Writer,
+	status *optimize_api.OptimizeJobStatus,
+	hasProject bool,
+	envName string,
+	projectEndpoint string,
+) {
 	if status.Error != nil {
 		fmt.Fprintf(out, "\n  %s %s\n", color.RedString("Error:"), optimizeTerminalText(status.Error.Message))
 	}
@@ -1355,7 +1378,10 @@ func printOptimizeResults(ctx context.Context, out io.Writer, status *optimize_a
 	_, _ = bold.Fprintln(out, "\nResults:")
 	// Resolve eval portal prefix once for building hyperlinks in the table.
 	candidates := status.Candidates()
-	evalURLs := buildCandidateEvalURLs(ctx, candidates, envName)
+	var evalURLs map[string]string
+	if projectEndpoint == "" {
+		evalURLs = buildCandidateEvalURLs(ctx, candidates, envName)
+	}
 	hasEvalLinks := len(evalURLs) > 0
 
 	best := status.BestCandidate()
@@ -1414,7 +1440,11 @@ func printOptimizeResults(ctx context.Context, out io.Writer, status *optimize_a
 	// Print next-step commands for best candidate
 	if best != nil && best.CandidateID != "" {
 		agentName := status.AgentName()
-		if hasProject {
+		if projectEndpoint != "" {
+			fmt.Fprintf(out, "\n  Deploy the best candidate:\n")
+			fmt.Fprintf(out, "    azd ai agent optimize deploy --candidate %s --agent %s --project-endpoint %s\n",
+				best.CandidateID, agentName, projectEndpoint)
+		} else if hasProject {
 			fmt.Fprintf(out, "\n  Apply the best candidate locally, then deploy:\n")
 			fmt.Fprintf(out, "    azd ai agent optimize apply --candidate %s\n", best.CandidateID)
 			fmt.Fprintf(out, "    azd deploy\n")

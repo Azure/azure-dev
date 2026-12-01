@@ -18,11 +18,37 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const responseErrorSeparator = "--------------------------------------------------------------------------------"
+const (
+	responseErrorSeparator              = "--------------------------------------------------------------------------------"
+	redactedConnectionStringPlaceholder = "[redacted-connection-string]"
+	connectionStringKeyPattern          = `[A-Za-z][A-Za-z0-9_.-]*`
+	connectionStringValuePattern        = `(?:\\/|[^\s;"'<>\\])*`
+	connectionStringSegmentPattern      = `(?:(?i:SharedAccessSignature)=(?:(?i:SharedAccessSignature)[ \t]+)?` +
+		connectionStringValuePattern + `|` +
+		connectionStringKeyPattern + `=` + connectionStringValuePattern + `)`
+)
 
 var (
 	connectionStringJSONRegex = regexp.MustCompile(`("(?i:[\w-]*connection[_-]?string)"\s*:\s*)"(?:\\.|[^"\\])*"`)
-	safeResponseMetaPrefixes  = []string{
+	rawConnectionStringRegex  = regexp.MustCompile(
+		connectionStringSegmentPattern + `(?:;[ \t]*` + connectionStringSegmentPattern + `)+;?`,
+	)
+	connectionStringKeyNormalizer = strings.NewReplacer("_", "", "-", "")
+	connectionStringSecretKeys    = []string{
+		"SharedAccessKey",
+		"SharedAccessSignature",
+		"AccountKey",
+		"AccessKey",
+		"Password",
+		"Pwd",
+		"Secret",
+		"ClientSecret",
+		"ApiKey",
+		"PrimaryKey",
+		"SecondaryKey",
+		"MasterKey",
+	}
+	safeResponseMetaPrefixes = []string{
 		"response ",
 		"error code",
 		"x-ms-request-id:",
@@ -44,7 +70,51 @@ func sanitizeDebugLogMessage(event azcorelog.Event, msg string) string {
 
 func sanitizeGeneralDebugLog(msg string) string {
 	msg = connectionStringJSONRegex.ReplaceAllString(msg, `${1}"REDACTED"`)
+	msg = redactRawConnectionStrings(msg)
 	return exterrors.RedactText(msg)
+}
+
+// redactRawConnectionStrings redacts bounded semicolon-separated Azure-style
+// key=value connection strings that include a known secret key.
+func redactRawConnectionStrings(msg string) string {
+	return rawConnectionStringRegex.ReplaceAllStringFunc(msg, func(match string) string {
+		trimmed := strings.TrimRight(match, ".,)]}")
+		suffix := match[len(trimmed):]
+		if !hasConnectionStringSecretKey(trimmed) {
+			return match
+		}
+		return redactedConnectionStringPlaceholder + suffix
+	})
+}
+
+func hasConnectionStringSecretKey(span string) bool {
+	pairs := 0
+	hasSecret := false
+	for part := range strings.SplitSeq(span, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(part, "=")
+		if !ok || key == "" {
+			return false
+		}
+		pairs++
+		if val != "" && isConnectionStringSecretKey(key) {
+			hasSecret = true
+		}
+	}
+	return pairs >= 2 && hasSecret
+}
+
+func isConnectionStringSecretKey(key string) bool {
+	normalized := connectionStringKeyNormalizer.Replace(key)
+	for _, secretKey := range connectionStringSecretKeys {
+		if strings.EqualFold(normalized, secretKey) {
+			return true
+		}
+	}
+	return false
 }
 
 // sanitizeResponseErrorLog strips raw response bodies from SDK error

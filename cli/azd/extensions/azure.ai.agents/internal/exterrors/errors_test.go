@@ -578,6 +578,112 @@ func TestServiceFromAzureRedactsJSONEscapedAndNonJSONResponses(t *testing.T) {
 	})
 }
 
+func TestServiceFromAzureSanitizesAuthenticationFailedRawResponse(t *testing.T) {
+	t.Run("non-JSON raw response omits body and does not leak secrets", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for AuthenticationFailedError redaction test.
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"https://svc-user:req-pw@login.microsoftonline.com/tenant/oauth2/v2.0/token?client_secret=req-secret",
+			nil,
+		)
+		require.NoError(t, err)
+
+		//nolint:gosec // Synthetic credentials for AuthenticationFailedError redaction test.
+		authErr := fmt.Errorf("token acquisition failed: %w", &azidentity.AuthenticationFailedError{
+			RawResponse: &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Status:     "401 Unauthorized",
+				Header:     http.Header{"X-Ms-Request-Id": {"req-auth-1"}},
+				Body: io.NopCloser(strings.NewReader(
+					"<html>auth failed: leaked-auth-secret and client_secret=body-secret</html>",
+				)),
+				Request: req,
+			},
+		})
+
+		got := ServiceFromAzure(authErr, OpCreateAgent)
+
+		localErr, ok := errors.AsType[*azdext.LocalError](got)
+		require.True(t, ok, "expected *azdext.LocalError, got %T: %v", got, got)
+		assert.Equal(t, azdext.LocalErrorCategoryAuth, localErr.Category)
+		assert.Equal(t, CodeAuthFailed, localErr.Code)
+		assert.Contains(t, localErr.Suggestion, "azd auth login")
+		assert.Contains(t, localErr.Message, "POST https://login.microsoftonline.com/tenant/oauth2/v2.0/token")
+		assert.Contains(t, localErr.Message, "RESPONSE 401: 401 Unauthorized")
+		assert.Contains(t, localErr.Message, "REQUEST ID: req-auth-1")
+		assert.Contains(t, localErr.Message, "Response body omitted (non-JSON)")
+		for _, secret := range []string{
+			"svc-user", "req-pw", "req-secret", "leaked-auth-secret", "body-secret", "<html>",
+		} {
+			assert.NotContains(t, localErr.Message, secret)
+		}
+	})
+
+	t.Run("JSON raw response redacts secret URLs and echoed request secrets", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for AuthenticationFailedError redaction test.
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			"https://login.microsoftonline.com/tenant/oauth2/v2.0/token?sig=req-sas-secret",
+			nil,
+		)
+		require.NoError(t, err)
+
+		//nolint:gosec // Synthetic credentials for AuthenticationFailedError redaction test.
+		body := `{"error":"invalid_grant","error_description":"cannot reach ` +
+			`https:\/\/svc-user:fake-pw@login.example.test\/tok\u003fsig=body-sas-sig#frag-secret ` +
+			`for req-sas-secret"}`
+		authErr := &azidentity.AuthenticationFailedError{
+			RawResponse: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Status:     "400 Bad Request",
+				Header:     http.Header{"X-Ms-Request-Id": {"req-auth-2"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    req,
+			},
+		}
+
+		got := ServiceFromAzure(authErr, OpGetAgent)
+
+		localErr, ok := errors.AsType[*azdext.LocalError](got)
+		require.True(t, ok, "expected *azdext.LocalError, got %T: %v", got, got)
+		assert.Equal(t, azdext.LocalErrorCategoryAuth, localErr.Category)
+		assert.Equal(t, CodeAuthFailed, localErr.Code)
+		assert.Contains(t, localErr.Suggestion, "azd auth login")
+		assert.Contains(t, localErr.Message, "POST https://login.microsoftonline.com/tenant/oauth2/v2.0/token")
+		assert.Contains(t, localErr.Message, "RESPONSE 400: 400 Bad Request")
+		assert.Contains(t, localErr.Message, "REQUEST ID: req-auth-2")
+		assert.Contains(t, localErr.Message, `"error": "invalid_grant"`)
+		assert.Contains(t, localErr.Message, "https://login.example.test/tok")
+		for _, secret := range []string{
+			"svc-user", "fake-pw", "sig=", "body-sas-sig", "frag-secret", "req-sas-secret",
+		} {
+			assert.NotContains(t, localErr.Message, secret)
+		}
+	})
+
+	t.Run("nil raw response keeps sanitized error message", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for nil RawResponse test.
+		authErr := fmt.Errorf(
+			"token failed for https://svc-user:fake-pw@login.example.test/tok?sig=url-sig: %w",
+			&azidentity.AuthenticationFailedError{},
+		)
+
+		got := ServiceFromAzure(authErr, OpCreateAgent)
+
+		localErr, ok := errors.AsType[*azdext.LocalError](got)
+		require.True(t, ok, "expected *azdext.LocalError, got %T: %v", got, got)
+		assert.Equal(t, azdext.LocalErrorCategoryAuth, localErr.Category)
+		assert.Equal(t, CodeAuthFailed, localErr.Code)
+		assert.Contains(t, localErr.Suggestion, "azd auth login")
+		assert.Contains(t, localErr.Message, "https://login.example.test/tok")
+		for _, secret := range []string{"svc-user", "fake-pw", "url-sig"} {
+			assert.NotContains(t, localErr.Message, secret)
+		}
+	})
+}
+
 func TestServiceFromAzureRedactsSensitiveURLParts(t *testing.T) {
 	u := &url.URL{
 		Scheme:   "https",

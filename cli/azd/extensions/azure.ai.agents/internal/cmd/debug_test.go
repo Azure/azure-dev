@@ -61,6 +61,55 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 		}
 	})
 
+	t.Run("general non-JSON log redacts raw connection strings", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for raw connection-string redaction test.
+		input := "INFO dial failed for " +
+			"Endpoint=sb://namespace.servicebus.windows.net/;" +
+			"SharedAccessKeyName=RootManageSharedAccessKey;" +
+			"SharedAccessKey=abc123secret+/value= (retrying)\n" +
+			"WARN storage " +
+			"DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=fake-account-key==;" +
+			"EndpointSuffix=core.windows.net and sas " +
+			"Endpoint=sb://events.servicebus.windows.net/;" +
+			"SharedAccessSignature=SharedAccessSignature sr=sb%3A%2F%2Fevents.servicebus.windows.net%2F&" +
+			"sig=fake-sas-sig%3D&se=1700000000&skn=Root\n" +
+			"WARN db Server=tcp:db.database.windows.net,1433; Database=app; User=admin; " +
+			"Password=fake-sql-pass; Encrypt=True;\n" +
+			"Content-Type: application/json; charset=utf-8\n" +
+			"status=400; retry=false and Password=required"
+
+		got := sanitizeDebugLogMessage(azcorelog.EventResponse, input)
+
+		assert.Contains(t, got, "INFO dial failed for [redacted-connection-string] (retrying)")
+		assert.Contains(t, got, "WARN storage [redacted-connection-string] and sas [redacted-connection-string]")
+		assert.Contains(t, got, "WARN db [redacted-connection-string]")
+		assert.Contains(t, got, "Content-Type: application/json; charset=utf-8")
+		assert.Contains(t, got, "status=400; retry=false and Password=required")
+		for _, secret := range []string{
+			"Endpoint=sb://",
+			"namespace.servicebus.windows.net",
+			"RootManageSharedAccessKey",
+			"abc123secret+/value=",
+			"fake-account-key==",
+			"core.windows.net",
+			"events.servicebus.windows.net",
+			"fake-sas-sig%3D",
+			"db.database.windows.net",
+			"fake-sql-pass",
+		} {
+			assert.NotContains(t, got, secret)
+		}
+	})
+
+	t.Run("general non-JSON log preserves semicolon-separated spans without secret keys", func(t *testing.T) {
+		input := "INFO routing Endpoint=sb://ns/;EntityPath=queue (ready)"
+
+		got := sanitizeDebugLogMessage(azcorelog.EventRequest, input)
+
+		assert.Equal(t, input, got)
+		assert.NotContains(t, got, redactedConnectionStringPlaceholder)
+	})
+
 	t.Run("response error fallback omits body without separators", func(t *testing.T) {
 		//nolint:gosec // Synthetic credentials for fallback test.
 		input := "RESPONSE 400: 400 Bad Request\n" +

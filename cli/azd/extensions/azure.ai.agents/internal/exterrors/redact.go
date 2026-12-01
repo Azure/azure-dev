@@ -564,18 +564,28 @@ func safeResponseErrorMessage(respErr *azcore.ResponseError) string {
 	if respErr == nil {
 		return ""
 	}
-	var buf strings.Builder
 	if respErr.RawResponse == nil {
+		var buf strings.Builder
 		if respErr.StatusCode != 0 {
 			fmt.Fprintf(&buf, "RESPONSE %d\n", respErr.StatusCode)
 		}
 		writeSafeErrorCode(&buf, respErr.ErrorCode)
 		return strings.TrimRight(buf.String(), "\n")
 	}
+	return safeHTTPResponseMessage(respErr.RawResponse, respErr.ErrorCode, true)
+}
 
+// safeHTTPResponseMessage formats an HTTP error response after decoding JSON
+// bodies so escaped URLs and residual URL secrets are redacted. Non-JSON bodies
+// are omitted in favor of safe request, status, and request ID metadata.
+func safeHTTPResponseMessage(resp *http.Response, errorCode string, includeErrorCode bool) string {
+	if resp == nil {
+		return ""
+	}
+	var buf strings.Builder
 	var extraRedactedURLs []string
-	if respErr.RawResponse.Request != nil && respErr.RawResponse.Request.URL != nil {
-		rawReqURL := respErr.RawResponse.Request.URL.String()
+	if resp.Request != nil && resp.Request.URL != nil {
+		rawReqURL := resp.Request.URL.String()
 		redactedReqURL := RedactURL(rawReqURL)
 		if redactedReqURL != rawReqURL {
 			extraRedactedURLs = append(extraRedactedURLs, rawReqURL)
@@ -583,33 +593,35 @@ func safeResponseErrorMessage(respErr *azcore.ResponseError) string {
 		fmt.Fprintf(
 			&buf,
 			"%s %s\n",
-			respErr.RawResponse.Request.Method,
+			resp.Request.Method,
 			redactedReqURL,
 		)
 	} else {
 		buf.WriteString("Request information not available\n")
 	}
 	buf.WriteString(responseErrorSeparator + "\n")
-	if respErr.RawResponse.Status != "" {
+	if resp.Status != "" {
 		fmt.Fprintf(
 			&buf,
 			"RESPONSE %d: %s\n",
-			respErr.RawResponse.StatusCode,
-			RedactText(respErr.RawResponse.Status),
+			resp.StatusCode,
+			RedactText(resp.Status),
 		)
 	} else {
-		fmt.Fprintf(&buf, "RESPONSE %d\n", respErr.RawResponse.StatusCode)
+		fmt.Fprintf(&buf, "RESPONSE %d\n", resp.StatusCode)
 	}
-	writeSafeErrorCode(&buf, respErr.ErrorCode)
-	if reqID := extractSafeRequestID(respErr.RawResponse.Header); reqID != "" {
+	if includeErrorCode {
+		writeSafeErrorCode(&buf, errorCode)
+	}
+	if reqID := extractSafeRequestID(resp.Header); reqID != "" {
 		fmt.Fprintf(&buf, "REQUEST ID: %s\n", reqID)
 	}
 	buf.WriteString(responseErrorSeparator + "\n")
 
 	var body []byte
 	var bodyErr error
-	if respErr.RawResponse.Body != nil {
-		body, bodyErr = runtime.Payload(respErr.RawResponse)
+	if resp.Body != nil {
+		body, bodyErr = runtime.Payload(resp)
 	}
 	switch {
 	case bodyErr != nil:

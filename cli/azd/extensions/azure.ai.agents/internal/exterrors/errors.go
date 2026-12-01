@@ -181,13 +181,13 @@ func ServiceFromAzure(err error, operation string) error {
 	if IsCancellation(err) {
 		return Cancelled(fmt.Sprintf("%s was cancelled", operation))
 	}
-	safeMsg := safeErrorMessage(err)
 	if isDeadlineOrTimeout(err) {
-		return Internal(CodeDeadlineExceeded, fmt.Sprintf("%s: %s", operation, safeMsg))
+		return Internal(CodeDeadlineExceeded, fmt.Sprintf("%s: %s", operation, safeErrorMessage(err)))
 	}
-	if authErr := classifyCredentialFailure(err, safeMsg); authErr != nil {
+	if authErr := classifyCredentialFailure(err); authErr != nil {
 		return authErr
 	}
+	safeMsg := safeErrorMessage(err)
 	if _, ok := errors.AsType[*ResponseReadError](err); ok {
 		return Internal(operation+SuffixResponseRead, fmt.Sprintf("%s: %s", operation, safeMsg))
 	}
@@ -223,22 +223,28 @@ func isDeadlineOrTimeout(err error) bool {
 // classifyCredentialFailure detects Azure credential failures.
 // Unexported azidentity errors are matched by credential prefix
 // on unwrapped non-URL causes.
-func classifyCredentialFailure(err error, safeMsg string) error {
-	if _, ok := errors.AsType[*azidentity.AuthenticationFailedError](err); ok {
-		return Auth(CodeAuthFailed, safeMsg, "run `azd auth login` to authenticate")
+func classifyCredentialFailure(err error) error {
+	if authErr, ok := errors.AsType[*azidentity.AuthenticationFailedError](err); ok {
+		var msg string
+		if authErr != nil && authErr.RawResponse != nil {
+			msg = "authentication failed: " + safeHTTPResponseMessage(authErr.RawResponse, "", false)
+		} else {
+			msg = safeErrorMessage(err)
+		}
+		return Auth(CodeAuthFailed, msg, "run `azd auth login` to authenticate")
 	}
 	if _, ok := errors.AsType[*azidentity.AuthenticationRequiredError](err); ok {
-		return Auth(CodeAuthFailed, safeMsg, "run `azd auth login` to authenticate")
+		return Auth(CodeAuthFailed, safeErrorMessage(err), "run `azd auth login` to authenticate")
 	}
 	if isAuth, missingAzd := matchAzIdentityCredentialError(err); isAuth {
 		if missingAzd {
 			return Auth(
 				CodeCredentialCreationFailed,
-				safeMsg,
+				safeErrorMessage(err),
 				"check that `azd` is installed and on PATH",
 			)
 		}
-		return Auth(CodeAuthFailed, safeMsg, "run `azd auth login` to authenticate")
+		return Auth(CodeAuthFailed, safeErrorMessage(err), "run `azd auth login` to authenticate")
 	}
 	return nil
 }

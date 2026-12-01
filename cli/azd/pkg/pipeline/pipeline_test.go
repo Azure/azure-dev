@@ -4025,7 +4025,7 @@ func Test_GitHubScmProvider_configureGitRemote_selectExisting_cov3(t *testing.T)
 	t.Parallel()
 	mockContext := mocks.NewMockContext(t.Context())
 
-	// User selects "Select an existing GitHub project" (index 0)
+	// User selects "Select an existing GitHub repository" (index 0)
 	mockContext.Console.WhenSelect(func(options input.ConsoleOptions) bool {
 		return strings.Contains(options.Message, "Select how to configure the GitHub remote")
 	}).Respond(0)

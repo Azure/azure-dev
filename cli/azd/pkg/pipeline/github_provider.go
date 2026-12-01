@@ -91,7 +91,7 @@ func (p *GitHubScmProvider) configureGitRemote(
 	idx, err := p.console.Select(ctx, input.ConsoleOptions{
 		Message: "Select how to configure the GitHub remote:",
 		Options: []string{
-			"Select an existing GitHub project",
+			"Select an existing GitHub repository",
 			"Create a new private GitHub repository",
 			"Enter a remote URL directly",
 		},
@@ -105,7 +105,7 @@ func (p *GitHubScmProvider) configureGitRemote(
 	var remoteUrl string
 
 	switch idx {
-	// Select from an existing GitHub project
+	// Select from an existing GitHub repository
 	case 0:
 		remoteUrl, err = getRemoteUrlFromExisting(ctx, p.ghCli, p.console)
 		if err != nil {

@@ -255,9 +255,9 @@ func (p *AzdoScmProvider) ensureProjectExists(ctx context.Context, console input
 		Message: "Use an existing Azure DevOps project or create a new one?",
 		Options: []string{
 			"Select an existing Azure DevOps project",
-			"Create a new Azure DevOps Project",
+			"Create a new Azure DevOps project",
 		},
-		DefaultValue: "Create a new Azure DevOps Project",
+		DefaultValue: "Create a new Azure DevOps project",
 	})
 	if err != nil {
 		return "", "", false, fmt.Errorf("prompting for azdo project type: %w", err)
@@ -384,10 +384,10 @@ func (p *AzdoScmProvider) promptForAzdoRepository(ctx context.Context, console i
 			p.repoDetails.projectName,
 		),
 		Options: []string{
-			"Select an existing Azure DevOps Repository",
-			"Create a new private Azure DevOps Repository",
+			"Select an existing Azure DevOps repository",
+			"Create a new private Azure DevOps repository",
 		},
-		DefaultValue: "Create a new private Azure DevOps Repository",
+		DefaultValue: "Create a new private Azure DevOps repository",
 	})
 
 	if err != nil {

@@ -650,9 +650,10 @@ func (e *noRetryError) Unwrap() error { return e.err }
 // were pushed and which step failed, so the user does not read it as a failed push.
 func afterPushError(step string, err error) error {
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
-		Err:        fmt.Errorf("%s: %w", step, err),
-		Message:    fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
-		Suggestion: "Fix the error below, then run 'azd pipeline config' again.",
+		Err:     fmt.Errorf("%s: %w", step, err),
+		Message: fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
+		Suggestion: "Fix the error below. The commit is already pushed, so check the branch's build validation " +
+			"policy in Azure DevOps before you run 'azd pipeline config' again.",
 	}}
 }
 
@@ -660,10 +661,12 @@ func afterPushError(step string, err error) error {
 // missing 'setup-azd' task gets the extension advice; any other reason is shown as Azure DevOps gave it.
 func queueErrorWithSuggestion(err error) error {
 	message := "Changes were pushed, but azd couldn't queue the pipeline run."
-	suggestion := "Fix the error below, then run the pipeline in Azure DevOps."
+	suggestion := "Fix the error below, then check the pipeline's run history in Azure DevOps before you start " +
+		"another run, because Azure DevOps may already have accepted this one."
 	var links []errorhandler.ErrorLink
 	if azdo.IsMissingSetupAzdTask(err) {
-		message = "Changes were pushed, but azd couldn't queue the pipeline run because the 'setup-azd' task isn't installed."
+		message = "Changes were pushed, but azd couldn't queue the pipeline run because the 'setup-azd' task " +
+			"isn't installed."
 		suggestion = "Install the 'Install azd' extension (ms-azuretools.azd) in your Azure DevOps organization, " +
 			"then run the pipeline in Azure DevOps. Or, in a pull request, replace the 'setup-azd' step with the " +
 			"commented-out Bash install step in azure-dev.yml."
@@ -713,7 +716,8 @@ func (p *AzdoScmProvider) GitPush(
 			Message: "Couldn't push changes to Azure DevOps, so azd didn't queue a pipeline run.",
 			Suggestion: fmt.Sprintf(
 				"Check git's output above. If '%s' requires a pull request, push to a new branch with "+
-					"'git push %s HEAD:<new-branch>' and open a pull request.", branchName, remoteName),
+					"'git -C %q push %s HEAD:<new-branch>' and open a pull request.",
+				branchName, gitRepo.gitProjectPath, remoteName),
 		}
 		if !p.pushUsesPat(ctx, gitRepo, remoteName, pat, remoteAndPatUrl, originalUrl) {
 			// The PAT is only injected for push URLs written as https://<org>@dev.azure.com/. Any other form can use a

@@ -333,7 +333,7 @@ func Test_afterPushError(t *testing.T) {
 	require.NotContains(t, suggestion.Message, "401 unauthorized")
 	require.Contains(t, suggestion.Err.Error(), "401 unauthorized")
 	require.Contains(t, suggestion.Suggestion, "azd pipeline config")
-	require.Contains(t, suggestion.Suggestion, "create one if it is missing")
+	require.Contains(t, suggestion.Suggestion, "create one on 'main' if it is missing")
 	require.ErrorIs(t, err, cause)
 }
 

@@ -652,8 +652,8 @@ func afterPushError(step string, err error) error {
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 		Err:     fmt.Errorf("%s: %w", step, err),
 		Message: fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
-		Suggestion: "Fix the error below. Then check that the branch has a build validation policy for this " +
-			"pipeline in Azure DevOps (create one if it is missing), and run the pipeline there. Running " +
+		Suggestion: "Fix the error below. Then check in Azure DevOps that the 'main' branch has a build validation " +
+			"policy for this pipeline (create one on 'main' if it is missing), and run the pipeline there. Running " +
 			"'azd pipeline config' again would push the branch again, which a protected branch can reject.",
 	}}
 }

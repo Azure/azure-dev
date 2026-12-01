@@ -666,15 +666,42 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		},
 	}
 
+	//nolint:gosec // Synthetic URL credentials.
+	userinfoEndpoint := "https://svc-user:fake-cred@example.test/api/projects/demo"
+
 	invalidCases := []struct {
 		name     string
 		endpoint string
+		secrets  []string
 	}{
 		{name: "missing scheme", endpoint: "example.services.ai.azure.com/api/projects/demo"},
 		{name: "plain http", endpoint: "http://example.services.ai.azure.com/api/projects/demo"},
 		{name: "missing host", endpoint: "https:///api/projects/demo"},
 		{name: "opaque url", endpoint: "https:example.services.ai.azure.com/api/projects/demo"},
-		{name: "malformed escape", endpoint: "https://example.test/%ZZ?sig=fake-signature"},
+		{
+			name:     "malformed escape",
+			endpoint: "https://example.test/%ZZ?sig=fake-signature",
+			secrets:  []string{"fake-signature"},
+		},
+		{name: "leading whitespace", endpoint: " https://example.test/api/projects/demo"},
+		{name: "trailing whitespace", endpoint: "https://example.test/api/projects/demo "},
+		{
+			name:     "userinfo credentials",
+			endpoint: userinfoEndpoint,
+			secrets:  []string{"svc-user", "fake-cred"},
+		},
+		{
+			name:     "query string",
+			endpoint: "https://example.test/api/projects/demo?sig=fake%2B-sig%3D%3D",
+			secrets:  []string{"sig=", "fake%2B-sig%3D%3D"},
+		},
+		{name: "bare query marker", endpoint: "https://example.test/api/projects/demo?"},
+		{
+			name:     "fragment",
+			endpoint: "https://example.test/api/projects/demo#frag-token",
+			secrets:  []string{"frag-token"},
+		},
+		{name: "bare fragment marker", endpoint: "https://example.test/api/projects/demo#"},
 	}
 
 	for _, tt := range invalidCases {
@@ -697,12 +724,16 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 			require.Contains(t, localErr.Suggestion, "https://")
 			require.NotContains(t, stderr, "Using endpoint:")
 			require.NotContains(t, stderr, tt.endpoint)
+			require.NotContains(t, localErr.Message, tt.endpoint)
+			for _, secret := range tt.secrets {
+				require.NotContains(t, stderr, secret)
+				require.NotContains(t, localErr.Message, secret)
+			}
 		})
 	}
 
-	t.Run("redacts endpoint credentials and query before printing", func(t *testing.T) {
-		//nolint:gosec // Synthetic credentials test stderr redaction.
-		rawEndpoint := "https://svc-user:fake-cred@example.test/api/projects/demo?sig=fake%2B-sig%3D%3D#frag-token"
+	t.Run("accepts clean https endpoint and prints it", func(t *testing.T) {
+		rawEndpoint := "https://example.test/api/projects/demo"
 		var prepErr error
 		stderr := captureStderr(t, func() {
 			_, prepErr = provider.prepareDeploy(
@@ -717,9 +748,6 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 
 		require.NoError(t, prepErr)
 		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo")
-		for _, secret := range []string{"svc-user", "fake-cred", "sig=", "fake%2B-sig%3D%3D", "frag-token"} {
-			require.NotContains(t, stderr, secret)
-		}
 	})
 
 	t.Run("provisionMemoryStores rejects invalid endpoint before HTTP", func(t *testing.T) {

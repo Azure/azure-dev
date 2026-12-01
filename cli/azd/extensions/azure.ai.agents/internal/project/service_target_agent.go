@@ -2320,19 +2320,31 @@ func writeExistingAgentVersionWarningIfPresent(
 }
 
 // validateDeployProjectEndpoint ensures FOUNDRY_PROJECT_ENDPOINT is
-// an absolute https:// URL with a non-empty host.
+// an absolute https:// URL without credentials, query, or fragment.
 func validateDeployProjectEndpoint(raw string) error {
+	if strings.TrimSpace(raw) != raw {
+		return invalidDeployProjectEndpointError()
+	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Opaque != "" ||
 		!strings.EqualFold(parsed.Scheme, "https") ||
-		parsed.Hostname() == "" {
-		return exterrors.Validation(
-			exterrors.CodeInvalidParameter,
-			"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL",
-			"check the configured FOUNDRY_PROJECT_ENDPOINT value and ensure it starts with https://",
-		)
+		parsed.Hostname() == "" ||
+		parsed.User != nil ||
+		parsed.ForceQuery ||
+		parsed.RawQuery != "" ||
+		parsed.Fragment != "" ||
+		strings.ContainsAny(raw, "?#") {
+		return invalidDeployProjectEndpointError()
 	}
 	return nil
+}
+
+func invalidDeployProjectEndpointError() error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidParameter,
+		"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL without credentials, query, or fragment",
+		"check the configured FOUNDRY_PROJECT_ENDPOINT value and ensure it is a clean https:// project URL",
+	)
 }
 
 // prepareDeploy handles the common pre-deploy logic shared by container and code
@@ -4538,7 +4550,6 @@ func augmentDeployNote(state *nextstep.State, artifacts []*azdext.Artifact, proj
 // sync should the convention shift to multi-note artifacts in future.
 func lastNoteArtifact(artifacts []*azdext.Artifact) *azdext.Artifact {
 	for _, a := range slices.Backward(artifacts) {
-
 		if a == nil || a.Metadata == nil {
 			continue
 		}

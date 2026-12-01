@@ -4,6 +4,7 @@
 package agent_api
 
 import (
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/recordproxy"
 	"context"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1497,6 +1499,12 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.GetGATelephonyBinding(t.Context(), "agent", "binding")
 		require.ErrorContains(t, err, "invalid telephony response JSON")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding), &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpGetTelephonyBinding+exterrors.SuffixResponseParse, localErr.Code)
 	})
 
 	t.Run("missing response body", func(t *testing.T) {
@@ -1505,6 +1513,8 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.EqualError(t, err, "telephony response body is required")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
 	})
 
 	t.Run("error status", func(t *testing.T) {
@@ -1523,6 +1533,8 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.ErrorContains(t, err, "multiple values")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
 	})
 
 	t.Run("invalid UTF-8", func(t *testing.T) {
@@ -1531,6 +1543,8 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.ErrorContains(t, err, "not valid UTF-8")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
 	})
 
 	t.Run("oversized success body", func(t *testing.T) {
@@ -1540,6 +1554,12 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.ErrorContains(t, err, "exceeds the size limit")
+		var readErr *exterrors.ResponseReadError
+		require.ErrorAs(t, err, &readErr)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding), &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpGetTelephonyBinding+exterrors.SuffixResponseRead, localErr.Code)
 	})
 
 	t.Run("missing binding ETag", func(t *testing.T) {

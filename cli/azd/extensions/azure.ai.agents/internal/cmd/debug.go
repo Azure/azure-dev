@@ -21,7 +21,7 @@ import (
 const responseErrorSeparator = "--------------------------------------------------------------------------------"
 
 var (
-	connectionStringJSONRegex = regexp.MustCompile(`("[\w]*(?:CONNECTION_STRING|ConnectionString)":\s*)"[^"]*"`)
+	connectionStringJSONRegex = regexp.MustCompile(`("(?i:[\w-]*connection[_-]?string)"\s*:\s*)"(?:\\.|[^"\\])*"`)
 	safeResponseMetaPrefixes  = []string{
 		"response ",
 		"error code",

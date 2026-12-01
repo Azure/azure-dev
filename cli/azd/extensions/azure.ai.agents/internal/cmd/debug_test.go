@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore Chdir
+
 package cmd
 
 import (
@@ -24,7 +26,12 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 		//nolint:gosec // Synthetic credentials for redaction test.
 		input := "RESPONSE 400 Bad Request\n" +
 			"x-ms-request-id: req-12345\n" +
-			`{"CONNECTION_STRING": "Endpoint=sb://test", "error": {"code": "BadRequest", ` +
+			`{"CONNECTION_STRING": "Endpoint=sb://upper", ` +
+			`"connectionString": "Endpoint=sb://camel;SharedAccessKey=camel-secret", ` +
+			`"connection_string": "Endpoint=sb://snake;SharedAccessKey=snake-secret", ` +
+			`"db_connection_string": "Endpoint=sb://quoted;EntityPath=\"q\";SharedAccessKey=quoted-secret", ` +
+			`"primaryConnectionString": "Endpoint=sb://prefixed;SharedAccessKey=prefixed-secret", ` +
+			`"error": {"code": "BadRequest", ` +
 			`"message": "failed https://acct:fake-pw@host1.test/a, ` +
 			`hTtPs://acct.blob.core.windows.net/c/b?sig=fake%2B-sig%3D%3D#frag-token, ` +
 			`https:\/\/acct:fake-pw@host2.test\/pkg\u003F` + `sig=esc-sig\u0023esc-frag, ` +
@@ -35,12 +42,19 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 		assert.Contains(t, got, "RESPONSE 400 Bad Request")
 		assert.Contains(t, got, "x-ms-request-id: req-12345")
 		assert.Contains(t, got, `"CONNECTION_STRING": "REDACTED"`)
+		assert.Contains(t, got, `"connectionString": "REDACTED"`)
+		assert.Contains(t, got, `"connection_string": "REDACTED"`)
+		assert.Contains(t, got, `"db_connection_string": "REDACTED"`)
+		assert.Contains(t, got, `"primaryConnectionString": "REDACTED"`)
 		assert.Contains(t, got, "https://host1.test/a")
 		assert.Contains(t, got, "https://acct.blob.core.windows.net/c/b")
 		assert.Contains(t, got, "https://host2.test/pkg")
 		assert.Contains(t, got, "https://host3.test/path")
 		for _, secret := range []string{
-			"Endpoint=sb://test", "fake-pw", "scheme-pw", "sig=",
+			"Endpoint=sb://upper", "Endpoint=sb://camel", "camel-secret",
+			"Endpoint=sb://snake", "snake-secret", "Endpoint=sb://quoted",
+			"quoted-secret", "Endpoint=sb://prefixed",
+			"prefixed-secret", "fake-pw", "scheme-pw", "sig=",
 			"fake%2B-sig%3D%3D", "frag-token", "esc-sig", "esc-frag", "scheme-sig",
 		} {
 			assert.NotContains(t, got, secret)
@@ -51,7 +65,7 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 		//nolint:gosec // Synthetic credentials for fallback test.
 		input := "RESPONSE 400: 400 Bad Request\n" +
 			"x-ms-request-id: req-fallback-1\n" +
-			`{"error":{"message":"https:\/\/acct:fake-pw@host.test\/p\u003fsig=secret"}}`
+			`{"error":{"message":"https:\/\/acct:fake-pw@host.test\/p\u003f` + `sig=secret"}}`
 
 		got := sanitizeDebugLogMessage(azcorelog.EventResponseError, input)
 
@@ -79,8 +93,8 @@ func TestSetupDebugLoggingOmitsResponseErrorBody(t *testing.T) {
 	require.NoError(t, err)
 	//nolint:gosec // Synthetic credentials test SDK response logging.
 	body := `{"error":{"code":"BadRequest","message":"cannot fetch ` +
-		`https:\/\/acct:fake-pw@example.test\/pkg\u003fsig=fake%2B-sig%3D%3D\u0023frag-secret ` +
-		`and https:\u002f\u002facct:fake-pw2@example.test/pkg2?sig=other-sig"}}`
+		`https:\/\/acct:fake-pw@example.test\/pkg\u003f` + `sig=fake%2B-sig%3D%3D\u0023frag-secret ` +
+		`and https:\u002f\u002f` + `acct:fake-pw2@example.test/pkg2?sig=other-sig"}}`
 	resp := &http.Response{
 		StatusCode: http.StatusBadRequest,
 		Status:     "400 Bad Request",

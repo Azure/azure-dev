@@ -164,6 +164,31 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 	}
 }
 
+func Test_gitHubWorkflowAuthReminder_matchesTerraformTemplate(t *testing.T) {
+	for authType, envLine := range map[PipelineAuthType]string{
+		AuthTypeFederated:         `ARM_USE_OIDC: "true"`,
+		AuthTypeClientCredentials: "ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}",
+	} {
+		t.Run(string(authType), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "azure-dev.yml")
+			require.NoError(t, generatePipelineDefinition(path, projectProperties{
+				CiProvider:  ciProviderGitHubActions,
+				BranchName:  "main",
+				AuthType:    authType,
+				IsTerraform: true,
+			}))
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			wantCount := 1
+			if authType == AuthTypeClientCredentials {
+				wantCount = 2 // provision and deploy steps
+			}
+			require.Equal(t, wantCount, strings.Count(normalizeEOL(content), envLine))
+			require.Contains(t, gitHubWorkflowAuthReminder(authType, true), envLine)
+		})
+	}
+}
+
 func Test_credentialOptions_withOIDCCustomSubject(t *testing.T) {
 	repoDetails := &gitRepositoryDetails{
 		owner:    "Azure-Samples",

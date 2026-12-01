@@ -335,6 +335,7 @@ func Test_afterPushError(t *testing.T) {
 	require.Contains(t, suggestion.Suggestion, "azd pipeline config")
 	require.Contains(t, suggestion.Suggestion, "create one on 'main' if it is missing")
 	require.Contains(t, suggestion.Suggestion, "for branch 'feature-branch'")
+	require.Contains(t, suggestion.Suggestion, "push trigger may already have started")
 	require.ErrorIs(t, err, cause)
 }
 
@@ -455,7 +456,8 @@ func Test_queueErrorWithSuggestion(t *testing.T) {
 	require.Empty(t, suggestion.Links)
 
 	require.Contains(t, suggestion.Message, "couldn't queue the pipeline run.")
-	require.Contains(t, suggestion.Suggestion, "run the pipeline in Azure DevOps for branch 'feature-branch'")
+	require.Contains(t, suggestion.Suggestion, "check the run history for branch 'feature-branch'")
+	require.Contains(t, suggestion.Suggestion, "push trigger may already have started")
 
 	err = queueErrorWithSuggestion("feature-branch", errors.New("unrelated failure mentioning 'setup-azd'"))
 	suggestion, ok = errors.AsType[*errorhandler.ErrorWithSuggestion](err)

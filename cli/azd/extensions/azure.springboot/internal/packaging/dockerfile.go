@@ -349,10 +349,7 @@ func nestedJarMaxClassMajorVersion(
 		if err != nil {
 			return 0, fmt.Errorf("opening packaged dependency JAR: %w", err)
 		}
-		remaining := maxTotalCompressedNestedBytes - *totalCompressedBytes
-		if remaining < 0 {
-			remaining = 0
-		}
+		remaining := max(maxTotalCompressedNestedBytes-*totalCompressedBytes, 0)
 		limit := min(int64(maxCompressedNestedJarBytes), remaining)
 		data, readErr := io.ReadAll(io.LimitReader(rc, limit+1))
 		if err := errors.Join(readErr, rc.Close()); err != nil {

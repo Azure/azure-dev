@@ -130,10 +130,11 @@ func (p *FoundryProvisioningProvider) prepareBYO(
 		return err
 	}
 	evidence := onboarding.NewAuthorizationEvidence(p.credential, p.armClientOptions)
-	plan, accountHostingProven, singleAccountHosting, err := p.identifyBYOPlan(ctx, source, evidence)
+	plan, accountHostingProven, singleAccountHosting, err := p.identifyBYOPlan(ctx, source, evidence, hostBindings)
 	if err != nil {
 		return err
 	}
+	_, resolveFederationRole = hostBindings["federatedIdentityRoleDefinitionId"]
 	// Automatic bindings follow the compiled plan's effective selection and binding usage.
 	identityResources := [2]*onboarding.Resource{&plan.Hosting, &plan.Workload}
 	for i, resource := range identityResources {
@@ -422,6 +423,7 @@ func automaticBYOBindings(source *templateSource) map[string]any {
 	candidates := map[string]any{
 		"federatedIdentityRoleDefinitionId": planUnknown{
 			reason:   "automatic deployment binding federatedIdentityRoleDefinitionId",
+			bindings: planBindingFederationRole,
 			nonEmpty: true,
 		},
 		"hostingPrincipalId": planUnknown{

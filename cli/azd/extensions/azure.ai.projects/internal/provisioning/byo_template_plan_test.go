@@ -469,22 +469,22 @@ func TestBYOPlanConditionalOutputBindings(t *testing.T) {
 	}{
 		{
 			name: "unknown length retains conditional binding", expression: "[length(parameters('outputs'))]",
-			wantBindings: planBindingHostingPrincipal,
+			wantBindings: planBindingHostingPrincipal | planBindingUnknown,
 		},
 		{
 			name: "unknown emptiness retains conditional binding", expression: "[empty(parameters('outputs'))]",
-			wantBindings: planBindingHostingPrincipal,
+			wantBindings: planBindingHostingPrincipal | planBindingUnknown,
 		},
 		{
 			name:         "conditional selection retains fallback binding",
 			expression:   "[coalesce(tryGet(parameters('outputs'), 'maybe', 'value'), parameters('workloadPrincipal'))]",
-			wantBindings: planBindingHostingPrincipal | planBindingWorkloadPrincipal,
+			wantBindings: planBindingHostingPrincipal | planBindingWorkloadPrincipal | planBindingUnknown,
 		},
 		{
 			name: "conditional override retains original binding",
 			expression: "[shallowMerge(createArray(createObject('maybe', parameters('workloadPrincipal')), " +
 				"parameters('outputs'))).maybe]",
-			wantBindings: planBindingHostingPrincipal | planBindingWorkloadPrincipal,
+			wantBindings: planBindingHostingPrincipal | planBindingWorkloadPrincipal | planBindingUnknown,
 		},
 		{
 			name: "unconditional key proves merged length",

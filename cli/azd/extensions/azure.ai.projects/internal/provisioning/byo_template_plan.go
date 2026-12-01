@@ -664,7 +664,7 @@ func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
 				mask := planBindings(condVal) | env.scanBindings(func() any { return env.value(output) })
 				result[name] = planUnknownPresence{
 					reason:   "output condition cannot be resolved: " + condMissing,
-					bindings: mask,
+					bindings: mask | planBindingUnknown,
 				}
 				continue
 			}
@@ -707,7 +707,7 @@ func (e *planEnvironment) requiredChildParameterBindings() planBindingMask {
 	return mask
 }
 
-func templateRequiresParameter(env *planEnvironment, name string) bool {
+func templateRequiresParameter(env *planEnvironment, name string, unresolvedRequired bool) bool {
 	definitions, _ := env.template["parameters"].(map[string]any)
 	for declared, raw := range definitions {
 		if strings.EqualFold(declared, name) {
@@ -730,6 +730,8 @@ func templateRequiresParameter(env *planEnvironment, name string) bool {
 					return utf8.RuneCountInString(typed) < int(minLen)
 				case []any:
 					return len(typed) < int(minLen)
+				default:
+					return unresolvedRequired
 				}
 			}
 			return false
@@ -741,10 +743,25 @@ func templateRequiresParameter(env *planEnvironment, name string) bool {
 func (r *templatePlanResolver) consumedBindings() planBindingMask {
 	r.skipFunctions = true
 	defer func() { r.skipFunctions = false }()
+	environmentBindings := func(env *planEnvironment) planBindingMask {
+		mask := planBindings(r.outputs(env))
+		// Unexpanded variable copies can hide dependencies behind property selections.
+		mask |= planBindings(env.template["variables"]) & planBindingUnknown
+		definitions, _ := env.template["outputs"].(map[string]any)
+		for key := range definitions {
+			if _, missing := planString(env.value(key)); missing != "" {
+				mask |= planBindingUnknown
+			}
+		}
+		return mask
+	}
 	var mask planBindingMask
 	for _, node := range r.nodes {
 		if node.inactive {
 			continue
+		}
+		if node.missing != "" || node.raw["resources"] != nil {
+			mask |= planBindingUnknown
 		}
 		if strings.EqualFold(node.kind, "Microsoft.Resources/deployments") {
 			var child *planEnvironment
@@ -768,14 +785,17 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 			}
 			if child != nil {
 				mask |= child.requiredChildParameterBindings()
-				mask |= planBindings(r.outputs(child))
+				mask |= environmentBindings(child)
 			}
 			continue
 		}
 		mask |= planBindings(node.env.value(node.raw))
 	}
 	if r.root != nil {
-		mask |= planBindings(r.outputs(r.root))
+		mask |= environmentBindings(r.root)
+	}
+	if len(r.unresolved) > 0 || len(r.unresolvedAccounts) > 0 {
+		mask |= planBindingUnknown
 	}
 	return mask
 }
@@ -783,12 +803,13 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
 	ctx context.Context, source *templateSource, evidence *onboarding.AuthorizationEvidence,
 ) (onboarding.Plan, error) {
-	plan, _, _, err := p.identifyBYOPlan(ctx, source, evidence)
+	plan, _, _, err := p.identifyBYOPlan(ctx, source, evidence, automaticBYOBindings(source))
 	return plan, err
 }
 
 func (p *FoundryProvisioningProvider) identifyBYOPlan(
-	ctx context.Context, source *templateSource, evidence *onboarding.AuthorizationEvidence,
+	ctx context.Context, source *templateSource,
+	evidence *onboarding.AuthorizationEvidence, automaticBindings map[string]any,
 ) (onboarding.Plan, bool, bool, error) {
 	if evidence == nil {
 		evidence = onboarding.NewAuthorizationEvidence(p.credential, p.armClientOptions)
@@ -816,7 +837,6 @@ func (p *FoundryProvisioningProvider) identifyBYOPlan(
 			return planUnknown{reason: "parameter " + key + " requires a runtime parameter reference"}
 		}
 	}
-	automaticBindings := automaticBYOBindings(source)
 	for name, binding := range automaticBindings {
 		parameters[strings.ToLower(name)] = func() any {
 			return binding
@@ -858,19 +878,30 @@ func (p *FoundryProvisioningProvider) identifyBYOPlan(
 	needsScan := false
 	for _, item := range principalBindings {
 		if _, automatic := automaticBindings[item.binding]; automatic {
-			if item.resource.Supplied || templateRequiresParameter(env, item.binding) {
+			if item.resource.Supplied || templateRequiresParameter(env, item.binding, false) {
 				item.resource.PrincipalRequired = true
 			} else {
 				needsScan = true
 			}
 		}
 	}
+	_, automaticRole := automaticBindings["federatedIdentityRoleDefinitionId"]
+	var consumed planBindingMask
+	if needsScan || automaticRole {
+		consumed = resolver.consumedBindings()
+	}
 	if needsScan {
-		consumed := resolver.consumedBindings()
 		for _, item := range principalBindings {
 			if _, automatic := automaticBindings[item.binding]; automatic && !item.resource.PrincipalRequired {
 				item.resource.PrincipalRequired = consumed&item.mask != 0
 			}
+		}
+	}
+	if automaticRole && consumed&(planBindingFederationRole|planBindingUnknown) == 0 &&
+		!templateRequiresParameter(env, "federatedIdentityRoleDefinitionId", true) {
+		_, needsKeys := automaticBindings["byoAksExistingRoleAssignmentKeys"]
+		if !needsKeys || !plan.NeedsRoleAssignmentKeys() {
+			delete(automaticBindings, "federatedIdentityRoleDefinitionId")
 		}
 	}
 	plan.OwningSubscriptions = append(plan.OwningSubscriptions, slices.Sorted(maps.Keys(resolver.owningSubscriptions))...)

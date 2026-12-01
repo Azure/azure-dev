@@ -377,7 +377,7 @@ and authorization evidence. Required bindings must resolve successfully before t
 and ARM deployment or what-if can proceed.
 Role assignments and built-in role-name lookups are cached within that preparation.
 Role validation compares built-in role IDs, without reading role-definition permissions.
-The federation-role binding resolves the built-in role name on demand in the target subscription.
+The federation-role binding resolves the built-in role name on demand in the target subscription. When the compiled plan proves that no active resource or output consumes the parameter, its default satisfies the parameter contract, and deployment-grant deduplication does not need the role ID, the provider leaves it unfilled and skips the role-name lookup. This includes the built-in template's inactive grant-creation branches when all three supporting resources are supplied; their resource and required-permission checks still run. Unknown conditions or incomplete dependency evaluation retain automatic resolution and its errors. Explicit deployment parameters take precedence.
 
 `azd provision --preview` resolves the host bindings and returns the standard ARM what-if changes without creating resources. `azd provision` uses the same ARM deployment path as a project without AKS hosting. The Bicep template derives names for omitted supporting resources and creates them with the required grants. Successful provisioning returns the standard Project ID, endpoint and registry outputs used by `azd deploy`. Registry outputs are empty when no registry is selected.
 

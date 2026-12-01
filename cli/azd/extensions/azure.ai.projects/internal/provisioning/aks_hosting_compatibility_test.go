@@ -207,6 +207,142 @@ func TestBYOSuppliedBindingsPreserveExplicitValues(t *testing.T) {
 	}
 }
 
+func TestBYOFederationRoleBindingFollowsCompiledPlan(t *testing.T) {
+	const rolePath = "/subscriptions/target-sub/providers/Microsoft.Authorization/roleDefinitions"
+	const roleID = rolePath + "/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	for _, tt := range []struct {
+		name           string
+		condition      any
+		roleDefinition map[string]any
+		variables      map[string]any
+		output         string
+		explicit       bool
+		embedded       bool
+		deduplication  bool
+		lookupSucceeds bool
+		wantLookup     bool
+	}{
+		{name: "built-in inactive grants", embedded: true},
+		{name: "custom inactive grant", condition: false},
+		{name: "active grant", condition: true, wantLookup: true, lookupSucceeds: true},
+		{name: "active lookup failure", condition: true, wantLookup: true},
+		{name: "unknown condition", condition: "[parameters('runtimeCondition')]", wantLookup: true},
+		{name: "unparsed output", condition: false, output: "[custom.role()]", wantLookup: true},
+		{name: "output consumes role", condition: false,
+			output: "[parameters('federatedIdentityRoleDefinitionId')]", wantLookup: true, lookupSucceeds: true},
+		{name: "unexpanded property copy", condition: false, wantLookup: true,
+			output: "[tryGet(variables('roles'), 'federation')]",
+			variables: map[string]any{"roles": map[string]any{"copy": []any{map[string]any{
+				"name": "federation", "count": 1.0, "input": "[parameters('federatedIdentityRoleDefinitionId')]",
+			}}}}},
+		{name: "required root parameter", condition: false,
+			roleDefinition: map[string]any{"type": "string"}, wantLookup: true},
+		{name: "required default length", condition: false,
+			roleDefinition: map[string]any{"type": "string", "defaultValue": "", "minLength": 1.0}, wantLookup: true},
+		{name: "explicit binding", condition: true, explicit: true},
+		{name: "deduplication still needs role", condition: false, deduplication: true, wantLookup: true},
+	} {
+		for _, preview := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/preview=%t", tt.name, preview), func(t *testing.T) {
+				p, fake, _ := suppliedProvider(t, 7)
+				template := p.armTemplate
+				if !tt.embedded {
+					template = multiAccountBYOTemplate(map[string]any{"allowProjectManagement": true}, nil, "account-a")
+					resources, ok := template["resources"].(map[string]any)
+					require.True(t, ok)
+					foundry, ok := resources["foundryResources"].(map[string]any)
+					require.True(t, ok)
+					properties, ok := foundry["properties"].(map[string]any)
+					require.True(t, ok)
+					inner, ok := properties["template"].(map[string]any)
+					require.True(t, ok)
+					innerResources, ok := inner["resources"].(map[string]any)
+					require.True(t, ok)
+					account, ok := innerResources["accountA"].(map[string]any)
+					require.True(t, ok)
+					accountProperties, ok := account["properties"].(map[string]any)
+					require.True(t, ok)
+					delete(accountProperties, "networkInjections")
+					resources["federationGrant"] = map[string]any{
+						"condition": tt.condition, "type": "Microsoft.Authorization/roleAssignments", "name": "federation",
+						"properties": map[string]any{
+							"roleDefinitionId": "[parameters('federatedIdentityRoleDefinitionId')]",
+						},
+					}
+					if tt.roleDefinition != nil {
+						definitions, ok := template["parameters"].(map[string]any)
+						require.True(t, ok)
+						definitions["federatedIdentityRoleDefinitionId"] = tt.roleDefinition
+					}
+					if tt.output != "" {
+						outputs, ok := template["outputs"].(map[string]any)
+						require.True(t, ok)
+						outputs["ROLE"] = map[string]any{"type": "string", "value": tt.output}
+					}
+					if tt.variables != nil {
+						template["variables"] = tt.variables
+					}
+					if tt.deduplication {
+						innerResources["storage"] = map[string]any{
+							"type": "Microsoft.Storage/storageAccounts", "name": "customer",
+						}
+					}
+				}
+				params := map[string]any{"monitoringMode": map[string]any{"value": "none"}}
+				if tt.explicit {
+					params["FEDERATEDIDENTITYROLEDEFINITIONID"] = map[string]any{"value": roleID}
+				}
+				p.armTemplate = template
+				p.onDiskSource = &templateSource{mode: templateModeBicep, armTemplate: template, parameters: params}
+				if !tt.lookupSucceeds {
+					fake.overrides[strings.ToLower(rolePath)] = suppliedReply{403,
+						map[string]any{"error": map[string]string{"code": "AuthorizationFailed"}}}
+				}
+				var err error
+				if preview {
+					_, err = p.Preview(t.Context(), func(string) {})
+				} else {
+					_, err = p.Deploy(t.Context(), func(string) {})
+				}
+				if tt.wantLookup && !tt.lookupSucceeds {
+					require.ErrorContains(t, err, "resolve built-in federation role")
+					assert.Zero(t, fake.base.writes)
+					assert.Zero(t, fake.base.previews)
+				} else {
+					require.NoError(t, err)
+					if preview {
+						assert.Equal(t, 1, fake.base.previews)
+						assert.Zero(t, fake.base.writes)
+					} else {
+						assert.Equal(t, 1, fake.base.writes)
+						assert.Zero(t, fake.base.previews)
+					}
+					if tt.explicit {
+						assert.Equal(t, map[string]any{"value": roleID},
+							fake.base.parameters["FEDERATEDIDENTITYROLEDEFINITIONID"])
+						assert.NotContains(t, fake.base.parameters, "federatedIdentityRoleDefinitionId")
+					} else if tt.wantLookup {
+						assert.Equal(t, map[string]any{"value": roleID},
+							fake.base.parameters["federatedIdentityRoleDefinitionId"])
+					} else {
+						assert.NotContains(t, fake.base.parameters, "federatedIdentityRoleDefinitionId")
+					}
+				}
+				if tt.wantLookup {
+					assert.Contains(t, fake.reads, rolePath)
+				} else {
+					assert.NotContains(t, fake.reads, rolePath)
+					assert.Contains(t, fake.requests, "GET "+suppliedHostingID)
+					assert.Contains(t, fake.requests, "GET "+suppliedWorkloadID)
+					assert.Contains(t, fake.requests, "GET "+suppliedStorageID)
+					assert.Contains(t, fake.requests, "GET "+suppliedWorkloadID+
+						"/providers/Microsoft.Authorization/roleAssignments")
+				}
+			})
+		}
+	}
+}
+
 func TestBYOSuppliedUsesEffectiveDeploymentInputs(t *testing.T) {
 	for _, name := range []string{"parameters", "template default", "without YAML", "disabled", "undeclared"} {
 		t.Run(name, func(t *testing.T) {

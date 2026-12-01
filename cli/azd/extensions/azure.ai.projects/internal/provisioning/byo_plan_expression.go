@@ -25,6 +25,8 @@ type planBindingMask uint8
 const (
 	planBindingHostingPrincipal planBindingMask = 1 << iota
 	planBindingWorkloadPrincipal
+	planBindingFederationRole
+	planBindingUnknown
 )
 
 // This adapter evaluates only the local expressions needed to identify a deployment plan.
@@ -54,7 +56,10 @@ func planBindings(values ...any) planBindingMask {
 		case planPartialID:
 			mask |= current.bindings
 		case map[string]any:
-			for _, field := range current {
+			for key, field := range current {
+				if strings.EqualFold(key, "copy") {
+					mask |= planBindingUnknown
+				}
 				mask |= planBindings(field)
 			}
 		case []any:
@@ -296,10 +301,10 @@ func (e *planEnvironment) value(raw any) any {
 		expression, err := parser.expression(0)
 		parser.space()
 		if err != nil {
-			return planUnknown{reason: err.Error()}
+			return planUnknown{reason: err.Error(), bindings: planBindingUnknown}
 		}
 		if parser.pos != len(parser.text) {
-			return planUnknown{reason: "ARM expression contains unsupported trailing syntax"}
+			return planUnknown{reason: "ARM expression contains unsupported trailing syntax", bindings: planBindingUnknown}
 		}
 		return e.evaluate(expression, 0)
 	case map[string]any:
@@ -348,7 +353,9 @@ func (e *planEnvironment) variable(name string) any {
 		return result
 	}
 	if e.active[key] || len(e.active) >= 64 {
-		return planUnknown{reason: "variable " + name + " is cyclic or exceeds the local dependency limit"}
+		return planUnknown{
+			reason: "variable " + name + " is cyclic or exceeds the local dependency limit", bindings: planBindingUnknown,
+		}
 	}
 	definitions, _ := e.template["variables"].(map[string]any)
 	e.active[key] = true
@@ -366,13 +373,13 @@ func (e *planEnvironment) variable(name string) any {
 			return result
 		}
 	}
-	return planUnknown{reason: "variable " + name + " is not defined in " + e.path}
+	return planUnknown{reason: "variable " + name + " is not defined in " + e.path, bindings: planBindingUnknown}
 }
 
 func (e *planEnvironment) parameter(name string) any {
 	key := strings.ToLower(name)
 	if e.active["parameter:"+key] {
-		return planUnknown{reason: "parameter " + name + " has a cyclic default expression"}
+		return planUnknown{reason: "parameter " + name + " has a cyclic default expression", bindings: planBindingUnknown}
 	}
 	e.active["parameter:"+key] = true
 	defer delete(e.active, "parameter:"+key)
@@ -389,12 +396,14 @@ func (e *planEnvironment) parameter(name string) any {
 			}
 		}
 	}
-	return planUnknown{reason: "parameter " + name + " has no resolved value/default in " + e.path}
+	return planUnknown{
+		reason: "parameter " + name + " has no resolved value/default in " + e.path, bindings: planBindingUnknown,
+	}
 }
 
 func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 	if depth > 64 {
-		return planUnknown{reason: "ARM expression evaluation exceeds the local nesting limit"}
+		return planUnknown{reason: "ARM expression evaluation exceeds the local nesting limit", bindings: planBindingUnknown}
 	}
 	eval := func(arg planExpression) any { return e.evaluate(arg, depth+1) }
 	if expression.base != nil {
@@ -854,7 +863,7 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 		if !ok {
 			return planUnknown{
 				reason:   "ARM function " + expression.name + " has unsupported plan argument types",
-				bindings: argBindings,
+				bindings: argBindings | planBindingUnknown,
 			}
 		}
 		stringsOnly[i] = value
@@ -884,7 +893,7 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 	}
 	return planUnknown{
 		reason:   "ARM function " + expression.name + " is not supported by the local plan adapter",
-		bindings: argBindings,
+		bindings: argBindings | planBindingUnknown,
 	}
 }
 

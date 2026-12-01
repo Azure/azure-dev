@@ -389,7 +389,7 @@ func promptOptimizeGoal(ctx context.Context, azdClient *azdext.AzdClient) (strin
 		},
 	})
 	if err != nil {
-		return "", fmt.Errorf("prompting for optimization goal: %w", err)
+		return "", exterrors.FromPrompt(err, "failed to select an optimization goal")
 	}
 	if resp.Value == nil {
 		return "", nil
@@ -400,7 +400,8 @@ func promptOptimizeGoal(ctx context.Context, azdClient *azdext.AzdClient) (strin
 // resolveOptimizeTargetModels prompts the user to select model candidates
 // for optimization. Fetches actual deployments from the
 // Foundry project, excludes currentModel, and allows multi-select. When required (reduce_cost),
-// the opt-in question is skipped and at least one model must be selected.
+// the opt-in question is skipped and at least one model must be selected. discoverable is false when
+// the azd environment's deployments do not belong to the project the job targets.
 func resolveOptimizeTargetModels(
 	ctx context.Context,
 	azdClient *azdext.AzdClient,
@@ -408,11 +409,21 @@ func resolveOptimizeTargetModels(
 	envName string,
 	currentModel string,
 	required bool,
+	discoverable bool,
 ) error {
 	if azdClient == nil {
 		if required {
 			return exterrors.Validation(exterrors.CodeInvalidParameter,
 				"goal reduce_cost requires target models but cannot prompt",
+				"pass --target-model <deployment> (repeatable)")
+		}
+		return nil
+	}
+	if !discoverable {
+		if required {
+			return exterrors.Validation(exterrors.CodeInvalidParameter,
+				"goal reduce_cost requires target models, but model deployments cannot be listed for "+
+					"the project set by --project-endpoint",
 				"pass --target-model <deployment> (repeatable)")
 		}
 		return nil
@@ -425,13 +436,23 @@ func resolveOptimizeTargetModels(
 				DefaultValue: new(bool), // default false
 			},
 		})
-		if promptErr != nil || !resp.GetValue() {
+		if promptErr != nil {
+			return exterrors.FromPrompt(promptErr, "failed to confirm target model selection")
+		}
+		if !resp.GetValue() {
 			return nil
 		}
 	}
 
 	// Fetch deployed models from the Foundry project.
-	choices := buildOptimizeModelChoices(ctx, azdClient, currentModel, envName)
+	deployments, ok := discoverDeploymentsFromEnv(ctx, azdClient, envName)
+	if !ok {
+		return exterrors.Validation(exterrors.CodeInvalidParameter,
+			"target models cannot be selected because the Foundry project's model deployments could not be "+
+				"listed from the azd environment",
+			"pass --target-model <deployment> (repeatable)")
+	}
+	choices := optimizeModelChoices(deployments, currentModel)
 	if required && len(choices) == 0 {
 		return exterrors.Validation(exterrors.CodeInvalidParameter,
 			"goal reduce_cost requires a model deployment other than the current model, but none was found",
@@ -453,7 +474,7 @@ func resolveOptimizeTargetModels(
 		},
 	})
 	if multiErr != nil {
-		return fmt.Errorf("prompting for target models: %w", multiErr)
+		return exterrors.FromPrompt(multiErr, "failed to select target models")
 	}
 
 	var models []string
@@ -559,13 +580,9 @@ func resolveOptimizeOptimizationModel(ctx context.Context, azdClient *azdext.Azd
 	return nil
 }
 
-// buildOptimizeModelChoices fetches Foundry project deployments and returns
-// MultiSelectChoice items. The baseline model (currentModel) is excluded
-// from the list since it is already used as the baseline.
-// Falls back to an empty list if deployments cannot be fetched.
-func buildOptimizeModelChoices(ctx context.Context, azdClient *azdext.AzdClient, currentModel, envName string) []*azdext.MultiSelectChoice {
-	deployments := listDeploymentsFromEnv(ctx, azdClient, envName)
-
+// optimizeModelChoices returns MultiSelectChoice items for Foundry project deployments. The baseline
+// model (currentModel) is excluded from the list since it is already used as the baseline.
+func optimizeModelChoices(deployments []FoundryDeploymentInfo, currentModel string) []*azdext.MultiSelectChoice {
 	var choices []*azdext.MultiSelectChoice
 	seen := make(map[string]bool)
 
@@ -596,9 +613,18 @@ func buildOptimizeModelChoices(ctx context.Context, azdClient *azdext.AzdClient,
 // current) azd environment and returns the Foundry project's model
 // deployments. Returns nil on failure.
 func listDeploymentsFromEnv(ctx context.Context, azdClient *azdext.AzdClient, envName string) []FoundryDeploymentInfo {
+	deployments, _ := discoverDeploymentsFromEnv(ctx, azdClient, envName)
+	return deployments
+}
+
+// discoverDeploymentsFromEnv lists the model deployments of the azd environment's Foundry project.
+// ok is false when the project cannot be determined or its deployments cannot be listed.
+func discoverDeploymentsFromEnv(
+	ctx context.Context, azdClient *azdext.AzdClient, envName string,
+) (deployments []FoundryDeploymentInfo, ok bool) {
 	env := getExistingEnvironment(ctx, envName, azdClient)
 	if env == nil {
-		return nil
+		return nil, false
 	}
 
 	v, err := azdClient.Environment().GetValue(ctx, &azdext.GetEnvRequest{
@@ -606,24 +632,24 @@ func listDeploymentsFromEnv(ctx context.Context, azdClient *azdext.AzdClient, en
 		Key:     "AZURE_AI_PROJECT_ID",
 	})
 	if err != nil || v.Value == "" {
-		return nil
+		return nil, false
 	}
 
 	project, err := extractProjectDetails(v.Value)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	cred, err := newAgentCredential()
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
-	deployments, _ := listProjectDeployments(
+	deployments, err = listProjectDeployments(
 		ctx, cred,
 		project.SubscriptionId,
 		project.ResourceGroupName,
 		project.AccountName,
 	)
-	return deployments
+	return deployments, err == nil
 }

@@ -359,6 +359,9 @@ func (c *OptimizeConfig) ToRequest() (*optimize_api.OptimizeRequest, []string, e
 	}
 	if baseline.CurrentModel != "" || baseline.SystemPrompt != "" || baseline.Skills != nil || baseline.Tools != nil {
 		config.BaselineAgentConfiguration = &baseline
+	} else {
+		// Empty local overrides must not fall back to the authored baseline copied from the request.
+		config.BaselineAgentConfiguration = nil
 	}
 	if c.DeriveTargetAttributes && space.TargetAttributes == nil {
 		space.TargetAttributes = baselineTargetAttributes(&baseline, space.ModelSearchSpace)

@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,8 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -69,10 +73,12 @@ func TestOptimizeGAConfigRoundTripAndAuthority(t *testing.T) {
 
 func TestOptimizeRequestFileResolvesLocalAgent(t *testing.T) {
 	for _, tt := range []struct {
-		name, requestAgent, agentFlag, wantService, wantName, wantVersion, wantWarning, wantErr string
+		name, requestAgent, agentFlag, helperName, wantService, wantName, wantVersion, wantWarning, wantErr string
 	}{
 		{name: "matches deployed agent name", requestAgent: "helper-agent",
 			wantService: "helper", wantName: "helper-agent", wantVersion: "4"},
+		{name: "ambiguous deployed agent name needs a selection", requestAgent: "deployed-agent",
+			helperName: "deployed-agent", wantErr: "Use --agent <service>"},
 		{name: "version pin follows local deployment", requestAgent: "deployed-agent",
 			wantService: "assistant", wantName: "deployed-agent", wantVersion: "8",
 			wantWarning: `pins version "4" of agent "deployed-agent"`},
@@ -89,6 +95,9 @@ func TestOptimizeRequestFileResolvesLocalAgent(t *testing.T) {
 			assistant := optimizeTestDirectService(t, root)
 			helper := optimizeTestDirectService(t, root)
 			helper.Name = "helper"
+			if tt.helperName == "" {
+				tt.helperName = "helper-agent"
+			}
 			projectServer := &recordingProjectServer{
 				projectPath: root, existing: map[string]*azdext.ServiceConfig{"assistant": assistant, "helper": helper},
 			}
@@ -96,7 +105,7 @@ func TestOptimizeRequestFileResolvesLocalAgent(t *testing.T) {
 				environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
 				values: map[string]map[string]string{"dev": {
 					"AGENT_ASSISTANT_NAME": "deployed-agent", "AGENT_ASSISTANT_VERSION": "8",
-					"AGENT_HELPER_NAME": "helper-agent", "AGENT_HELPER_VERSION": "4",
+					"AGENT_HELPER_NAME": tt.helperName, "AGENT_HELPER_VERSION": "4",
 				}},
 			}
 			t.Setenv("AZD_SERVER", newProjectRecorderServer(t, projectServer, envServer))
@@ -759,4 +768,115 @@ func TestOptimizeRequestFileConfirmsAgentRetarget(t *testing.T) {
 			assert.Equal(t, "deployed-agent", cfg.Agent.Name)
 		})
 	}
+}
+
+func TestOptimizeRequestFileCrossProject(t *testing.T) {
+	const envEndpoint = "https://local.services.ai.azure.com/api/projects/dev"
+	for _, tt := range []struct {
+		name, projectEndpoint, agentFlag string
+		noConfig                         bool
+		wantCross                        bool
+		wantVersion, wantErr             string
+	}{
+		{name: "same project resolves the local agent", projectEndpoint: strings.ToUpper(envEndpoint) + "/",
+			wantVersion: "8"},
+		{name: "other project keeps the authored request",
+			projectEndpoint: "https://other.services.ai.azure.com/api/projects/prod", wantCross: true, wantVersion: "4"},
+		{name: "other project rejects --agent", agentFlag: "assistant",
+			projectEndpoint: "https://other.services.ai.azure.com/api/projects/prod", wantCross: true,
+			wantErr: "targets a different Foundry project"},
+		{name: "other project rejects the local agent flow", noConfig: true,
+			projectEndpoint: "https://other.services.ai.azure.com/api/projects/prod", wantCross: true,
+			wantErr: "optimizing without --config uses the local agent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			configPath := writeTestFile(t, root, "optimization.json", gaOptimizationTestConfig)
+			projectServer := &recordingProjectServer{projectPath: root,
+				existing: map[string]*azdext.ServiceConfig{"assistant": optimizeTestDirectService(t, root)}}
+			envServer := &testEnvironmentServiceServer{
+				environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
+				values: map[string]map[string]string{"dev": {
+					"FOUNDRY_PROJECT_ENDPOINT": envEndpoint,
+					"AGENT_ASSISTANT_NAME":     "deployed-agent", "AGENT_ASSISTANT_VERSION": "8",
+				}},
+			}
+			t.Setenv("AZD_SERVER", newProjectRecorderServer(t, projectServer, envServer))
+			flags := &optimizeFlags{configFile: configPath, agent: tt.agentFlag}
+			if tt.noConfig {
+				flags.configFile = ""
+			}
+			flags.projectEndpoint = tt.projectEndpoint
+			action := &OptimizeAction{flags: flags, envName: "dev", noPrompt: true, noticeWriter: &bytes.Buffer{}}
+
+			action.detectCrossProject(t.Context())
+			assert.Equal(t, tt.wantCross, action.crossProject)
+			cfg, _, project, err := action.resolveConfig(t.Context())
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "deployed-agent", cfg.Agent.Name)
+			assert.Equal(t, tt.wantVersion, cfg.Agent.Version)
+			if !tt.wantCross {
+				assert.Equal(t, root, project)
+				return
+			}
+			assert.Empty(t, project)
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = w.Write([]byte(`{"id":"job-1","status":"queued"}`))
+			}))
+			defer server.Close()
+			action.client = newTestOptimizeClient(server.URL)
+			_, _, err = action.submitJob(t.Context(), &bytes.Buffer{}, server.URL, cfg, project)
+			require.NoError(t, err)
+			assert.Empty(t, envServer.setKeys, "a job in another project must not touch the local environment")
+		})
+	}
+}
+
+func TestOptimizeRequestFileLocalProjectErrors(t *testing.T) {
+	configPath := writeTestFile(t, t.TempDir(), "optimization.json", gaOptimizationTestConfig)
+
+	t.Run("malformed project fails", func(t *testing.T) {
+		projectServer := &recordingProjectServer{getProjectErr: status.Error(codes.Unknown, "parsing azure.yaml: bad")}
+		envServer := &testEnvironmentServiceServer{environments: map[string]*azdext.Environment{"dev": {Name: "dev"}}}
+		t.Setenv("AZD_SERVER", newProjectRecorderServer(t, projectServer, envServer))
+		action := &OptimizeAction{flags: &optimizeFlags{configFile: configPath}, envName: "dev", noPrompt: true}
+		_, _, _, err := action.resolveConfig(t.Context())
+		require.ErrorContains(t, err, "parsing azure.yaml: bad")
+	})
+
+	t.Run("standalone agent keeps the authored version", func(t *testing.T) {
+		t.Setenv("AZD_SERVER", "")
+		var notices bytes.Buffer
+		action := &OptimizeAction{
+			flags: &optimizeFlags{configFile: configPath, agent: "deployed-agent"}, noPrompt: true, noticeWriter: &notices,
+		}
+		cfg, _, project, err := action.resolveConfig(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, project)
+		assert.Equal(t, "4", cfg.Agent.Version)
+		assert.NotContains(t, notices.String(), "pins version")
+		assert.Contains(t, notices.String(), "no local agent project was found")
+	})
+}
+
+func TestOptimizeRequestEmptyLocalBaselineReplacesAuthored(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg, err := LoadOptimizeConfig(writeTestFile(t, root, "optimization.json", gaOptimizationTestConfig))
+	require.NoError(t, err)
+	cfg.Agent.Instruction.File = writeTestFile(t, root, "instructions.md", "")
+	cfg.Options.OptimizationConfig = nil
+	cfg.Agent.Model = ""
+	cfg.Request.OptimizationConfiguration.BaselineAgentConfiguration.CurrentModel = ""
+
+	request, _, err := cfg.ToRequest()
+	require.NoError(t, err)
+	assert.Nil(t, request.OptimizationConfiguration.BaselineAgentConfiguration)
 }

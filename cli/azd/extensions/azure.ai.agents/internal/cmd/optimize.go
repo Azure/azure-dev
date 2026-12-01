@@ -33,9 +33,12 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // optimizeAgentContext holds the resolved agent name and project directory
@@ -132,7 +135,11 @@ func (a *OptimizeAction) resolveRequestAgent(ctx context.Context, requestAgent s
 	hasAgentServices := false
 	if azdClient, err := azdext.NewAzdClient(); err == nil {
 		defer azdClient.Close()
-		if resp, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{}); err == nil && resp.Project != nil {
+		resp, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+		if err != nil && !isNoAzdProjectError(err) {
+			return nil, fmt.Errorf("loading the azd project for the optimization request: %w", err)
+		}
+		if err == nil && resp.GetProject() != nil {
 			for _, svc := range resp.Project.Services {
 				hasAgentServices = hasAgentServices || svc.Host == AiAgentHost
 			}
@@ -152,7 +159,23 @@ func (a *OptimizeAction) resolveRequestAgent(ctx context.Context, requestAgent s
 	return resolved, err
 }
 
+// isNoAzdProjectError reports whether a Project().Get failure means there is no local azd project.
+// Other failures, such as a malformed azure.yaml, must not be mistaken for a missing project.
+func isNoAzdProjectError(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok {
+		return false
+	}
+	if st.Code() == codes.Unavailable {
+		// No azd host is listening, so there is no project context to read.
+		return true
+	}
+	return st.Code() == codes.Unknown && st.Message() == azdcontext.ErrNoProject.Error() &&
+		len(st.Proto().Details) == 0
+}
+
 // findAgentServiceByName returns the agent service whose deployed agent name matches agentName.
+// It returns "" when no service or more than one service matches.
 func findAgentServiceByName(
 	ctx context.Context,
 	azdClient *azdext.AzdClient,
@@ -166,6 +189,7 @@ func findAgentServiceByName(
 	if env == nil {
 		return ""
 	}
+	matched := ""
 	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
 		svc := project.Services[name]
 		if svc.Host != AiAgentHost {
@@ -175,11 +199,16 @@ func findAgentServiceByName(
 			EnvName: env.Name,
 			Key:     fmt.Sprintf("AGENT_%s_NAME", toServiceKey(svc.Name)),
 		})
-		if err == nil && value.Value == agentName {
-			return svc.Name
+		if err != nil || value.Value != agentName {
+			continue
 		}
+		if matched != "" {
+			// Ambiguous: let the caller prompt for the service or require --agent.
+			return ""
+		}
+		matched = svc.Name
 	}
-	return ""
+	return matched
 }
 
 // warnRequestAgentOverride reports when the resolved local agent replaces the request file's target.
@@ -191,7 +220,7 @@ func (a *OptimizeAction) warnRequestAgentOverride(requested optconfig.AgentRef, 
 	case requested.Name != resolved.agentName:
 		a.warn("the request file targets agent %q, but the local agent project (service %q) is deployed as %q; "+
 			"optimizing %q", requested.Name, resolved.serviceName, resolved.agentName, resolved.agentName)
-	case requested.Version != "" && requested.Version != resolved.agentVersion:
+	case resolved.agentProject != "" && requested.Version != "" && requested.Version != resolved.agentVersion:
 		localVersion := resolved.agentVersion
 		if localVersion == "" {
 			localVersion = "latest"
@@ -354,6 +383,40 @@ type OptimizeAction struct {
 	deployedModel func(ctx context.Context) string
 	// confirm asks a yes/no question; nil uses the azd prompt service.
 	confirm func(ctx context.Context, message string) (bool, error)
+	// envProjectEndpoint is the selected azd environment's FOUNDRY_PROJECT_ENDPOINT, read when
+	// --project-endpoint is set.
+	envProjectEndpoint string
+	// crossProject is true when --project-endpoint targets a project other than the azd environment's.
+	crossProject bool
+}
+
+// detectCrossProject records whether an explicit --project-endpoint targets a Foundry project other
+// than the selected azd environment's, whose local agent, versions, and baseline would not apply.
+func (a *OptimizeAction) detectCrossProject(ctx context.Context) {
+	a.envProjectEndpoint, a.crossProject = "", false
+	if a.flags.projectEndpoint == "" || a.flags.endpoint != "" {
+		return
+	}
+	a.envProjectEndpoint = strings.TrimRight(endpointFromNamedEnv(ctx, a.envName), "/")
+	a.crossProject = a.envProjectEndpoint != "" &&
+		!strings.EqualFold(strings.TrimRight(a.flags.projectEndpoint, "/"), a.envProjectEndpoint)
+}
+
+// deploymentsDiscoverable reports whether the azd environment's model deployments belong to the
+// project the job is submitted to.
+func (a *OptimizeAction) deploymentsDiscoverable() bool {
+	return a.flags.projectEndpoint == "" || (a.envProjectEndpoint != "" && !a.crossProject)
+}
+
+// crossProjectError rejects local agent resolution against a different Foundry project.
+func (a *OptimizeAction) crossProjectError(reason string) error {
+	return exterrors.Validation(
+		exterrors.CodeConflictingArguments,
+		fmt.Sprintf("%s, but --project-endpoint %s targets a different Foundry project than the azd "+
+			"environment (%s)", reason, a.flags.projectEndpoint, a.envProjectEndpoint),
+		"use --config <request.yaml> without --agent to optimize an agent in that project, or select the "+
+			"matching azd environment with --environment",
+	)
 }
 
 // Run resolves inputs, submits a GA optimization job, and optionally polls for results.
@@ -364,6 +427,7 @@ func (a *OptimizeAction) Run(ctx context.Context, cmd *cobra.Command) error {
 		out = cmd.ErrOrStderr()
 	}
 	a.noticeWriter = out
+	a.detectCrossProject(ctx)
 
 	cfg, configSource, agentProject, err := a.resolveConfig(ctx)
 	if err != nil {
@@ -480,9 +544,19 @@ func (a *OptimizeAction) resolveConfig(
 			return nil, "", "", fmt.Errorf("%w\n\nCheck that the file path is correct and contains valid YAML", err)
 		}
 		if cfg.isSkillOptimization() && cfg.Request.TargetConfiguration == nil {
+			if a.crossProject {
+				return cfg, a.flags.configFile, "", nil
+			}
 			if resolved, err := resolveOptimizeAgent(ctx, a.flags.agent, a.envName, true); err == nil {
 				a.warnLocalSkills(resolved.agentProject)
 			}
+			return cfg, a.flags.configFile, "", nil
+		}
+		if a.crossProject {
+			if a.flags.agent != "" {
+				return nil, "", "", a.crossProjectError("--agent selects a local agent service")
+			}
+			// The local project's agent, versions, and baseline belong to another project.
 			return cfg, a.flags.configFile, "", nil
 		}
 		if cfg.isSkillOptimization() {
@@ -499,8 +573,11 @@ func (a *OptimizeAction) resolveConfig(
 			if err := a.confirmRequestAgentRetarget(ctx, cfg.Agent.Name, resolved); err != nil {
 				return nil, "", "", err
 			}
+			// Without a local project, a standalone --agent naming the same agent keeps the authored version.
+			if resolved.agentProject != "" || resolved.agentName != cfg.Agent.Name {
+				cfg.Agent.Version = resolved.agentVersion
+			}
 			cfg.Agent.Name = resolved.agentName
-			cfg.Agent.Version = resolved.agentVersion
 		}
 		if resolved == nil || resolved.agentProject == "" {
 			if cfg.Request.OptimizationConfiguration.Type == "agent_optimization" {
@@ -524,6 +601,9 @@ func (a *OptimizeAction) resolveConfig(
 		return cfg, a.flags.configFile, agentProject, nil
 	}
 
+	if a.crossProject {
+		return nil, "", "", a.crossProjectError("optimizing without --config uses the local agent and baseline")
+	}
 	resolved, err := resolveOptimizeAgent(ctx, a.flags.agent, a.envName, a.noPrompt)
 	if err != nil {
 		return nil, "", "", err
@@ -722,7 +802,7 @@ func (a *OptimizeAction) applyOverrides(
 	}
 
 	// Resolve optimization_model: prompt user if not set.
-	if cfg.Options.OptimizationModel == "" && !a.noPrompt {
+	if cfg.Options.OptimizationModel == "" && !a.noPrompt && a.deploymentsDiscoverable() {
 		if err := resolveOptimizeOptimizationModel(ctx, azdClient, cfg, a.envName); err != nil {
 			return err
 		}
@@ -776,7 +856,8 @@ func (a *OptimizeAction) resolveGoalAndTargetModels(
 		envValues, _ := promptEnvValues(ctx, azdClient, a.envName)
 		currentModel = promptAgentServingModel(a.project, a.service, envValues)
 	}
-	return resolveOptimizeTargetModels(ctx, azdClient, cfg, a.envName, currentModel, reduceCost)
+	return resolveOptimizeTargetModels(
+		ctx, azdClient, cfg, a.envName, currentModel, reduceCost, a.deploymentsDiscoverable())
 }
 
 // promptAgentServingModel resolves a prompt agent's model deployment the same way deploy does.
@@ -1054,11 +1135,15 @@ func (a *OptimizeAction) submitJob(
 	fmt.Fprintf(out, "  Job ID: %s\n", color.CyanString(optimizeTerminalText(resp.ID)))
 	fmt.Fprintf(out, "  Status: %s\n", optimizeTerminalText(resp.Status))
 
-	if cfg.Agent.Name != "" {
+	if cfg.Agent.Name != "" && !a.crossProject {
 		printOptimizePortalLink(ctx, out, cfg.Agent.Name, resp.ID, a.envName)
 	}
 	fmt.Fprintln(out)
 
+	// A job in another project must not replace the local environment's job tracking.
+	if a.crossProject {
+		return resp, client, nil
+	}
 	agentKeyName := optimizeEnvKeyName(a.serviceName, cfg.Agent.Name)
 	if cfg.isSkillOptimization() {
 		agentKeyName = ""

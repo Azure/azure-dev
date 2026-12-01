@@ -380,7 +380,7 @@ func (p *AzdoScmProvider) promptForAzdoRepository(ctx context.Context, console i
 	// There are a few ways to configure the remote so offer a choice to the user.
 	idx, err := console.Select(ctx, input.ConsoleOptions{
 		Message: fmt.Sprintf(
-			"Use an existing Azure DevOps repository or create a new one? (Project: %s)",
+			"Use an existing repository in Azure DevOps project %s or create a new one?",
 			p.repoDetails.projectName,
 		),
 		Options: []string{

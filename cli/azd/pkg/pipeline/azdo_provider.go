@@ -652,8 +652,9 @@ func afterPushError(step string, branchName string, err error) error {
 	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
 		Err:     fmt.Errorf("%s: %w", step, err),
 		Message: fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
-		Suggestion: "Fix the error below. Then check in Azure DevOps that the 'main' branch has a build validation " +
-			"policy for this pipeline (create one on 'main' if it is missing). Check the run history for branch " +
+		Suggestion: fmt.Sprintf("Fix the error below. Then check in Azure DevOps that the '%s' branch has a build "+
+			"validation policy for this pipeline (create one on '%s' if it is missing). ",
+			azdo.DefaultBranch, azdo.DefaultBranch) + "Check the run history for branch " +
 			fmt.Sprintf("'%s' first: the branch's push trigger may already have started a run, so run the pipeline "+
 				"there if no run for this commit is active or has succeeded. ", branchName) +
 			"Running 'azd pipeline config' again would push the branch again, which a protected branch can reject.",
@@ -666,7 +667,8 @@ func afterPushError(step string, branchName string, err error) error {
 func queueErrorWithSuggestion(branchName string, err error) error {
 	message := "Changes were pushed, but azd couldn't queue the pipeline run."
 	suggestion := fmt.Sprintf("Fix the error below. Then check the run history for branch '%s' and run the pipeline "+
-		"there if no run for this commit is active or has succeeded; the push trigger may already have started one.", branchName)
+		"there if no run for this commit is active or has succeeded; the push trigger may already have started one.",
+		branchName)
 	var links []errorhandler.ErrorLink
 	switch {
 	case azdo.IsMissingSetupAzdTask(err):

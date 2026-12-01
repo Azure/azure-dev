@@ -321,6 +321,9 @@ func Test_azdo_provider_GitPush_usesEffectivePushUrl(t *testing.T) {
 
 func Test_afterPushError(t *testing.T) {
 	cause := errors.New("401 unauthorized")
+	previousDefaultBranch := azdo.DefaultBranch
+	azdo.DefaultBranch = "master"
+	t.Cleanup(func() { azdo.DefaultBranch = previousDefaultBranch })
 
 	err := afterPushError("create the build validation policy", "feature-branch", cause)
 
@@ -333,7 +336,7 @@ func Test_afterPushError(t *testing.T) {
 	require.NotContains(t, suggestion.Message, "401 unauthorized")
 	require.Contains(t, suggestion.Err.Error(), "401 unauthorized")
 	require.Contains(t, suggestion.Suggestion, "azd pipeline config")
-	require.Contains(t, suggestion.Suggestion, "create one on 'main' if it is missing")
+	require.Contains(t, suggestion.Suggestion, "create one on 'master' if it is missing")
 	require.Contains(t, suggestion.Suggestion, "for branch 'feature-branch'")
 	require.Contains(t, suggestion.Suggestion, "push trigger may already have started")
 	require.Contains(t, suggestion.Suggestion, "no run for this commit is active or has succeeded")

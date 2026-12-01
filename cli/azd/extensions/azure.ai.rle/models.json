@@ -4,14 +4,6 @@
     "renderers": ["mai_harmony", "mai_harmony_internal"]
   },
   {
-    "model": "moonshotai/Kimi-K2.6",
-    "renderers": [
-      "kimi_k26",
-      "kimi_k26_disable_thinking",
-      "kimi_k26_preserve_thinking"
-    ]
-  },
-  {
     "model": "Qwen/Qwen3.8-27B",
     "renderers": [
       "qwen3_8_low_reasoning",

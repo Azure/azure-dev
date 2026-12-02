@@ -238,9 +238,10 @@ func (a *tasksAction) run(ctx context.Context, operation string, args []string) 
 	if a.flags.output == "table" {
 		return writeTasksTable(a.writer, result, operation == "list")
 	}
+	// Keep raw JSON compact: indentation can amplify small, deeply nested
+	// payloads quadratically, defeating the response size safety cap.
 	encoder := json.NewEncoder(a.writer)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
 	return encoder.Encode(result)
 }
 
@@ -364,8 +365,17 @@ func tasksDeploymentEndpoint(values map[string]string, service string) string {
 	if endpoint := strings.TrimSpace(values[prefix+"_PROJECT_ENDPOINT"]); endpoint != "" {
 		return endpoint
 	}
-	if endpoint, _, found := strings.Cut(values[prefix+"_ENDPOINT"], "/agents/"); found {
-		return endpoint
+	if endpoint, err := url.Parse(values[prefix+"_ENDPOINT"]); err == nil {
+		// Consume the project segment before looking for the agent route: the
+		// project itself may be named "agents". Preserve URL parts for validation.
+		if path, found := strings.CutPrefix(endpoint.EscapedPath(), projectEndpointPathPrefix); found {
+			project, route, _ := strings.Cut(path, "/")
+			if strings.HasPrefix(route, "agents/") {
+				endpoint.RawPath = projectEndpointPathPrefix + project
+				endpoint.Path, _ = url.PathUnescape(endpoint.RawPath)
+				return endpoint.String()
+			}
+		}
 	}
 	return strings.TrimSpace(values["FOUNDRY_PROJECT_ENDPOINT"])
 }

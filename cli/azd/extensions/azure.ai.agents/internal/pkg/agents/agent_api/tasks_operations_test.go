@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -622,42 +623,50 @@ func (b *taskCancelBody) Read([]byte) (int, error) {
 func (b *taskCancelBody) Close() error { b.closed = true; return nil }
 
 func TestTasksCancellationDuringResponseAndRetryDelay(t *testing.T) {
-	for _, duringRead := range []bool{false, true} {
-		t.Run(map[bool]string{false: "retry delay", true: "body read"}[duringRead], func(t *testing.T) {
-			var ctx context.Context
-			var cancel context.CancelFunc
-			if duringRead {
-				ctx, cancel = context.WithCancel(t.Context())
-			} else {
-				ctx, cancel = context.WithTimeout(t.Context(), 25*time.Millisecond)
-			}
+	t.Run("retry delay", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			if duringRead {
-				_, hasDeadline := ctx.Deadline()
-				_, parentHasDeadline := t.Context().Deadline()
-				require.Equal(t, parentHasDeadline, hasDeadline, "body cancellation must not race a test-local deadline")
-			}
 			attempts := 0
-			body := &taskCancelBody{cancel: cancel}
 			client, _ := newTaskHTTPClient(t, taskRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				attempts++
-				if duringRead {
-					response := taskHTTPResponse(r, 200, "")
-					response.Body = body
-					return response, nil
-				}
 				response := taskHTTPResponse(r, 429, `{"message":"secret-body"}`)
 				response.Header.Set("Retry-After", "30")
 				return response, nil
 			}))
-			_, err := client.GetTask(ctx, "secret-id")
-			if duringRead {
-				require.ErrorIs(t, err, context.Canceled)
-				require.True(t, body.closed)
-			} else {
-				require.ErrorIs(t, err, context.DeadlineExceeded)
+			done := make(chan error, 1)
+			go func() {
+				_, err := client.GetTask(ctx, "secret-id")
+				done <- err
+			}()
+			// With the synchronous transport finished, the request goroutine can
+			// only be durably blocked on the SDK retry timer. Cancel in that wait.
+			synctest.Wait()
+			require.Equal(t, 1, attempts)
+			select {
+			case err := <-done:
+				t.Fatalf("request returned before cancellation: %v", err)
+			default:
 			}
+			cancel()
+			require.ErrorIs(t, <-done, context.Canceled)
 			require.Equal(t, 1, attempts)
 		})
-	}
+	})
+	t.Run("body read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		attempts := 0
+		body := &taskCancelBody{cancel: cancel}
+		client, _ := newTaskHTTPClient(t, taskRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			response := taskHTTPResponse(r, 200, "")
+			response.Body = body
+			return response, nil
+		}))
+		_, err := client.GetTask(ctx, "secret-id")
+		require.ErrorIs(t, err, context.Canceled)
+		require.True(t, body.closed)
+		require.Equal(t, 1, attempts)
+	})
 }

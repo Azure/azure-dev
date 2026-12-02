@@ -39,6 +39,35 @@ type planUnknown struct {
 
 type planUnknownPresence planUnknown
 
+type planLazyOutput struct {
+	env  *planEnvironment
+	name string
+	raw  any
+}
+
+func (o planLazyOutput) value() any {
+	key := "output:" + strings.ToLower(o.name)
+	if o.env.active[key] {
+		return planUnknown{
+			reason:   "cyclic local output reference at " + o.env.path + "/" + o.name,
+			bindings: planBindingUnknown,
+		}
+	}
+	o.env.active[key] = true
+	defer delete(o.env.active, key)
+	return o.env.value(o.raw)
+}
+
+func (o planLazyOutput) bindingMask() planBindingMask {
+	key := "output bindings:" + strings.ToLower(o.name)
+	if o.env.active[key] {
+		return planBindingUnknown
+	}
+	o.env.active[key] = true
+	defer delete(o.env.active, key)
+	return o.env.scanBindings(o.value)
+}
+
 type planPartialID struct {
 	kind, scope, missing string
 	components           []any
@@ -55,6 +84,8 @@ func planBindings(values ...any) planBindingMask {
 			mask |= current.bindings
 		case planPartialID:
 			mask |= current.bindings
+		case planLazyOutput:
+			mask |= current.bindingMask()
 		case map[string]any:
 			for key, field := range current {
 				if strings.EqualFold(key, "copy") {
@@ -222,10 +253,14 @@ func lookupPlanObject(object map[string]any, key string) (any, bool) {
 	found := false
 	for _, name := range slices.Sorted(maps.Keys(object)) {
 		if strings.EqualFold(name, key) {
-			if unknown, ok := object[name].(planUnknownPresence); ok {
+			value := object[name]
+			if output, ok := value.(planLazyOutput); ok {
+				value = output.value()
+			}
+			if unknown, ok := value.(planUnknownPresence); ok {
 				return planUnknown(unknown), true
 			}
-			matched, found = object[name], true
+			matched, found = value, true
 		}
 	}
 	return matched, found

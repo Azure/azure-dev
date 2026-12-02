@@ -168,8 +168,15 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 		return
 	}
 	env.walked = true
+	incomplete := func() {
+		reason := env.path + ": local module/resource enumeration limit reached"
+		r.unresolved = append(r.unresolved, reason)
+		if resourcesMayContainAccount(env.template["resources"], 0) {
+			r.unresolvedAccounts = append(r.unresolvedAccounts, reason)
+		}
+	}
 	if depth > 32 || len(r.nodes) > 2048 {
-		r.unresolved = append(r.unresolved, env.path+": local module/resource enumeration limit reached")
+		incomplete()
 		return
 	}
 	var entries []struct {
@@ -212,7 +219,7 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 		}
 		for index := range count {
 			if len(r.nodes) >= 2048 {
-				r.unresolved = append(r.unresolved, env.path+": local module/resource enumeration limit reached")
+				incomplete()
 				return
 			}
 			local := *env
@@ -322,17 +329,22 @@ func (n *planResource) module() *planEnvironment {
 		return n.child
 	}
 	n.childRead = true
+	unresolved := func(reason string) *planEnvironment {
+		n.missing = reason
+		message := n.path + ": " + reason
+		n.resolver.unresolved = append(n.resolver.unresolved, message)
+		if moduleMayContainAccount(n.raw, 0) {
+			n.resolver.unresolvedAccounts = append(n.resolver.unresolvedAccounts, message)
+		}
+		return nil
+	}
 	properties, ok := n.raw["properties"].(map[string]any)
 	if !ok {
-		n.missing = "deployment module properties are not an inline object"
-		n.resolver.unresolved = append(n.resolver.unresolved, n.path+": "+n.missing)
-		return nil
+		return unresolved("deployment module properties are not an inline object")
 	}
 	template, ok := properties["template"].(map[string]any)
 	if !ok {
-		n.missing = "linked or runtime-generated deployment template is not locally available"
-		n.resolver.unresolved = append(n.resolver.unresolved, n.path+": "+n.missing)
-		return nil
+		return unresolved("linked or runtime-generated deployment template is not locally available")
 	}
 	evaluation, hasEvaluation := properties["expressionEvaluationOptions"]
 	options, validEvaluation := evaluation.(map[string]any)
@@ -341,9 +353,7 @@ func (n *planResource) module() *planEnvironment {
 		evaluationScope = "inner"
 	}
 	if evaluationScope != "inner" {
-		n.missing = "nested template does not use supported inner expression evaluation"
-		n.resolver.unresolved = append(n.resolver.unresolved, n.path+": "+n.missing)
-		return nil
+		return unresolved("nested template does not use supported inner expression evaluation")
 	}
 	scope := n.env.scope
 	if schema, _ := template["$schema"].(string); strings.Contains(schema, "subscriptionDeploymentTemplate") {
@@ -481,6 +491,11 @@ func (n *planResource) id() (string, string) {
 func (n *planResource) reference(full bool) any {
 	if n.inactive {
 		return planUnknown{reason: "referenced resource/module at " + n.path + " is inactive"}
+	}
+	if n.existing && strings.EqualFold(n.kind, "Microsoft.Resources/deployments") {
+		return planUnknown{
+			reason: "existing deployment outputs at " + n.path + " are runtime values",
+		}
 	}
 	if n.missing != "" {
 		return planUnknown{reason: n.missing}
@@ -651,7 +666,7 @@ func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
 		}
 		output, ok := definitions[key].(map[string]any)
 		if !ok {
-			result[name] = env.value(definitions[key])
+			result[name] = planLazyOutput{env: env, name: name, raw: definitions[key]}
 			continue
 		}
 		if condition, present := planObjectField(output, "condition"); present {
@@ -669,7 +684,14 @@ func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
 				continue
 			}
 		}
-		result[name] = env.value(output)
+		if _, hasCopy := planObjectField(output, "copy"); hasCopy {
+			result[name] = planUnknown{
+				reason:   "output copy is not locally expanded at " + env.path + "/" + name,
+				bindings: planBindingUnknown | env.scanBindings(func() any { return env.value(output) }),
+			}
+			continue
+		}
+		result[name] = planLazyOutput{env: env, name: name, raw: output}
 	}
 	if !r.skipFunctions && r.skippedCount == beforeSkipped {
 		env.outputs = result

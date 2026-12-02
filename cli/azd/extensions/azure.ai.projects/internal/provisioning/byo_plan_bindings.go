@@ -256,7 +256,7 @@ func (r *templatePlanResolver) bindResources(plan *onboarding.Plan, root *planEn
 		}
 	}
 
-	incompleteAccounts := append(slices.Clone(r.unresolved), r.unresolvedAccounts...)
+	incompleteAccounts := r.unresolvedAccounts
 	var selectedAccount *accountCandidate
 	var reasons []string
 	appendReason := func(items ...string) {

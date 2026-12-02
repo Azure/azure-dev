@@ -211,7 +211,9 @@ func (p *FoundryProvisioningProvider) prepareBYO(
 			roleSubscription = scope.SubscriptionID
 		} else if !singleAccountHosting {
 			return withPlanMissing("federatedIdentityRoleDefinitionId deployment binding "+
-				"requires a resolved workload identity scope from preflight", plan.Workload)
+				"requires a resolved workload identity scope from preflight; "+
+				"supply federatedIdentityRoleDefinitionId explicitly in deployment parameters "+
+				"to skip automatic role resolution", plan.Workload)
 		}
 		var err error
 		federationRoleID, err = resolveBYOFederationRoleID(ctx, roleSubscription, evidence)

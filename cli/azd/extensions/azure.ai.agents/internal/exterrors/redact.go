@@ -1636,8 +1636,15 @@ func extractSafeRequestID(headers http.Header) string {
 // decoding JSON bodies so escaped URLs are redacted. Non-JSON bodies
 // are omitted in favor of safe status, error code, and request ID.
 func safeResponseErrorMessage(respErr *azcore.ResponseError) string {
+	msg, _ := safeResponseErrorMessageWithBodyState(respErr)
+	return msg
+}
+
+func safeResponseErrorMessageWithBodyState(
+	respErr *azcore.ResponseError,
+) (string, bool) {
 	if respErr == nil {
-		return ""
+		return "", true
 	}
 	if respErr.RawResponse == nil {
 		var buf strings.Builder
@@ -1645,17 +1652,26 @@ func safeResponseErrorMessage(respErr *azcore.ResponseError) string {
 			fmt.Fprintf(&buf, "RESPONSE %d\n", respErr.StatusCode)
 		}
 		writeSafeErrorCode(&buf, respErr.ErrorCode)
-		return strings.TrimRight(buf.String(), "\n")
+		return strings.TrimRight(buf.String(), "\n"), true
 	}
-	return safeHTTPResponseMessage(respErr.RawResponse, respErr.ErrorCode, true)
+	return safeHTTPResponseMessageWithBodyState(respErr.RawResponse, respErr.ErrorCode, true)
 }
 
-// safeHTTPResponseMessage formats an HTTP error response after decoding JSON
-// bodies so escaped URLs and residual URL secrets are redacted. Non-JSON bodies
-// are omitted in favor of safe request, status, and request ID metadata.
+// safeHTTPResponseMessage formats an HTTP error response after
+// decoding JSON bodies so escaped URLs and echoed secrets are
+// redacted. Non-JSON bodies are omitted.
 func safeHTTPResponseMessage(resp *http.Response, errorCode string, includeErrorCode bool) string {
+	msg, _ := safeHTTPResponseMessageWithBodyState(resp, errorCode, includeErrorCode)
+	return msg
+}
+
+func safeHTTPResponseMessageWithBodyState(
+	resp *http.Response,
+	errorCode string,
+	includeErrorCode bool,
+) (string, bool) {
 	if resp == nil {
-		return ""
+		return "", true
 	}
 	var buf strings.Builder
 	var extraRedactedURLs []string
@@ -1718,7 +1734,7 @@ func safeHTTPResponseMessage(resp *http.Response, errorCode string, includeError
 		}
 	}
 	buf.WriteString(responseErrorSeparator)
-	return buf.String()
+	return buf.String(), bodyErr == nil && !bodyExceeded
 }
 
 type restoredReadCloser struct {
@@ -1771,19 +1787,32 @@ func SafeErrorMessage(err error) string {
 		return ""
 	}
 	if respErr, ok := errors.AsType[*azcore.ResponseError](err); ok {
-		msg := safeResponseErrorMessage(respErr)
+		if respErr == nil {
+			return ""
+		}
+		msg, bodyBounded := safeResponseErrorMessageWithBodyState(respErr)
+		if err == respErr || !bodyBounded {
+			return msg
+		}
 		if prefix, found := strings.CutSuffix(err.Error(), respErr.Error()); found && prefix != "" {
 			return RedactText(prefix) + msg
 		}
 		return msg
 	}
-	if authErr, ok := errors.AsType[*azidentity.AuthenticationFailedError](err); ok &&
-		authErr.RawResponse != nil {
-		msg := safeHTTPResponseMessage(authErr.RawResponse, "", false)
-		if prefix, found := strings.CutSuffix(err.Error(), authErr.Error()); found && prefix != "" {
-			return RedactText(prefix) + msg
+	if authErr, ok := errors.AsType[*azidentity.AuthenticationFailedError](err); ok {
+		if authErr == nil {
+			return ""
 		}
-		return msg
+		if authErr.RawResponse != nil {
+			msg, bodyBounded := safeHTTPResponseMessageWithBodyState(authErr.RawResponse, "", false)
+			if err == authErr || !bodyBounded {
+				return msg
+			}
+			if prefix, found := strings.CutSuffix(err.Error(), authErr.Error()); found && prefix != "" {
+				return RedactText(prefix) + msg
+			}
+			return msg
+		}
 	}
 	return safeErrorMessage(err)
 }

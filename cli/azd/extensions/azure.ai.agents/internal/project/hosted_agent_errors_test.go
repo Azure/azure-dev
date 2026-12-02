@@ -676,7 +676,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 	}
 
 	//nolint:gosec // Synthetic URL credentials.
-	userinfoEndpoint := "https://svc-user:fake-cred@example.test/api/projects/demo"
+	userinfoEndpoint := "https://svc-user:fake-cred@example.test/api/projects/demo?sig=fake-sig#frag-token"
 
 	invalidCases := []struct {
 		name     string
@@ -692,28 +692,6 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 			endpoint: "https://example.test/%ZZ?sig=fake-signature",
 			secrets:  []string{"fake-signature"},
 		},
-		{name: "leading whitespace", endpoint: " https://example.test/api/projects/demo"},
-		{name: "trailing whitespace", endpoint: "https://example.test/api/projects/demo "},
-		{name: "embedded space", endpoint: "https://example.test/api projects/demo"},
-		{name: "embedded tab", endpoint: "https://example.test/api\tprojects/demo"},
-		{name: "embedded newline", endpoint: "https://example.test/api\nprojects/demo"},
-		{
-			name:     "userinfo credentials",
-			endpoint: userinfoEndpoint,
-			secrets:  []string{"svc-user", "fake-cred"},
-		},
-		{
-			name:     "query string",
-			endpoint: "https://example.test/api/projects/demo?sig=fake%2B-sig%3D%3D",
-			secrets:  []string{"sig=", "fake%2B-sig%3D%3D"},
-		},
-		{name: "bare query marker", endpoint: "https://example.test/api/projects/demo?"},
-		{
-			name:     "fragment",
-			endpoint: "https://example.test/api/projects/demo#frag-token",
-			secrets:  []string{"frag-token"},
-		},
-		{name: "bare fragment marker", endpoint: "https://example.test/api/projects/demo#"},
 	}
 
 	for _, tt := range invalidCases {
@@ -733,8 +711,6 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 			require.Equal(t, azdext.LocalErrorCategoryValidation, localErr.Category)
 			require.Equal(t, exterrors.CodeInvalidParameter, localErr.Code)
 			require.Contains(t, localErr.Message, "FOUNDRY_PROJECT_ENDPOINT")
-			require.Contains(t, localErr.Message, "whitespace")
-			require.Contains(t, localErr.Suggestion, "whitespace")
 			require.Contains(t, localErr.Suggestion, "https://")
 			require.NotContains(t, stderr, "Using endpoint:")
 			require.NotContains(t, stderr, tt.endpoint)
@@ -746,11 +722,14 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		})
 	}
 
-	t.Run("accepts clean https endpoint and prints it", func(t *testing.T) {
-		rawEndpoint := "https://example.test/api/projects/demo"
-		var prepErr error
+	t.Run("trims surrounding whitespace on https endpoint", func(t *testing.T) {
+		rawEndpoint := "  https://example.test/api/projects/demo  "
+		var (
+			prep    *deployPrepResult
+			prepErr error
+		)
 		stderr := captureStderr(t, func() {
-			_, prepErr = provider.prepareDeploy(
+			prep, prepErr = provider.prepareDeploy(
 				serviceConfig,
 				agentDef,
 				map[string]string{"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint},
@@ -761,7 +740,28 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		})
 
 		require.NoError(t, prepErr)
-		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo")
+		require.Equal(t, "https://example.test/api/projects/demo", prep.projectEndpoint)
+		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo\n")
+	})
+
+	t.Run("redacts credentials, query, and fragment when printing endpoint", func(t *testing.T) {
+		var prepErr error
+		stderr := captureStderr(t, func() {
+			_, prepErr = provider.prepareDeploy(
+				serviceConfig,
+				agentDef,
+				map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint},
+				[]agent_yaml.AgentBuildOption{
+					agent_yaml.WithImageURL("registry.example.test/my-agent:latest"),
+				},
+			)
+		})
+
+		require.NoError(t, prepErr)
+		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo\n")
+		for _, secret := range []string{"svc-user", "fake-cred", "sig=", "fake-sig", "frag-token"} {
+			require.NotContains(t, stderr, secret)
+		}
 	})
 
 	t.Run("provisionMemoryStores rejects invalid endpoint before HTTP", func(t *testing.T) {
@@ -888,32 +888,19 @@ func (s *promptEndpointEnvServer) GetConfig(
 }
 
 func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
-	//nolint:gosec // Synthetic URL credentials for prompt-deploy endpoint validation.
-	userinfoEndpoint := "https://svc-user:fake-cred@example.test/api/projects/demo"
-
 	cases := []struct {
 		name     string
 		endpoint string
 		secrets  []string
 	}{
-		{name: "leading whitespace", endpoint: " https://example.test/api/projects/demo"},
-		{name: "trailing whitespace", endpoint: "https://example.test/api/projects/demo "},
-		{name: "embedded space", endpoint: "https://example.test/api projects/demo"},
-		{name: "plain http", endpoint: "http://example.test/api/projects/demo"},
+		{name: "missing scheme", endpoint: "example.services.ai.azure.com/api/projects/demo"},
+		{name: "plain http", endpoint: "http://example.services.ai.azure.com/api/projects/demo"},
+		{name: "missing host", endpoint: "https:///api/projects/demo"},
+		{name: "opaque url", endpoint: "https:example.services.ai.azure.com/api/projects/demo"},
 		{
-			name:     "userinfo credentials",
-			endpoint: userinfoEndpoint,
-			secrets:  []string{"svc-user", "fake-cred"},
-		},
-		{
-			name:     "query string",
-			endpoint: "https://example.test/api/projects/demo?sig=fake-signature",
-			secrets:  []string{"sig=", "fake-signature"},
-		},
-		{
-			name:     "fragment",
-			endpoint: "https://example.test/api/projects/demo#frag-token",
-			secrets:  []string{"frag-token"},
+			name:     "malformed escape",
+			endpoint: "https://example.test/%ZZ?sig=fake-signature",
+			secrets:  []string{"fake-signature"},
 		},
 	}
 

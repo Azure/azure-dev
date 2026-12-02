@@ -27,7 +27,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"azure.ai.projects/synthesis"
@@ -1722,6 +1721,9 @@ func (p *AgentServiceTargetProvider) Deploy(
 	for _, kval := range resp.KeyValues {
 		azdEnv[kval.Key] = kval.Value
 	}
+	if rawEndpoint, ok := azdEnv["FOUNDRY_PROJECT_ENDPOINT"]; ok {
+		azdEnv["FOUNDRY_PROJECT_ENDPOINT"] = strings.TrimSpace(rawEndpoint)
+	}
 	p.dependencyEnv = azdEnv
 	endConfiguration()
 
@@ -2057,7 +2059,8 @@ func (p *AgentServiceTargetProvider) provisionMemoryStores(
 				"'azd ai agent init --project-id <resource-id>'",
 		)
 	}
-	if err := validateDeployProjectEndpoint(projectEndpoint); err != nil {
+	projectEndpoint, err := validateDeployProjectEndpoint(projectEndpoint)
+	if err != nil {
 		return err
 	}
 
@@ -2293,6 +2296,7 @@ func (p *AgentServiceTargetProvider) shouldSkipACRForEnvironment(ctx context.Con
 // deployPrepResult holds the common outputs from prepareDeploy, used by both
 // container and code deploy paths.
 type deployPrepResult struct {
+	projectEndpoint string
 	resolvedEnvVars map[string]string
 	request         *agent_api.CreateAgentRequest
 	protocols       []agent_yaml.ProtocolVersionRecord
@@ -2320,32 +2324,21 @@ func writeExistingAgentVersionWarningIfPresent(
 	return false
 }
 
-// validateDeployProjectEndpoint ensures FOUNDRY_PROJECT_ENDPOINT is
-// an absolute https:// URL without whitespace, credentials, query, or fragment.
-func validateDeployProjectEndpoint(raw string) error {
-	if strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
-		return invalidDeployProjectEndpointError()
-	}
-	parsed, err := url.Parse(raw)
+// validateDeployProjectEndpoint trims surrounding whitespace and
+// checks FOUNDRY_PROJECT_ENDPOINT is an https:// URL with a host.
+func validateDeployProjectEndpoint(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Opaque != "" ||
 		!strings.EqualFold(parsed.Scheme, "https") ||
-		parsed.Hostname() == "" ||
-		parsed.User != nil ||
-		parsed.ForceQuery ||
-		parsed.RawQuery != "" ||
-		parsed.Fragment != "" ||
-		strings.ContainsAny(raw, "?#") {
-		return invalidDeployProjectEndpointError()
+		parsed.Hostname() == "" {
+		return "", exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL",
+			"check FOUNDRY_PROJECT_ENDPOINT and ensure it starts with https://",
+		)
 	}
-	return nil
-}
-
-func invalidDeployProjectEndpointError() error {
-	return exterrors.Validation(
-		exterrors.CodeInvalidParameter,
-		"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL without whitespace, credentials, query, or fragment",
-		"remove any leading, trailing, or embedded whitespace from FOUNDRY_PROJECT_ENDPOINT and ensure it is a clean https:// project URL",
-	)
+	return trimmed, nil
 }
 
 // prepareDeploy handles the common pre-deploy logic shared by container and code
@@ -2366,7 +2359,8 @@ func (p *AgentServiceTargetProvider) prepareDeploy(
 			"run 'azd provision' or connect to an existing project via 'azd ai agent init --project-id <resource-id>'",
 		)
 	}
-	if err := validateDeployProjectEndpoint(projectEndpoint); err != nil {
+	projectEndpoint, err := validateDeployProjectEndpoint(projectEndpoint)
+	if err != nil {
 		return nil, err
 	}
 
@@ -2397,7 +2391,12 @@ func (p *AgentServiceTargetProvider) prepareDeploy(
 
 	warnDeprecatedScaleSettings(ServiceConfigProps(serviceConfig))
 	WarnOrphanedConfigEnv(serviceConfig)
-	return prepareDeployRequest(serviceConfig, agentDef, resolvedEnvVars, extraOptions)
+	prep, err := prepareDeployRequest(serviceConfig, agentDef, resolvedEnvVars, extraOptions)
+	if err != nil {
+		return nil, err
+	}
+	prep.projectEndpoint = projectEndpoint
+	return prep, nil
 }
 
 // prepareDeployRequest normalizes the request without output, I/O, or state changes.
@@ -2518,7 +2517,7 @@ func (p *AgentServiceTargetProvider) patchAgentEndpointFields(
 	}
 
 	agentClient := agent_api.NewAgentClient(
-		azdEnv["FOUNDRY_PROJECT_ENDPOINT"],
+		strings.TrimSpace(azdEnv["FOUNDRY_PROJECT_ENDPOINT"]),
 		p.credential,
 	)
 
@@ -2781,7 +2780,8 @@ func (p *AgentServiceTargetProvider) deployVoiceAgent(
 				"'azd ai agent init --project-id <resource-id>'",
 		)
 	}
-	if err := validateDeployProjectEndpoint(projectEndpoint); err != nil {
+	projectEndpoint, err = validateDeployProjectEndpoint(projectEndpoint)
+	if err != nil {
 		return nil, err
 	}
 
@@ -4315,7 +4315,7 @@ func (p *AgentServiceTargetProvider) deployHostedCodeAgent(
 
 	// Create agent client
 	agentClient := agent_api.NewAgentClient(
-		azdEnv["FOUNDRY_PROJECT_ENDPOINT"],
+		prep.projectEndpoint,
 		p.credential,
 	)
 
@@ -4969,7 +4969,7 @@ func (p *AgentServiceTargetProvider) createAgent(
 
 	// Create agent client
 	agentClient := agent_api.NewAgentClient(
-		azdEnv["FOUNDRY_PROJECT_ENDPOINT"],
+		strings.TrimSpace(azdEnv["FOUNDRY_PROJECT_ENDPOINT"]),
 		p.credential,
 	)
 

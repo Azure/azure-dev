@@ -1256,26 +1256,176 @@ func TestRedactConnectionStringsAndResidualTextScrubbing(t *testing.T) {
 	})
 }
 
+type trackingReadCloser struct {
+	r         io.Reader
+	bytesRead int
+	readCalls int
+	err       error
+}
+
+func (t *trackingReadCloser) Read(p []byte) (int, error) {
+	t.readCalls++
+	if t.err != nil {
+		return 0, t.err
+	}
+	n, err := t.r.Read(p)
+	t.bytesRead += n
+	return n, err
+}
+
+func (t *trackingReadCloser) Close() error {
+	return nil
+}
+
+type lazyWrappedError struct {
+	prefix string
+	err    error
+}
+
+func (e lazyWrappedError) Error() string {
+	return e.prefix + e.err.Error()
+}
+
+func (e lazyWrappedError) Unwrap() error {
+	return e.err
+}
+
 func TestRedactionBoundsFailClosed(t *testing.T) {
-	t.Run("oversized JSON response body is omitted", func(t *testing.T) {
-		padding := strings.Repeat("x", maxRedactJSONBodyBytes)
+	t.Run("oversized JSON response body is omitted without draining tail", func(t *testing.T) {
+		padding := strings.Repeat("x", maxRedactJSONBodyBytes+4096)
 		//nolint:gosec // Synthetic test secret.
 		body := `{"error":{"code":"BadRequest","message":"leaked-oversized-secret ` + padding + `"}}`
+
+		cases := []struct {
+			name string
+			wrap func(body io.ReadCloser) error
+		}{
+			{
+				name: "direct ResponseError",
+				wrap: func(body io.ReadCloser) error {
+					return &azcore.ResponseError{
+						ErrorCode:  "BadRequest",
+						StatusCode: http.StatusBadRequest,
+						RawResponse: &http.Response{
+							StatusCode: http.StatusBadRequest,
+							Status:     "400 Bad Request",
+							Body:       body,
+						},
+					}
+				},
+			},
+			{
+				name: "wrapped ResponseError",
+				wrap: func(body io.ReadCloser) error {
+					return lazyWrappedError{
+						prefix: "creating agent: ",
+						err: &azcore.ResponseError{
+							ErrorCode:  "BadRequest",
+							StatusCode: http.StatusBadRequest,
+							RawResponse: &http.Response{
+								StatusCode: http.StatusBadRequest,
+								Status:     "400 Bad Request",
+								Body:       body,
+							},
+						},
+					}
+				},
+			},
+			{
+				name: "direct AuthenticationFailedError",
+				wrap: func(body io.ReadCloser) error {
+					return &azidentity.AuthenticationFailedError{
+						RawResponse: &http.Response{
+							StatusCode: http.StatusBadRequest,
+							Status:     "400 Bad Request",
+							Body:       body,
+						},
+					}
+				},
+			},
+			{
+				name: "wrapped AuthenticationFailedError",
+				wrap: func(body io.ReadCloser) error {
+					return lazyWrappedError{
+						prefix: "acquiring token: ",
+						err: &azidentity.AuthenticationFailedError{
+							RawResponse: &http.Response{
+								StatusCode: http.StatusBadRequest,
+								Status:     "400 Bad Request",
+								Body:       body,
+							},
+						},
+					}
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				tracker := &trackingReadCloser{r: strings.NewReader(body)}
+				msg := SafeErrorMessage(tc.wrap(tracker))
+
+				assert.Contains(t, msg, "RESPONSE 400: 400 Bad Request")
+				assert.Contains(t, msg, "Response body omitted (exceeds redaction limit)")
+				assert.NotContains(t, msg, "leaked-oversized-secret")
+				assert.Equal(t, maxRedactJSONBodyBytes+1, tracker.bytesRead)
+			})
+		}
+	})
+
+	t.Run("failed response body read is not retried by SafeErrorMessage", func(t *testing.T) {
+		for _, name := range []string{"ResponseError", "AuthenticationFailedError"} {
+			t.Run(name, func(t *testing.T) {
+				tracker := &trackingReadCloser{err: errors.New("stream broken")}
+				resp := &http.Response{
+					StatusCode: http.StatusBadGateway,
+					Status:     "502 Bad Gateway",
+					Body:       tracker,
+				}
+				var err error
+				if name == "ResponseError" {
+					err = lazyWrappedError{
+						prefix: "calling service: ",
+						err: &azcore.ResponseError{
+							ErrorCode:   "BadGateway",
+							StatusCode:  http.StatusBadGateway,
+							RawResponse: resp,
+						},
+					}
+				} else {
+					err = lazyWrappedError{
+						prefix: "acquiring token: ",
+						err:    &azidentity.AuthenticationFailedError{RawResponse: resp},
+					}
+				}
+
+				msg := SafeErrorMessage(err)
+
+				assert.Contains(t, msg, "RESPONSE 502: 502 Bad Gateway")
+				assert.Contains(t, msg, "Error reading response body")
+				assert.Equal(t, 1, tracker.readCalls)
+			})
+		}
+	})
+
+	t.Run("wrapped bounded ResponseError preserves redacted prefix", func(t *testing.T) {
+		//nolint:gosec // Synthetic URL secret for test.
+		prefix := "calling https://acct.test/x?sig=prefix-secret: "
 		respErr := &azcore.ResponseError{
 			ErrorCode:  "BadRequest",
 			StatusCode: http.StatusBadRequest,
 			RawResponse: &http.Response{
 				StatusCode: http.StatusBadRequest,
 				Status:     "400 Bad Request",
-				Body:       io.NopCloser(strings.NewReader(body)),
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"BadRequest"}}`)),
 			},
 		}
 
-		msg := SafeErrorMessage(respErr)
+		msg := SafeErrorMessage(fmt.Errorf("%s%w", prefix, respErr))
 
+		assert.Contains(t, msg, "calling https://acct.test/x: ")
 		assert.Contains(t, msg, "RESPONSE 400: 400 Bad Request")
-		assert.Contains(t, msg, "Response body omitted (exceeds redaction limit)")
-		assert.NotContains(t, msg, "leaked-oversized-secret")
+		assert.NotContains(t, msg, "prefix-secret")
 	})
 
 	t.Run("excessive URL query parameters fail closed without leaking echoed secret", func(t *testing.T) {

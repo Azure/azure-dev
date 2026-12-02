@@ -4,7 +4,9 @@
 package resource
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -231,6 +233,63 @@ func TestIsValidMacAddress(t *testing.T) {
 			if result != tt.isValid {
 				t.Fatalf("isValidMacAddress(%q) = %v, want %v", tt.addr, result, tt.isValid)
 			}
+		})
+	}
+}
+
+func TestLoadOrCalculate(t *testing.T) {
+	const cacheFileName = "test-machine-id.cache"
+	tests := []struct {
+		name      string
+		cached    *string
+		wantValue string
+		wantCalls int
+		wantCache string
+	}{
+		{
+			name:      "reuses cached value",
+			cached:    new("cached-id\n"),
+			wantValue: "cached-id",
+			wantCalls: 0,
+			wantCache: "cached-id\n",
+		},
+		{
+			name:      "writes and returns calculated value",
+			wantValue: "calculated-1",
+			wantCalls: 1,
+			wantCache: "calculated-1",
+		},
+		{
+			name:      "replaces empty cache",
+			cached:    new(" \n"),
+			wantValue: "calculated-1",
+			wantCalls: 1,
+			wantCache: "calculated-1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configDir := t.TempDir()
+			t.Setenv("AZD_CONFIG_DIR", configDir)
+			cacheFile := filepath.Join(configDir, cacheFileName)
+			if tt.cached != nil {
+				require.NoError(t, os.WriteFile(cacheFile, []byte(*tt.cached), 0600))
+			}
+
+			calls := 0
+			calc := func() string {
+				calls++
+				return fmt.Sprintf("calculated-%d", calls)
+			}
+
+			require.Equal(t, tt.wantValue, loadOrCalculate(calc, cacheFileName))
+			require.Equal(t, tt.wantValue, loadOrCalculate(calc, cacheFileName))
+			require.Equal(t, tt.wantCalls, calls)
+
+			cache, err := os.ReadFile(cacheFile)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantCache, string(cache))
 		})
 	}
 }

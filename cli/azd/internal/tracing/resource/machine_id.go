@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	deviceid "github.com/microsoft/go-deviceid"
 
@@ -63,17 +64,21 @@ func loadOrCalculate(calc func() string, cacheFileName string) string {
 	}
 
 	cacheFile := filepath.Join(configDir, cacheFileName)
-	bytes, err := os.ReadFile(configDir)
+	//nolint:gosec // G304: cacheFile is under the azd user config directory
+	bytes, err := os.ReadFile(cacheFile)
 	if err == nil {
-		return string(bytes)
+		if cached := strings.TrimSpace(string(bytes)); cached != "" {
+			return cached
+		}
 	}
 
-	err = os.WriteFile(cacheFile, []byte(calc()), osutil.PermissionFile)
+	value := calc()
+	err = os.WriteFile(cacheFile, []byte(value), osutil.PermissionFile)
 	if err != nil {
 		log.Printf("could not write machineId to cache. returning calculated value: %s", err)
 	}
 
-	return calc()
+	return value
 }
 
 func getMacAddress() (string, bool) {

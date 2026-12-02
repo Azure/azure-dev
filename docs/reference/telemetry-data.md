@@ -171,7 +171,7 @@ attributes are separate and are not removed by this resource policy.
 | `os.version` | string | OS version | `10.0.22621`, `14.5` |
 | `host.arch` | string | CPU architecture | `amd64`, `arm64` |
 | `process.runtime.version` | string | Go runtime version | `go1.26.0` |
-| `machine.id` | string | MAC address hash (pseudonymized) | SHA-256 hash |
+| `machine.id` | string | Cached pseudonymous machine ID, initially derived from a MAC address hash or a random UUID fallback | SHA-256 hash or UUID string |
 | `machine.devdeviceid` | string | SQM device ID | UUID string |
 | `execution.environment` | string | Where azd is running | See [Execution Environments](#execution-environments) |
 | `service.installer` | string | How azd was installed | `msi`, `brew`, `choco`, `rpm`, `deb` |

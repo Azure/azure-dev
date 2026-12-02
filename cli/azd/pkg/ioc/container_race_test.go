@@ -51,6 +51,32 @@ func TestConcurrentProviderRegistration(t *testing.T) {
 	require.NoError(t, container.ResolveNamed("infra-generation:resources", &generation))
 }
 
+func TestConcurrentSameTypeRegistration(t *testing.T) {
+	container := NewNestedContainer(nil)
+	type provider struct{ name string }
+
+	var provisioningErr, generationErr error
+	runConcurrently(func() {
+		provisioningErr = container.RegisterNamedTransient("resources", func() provider {
+			return provider{name: "resources"}
+		})
+	}, func() {
+		generationErr = container.RegisterNamedTransient("infra-generation:resources", func() provider {
+			return provider{name: "infra-generation:resources"}
+		})
+	})
+
+	require.NoError(t, provisioningErr)
+	require.NoError(t, generationErr)
+
+	var provisioning provider
+	require.NoError(t, container.ResolveNamed("resources", &provisioning))
+	require.Equal(t, "resources", provisioning.name)
+	var generation provider
+	require.NoError(t, container.ResolveNamed("infra-generation:resources", &generation))
+	require.Equal(t, "infra-generation:resources", generation.name)
+}
+
 func TestRegisterNewTypeWhileResolvingUnrelatedType(t *testing.T) {
 	container := NewNestedContainer(nil)
 	type existingService struct{}

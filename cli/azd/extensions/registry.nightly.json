@@ -135,7 +135,7 @@
       "description": "Ship prompt, hosted, and voice agents with Microsoft Foundry from your terminal.",
       "versions": [
         {
-          "version": "1.2.0-nightly.7129144",
+          "version": "1.2.0-nightly.7134059",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -168,7 +168,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "72045acf97a671feeae01f376b27c750ee50eb640e97762b8cbe8dabaa26bc4b"
+                "value": "78c5ea26dbd7232060144fb6a9f42cccd6c83e3c469df79c0e4071687b65af40"
               },
               "entryPoint": "azure-ai-agents-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-agents/nightly/azure-ai-agents-darwin-amd64.zip"
@@ -176,7 +176,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "d0fd3656cafa606ad6afb3b3d8e36a532cc2a446311ae272b4d62a01ce1c6554"
+                "value": "4e5a008a616724e857ad09bc6f51e04df4123b01f8ed63250e87d427da0f6caf"
               },
               "entryPoint": "azure-ai-agents-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-agents/nightly/azure-ai-agents-darwin-arm64.zip"
@@ -184,7 +184,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "51350ce18fc08f154e6aa72dab51de28f999d51a1a2ee1e0fc9e98344e143820"
+                "value": "3dcf047bb5f0506e2448deec61c2bc2c37b3e6882225de4205aaf6310b7d060a"
               },
               "entryPoint": "azure-ai-agents-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-agents/nightly/azure-ai-agents-linux-amd64.tar.gz"
@@ -192,7 +192,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "8b828b3a8dc761d2a0aff57c747d4851e0318c1de8d9fcea53377ae7746fc001"
+                "value": "786a639fd7a93686787904e4153ef9dd96c47f452cea875076f426edc7823015"
               },
               "entryPoint": "azure-ai-agents-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-agents/nightly/azure-ai-agents-linux-arm64.tar.gz"
@@ -200,7 +200,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "af8946199d4cc0e645970f9b0dfd1ffbfac309d13401769b90e89c7fe55e05cf"
+                "value": "c56f60bc22eace1c6de1381eb48394b584a1ad6badfd2a52db0d976657eb6208"
               },
               "entryPoint": "azure-ai-agents-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-agents/nightly/azure-ai-agents-windows-amd64.zip"
@@ -208,7 +208,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "484474151b8f1b2ea32c2491a069054a68dd50f207b5e6357c65beb938d2efc1"
+                "value": "cda9b7df171d30646afcdb4ea9cee2781615eb3607242eb6ecdbeb13cf8ec15f"
               },
               "entryPoint": "azure-ai-agents-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-agents/nightly/azure-ai-agents-windows-arm64.zip"

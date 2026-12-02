@@ -2784,13 +2784,10 @@ func verifyRegistryConnectionOnProject(
 		connectionRef,
 		listFoundryProjectConnections,
 	); err != nil {
-		return exterrors.Dependency(
+		return exterrors.DependencyFromError(
+			err,
 			exterrors.CodeFoundryDependencyNotReady,
-			fmt.Sprintf(
-				"failed to verify registry connection %q: %s",
-				connectionRef,
-				exterrors.SafeErrorMessage(err),
-			),
+			fmt.Sprintf("failed to verify registry connection %q", connectionRef),
 			"Create the connection on the selected Foundry project or pass the name or ID of an existing connection",
 		)
 	}

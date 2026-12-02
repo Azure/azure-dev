@@ -83,7 +83,7 @@ func listFoundryProjectConnections(
 	}
 	conns, err := client.GetAllConnections(ctx)
 	if err != nil {
-		return nil, exterrors.ServiceFromAzure(err, exterrors.OpGetFoundryProject)
+		return nil, exterrors.ServiceFromAzure(err, exterrors.OpListFoundryConnections)
 	}
 	return conns, nil
 }

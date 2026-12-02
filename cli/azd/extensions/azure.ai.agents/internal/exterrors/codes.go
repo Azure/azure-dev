@@ -232,6 +232,7 @@ const (
 // These are prefixed to the Azure error code (e.g., "create_agent.NotFound").
 const (
 	OpGetFoundryProject       = "get_foundry_project"
+	OpListFoundryConnections  = "list_foundry_connections"
 	OpContainerBuild          = "container_build"
 	OpContainerPackage        = "container_package"
 	OpContainerPublish        = "container_publish"

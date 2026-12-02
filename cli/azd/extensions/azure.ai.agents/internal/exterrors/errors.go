@@ -145,6 +145,25 @@ func ValidationFromError(err error, code, contextMessage, suggestion string) err
 	return Validation(code, fmt.Sprintf("%s: %s", contextMessage, err), suggestion)
 }
 
+// DependencyFromError preserves an existing structured error and
+// classifies only plain errors as dependency failures.
+func DependencyFromError(
+	err error,
+	code, contextMessage, suggestion string,
+) error {
+	if err == nil {
+		return nil
+	}
+	if structured := structuredError(err); structured != nil {
+		return structured
+	}
+	return Dependency(
+		code,
+		fmt.Sprintf("%s: %s", contextMessage, SafeErrorMessage(err)),
+		suggestion,
+	)
+}
+
 // ---------------------------------------------------------------------------
 // Azure / gRPC error converters
 // ---------------------------------------------------------------------------
@@ -182,7 +201,12 @@ func ServiceFromAzure(err error, operation string) error {
 		return Cancelled(fmt.Sprintf("%s was cancelled", operation))
 	}
 	if isDeadlineOrTimeout(err) {
-		return Internal(CodeDeadlineExceeded, fmt.Sprintf("%s: %s", operation, safeErrorMessage(err)))
+		return &azdext.LocalError{
+			Message:    fmt.Sprintf("%s: %s", operation, safeErrorMessage(err)),
+			Code:       CodeDeadlineExceeded,
+			Category:   azdext.LocalErrorCategoryInternal,
+			Suggestion: timeoutErrorSuggestion(err),
+		}
 	}
 	if authErr := classifyCredentialFailure(err); authErr != nil {
 		return authErr
@@ -364,6 +388,13 @@ func IsPreSendTransportError(err error) bool {
 		return true
 	}
 	return false
+}
+
+func timeoutErrorSuggestion(err error) string {
+	if suggestion, ok := transportErrorSuggestion(err); ok {
+		return suggestion + " and retry"
+	}
+	return "check your network connection, VPN, Private Endpoint DNS, proxy, or firewall settings and retry"
 }
 
 func transportErrorSuggestion(err error) (string, bool) {

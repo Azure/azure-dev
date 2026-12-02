@@ -92,18 +92,36 @@ func TestServiceFromAzureClassifiesNonResponseFailures(t *testing.T) {
 		wantNoSuggestionSubstr string
 	}{
 		{
-			name:         "context deadline exceeded maps to deadline_exceeded",
-			err:          fmt.Errorf("HTTP request failed: %w", context.DeadlineExceeded),
-			op:           OpCreateAgent,
-			wantCategory: azdext.LocalErrorCategoryInternal,
-			wantCode:     CodeDeadlineExceeded,
+			name:               "context deadline exceeded maps to deadline_exceeded",
+			err:                fmt.Errorf("HTTP request failed: %w", context.DeadlineExceeded),
+			op:                 OpCreateAgent,
+			wantCategory:       azdext.LocalErrorCategoryInternal,
+			wantCode:           CodeDeadlineExceeded,
+			wantSuggestionPart: "retry",
 		},
 		{
-			name:         "net timeout maps to deadline_exceeded",
-			err:          &url.Error{Op: "Post", URL: "https://acct.services.ai.azure.com/agents", Err: timeoutNetError{}},
-			op:           OpCreateAgent,
-			wantCategory: azdext.LocalErrorCategoryInternal,
-			wantCode:     CodeDeadlineExceeded,
+			name:               "net timeout maps to deadline_exceeded",
+			err:                &url.Error{Op: "Post", URL: "https://acct.services.ai.azure.com/agents", Err: timeoutNetError{}},
+			op:                 OpCreateAgent,
+			wantCategory:       azdext.LocalErrorCategoryInternal,
+			wantCode:           CodeDeadlineExceeded,
+			wantSuggestionPart: "retry",
+		},
+		{
+			name: "DNS timeout maps to deadline_exceeded with DNS suggestion",
+			err: &url.Error{
+				Op:  "Get",
+				URL: "https://acct.services.ai.azure.com/agents",
+				Err: &net.OpError{
+					Op:  "dial",
+					Net: "tcp",
+					Err: &net.DNSError{Err: "i/o timeout", Name: "acct.services.ai.azure.com", IsTimeout: true},
+				},
+			},
+			op:                 OpGetAgent,
+			wantCategory:       azdext.LocalErrorCategoryInternal,
+			wantCode:           CodeDeadlineExceeded,
+			wantSuggestionPart: "DNS",
 		},
 		{
 			name:               "azidentity AuthenticationFailedError maps to auth_failed",
@@ -287,6 +305,10 @@ func TestServiceFromAzureClassifiesNonResponseFailures(t *testing.T) {
 			require.True(t, ok, "expected *azdext.LocalError, got %T: %v", got, got)
 			assert.Equal(t, tt.wantCategory, localErr.Category)
 			assert.Equal(t, tt.wantCode, localErr.Code)
+			if tt.wantCode == CodeDeadlineExceeded {
+				assert.ErrorIs(t, got, context.DeadlineExceeded)
+				assert.Contains(t, localErr.Suggestion, "retry")
+			}
 			if tt.wantSuggestionPart != "" {
 				assert.Contains(t, localErr.Suggestion, tt.wantSuggestionPart)
 			}
@@ -642,10 +664,10 @@ func TestServiceFromAzureRedactsJSONEscapedAndNonJSONResponses(t *testing.T) {
 		}
 
 		// Also verify through JSON response error decoding.
-		//nolint:gosec // Synthetic credentials for JSON response apostrophe regression.
+		//nolint:gosec // Synthetic credentials for apostrophe test.
 		body := `{"error":{"code":"InvalidRequest","message":` +
 			`"failed https:\/\/host.test\/o\u0027brien\u003fsig=fake-secret and ` +
-			`https:\/\/o\u0027brien:fake-password@host.test\/"}}`
+			`https:\/\/d\u0027angelo:fake-password@host.test\/"}}`
 		respErr := runtime.NewResponseError(&http.Response{
 			StatusCode: http.StatusBadRequest,
 			Status:     "400 Bad Request",
@@ -654,7 +676,32 @@ func TestServiceFromAzureRedactsJSONEscapedAndNonJSONResponses(t *testing.T) {
 		msg := azdext.ErrorMessage(ServiceFromAzure(respErr, OpCreateAgent))
 		assert.Contains(t, msg, "https://host.test/o'brien")
 		assert.Contains(t, msg, "https://host.test/")
-		for _, secret := range []string{"sig=", "fake-secret", "fake-password"} {
+		for _, secret := range []string{"sig=", "fake-secret", "d'angelo", "fake-password"} {
+			assert.NotContains(t, msg, secret)
+		}
+	})
+
+	t.Run("JSON credentials fields are masked across auth types", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for JSON masking test.
+		body := `{"error":{"code":"InvalidCredentials","message":"rejected my-sas-sig",` +
+			`"credentialType":"ApiKey",` +
+			`"credentials":{"type":"ApiKey","key":"fake-api-key"},` +
+			`"customCredentials":{"type":"CustomKeys","my-key":"fake-custom-secret"},` +
+			`"sasCredentials":{"type":"SAS","sas":"https://acct.blob.core.windows.net/c?sig=my-sas-sig"},` +
+			`"emptyCredentials":null}}`
+		respErr := runtime.NewResponseError(&http.Response{
+			StatusCode: http.StatusBadRequest,
+			Status:     "400 Bad Request",
+			Body:       io.NopCloser(strings.NewReader(body)),
+		})
+		msg := azdext.ErrorMessage(ServiceFromAzure(respErr, OpListFoundryConnections))
+		assert.Contains(t, msg, `"code": "InvalidCredentials"`)
+		assert.Contains(t, msg, `"credentialType": "ApiKey"`)
+		assert.Contains(t, msg, `"credentials": "REDACTED"`)
+		assert.Contains(t, msg, `"customCredentials": "REDACTED"`)
+		assert.Contains(t, msg, `"sasCredentials": "REDACTED"`)
+		assert.Contains(t, msg, `"emptyCredentials": null`)
+		for _, secret := range []string{"fake-api-key", "fake-custom-secret", "my-key", "my-sas-sig"} {
 			assert.NotContains(t, msg, secret)
 		}
 	})
@@ -1062,6 +1109,44 @@ func TestRedactConnectionStringsAndResidualTextScrubbing(t *testing.T) {
 				want:    "storage [redacted-connection-string] failed",
 				secrets: []string{"storage;key==", "acct"},
 			},
+			{
+				name:    "whitespace around equals",
+				input:   "dial Server = db.example.com; Password = fake-secret; Encrypt = True failed",
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"fake-secret", "db.example.com"},
+			},
+			{
+				name:    "unquoted password with internal space before semicolon",
+				input:   "dial Server=db.example.com;Password=fake visible-secret-suffix;Encrypt=True failed",
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"fake", "visible-secret-suffix", "db.example.com"},
+			},
+			{
+				name:    "trailing unquoted password with internal space fails closed",
+				input:   "dial Server=db.example.com;Password=fake visible-secret-suffix",
+				want:    "dial [redacted-connection-string]",
+				secrets: []string{"fake", "visible-secret-suffix", "db.example.com"},
+			},
+			{
+				name: "Application Name with spaces before password",
+				input: "dial Server=db.example.com;Application Name=My App;" +
+					"Password=fake secret;Encrypt=True failed",
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"fake secret", "My App", "db.example.com"},
+			},
+			{
+				name: "named SQL instance with backslash",
+				input: `dial Server=myhost\INSTANCE1;Database=app;` +
+					`Password=fake-secret;Encrypt=True failed`,
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"fake-secret", "INSTANCE1"},
+			},
+			{
+				name:    "unterminated quoted password fails closed",
+				input:   "dial Server=db.example.com;Password='unterminated secret",
+				want:    "dial [redacted-connection-string]",
+				secrets: []string{"unterminated secret", "db.example.com"},
+			},
 		}
 		for _, tt := range cases {
 			t.Run(tt.name, func(t *testing.T) {
@@ -1076,6 +1161,28 @@ func TestRedactConnectionStringsAndResidualTextScrubbing(t *testing.T) {
 		//nolint:gosec // Non-secret connection string fixture.
 		nonSecret := "Data Source=db.example.com;Initial Catalog=app;Encrypt=True"
 		assert.Equal(t, nonSecret, RedactText(nonSecret))
+
+		// Mask raw JSON credentials while keeping null intact.
+		//nolint:gosec // Synthetic credentials for raw text test.
+		rawJSONCred := `failed {"credentials":{"type":"ApiKey","key":"raw-api-key"},"emptyCredentials":null}`
+		gotCred := RedactText(rawJSONCred)
+		assert.Equal(t, `failed {"credentials":"REDACTED","emptyCredentials":null}`, gotCred)
+		assert.NotContains(t, gotCred, "raw-api-key")
+	})
+
+	t.Run("RedactText scrubs echoed URL secrets in other URL paths", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for path scrubbing.
+		input := "GET https://acct.services.ai.azure.com/a?sig=super0secret " +
+			"redirected to https://acct.services.ai.azure.com/agents/super0secret " +
+			"and encoded https://acct.services.ai.azure.com/agents/super%30secret"
+
+		got := RedactText(input)
+
+		assert.Contains(t, got, "https://acct.services.ai.azure.com/a")
+		assert.Contains(t, got, "https://acct.services.ai.azure.com/agents/[redacted]")
+		assert.Contains(t, got, redactedURLPlaceholder)
+		assert.NotContains(t, got, "super0secret")
+		assert.NotContains(t, got, "super%30secret")
 	})
 
 	t.Run("RedactText scrubs echoed URL secrets outside URL spans", func(t *testing.T) {
@@ -1153,6 +1260,70 @@ func TestRedactionBoundsFailClosed(t *testing.T) {
 		respMsg := SafeErrorMessage(respErr)
 		assert.Contains(t, respMsg, "Response body omitted (exceeds redaction limit)")
 		assert.NotContains(t, respMsg, lateSecret)
+	})
+
+	t.Run("excessive adjacent clean URLs fail closed iteratively", func(t *testing.T) {
+		manyCleanURLs := strings.Repeat("https://a,", 25_000)
+
+		assert.Equal(t, redactedLimitPlaceholder, RedactText(manyCleanURLs))
+		assert.Equal(t, redactedLimitPlaceholder, SafeErrorMessage(errors.New(manyCleanURLs)))
+
+		body := `{"error":{"message":"` + manyCleanURLs + `"}}`
+		respErr := &azcore.ResponseError{
+			ErrorCode:  "BadRequest",
+			StatusCode: http.StatusBadRequest,
+			RawResponse: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Status:     "400 Bad Request",
+				Body:       io.NopCloser(strings.NewReader(body)),
+			},
+		}
+		assert.Contains(t, SafeErrorMessage(respErr), "Response body omitted (exceeds redaction limit)")
+	})
+}
+
+func TestDependencyFromError(t *testing.T) {
+	t.Run("preserves wrapped ServiceError", func(t *testing.T) {
+		src := &azdext.ServiceError{
+			Message:    "list_foundry_connections: 502",
+			ErrorCode:  "list_foundry_connections.502",
+			StatusCode: http.StatusBadGateway,
+		}
+		got := DependencyFromError(
+			fmt.Errorf("listing connections: %w", src),
+			CodeFoundryDependencyNotReady,
+			"failed to verify connection",
+			"create connection",
+		)
+		assert.Same(t, src, got)
+	})
+
+	t.Run("preserves wrapped LocalError", func(t *testing.T) {
+		src := Auth(CodeAuthFailed, "auth failed", "run azd auth login")
+		got := DependencyFromError(
+			fmt.Errorf("listing connections: %w", src),
+			CodeFoundryDependencyNotReady,
+			"failed to verify connection",
+			"create connection",
+		)
+		assert.Same(t, src, got)
+	})
+
+	t.Run("classifies plain error as dependency with redacted message", func(t *testing.T) {
+		//nolint:gosec // Synthetic URL secret for redaction test.
+		plain := errors.New("missing at https://acct.test/x?sig=secret-val")
+		got := DependencyFromError(
+			plain,
+			CodeFoundryDependencyNotReady,
+			"failed to verify connection",
+			"create connection",
+		)
+		localErr, ok := errors.AsType[*azdext.LocalError](got)
+		require.True(t, ok)
+		assert.Equal(t, azdext.LocalErrorCategoryDependency, localErr.Category)
+		assert.Equal(t, CodeFoundryDependencyNotReady, localErr.Code)
+		assert.Equal(t, "create connection", localErr.Suggestion)
+		assert.NotContains(t, localErr.Message, "secret-val")
 	})
 }
 

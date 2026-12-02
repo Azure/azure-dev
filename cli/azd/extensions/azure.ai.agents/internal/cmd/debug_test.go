@@ -83,6 +83,8 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 			"sig=fake-sas-sig%3D&se=1700000000&skn=Root\n" +
 			"WARN db Server=tcp:db.database.windows.net,1433; Database=app; User=admin; " +
 			"Password=fake-sql-pass; Encrypt=True;\n" +
+			"WARN spaced Server = db2.database.windows.net; Password = fake spaced-pass; Encrypt = True\n" +
+			"WARN cred {\"credentials\":{\"type\":\"ApiKey\",\"key\":\"fake-cred-key\"}}\n" +
 			"Content-Type: application/json; charset=utf-8\n" +
 			"status=400; retry=false and Password=required"
 
@@ -91,6 +93,8 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 		assert.Contains(t, got, "INFO dial failed for [redacted-connection-string] (retrying)")
 		assert.Contains(t, got, "WARN storage [redacted-connection-string] and sas [redacted-connection-string]")
 		assert.Contains(t, got, "WARN db [redacted-connection-string]")
+		assert.Contains(t, got, "WARN spaced [redacted-connection-string]")
+		assert.Contains(t, got, `WARN cred {"credentials":"REDACTED"}`)
 		assert.Contains(t, got, "Content-Type: application/json; charset=utf-8")
 		assert.Contains(t, got, "status=400; retry=false and Password=required")
 		for _, secret := range []string{
@@ -104,6 +108,9 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 			"fake-sas-sig%3D",
 			"db.database.windows.net",
 			"fake-sql-pass",
+			"db2.database.windows.net",
+			"spaced-pass",
+			"fake-cred-key",
 		} {
 			assert.NotContains(t, got, secret)
 		}

@@ -106,6 +106,24 @@ func (e *telephonyRequestError) Unwrap() error {
 	return e.err
 }
 
+type telephonyResponseReadError struct {
+	err error
+}
+
+func (e *telephonyResponseReadError) Error() string {
+	return "reading telephony response body failed"
+}
+
+func (e *telephonyResponseReadError) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
+	return []error{
+		&exterrors.ResponseReadError{Context: "reading telephony response body failed"},
+		e.err,
+	}
+}
+
 var (
 	telephonyPhoneNumberPattern = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 	telephonyTargetNamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -505,7 +523,7 @@ func (c *AgentClient) gaTelephonyRequest(
 		}
 		if _, ok := errors.AsType[*exterrors.ResponseReadError](err); ok ||
 			(resp != nil && resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices) {
-			return "", &exterrors.ResponseReadError{Context: "reading telephony response body failed"}
+			return "", &telephonyResponseReadError{err: err}
 		}
 		return "", &telephonyRequestError{err: err}
 	}
@@ -544,7 +562,7 @@ func (c *AgentClient) gaTelephonyRequest(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", ctxErr
 			}
-			return "", &exterrors.ResponseReadError{Context: "reading telephony response body failed"}
+			return "", &telephonyResponseReadError{err: err}
 		}
 		if len(payload) > maxTelephonyResponseSize {
 			err = &exterrors.ResponseReadError{Context: "telephony response body exceeds the size limit"}

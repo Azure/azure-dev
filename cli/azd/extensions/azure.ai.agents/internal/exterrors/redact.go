@@ -33,6 +33,7 @@ const (
 	maxRedactJSONBodyBytes              = 256 * 1024
 	maxRedactTextBytes                  = 256 * 1024
 	maxRedactedURLs                     = 64
+	maxURLSpans                         = 256
 	maxURLQueryParams                   = 128
 	maxSecretCandidates                 = 512
 	maxScrubEvaluations                 = 250_000
@@ -43,35 +44,41 @@ const (
 		`(?:[sS]|\\{1,2}u00[57]3)?` +
 		`(?::|\\{1,2}u003[aA])` +
 		`(?:/|\\{1,2}/|\\{1,2}u002[fF]){2}`
-	connectionStringMultiWordKeyExpr = `(?i:Data[ \t]+Source|Initial[ \t]+Catalog|` +
-		`User[ \t]+ID|Integrated[ \t]+Security|Persist[ \t]+Security[ \t]+Info|` +
-		`Trust[ \t]+Server[ \t]+Certificate|Application[ \t]+Intent|` +
-		`Connect[ \t]+Timeout|Command[ \t]+Timeout|Account[ \t]+Name|` +
-		`Account[ \t]+Key|Access[ \t]+Key|` +
-		`Shared[ \t]+Access[ \t]+Key(?:[ \t]+Name)?|` +
-		`Shared[ \t]+Access[ \t]+Signature|Client[ \t]+Secret|Api[ \t]+Key|` +
-		`Primary[ \t]+Key|Secondary[ \t]+Key|Master[ \t]+Key)`
-	connectionStringKeyPattern = `(?:` + connectionStringMultiWordKeyExpr +
-		`|[A-Za-z][A-Za-z0-9_.-]*)`
-	connectionStringValuePattern = `(?:(?:'(?:\\.|[^'\\\r\n])*')+` +
-		`|(?:"(?:\\.|[^"\\\r\n])*")+` +
-		`|(?:\\"(?:\\[^"]|[^"\\\r\n])*\\")+` +
-		`|(?:\\/|[^\s;"'<>\\])*)`
-	connectionStringSegmentPattern = `(?:(?i:SharedAccessSignature)=(?:(?i:SharedAccessSignature)[ \t]+)?` +
-		connectionStringValuePattern + `|` +
-		connectionStringKeyPattern + `=` + connectionStringValuePattern + `)`
 )
 
 var (
-	httpURLSchemePrefixPattern = regexp.MustCompile(httpURLSchemePrefixExpr)
-	httpURLPattern             = regexp.MustCompile(httpURLSchemePrefixExpr + `[^\s"<>]+`)
-	connectionStringFieldRegex = regexp.MustCompile(`^(?i:[\w-]*connection[_-]?strings?)$`)
-	connectionStringJSONRegex  = regexp.MustCompile(`("(?i:[\w-]*connection[_-]?strings?)"\s*:\s*)"(?:\\.|[^"\\])*"`)
-	rawConnectionStringRegex   = regexp.MustCompile(
-		connectionStringSegmentPattern + `(?:;[ \t]*` + connectionStringSegmentPattern + `)+;?`,
-	)
-	connectionStringKeyNormalizer = strings.NewReplacer("_", "", "-", "", " ", "", "\t", "")
-	connectionStringSecretKeys    = []string{
+	httpURLSchemePrefixPattern     = regexp.MustCompile(httpURLSchemePrefixExpr)
+	httpURLPattern                 = regexp.MustCompile(httpURLSchemePrefixExpr + `[^\s"<>]+`)
+	connectionStringFieldRegex     = regexp.MustCompile(`^(?i:[\w-]*connection[_-]?strings?)$`)
+	connectionStringJSONRegex      = regexp.MustCompile(`("(?i:[\w-]*connection[_-]?strings?)"\s*:\s*)"(?:\\.|[^"\\])*"`)
+	credentialFieldRegex           = regexp.MustCompile(`^(?i:[\w-]*credentials?)$`)
+	credentialFieldJSONPrefixRegex = regexp.MustCompile(`"(?i:[\w-]*credentials?)"[ \t]*:[ \t]*`)
+	connectionStringKeyNormalizer  = strings.NewReplacer("_", "", "-", "", " ", "", "\t", "")
+	// Ordered longest-first when names share a prefix.
+	connectionStringMultiWordKeys = [][]string{
+		{"Shared", "Access", "Key", "Name"},
+		{"Shared", "Access", "Key"},
+		{"Shared", "Access", "Signature"},
+		{"Persist", "Security", "Info"},
+		{"Trust", "Server", "Certificate"},
+		{"Data", "Source"},
+		{"Initial", "Catalog"},
+		{"User", "ID"},
+		{"Integrated", "Security"},
+		{"Application", "Name"},
+		{"Application", "Intent"},
+		{"Connect", "Timeout"},
+		{"Command", "Timeout"},
+		{"Account", "Name"},
+		{"Account", "Key"},
+		{"Access", "Key"},
+		{"Client", "Secret"},
+		{"Api", "Key"},
+		{"Primary", "Key"},
+		{"Secondary", "Key"},
+		{"Master", "Key"},
+	}
+	connectionStringSecretKeys = []string{
 		"SharedAccessKey",
 		"SharedAccessSignature",
 		"AccountKey",
@@ -84,6 +91,13 @@ var (
 		"PrimaryKey",
 		"SecondaryKey",
 		"MasterKey",
+	}
+	freeformConnectionSecretKeys = []string{
+		"Password",
+		"Pwd",
+		"Secret",
+		"ClientSecret",
+		"ApiKey",
 	}
 	safeRequestIDHeaders = []string{
 		"X-Ms-Request-Id",
@@ -129,128 +143,584 @@ func RedactURL(rawURL string) string {
 // semicolon-separated Azure-style connection strings containing secret keys.
 func RedactConnectionStrings(text string) string {
 	text = connectionStringJSONRegex.ReplaceAllString(text, `${1}"`+redactedFieldValue+`"`)
-	return rawConnectionStringRegex.ReplaceAllStringFunc(text, func(match string) string {
-		trimmed := strings.TrimRight(match, ".,)]}")
-		suffix := match[len(trimmed):]
-		if !hasConnectionStringSecretKey(trimmed) {
-			return match
-		}
-		return redactedConnectionStringPlaceholder + suffix
-	})
+	return redactRawConnectionStrings(text)
 }
 
 func isConnectionStringFieldName(name string) bool {
 	return connectionStringFieldRegex.MatchString(name)
 }
 
-func hasConnectionStringSecretKey(span string) bool {
-	segments, ok := splitConnectionStringSegments(span)
-	if !ok {
-		return false
+func isCredentialFieldName(name string) bool {
+	return credentialFieldRegex.MatchString(name)
+}
+
+// redactJSONCredentialFields masks raw JSON credential values.
+func redactJSONCredentialFields(text string) string {
+	if !strings.Contains(strings.ToLower(text), "credential") {
+		return text
 	}
-	pairs := 0
-	hasSecret := false
-	for _, part := range segments {
-		part = strings.TrimSpace(part)
-		if part == "" {
+	var b strings.Builder
+	pos := 0
+	changed := false
+	for pos < len(text) {
+		loc := credentialFieldJSONPrefixRegex.FindStringIndex(text[pos:])
+		if loc == nil {
+			break
+		}
+		valStart := pos + loc[1]
+		if valStart >= len(text) {
+			break
+		}
+		if hasJSONNullPrefix(text[valStart:]) {
+			if changed {
+				b.WriteString(text[pos : valStart+4])
+			}
+			pos = valStart + 4
 			continue
 		}
-		key, val, ok := strings.Cut(part, "=")
+		valEnd, ok := scanJSONValueEnd(text, valStart)
 		if !ok {
-			return false
+			if changed {
+				b.WriteString(text[pos:valStart])
+			}
+			pos = valStart
+			continue
 		}
-		key = strings.TrimSpace(key)
-		if key == "" {
-			return false
+		if !changed {
+			b.Grow(len(text))
+			b.WriteString(text[:pos])
+			changed = true
+		}
+		b.WriteString(text[pos:valStart])
+		b.WriteByte('"')
+		b.WriteString(redactedFieldValue)
+		b.WriteByte('"')
+		pos = valEnd
+	}
+	if !changed {
+		return text
+	}
+	b.WriteString(text[pos:])
+	return b.String()
+}
+
+func hasJSONNullPrefix(s string) bool {
+	if !strings.HasPrefix(s, "null") {
+		return false
+	}
+	if len(s) == 4 {
+		return true
+	}
+	next := s[4]
+	return !(isASCIILetter(next) || (next >= '0' && next <= '9') || next == '_')
+}
+
+// scanJSONValueEnd finds the end of a JSON string, object, or array.
+// Unterminated values fail closed to the line end or EOF.
+func scanJSONValueEnd(s string, start int) (int, bool) {
+	if start >= len(s) {
+		return start, false
+	}
+	switch s[start] {
+	case '"':
+		return scanJSONStringValueEnd(s, start), true
+	case '{', '[':
+		return scanJSONCompositeValueEnd(s, start), true
+	default:
+		return start, false
+	}
+}
+
+func scanJSONStringValueEnd(s string, start int) int {
+	for i := start + 1; i < len(s); i++ {
+		if s[i] == '\r' || s[i] == '\n' {
+			return i
+		}
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == '"' {
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+func scanJSONCompositeValueEnd(s string, start int) int {
+	depth := 0
+	inString := false
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if c == '\r' || c == '\n' {
+				return i
+			}
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(s)
+}
+
+// redactRawConnectionStrings scans text linearly for connection
+// strings containing secret keys.
+func redactRawConnectionStrings(text string) string {
+	if !strings.ContainsRune(text, ';') || !strings.ContainsRune(text, '=') {
+		return text
+	}
+	var b strings.Builder
+	changed := false
+	pos := 0
+	for pos < len(text) {
+		if (pos == 0 || !isConnKeyChar(text[pos-1])) && isASCIILetter(text[pos]) {
+			spanEnd, redact, failClosed := scanConnectionStringSpan(text, pos)
+			if spanEnd > pos {
+				if redact {
+					if !changed {
+						b.Grow(len(text))
+						b.WriteString(text[:pos])
+						changed = true
+					}
+					span := text[pos:spanEnd]
+					suffix := ""
+					if !failClosed {
+						trimmed := strings.TrimRight(span, ".,)]}")
+						suffix = span[len(trimmed):]
+					}
+					b.WriteString(redactedConnectionStringPlaceholder)
+					b.WriteString(suffix)
+				} else if changed {
+					b.WriteString(text[pos:spanEnd])
+				}
+				pos = spanEnd
+				continue
+			}
+		}
+		next := pos + 1
+		if isConnKeyChar(text[pos]) {
+			for next < len(text) && isConnKeyChar(text[next]) {
+				next++
+			}
+		}
+		if changed {
+			b.WriteString(text[pos:next])
+		}
+		pos = next
+	}
+	if !changed {
+		return text
+	}
+	return b.String()
+}
+
+func scanConnectionStringSpan(text string, start int) (int, bool, bool) {
+	pos := start
+	spanEnd := start
+	pairs := 0
+	hasSecret := false
+	failClosed := false
+
+	for pos < len(text) {
+		key, eqIdx, ok := matchConnectionStringKey(text, pos, pairs > 0)
+		if !ok {
+			break
+		}
+		valStart := skipHorizontalSpace(text, eqIdx+1)
+		valEnd, nonEmpty, hasSemi, segFailClosed := scanConnectionStringValue(
+			text, valStart, key, pairs,
+		)
+		if valEnd < valStart {
+			break
 		}
 		pairs++
-		if unquoteConnectionStringValue(val) != "" && isConnectionStringSecretKey(key) {
+		if nonEmpty && isConnectionStringSecretKey(key) {
 			hasSecret = true
 		}
+		if segFailClosed {
+			failClosed = true
+		}
+		if hasSemi {
+			spanEnd = valEnd + 1
+			pos = skipHorizontalSpace(text, spanEnd)
+			continue
+		}
+		spanEnd = valEnd
+		break
+	}
+	if pairs < 2 {
+		return spanEnd, false, false
+	}
+	if hasSecret && !failClosed {
+		// Verify trimming trailing punctuation still leaves a value.
+		trimmed := strings.TrimRight(text[start:spanEnd], ".,)]}")
+		if !hasNonEmptyTrimmedSecret(trimmed) {
+			return spanEnd, false, false
+		}
+	}
+	return spanEnd, hasSecret, failClosed
+}
+
+// hasNonEmptyTrimmedSecret checks whether the trimmed final segment
+// still holds a non-empty secret when the trailing pair was a secret.
+func hasNonEmptyTrimmedSecret(trimmed string) bool {
+	if trimmed == "" {
+		return false
+	}
+	// If any earlier segment already had a non-empty secret, keep it.
+	// Re-checking via scan on the trimmed span handles trailing dots.
+	pos := 0
+	pairs := 0
+	hasSecret := false
+	for pos < len(trimmed) {
+		key, eqIdx, ok := matchConnectionStringKey(trimmed, pos, pairs > 0)
+		if !ok {
+			break
+		}
+		valStart := skipHorizontalSpace(trimmed, eqIdx+1)
+		valEnd, nonEmpty, hasSemi, _ := scanConnectionStringValue(
+			trimmed, valStart, key, pairs,
+		)
+		if valEnd < valStart {
+			break
+		}
+		pairs++
+		if nonEmpty && isConnectionStringSecretKey(key) {
+			hasSecret = true
+		}
+		if hasSemi {
+			pos = skipHorizontalSpace(trimmed, valEnd+1)
+			continue
+		}
+		break
 	}
 	return pairs >= 2 && hasSecret
 }
 
-func splitConnectionStringSegments(span string) ([]string, bool) {
-	var segments []string
-	var quoteMode byte
-	segStart := 0
-	for i := 0; i < len(span); {
-		switch quoteMode {
-		case 0:
-			switch {
-			case span[i] == ';':
-				segments = append(segments, span[segStart:i])
-				segStart = i + 1
-				i++
-			case span[i] == '\'':
-				quoteMode = '\''
-				i++
-			case span[i] == '"':
-				quoteMode = '"'
-				i++
-			case span[i] == '\\' && i+1 < len(span) && span[i+1] == '"':
-				quoteMode = 'j'
-				i += 2
-			default:
-				i++
+func matchConnectionStringKey(
+	text string,
+	start int,
+	allowGenericMultiWord bool,
+) (string, int, bool) {
+	if start >= len(text) || !isASCIILetter(text[start]) {
+		return "", -1, false
+	}
+	for _, words := range connectionStringMultiWordKeys {
+		if end, ok := matchWordSequence(text, start, words); ok {
+			eqIdx := skipHorizontalSpace(text, end)
+			if eqIdx < len(text) && text[eqIdx] == '=' {
+				return text[start:end], eqIdx, true
 			}
-		case '\'':
-			if span[i] == '\\' && i+1 < len(span) {
-				i += 2
-				continue
-			}
-			if span[i] == '\'' {
-				if i+1 < len(span) && span[i+1] == '\'' {
-					i += 2
-					continue
-				}
-				quoteMode = 0
-			}
-			i++
-		case '"':
-			if span[i] == '\\' && i+1 < len(span) {
-				i += 2
-				continue
-			}
-			if span[i] == '"' {
-				if i+1 < len(span) && span[i+1] == '"' {
-					i += 2
-					continue
-				}
-				quoteMode = 0
-			}
-			i++
-		case 'j':
-			if span[i] == '\\' && i+1 < len(span) {
-				if span[i+1] == '"' {
-					quoteMode = 0
-				}
-				i += 2
-				continue
-			}
-			i++
 		}
 	}
-	if quoteMode != 0 {
-		return nil, false
+	// Single-word key (or up to 4 words after a semicolon).
+	end := start + 1
+	for end < len(text) && isConnKeyChar(text[end]) {
+		end++
 	}
-	segments = append(segments, span[segStart:])
-	return segments, true
+	eqIdx := skipHorizontalSpace(text, end)
+	if eqIdx < len(text) && text[eqIdx] == '=' {
+		return text[start:end], eqIdx, true
+	}
+	if !allowGenericMultiWord {
+		return "", -1, false
+	}
+	wordEnd := end
+	for range 3 {
+		nextWord := skipHorizontalSpace(text, wordEnd)
+		if nextWord == wordEnd || nextWord >= len(text) || !isASCIILetter(text[nextWord]) {
+			break
+		}
+		wordEnd = nextWord + 1
+		for wordEnd < len(text) && isConnKeyChar(text[wordEnd]) {
+			wordEnd++
+		}
+		eqIdx = skipHorizontalSpace(text, wordEnd)
+		if eqIdx < len(text) && text[eqIdx] == '=' {
+			return text[start:wordEnd], eqIdx, true
+		}
+	}
+	return "", -1, false
 }
 
-func unquoteConnectionStringValue(val string) string {
-	val = strings.TrimSpace(val)
-	if len(val) >= 2 && val[0] == '\'' && val[len(val)-1] == '\'' {
-		return val[1 : len(val)-1]
+func matchWordSequence(text string, start int, words []string) (int, bool) {
+	pos := start
+	for i, w := range words {
+		if i > 0 {
+			next := skipHorizontalSpace(text, pos)
+			if next == pos {
+				return -1, false
+			}
+			pos = next
+		}
+		if pos+len(w) > len(text) || !strings.EqualFold(text[pos:pos+len(w)], w) {
+			return -1, false
+		}
+		pos += len(w)
+		if pos < len(text) && isConnKeyChar(text[pos]) {
+			return -1, false
+		}
 	}
-	if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-		return val[1 : len(val)-1]
+	return pos, true
+}
+
+func scanConnectionStringValue(
+	text string,
+	valStart int,
+	key string,
+	priorPairs int,
+) (int, bool, bool, bool) {
+	if valStart >= len(text) {
+		return valStart, false, false, false
 	}
-	if len(val) >= 4 && strings.HasPrefix(val, `\"`) && strings.HasSuffix(val, `\"`) {
-		return val[2 : len(val)-2]
+	// Quoted values: '...', "...", or \"...\".
+	if text[valStart] == '\'' || text[valStart] == '"' {
+		return scanQuotedConnectionValue(text, valStart, text[valStart], key)
 	}
-	return val
+	if text[valStart] == '\\' && valStart+1 < len(text) && text[valStart+1] == '"' {
+		return scanJSONQuotedConnectionValue(text, valStart, key)
+	}
+	normalized := connectionStringKeyNormalizer.Replace(key)
+	if strings.EqualFold(normalized, "SharedAccessSignature") {
+		return scanSASConnectionValue(text, valStart)
+	}
+	return scanUnquotedConnectionValue(text, valStart, key, priorPairs)
+}
+
+func scanQuotedConnectionValue(
+	text string,
+	valStart int,
+	quote byte,
+	key string,
+) (int, bool, bool, bool) {
+	i := valStart + 1
+	for i < len(text) {
+		if text[i] == '\r' || text[i] == '\n' {
+			break
+		}
+		if text[i] == '\\' && i+1 < len(text) {
+			i += 2
+			continue
+		}
+		if text[i] == quote {
+			if i+1 < len(text) && text[i+1] == quote {
+				i += 2
+				continue
+			}
+			end := i + 1
+			nonEmpty := i > valStart+1
+			afterSpace := skipHorizontalSpace(text, end)
+			if afterSpace < len(text) && text[afterSpace] == ';' {
+				return afterSpace, nonEmpty, true, false
+			}
+			return end, nonEmpty, false, false
+		}
+		i++
+	}
+	if isConnectionStringSecretKey(key) {
+		return i, i > valStart+1, false, true
+	}
+	return -1, false, false, false
+}
+
+func scanJSONQuotedConnectionValue(
+	text string,
+	valStart int,
+	key string,
+) (int, bool, bool, bool) {
+	i := valStart + 2
+	for i < len(text) {
+		if text[i] == '\r' || text[i] == '\n' {
+			break
+		}
+		if text[i] == '\\' {
+			if i+3 < len(text) &&
+				text[i+1] == '\\' && text[i+2] == '\\' && text[i+3] == '"' {
+				i += 4
+				continue
+			}
+			if i+1 < len(text) && text[i+1] == '"' {
+				if i > valStart+2 && i+3 < len(text) &&
+					text[i+2] == '\\' && text[i+3] == '"' {
+					i += 4
+					continue
+				}
+				end := i + 2
+				nonEmpty := i > valStart+2
+				afterSpace := skipHorizontalSpace(text, end)
+				if afterSpace < len(text) && text[afterSpace] == ';' {
+					return afterSpace, nonEmpty, true, false
+				}
+				return end, nonEmpty, false, false
+			}
+			if i+1 < len(text) {
+				i += 2
+				continue
+			}
+		}
+		i++
+	}
+	if isConnectionStringSecretKey(key) {
+		return i, i > valStart+2, false, true
+	}
+	return -1, false, false, false
+}
+
+func scanSASConnectionValue(text string, valStart int) (int, bool, bool, bool) {
+	i := valStart
+	const prefix = "SharedAccessSignature"
+	if i+len(prefix) < len(text) &&
+		strings.EqualFold(text[i:i+len(prefix)], prefix) &&
+		(text[i+len(prefix)] == ' ' || text[i+len(prefix)] == '\t') {
+		i = skipHorizontalSpace(text, i+len(prefix))
+	}
+	tokenStart := i
+	for i < len(text) {
+		c := text[i]
+		if c == ';' || c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
+			c == '"' || c == '\'' || c == '<' || c == '>' {
+			break
+		}
+		if c == '\\' && isJSONBoundaryEscapeAt(text, i) {
+			break
+		}
+		i++
+	}
+	nonEmpty := i > tokenStart
+	afterSpace := skipHorizontalSpace(text, i)
+	if afterSpace < len(text) && text[afterSpace] == ';' {
+		return afterSpace, nonEmpty, true, false
+	}
+	return i, nonEmpty, false, false
+}
+
+func scanUnquotedConnectionValue(
+	text string,
+	valStart int,
+	key string,
+	priorPairs int,
+) (int, bool, bool, bool) {
+	semiIdx := -1
+	firstSpaceIdx := -1
+	hasEqAfterSpaceBeforeSemi := false
+	i := valStart
+	for i < len(text) {
+		c := text[i]
+		if c == '\r' || c == '\n' || c == '"' || c == '\'' || c == '<' || c == '>' {
+			break
+		}
+		if c == '\\' && isJSONBoundaryEscapeAt(text, i) {
+			break
+		}
+		if c == ';' {
+			semiIdx = i
+			break
+		}
+		if c == ' ' || c == '\t' {
+			if firstSpaceIdx < 0 {
+				firstSpaceIdx = i
+			}
+		} else if c == '=' && firstSpaceIdx >= 0 {
+			hasEqAfterSpaceBeforeSemi = true
+		}
+		i++
+	}
+	hardEnd := i
+	freeform := isFreeformSecretKey(key)
+
+	if semiIdx >= 0 {
+		if firstSpaceIdx >= 0 && hasEqAfterSpaceBeforeSemi && !freeform {
+			val := strings.TrimSpace(text[valStart:firstSpaceIdx])
+			return firstSpaceIdx, val != "", false, false
+		}
+		val := strings.TrimSpace(text[valStart:semiIdx])
+		return semiIdx, val != "", true, false
+	}
+
+	// Trailing unquoted freeform secret fails closed to boundaries.
+	if freeform && priorPairs >= 1 {
+		val := strings.TrimSpace(text[valStart:hardEnd])
+		return hardEnd, val != "", false, val != ""
+	}
+	valEnd := hardEnd
+	if firstSpaceIdx >= 0 {
+		valEnd = firstSpaceIdx
+	}
+	val := strings.TrimSpace(text[valStart:valEnd])
+	return valEnd, val != "", false, false
+}
+
+func isJSONBoundaryEscapeAt(s string, i int) bool {
+	if i+1 >= len(s) || s[i] != '\\' {
+		return false
+	}
+	switch s[i+1] {
+	case '"', 'n', 'r', 't', 'b', 'f':
+		return true
+	case 'u':
+		if i+6 <= len(s) {
+			_, err := strconv.ParseUint(s[i+2:i+6], 16, 16)
+			return err == nil
+		}
+		return false
+	case '\\':
+		if i+2 < len(s) {
+			switch s[i+2] {
+			case '"', 'n', 'r', 't', 'b', 'f':
+				return true
+			case 'u':
+				if i+7 <= len(s) {
+					_, err := strconv.ParseUint(s[i+3:i+7], 16, 16)
+					return err == nil
+				}
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func skipHorizontalSpace(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isConnKeyChar(b byte) bool {
+	return isASCIILetter(b) || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+}
+
+func isFreeformSecretKey(key string) bool {
+	normalized := connectionStringKeyNormalizer.Replace(key)
+	for _, secretKey := range freeformConnectionSecretKeys {
+		if strings.EqualFold(normalized, secretKey) {
+			return true
+		}
+	}
+	return false
 }
 
 func isConnectionStringSecretKey(key string) bool {
@@ -270,7 +740,12 @@ func RedactText(text string) string {
 		return redactedLimitPlaceholder
 	}
 	text = RedactConnectionStrings(text)
-	redacted, urls := redactHTTPURLSpans(text)
+	text = redactJSONCredentialFields(text)
+	spanBudget := maxURLSpans
+	redacted, urls, ok := redactHTTPURLSpansWithBudget(text, &spanBudget)
+	if !ok {
+		return redactedLimitPlaceholder
+	}
 	if len(urls) == 0 {
 		return redacted
 	}
@@ -281,82 +756,130 @@ func RedactText(text string) string {
 	return scrubbed
 }
 
-func redactHTTPURLSpans(text string) (string, []string) {
+func redactHTTPURLSpansWithBudget(
+	text string,
+	spanBudget *int,
+) (string, []string, bool) {
+	matches := httpURLPattern.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return text, nil, true
+	}
+	var b strings.Builder
+	b.Grow(len(text))
 	var redactedURLs []string
-	out := httpURLPattern.ReplaceAllStringFunc(text, func(match string) string {
-		head, tail := splitURLSpan(match)
+	pos := 0
+	for _, m := range matches {
+		b.WriteString(text[pos:m[0]])
+		raw := text[m[0]:m[1]]
+		if !redactRawURLToken(raw, &b, &redactedURLs, spanBudget) {
+			return "", nil, false
+		}
+		pos = m[1]
+	}
+	b.WriteString(text[pos:])
+	return b.String(), redactedURLs, true
+}
+
+func redactRawURLToken(
+	raw string,
+	out *strings.Builder,
+	redactedURLs *[]string,
+	spanBudget *int,
+) bool {
+	offset := 0
+	delimIdx := -2
+	for offset < len(raw) {
+		urlStart, schemeEnd, found := nextURLPrefixInToken(raw, offset)
+		if !found {
+			out.WriteString(raw[offset:])
+			return true
+		}
+		if urlStart > offset {
+			out.WriteString(raw[offset:urlStart])
+		}
+		*spanBudget--
+		if *spanBudget < 0 {
+			return false
+		}
+		spanEnd := nextURLSpanEnd(raw, urlStart, schemeEnd, &delimIdx)
+		head := raw[urlStart:spanEnd]
 		trimmed := strings.TrimRight(head, trailingURLPunctuation)
 		suffix := head[len(trimmed):]
 
 		candidate := trimmed
-		escaped := strings.ContainsRune(trimmed, '\\')
-		if escaped {
+		if strings.ContainsRune(trimmed, '\\') {
 			decoded, ok := decodeJSONEscapedURL(trimmed)
 			if !ok {
-				if tail != "" {
-					var tailURLs []string
-					tail, tailURLs = redactHTTPURLSpans(tail)
-					redactedURLs = append(redactedURLs, tailURLs...)
-				}
-				return redactedURLPlaceholder + suffix + tail
+				out.WriteString(redactedURLPlaceholder)
+				out.WriteString(suffix)
+				offset = spanEnd
+				continue
 			}
 			candidate = decoded
 		}
 
 		redacted := RedactURL(candidate)
 		if redacted != candidate {
-			redactedURLs = append(redactedURLs, candidate)
+			*redactedURLs = append(*redactedURLs, candidate)
 		}
-
-		if tail != "" {
-			var tailURLs []string
-			tail, tailURLs = redactHTTPURLSpans(tail)
-			redactedURLs = append(redactedURLs, tailURLs...)
-		}
-
-		return redacted + suffix + tail
-	})
-	return out, redactedURLs
+		out.WriteString(redacted)
+		out.WriteString(suffix)
+		offset = spanEnd
+	}
+	return true
 }
 
-// splitURLSpan stops a raw URL match at the earliest JSON delimiter escape
-// or adjacent embedded HTTP(S) URL start so each URL is sanitized independently.
-func splitURLSpan(s string) (string, string) {
-	head, tail := splitAtJSONDelimiterEscape(s)
-	if idx := findEmbeddedURLStart(head); idx > 0 {
-		return head[:idx], s[idx:]
+func nextURLPrefixInToken(raw string, offset int) (int, int, bool) {
+	loc := httpURLSchemePrefixPattern.FindStringIndex(raw[offset:])
+	if loc == nil {
+		return -1, -1, false
 	}
-	return head, tail
+	return offset + loc[0], offset + loc[1], true
 }
 
-func findEmbeddedURLStart(s string) int {
-	first := httpURLSchemePrefixPattern.FindStringIndex(s)
-	if first == nil || first[1] >= len(s) {
-		return -1
+// nextURLSpanEnd finds the end of one URL span in raw starting at
+// urlStart without scanning earlier bytes or delimiters again.
+func nextURLSpanEnd(
+	raw string,
+	urlStart, schemeEnd int,
+	delimIdx *int,
+) int {
+	if *delimIdx == -2 || (*delimIdx >= 0 && *delimIdx < urlStart) {
+		*delimIdx = findJSONDelimiterEscapeIndex(raw, urlStart)
 	}
-	offset := first[1]
-	for offset < len(s) {
-		next := httpURLSchemePrefixPattern.FindStringIndex(s[offset:])
+	limit := len(raw)
+	if *delimIdx >= 0 && *delimIdx < limit {
+		limit = *delimIdx
+	}
+	hasQueryOrFrag := false
+	prevPos := schemeEnd
+	searchPos := schemeEnd
+	for searchPos < limit {
+		next := httpURLSchemePrefixPattern.FindStringIndex(raw[searchPos:limit])
 		if next == nil {
-			return -1
+			break
 		}
-		idx := offset + next[0]
-		if !strings.ContainsAny(s[:idx], "?#") {
+		idx := searchPos + next[0]
+		if !hasQueryOrFrag && strings.ContainsAny(raw[prevPos:idx], "?#") {
+			hasQueryOrFrag = true
+		}
+		prevPos = idx
+		if !hasQueryOrFrag {
 			return idx
 		}
-		prev := s[idx-1]
+		prev := raw[idx-1]
 		if prev != '=' && prev != '?' && prev != '&' && prev != '#' {
 			return idx
 		}
-		offset += next[1]
+		searchPos += next[1]
 	}
-	return -1
+	return limit
 }
 
-// splitAtJSONDelimiterEscape stops a raw URL match before a JSON
-// escape that decodes to whitespace or a URL boundary delimiter.
-func splitAtJSONDelimiterEscape(s string) (string, string) {
-	for i := 0; i < len(s); i++ {
+// findJSONDelimiterEscapeIndex finds the earliest JSON escape at or
+// after start that decodes to whitespace or a URL boundary delimiter.
+func findJSONDelimiterEscapeIndex(s string, start int) int {
+	for i := start; i < len(s); i++ {
 		if s[i] != '\\' || i+1 >= len(s) {
 			continue
 		}
@@ -365,12 +888,12 @@ func splitAtJSONDelimiterEscape(s string) (string, string) {
 			if i+2 < len(s) {
 				switch s[i+2] {
 				case 'n', 'r', 't', 'b', 'f', '"':
-					return s[:i], s[i:]
+					return i
 				case 'u':
 					if i+7 <= len(s) {
 						code, err := strconv.ParseUint(s[i+3:i+7], 16, 16)
 						if err == nil && isURLBoundaryRune(rune(code)) {
-							return s[:i], s[i:]
+							return i
 						}
 						i += 6
 						continue
@@ -379,18 +902,18 @@ func splitAtJSONDelimiterEscape(s string) (string, string) {
 			}
 			i++
 		case 'n', 'r', 't', 'b', 'f', '"':
-			return s[:i], s[i:]
+			return i
 		case 'u':
 			if i+6 <= len(s) {
 				code, err := strconv.ParseUint(s[i+2:i+6], 16, 16)
 				if err == nil && isURLBoundaryRune(rune(code)) {
-					return s[:i], s[i:]
+					return i
 				}
 				i += 5
 			}
 		}
 	}
-	return s, ""
+	return -1
 }
 
 func isURLBoundaryRune(r rune) bool {
@@ -457,11 +980,16 @@ func collectURLSecretCandidates(redactedURLs []string) (candidateSet, bool) {
 
 	queue := slices.Clone(redactedURLs)
 	seen := make(map[string]struct{}, min(len(queue), maxRedactedURLs))
+	embeddedSpanBudget := maxURLSpans
 	enqueueEmbeddedURLs := func(val string) {
 		if budgetExceeded || val == "" || !httpURLSchemePrefixPattern.MatchString(val) {
 			return
 		}
-		_, embedded := redactHTTPURLSpans(val)
+		_, embedded, ok := redactHTTPURLSpansWithBudget(val, &embeddedSpanBudget)
+		if !ok {
+			budgetExceeded = true
+			return
+		}
 		for _, nested := range embedded {
 			if _, exists := seen[nested]; !exists {
 				queue = append(queue, nested)
@@ -700,7 +1228,7 @@ func scrubSegmentWithCandidates(
 }
 
 // scrubOutsideURLSpans scrubs residual secrets outside already
-// sanitized HTTP(S) URL spans so hostnames and schemes stay intact.
+// sanitized HTTP(S) URL authorities while still scrubbing URL paths.
 func scrubOutsideURLSpans(text string, redactedURLs []string) (string, bool) {
 	if len(redactedURLs) == 0 {
 		return text, true
@@ -713,13 +1241,15 @@ func scrubOutsideURLSpans(text string, redactedURLs []string) (string, bool) {
 		return text, true
 	}
 	budget := maxScrubEvaluations
-	return scrubOutsideURLSpansWithCandidates(text, &set, &budget)
+	spanBudget := maxURLSpans
+	return scrubOutsideURLSpansWithCandidates(text, &set, &budget, &spanBudget)
 }
 
 func scrubOutsideURLSpansWithCandidates(
 	text string,
 	set *candidateSet,
 	evalBudget *int,
+	spanBudget *int,
 ) (string, bool) {
 	matches := httpURLPattern.FindAllStringIndex(text, -1)
 	if len(matches) == 0 {
@@ -735,22 +1265,8 @@ func scrubOutsideURLSpansWithCandidates(
 		}
 		b.WriteString(before)
 		raw := text[m[0]:m[1]]
-		head, tail := splitURLSpan(raw)
-		trimmed := strings.TrimRight(head, trailingURLPunctuation)
-		b.WriteString(trimmed)
-		if len(trimmed) < len(head) {
-			punct, ok := scrubSegmentWithCandidates(head[len(trimmed):], set, evalBudget)
-			if !ok {
-				return "", false
-			}
-			b.WriteString(punct)
-		}
-		if tail != "" {
-			tailScrubbed, ok := scrubOutsideURLSpansWithCandidates(tail, set, evalBudget)
-			if !ok {
-				return "", false
-			}
-			b.WriteString(tailScrubbed)
+		if !scrubRawURLToken(raw, set, evalBudget, spanBudget, &b) {
+			return "", false
 		}
 		pos = m[1]
 	}
@@ -760,6 +1276,92 @@ func scrubOutsideURLSpansWithCandidates(
 	}
 	b.WriteString(after)
 	return b.String(), true
+}
+
+func scrubRawURLToken(
+	raw string,
+	set *candidateSet,
+	evalBudget *int,
+	spanBudget *int,
+	out *strings.Builder,
+) bool {
+	offset := 0
+	delimIdx := -2
+	for offset < len(raw) {
+		urlStart, schemeEnd, found := nextURLPrefixInToken(raw, offset)
+		if !found {
+			tail, ok := scrubSegmentWithCandidates(raw[offset:], set, evalBudget)
+			if !ok {
+				return false
+			}
+			out.WriteString(tail)
+			return true
+		}
+		if urlStart > offset {
+			gap, ok := scrubSegmentWithCandidates(raw[offset:urlStart], set, evalBudget)
+			if !ok {
+				return false
+			}
+			out.WriteString(gap)
+		}
+		*spanBudget--
+		if *spanBudget < 0 {
+			return false
+		}
+		spanEnd := nextURLSpanEnd(raw, urlStart, schemeEnd, &delimIdx)
+		head := raw[urlStart:spanEnd]
+		trimmed := strings.TrimRight(head, trailingURLPunctuation)
+		scrubbedURL, ok := scrubURLPathWithCandidates(trimmed, set, evalBudget)
+		if !ok {
+			return false
+		}
+		out.WriteString(scrubbedURL)
+		if len(trimmed) < len(head) {
+			punct, ok := scrubSegmentWithCandidates(head[len(trimmed):], set, evalBudget)
+			if !ok {
+				return false
+			}
+			out.WriteString(punct)
+		}
+		offset = spanEnd
+	}
+	return true
+}
+
+// scrubURLPathWithCandidates preserves scheme and hostname while
+// scrubbing echoed secret candidates from the URL path component.
+func scrubURLPathWithCandidates(
+	rawURL string,
+	set *candidateSet,
+	evalBudget *int,
+) (string, bool) {
+	schemeSep := strings.Index(rawURL, "://")
+	if schemeSep < 0 {
+		return rawURL, true
+	}
+	afterScheme := rawURL[schemeSep+3:]
+	pathRel := strings.IndexAny(afterScheme, "/?#")
+	if pathRel < 0 {
+		return rawURL, true
+	}
+	splitIdx := schemeSep + 3 + pathRel
+	prefix := rawURL[:splitIdx]
+	pathPart := rawURL[splitIdx:]
+
+	scrubbedPath, ok := scrubSegmentWithCandidates(pathPart, set, evalBudget)
+	if !ok {
+		return "", false
+	}
+	if decoded, err := url.PathUnescape(scrubbedPath); err == nil && decoded != scrubbedPath {
+		scrubbedDecoded, ok := scrubSegmentWithCandidates(decoded, set, evalBudget)
+		if !ok {
+			return "", false
+		}
+		if scrubbedDecoded != decoded {
+			return redactedURLPlaceholder, true
+		}
+	}
+	return prefix + scrubbedPath, true
 }
 
 type redactPayloadStatus int
@@ -793,7 +1395,8 @@ func redactJSONPayloadWithStatus(
 	}
 
 	redactedURLs := slices.Clone(extraRedactedURLs)
-	sanitized, status := redactJSONValue(decoded, 0, &redactedURLs)
+	spanBudget := maxURLSpans
+	sanitized, status := redactJSONValue(decoded, 0, &redactedURLs, &spanBudget)
 	if status != redactPayloadOK {
 		return "", status
 	}
@@ -804,7 +1407,8 @@ func redactJSONPayloadWithStatus(
 		}
 		if set.count > 0 {
 			budget := maxScrubEvaluations
-			sanitized, ok = scrubJSONValue(sanitized, 0, &set, &budget)
+			scrubSpanBudget := maxURLSpans
+			sanitized, ok = scrubJSONValue(sanitized, 0, &set, &budget, &scrubSpanBudget)
 			if !ok {
 				return "", redactPayloadBudgetExceeded
 			}
@@ -821,20 +1425,29 @@ func redactJSONPayloadWithStatus(
 	return strings.TrimRight(buf.String(), "\n"), redactPayloadOK
 }
 
-func redactJSONValue(v any, depth int, redactedURLs *[]string) (any, redactPayloadStatus) {
+func redactJSONValue(
+	v any,
+	depth int,
+	redactedURLs *[]string,
+	spanBudget *int,
+) (any, redactPayloadStatus) {
 	if depth > maxJSONRedactDepth {
 		return nil, redactPayloadNotJSON
 	}
 	switch val := v.(type) {
 	case string:
 		redacted := RedactConnectionStrings(val)
-		redacted, urls := redactHTTPURLSpans(redacted)
+		redacted = redactJSONCredentialFields(redacted)
+		redacted, urls, ok := redactHTTPURLSpansWithBudget(redacted, spanBudget)
+		if !ok {
+			return nil, redactPayloadBudgetExceeded
+		}
 		*redactedURLs = append(*redactedURLs, urls...)
 		return redacted, redactPayloadOK
 	case []any:
 		out := make([]any, len(val))
 		for i, item := range val {
-			sanitized, status := redactJSONValue(item, depth+1, redactedURLs)
+			sanitized, status := redactJSONValue(item, depth+1, redactedURLs, spanBudget)
 			if status != redactPayloadOK {
 				return nil, status
 			}
@@ -845,17 +1458,24 @@ func redactJSONValue(v any, depth int, redactedURLs *[]string) (any, redactPaylo
 		out := make(map[string]any, len(val))
 		for _, k := range slices.Sorted(maps.Keys(val)) {
 			rk := RedactConnectionStrings(k)
-			rk, kURLs := redactHTTPURLSpans(rk)
+			rk = redactJSONCredentialFields(rk)
+			rk, kURLs, ok := redactHTTPURLSpansWithBudget(rk, spanBudget)
+			if !ok {
+				return nil, redactPayloadBudgetExceeded
+			}
 			*redactedURLs = append(*redactedURLs, kURLs...)
-			if isConnectionStringFieldName(k) {
+			if isConnectionStringFieldName(k) || isCredentialFieldName(k) {
 				if val[k] == nil {
 					out[rk] = nil
 				} else {
+					if _, status := redactJSONValue(val[k], depth+1, redactedURLs, spanBudget); status != redactPayloadOK {
+						return nil, status
+					}
 					out[rk] = redactedFieldValue
 				}
 				continue
 			}
-			sv, status := redactJSONValue(val[k], depth+1, redactedURLs)
+			sv, status := redactJSONValue(val[k], depth+1, redactedURLs, spanBudget)
 			if status != redactPayloadOK {
 				return nil, status
 			}
@@ -872,17 +1492,18 @@ func scrubJSONValue(
 	depth int,
 	set *candidateSet,
 	evalBudget *int,
+	spanBudget *int,
 ) (any, bool) {
 	if depth > maxJSONRedactDepth {
 		return nil, false
 	}
 	switch val := v.(type) {
 	case string:
-		return scrubOutsideURLSpansWithCandidates(val, set, evalBudget)
+		return scrubOutsideURLSpansWithCandidates(val, set, evalBudget, spanBudget)
 	case []any:
 		out := make([]any, len(val))
 		for i, item := range val {
-			sanitized, ok := scrubJSONValue(item, depth+1, set, evalBudget)
+			sanitized, ok := scrubJSONValue(item, depth+1, set, evalBudget, spanBudget)
 			if !ok {
 				return nil, false
 			}
@@ -892,11 +1513,11 @@ func scrubJSONValue(
 	case map[string]any:
 		out := make(map[string]any, len(val))
 		for _, k := range slices.Sorted(maps.Keys(val)) {
-			sk, ok := scrubOutsideURLSpansWithCandidates(k, set, evalBudget)
+			sk, ok := scrubOutsideURLSpansWithCandidates(k, set, evalBudget, spanBudget)
 			if !ok {
 				return nil, false
 			}
-			sv, ok := scrubJSONValue(val[k], depth+1, set, evalBudget)
+			sv, ok := scrubJSONValue(val[k], depth+1, set, evalBudget, spanBudget)
 			if !ok {
 				return nil, false
 			}
@@ -1117,7 +1738,12 @@ func safeErrorMessage(err error) string {
 
 	// Phase 1b: redact connection strings and HTTP(S) URLs by span.
 	text = RedactConnectionStrings(text)
-	text, httpURLs := redactHTTPURLSpans(text)
+	text = redactJSONCredentialFields(text)
+	spanBudget := maxURLSpans
+	text, httpURLs, ok := redactHTTPURLSpansWithBudget(text, &spanBudget)
+	if !ok {
+		return redactedLimitPlaceholder
+	}
 	redactedURLs = append(redactedURLs, httpURLs...)
 
 	// Phase 1c: catch unquoted nested URLs (e.g. relative paths).

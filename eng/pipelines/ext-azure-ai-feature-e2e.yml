@@ -1,0 +1,297 @@
+# Live Feature E2E: azure.ai.agents extension
+#
+# Discovers and runs every Go test file under
+# `cli/azd/extensions/azure.ai.agents/tests/feature-e2e/...` against LIVE Azure
+# resources. Each test manages its own Azure resource provisioning, deployment,
+# verification, and teardown (use per-test timeouts with `t.Cleanup` so teardown
+# runs before `go test -timeout` fires); this pipeline builds `azd` and the
+# Foundry extensions from source, authenticates with Azure via OIDC, runs the
+# suite sequentially to avoid subscription/model-quota contention, and publishes
+# raw logs.
+#
+# Live Azure access is intentionally kept OUT of PR builds (per Azure SDK EngSys
+# / SFI guidance). Both push (`trigger: none`) and pull request (`pr: none`,
+# including `/azp run` comments) triggers are disabled. It runs only:
+#   - On the daily schedule below.
+#   - Manually via Azure DevOps.
+#
+# Required ADO setup (one-time, admin):
+#   - Register this YAML as an ADO pipeline in `azure-sdk/internal`.
+#   - Authorize the pipeline on the `serviceConnection` (default `azure-sdk-tests`),
+#     which must map to the shared TME test subscription via Workload Identity
+#     Federation with Contributor + the RBAC needed to create Foundry projects
+#     and deploy models/agents.
+#   - GitHub template/sample clones use the ambient azure-sdk org secret
+#     `azuresdk-github-pat` to avoid anonymous rate limits.
+
+trigger: none
+pr: none
+
+schedules:
+  # Daily at 00:00 UTC (08:00 Asia/Shanghai, UTC+8).
+  - cron: "0 0 * * *"
+    displayName: Daily live feature E2E
+    branches:
+      include:
+        - main
+    always: true
+
+parameters:
+  - name: serviceConnection
+    displayName: "Azure service connection (TME subscription)"
+    type: string
+    default: azure-sdk-tests
+
+extends:
+  template: /eng/pipelines/templates/stages/1es-redirect.yml
+  parameters:
+    stages:
+      - stage: AiAgentsFeatureE2E
+        displayName: AI Agents Live Feature E2E
+        variables:
+          - template: /eng/pipelines/templates/variables/image.yml
+          - name: AZURE_DEV_COLLECT_TELEMETRY
+            value: "no"
+        jobs:
+          - job: FeatureE2E
+            displayName: Feature E2E — tests/feature-e2e
+            pool:
+              name: $(LINUXPOOL)
+              image: $(LINUXVMIMAGE)
+              os: linux
+            # Sized above the 150 min test step budget plus build/setup so an
+            # ungraceful job timeout never preempts in-test teardown.
+            timeoutInMinutes: 180
+            # The 1ES pipeline template (via 1es-redirect.yml) forbids raw
+            # PublishPipelineArtifact@1 tasks; artifacts must be declared as
+            # job-level outputs using `output: pipelineArtifact`.
+            templateContext:
+              outputs:
+                - output: pipelineArtifact
+                  path: $(Build.ArtifactStagingDirectory)
+                  # Include JobAttempt so re-running a failed job in the same
+                  # build publishes to a distinct artifact name.
+                  artifact: feature-e2e-logs-$(Build.BuildId)-$(System.JobAttempt)
+                  condition: always()
+                  displayName: Publish feature E2E logs
+            steps:
+              - checkout: self
+
+              - template: /eng/pipelines/templates/steps/setup-go.yml
+
+              # Live build — NO `-tags=record`, so the CLI and extensions talk
+              # to real Azure instead of the recording proxy used by PR checks.
+              - bash: go build -o azd .
+                workingDirectory: cli/azd
+                displayName: Build azd
+
+              - bash: echo "##vso[task.prependpath]$(Build.SourcesDirectory)/cli/azd"
+                displayName: Add azd to PATH
+
+              # Build and install azure.ai.agents and its Foundry sibling
+              # extensions from source into $HOME/.azd so live feature tests run
+              # against this checkout without hitting the public registry.
+              # Config entries are generated from each extension.yaml via yq
+              # (matching ext-azure-ai-agents-live.yml) so manifest fields never
+              # drift from a hand-maintained copy.
+              - bash: |
+                  set -euo pipefail
+                  # Use backticks (not $(...)) so Azure DevOps cannot mistake
+                  # command substitution for a $(macro) variable.
+                  ARCH=`uname -m`
+                  case "$ARCH" in
+                    x86_64|amd64) GOARCH=amd64 ;;
+                    aarch64|arm64) GOARCH=arm64 ;;
+                    *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+                  esac
+
+                  EXTENSIONS=(
+                    azure.ai.agents
+                    azure.ai.projects
+                    azure.ai.connections
+                    azure.ai.toolboxes
+                    azure.ai.inspector
+                    azure.ai.skills
+                    azure.ai.routines
+                  )
+
+                  mkdir -p "$HOME/.azd"
+                  for ext in "${EXTENSIONS[@]}"; do
+                    ext_src="cli/azd/extensions/${ext}"
+                    bin_name="${ext//./-}-linux-${GOARCH}"
+                    ext_dir="$HOME/.azd/extensions/${ext}"
+                    mkdir -p "$ext_dir"
+
+                    echo "Building ${ext} (${bin_name})..."
+                    (cd "$ext_src" && go build -o "$ext_dir/$bin_name" .)
+                    chmod +x "$ext_dir/$bin_name"
+                  done
+
+                  # yq ships on the azure-sdk Linux images; install the pinned
+                  # version as a fallback if a future image drops it.
+                  command -v yq >/dev/null 2>&1 || go install github.com/mikefarah/yq/v4@v4.44.3
+
+                  export GOARCH
+                  yq -n -o=json '
+                    load("cli/azd/extensions/azure.ai.agents/extension.yaml") as $agents |
+                    load("cli/azd/extensions/azure.ai.projects/extension.yaml") as $projects |
+                    load("cli/azd/extensions/azure.ai.connections/extension.yaml") as $connections |
+                    load("cli/azd/extensions/azure.ai.toolboxes/extension.yaml") as $toolboxes |
+                    load("cli/azd/extensions/azure.ai.inspector/extension.yaml") as $inspector |
+                    load("cli/azd/extensions/azure.ai.skills/extension.yaml") as $skills |
+                    load("cli/azd/extensions/azure.ai.routines/extension.yaml") as $routines |
+                    {
+                      "extension": {"installed": {
+                        ($agents.id): {
+                          "id": $agents.id,
+                          "namespace": $agents.namespace,
+                          "capabilities": $agents.capabilities,
+                          "providers": $agents.providers,
+                          "dependencies": $agents.dependencies,
+                          "displayName": $agents.displayName,
+                          "description": $agents.description,
+                          "version": $agents.version,
+                          "usage": $agents.usage,
+                          "path": "extensions/azure.ai.agents/azure-ai-agents-linux-" + env(GOARCH),
+                          "source": "azd"
+                        },
+                        ($projects.id): {
+                          "id": $projects.id,
+                          "namespace": $projects.namespace,
+                          "capabilities": $projects.capabilities,
+                          "providers": $projects.providers,
+                          "displayName": $projects.displayName,
+                          "description": $projects.description,
+                          "version": $projects.version,
+                          "usage": $projects.usage,
+                          "path": "extensions/azure.ai.projects/azure-ai-projects-linux-" + env(GOARCH),
+                          "source": "azd"
+                        },
+                        ($connections.id): {
+                          "id": $connections.id,
+                          "namespace": $connections.namespace,
+                          "capabilities": $connections.capabilities,
+                          "providers": $connections.providers,
+                          "displayName": $connections.displayName,
+                          "description": $connections.description,
+                          "version": $connections.version,
+                          "usage": $connections.usage,
+                          "path": "extensions/azure.ai.connections/azure-ai-connections-linux-" + env(GOARCH),
+                          "source": "azd"
+                        },
+                        ($toolboxes.id): {
+                          "id": $toolboxes.id,
+                          "namespace": $toolboxes.namespace,
+                          "capabilities": $toolboxes.capabilities,
+                          "providers": $toolboxes.providers,
+                          "dependencies": $toolboxes.dependencies,
+                          "displayName": $toolboxes.displayName,
+                          "description": $toolboxes.description,
+                          "version": $toolboxes.version,
+                          "usage": $toolboxes.usage,
+                          "path": "extensions/azure.ai.toolboxes/azure-ai-toolboxes-linux-" + env(GOARCH),
+                          "source": "azd"
+                        },
+                        ($inspector.id): {
+                          "id": $inspector.id,
+                          "namespace": $inspector.namespace,
+                          "capabilities": $inspector.capabilities,
+                          "displayName": $inspector.displayName,
+                          "description": $inspector.description,
+                          "version": $inspector.version,
+                          "usage": $inspector.usage,
+                          "path": "extensions/azure.ai.inspector/azure-ai-inspector-linux-" + env(GOARCH),
+                          "source": "azd"
+                        },
+                        ($skills.id): {
+                          "id": $skills.id,
+                          "namespace": $skills.namespace,
+                          "capabilities": $skills.capabilities,
+                          "providers": $skills.providers,
+                          "displayName": $skills.displayName,
+                          "description": $skills.description,
+                          "version": $skills.version,
+                          "usage": $skills.usage,
+                          "path": "extensions/azure.ai.skills/azure-ai-skills-linux-" + env(GOARCH),
+                          "source": "azd"
+                        },
+                        ($routines.id): {
+                          "id": $routines.id,
+                          "namespace": $routines.namespace,
+                          "capabilities": $routines.capabilities,
+                          "providers": $routines.providers,
+                          "displayName": $routines.displayName,
+                          "description": $routines.description,
+                          "version": $routines.version,
+                          "usage": $routines.usage,
+                          "path": "extensions/azure.ai.routines/azure-ai-routines-linux-" + env(GOARCH),
+                          "source": "azd"
+                        }
+                      }}
+                    }' > "$HOME/.azd/config.json"
+
+                  # Local-only verification (no remote registry call).
+                  azd version
+                  azd ai agent version
+                displayName: Build and install Foundry extensions
+
+              # Run all live feature E2E tests INSIDE AzureCLI@2 so the az CLI
+              # session (consumed by azd via auth.useAzCliAuth) stays valid for
+              # the whole run. keepAzSessionActive is REQUIRED because Workload
+              # Identity Federation tokens expire after ~10 min unless refreshed,
+              # and AzureCLI@2 isolates AZURE_CONFIG_DIR per task.
+              - task: AzureCLI@2
+                displayName: Run feature E2E live tests
+                # `go test -timeout` self-caps at 145 min — under this 150 min
+                # step budget — so tests exit cleanly before ADO force-kills the
+                # step.
+                timeoutInMinutes: 150
+                inputs:
+                  azureSubscription: ${{ parameters.serviceConnection }}
+                  keepAzSessionActive: true
+                  visibleAzLogin: false
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  workingDirectory: cli/azd/extensions/azure.ai.agents
+                  inlineScript: |
+                    set -euo pipefail
+                    azd config set auth.useAzCliAuth true
+
+                    # Assign first (not `export X=$(...)`, which hides command
+                    # substitution failures from set -e), then verify non-empty.
+                    E2E_SUBSCRIPTION="$(az account show --query id -o tsv)"
+                    E2E_TENANT="$(az account show --query tenantId -o tsv)"
+                    if [ -z "$E2E_SUBSCRIPTION" ] || [ -z "$E2E_TENANT" ]; then
+                      echo "ERROR: failed to resolve subscription/tenant from az account show" >&2
+                      exit 1
+                    fi
+                    export E2E_SUBSCRIPTION E2E_TENANT
+                    echo "Using subscription: $E2E_SUBSCRIPTION"
+                    mkdir -p "$(Build.ArtifactStagingDirectory)/logs"
+
+                    if [ ! -d ./tests/feature-e2e ]; then
+                      echo "##vso[task.logissue type=warning]Directory tests/feature-e2e not found; skipping test execution."
+                      exit 0
+                    fi
+
+                    test_files="$(find ./tests/feature-e2e -type f -name '*_test.go' | sort)"
+                    if [ -z "$test_files" ]; then
+                      echo "##vso[task.logissue type=warning]No *_test.go files found under tests/feature-e2e; skipping test execution."
+                      exit 0
+                    fi
+
+                    echo "Discovered feature E2E test files:"
+                    echo "$test_files"
+
+                    # -count=1 disables Go's test cache (live tests must always
+                    # re-run); -p 1 runs packages sequentially to avoid
+                    # subscription and model-quota contention.
+                    go test -count=1 -p 1 -timeout 145m -v ./tests/feature-e2e/... 2>&1 \
+                      | tee "$(Build.ArtifactStagingDirectory)/logs/feature-e2e.log"
+                env:
+                  AZURE_AI_AGENTS_E2E_LIVE: "1"
+                  E2E_LOCATION: eastus2
+                  E2E_USE_AZ_CLI_AUTH: "true"
+                  # azure-sdk org PAT (ambient in the ADO project) used only to
+                  # avoid anonymous GitHub rate limits when cloning templates.
+                  GH_TOKEN: $(azuresdk-github-pat)

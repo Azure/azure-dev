@@ -481,7 +481,7 @@
       "description": "Manage Microsoft Foundry Project resources from your terminal.",
       "versions": [
         {
-          "version": "1.1.1-nightly.7129192",
+          "version": "1.1.1-nightly.7134114",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -509,7 +509,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "f9c237f807589d73a33a5e568fa59ec8337ba3bfb093e33b742195b242c03ab9"
+                "value": "b13e760f39d2866c22f7c43aab684f5c92f4539cfae1f3623e2751e82ea11165"
               },
               "entryPoint": "azure-ai-projects-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-projects/nightly/azure-ai-projects-darwin-amd64.zip"
@@ -517,7 +517,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "8ed09bd8d8f9cd20439c63a84b31ec3e087f3bacd75f35a8cac2a5b1df5939e8"
+                "value": "e9be5da7e18dc74413beedf67aca399d4880a47a49a8c0adf30d390b3b0e48cb"
               },
               "entryPoint": "azure-ai-projects-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-projects/nightly/azure-ai-projects-darwin-arm64.zip"
@@ -525,7 +525,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "9960424bcbbf2c8fe6cb990c720d678a9c2df6db4714c44e30d9b1f37186dc34"
+                "value": "3685f2108d3c3b393f8eccedbf1eea60a026cac1459627e3fc4064bbb62c33ab"
               },
               "entryPoint": "azure-ai-projects-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-projects/nightly/azure-ai-projects-linux-amd64.tar.gz"
@@ -533,7 +533,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "df1f6595e33a6cf30fb22b4ef17897662675d6c5735436cc4817b51bbf58ed18"
+                "value": "18941db2d95139b9c7f5729e1fca45d1467716adf38d70f1694434efa09fa062"
               },
               "entryPoint": "azure-ai-projects-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-projects/nightly/azure-ai-projects-linux-arm64.tar.gz"
@@ -541,7 +541,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "23a316785785d3bc38917b01eccad5e0bb78dba9a075beaf07f266cfb95bcf65"
+                "value": "eb6a266d6dbb73d94f74fcc7c339b1cf9b8969df30bdbeb0e03d69e0eacac928"
               },
               "entryPoint": "azure-ai-projects-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-projects/nightly/azure-ai-projects-windows-amd64.zip"
@@ -549,7 +549,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "1ed2bc48e6a9945844e88544db0159b8143d0e3c9e5def0bc2d8688e9d06ca1a"
+                "value": "a1482c6a8bb93852f9c91dbf8965d9a1cbea586fe846c03839c613bf72e7f129"
               },
               "entryPoint": "azure-ai-projects-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-projects/nightly/azure-ai-projects-windows-arm64.zip"

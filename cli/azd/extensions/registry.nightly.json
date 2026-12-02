@@ -242,7 +242,7 @@
       "description": "Browser-based inspector UI for locally running Foundry agents.",
       "versions": [
         {
-          "version": "1.0.0-nightly.7129166",
+          "version": "1.0.0-nightly.7134095",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -265,7 +265,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "90551b08687aa394d49a0072bc831167e040dd7715225f64150b158af35767bd"
+                "value": "2d755be256ade1ff461f62505406259c0b9a36cd9345e9f77486d02667495e41"
               },
               "entryPoint": "azure-ai-inspector-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-inspector/nightly/azure-ai-inspector-darwin-amd64.zip"
@@ -273,7 +273,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "322f44c60c6f3c64970dfaa660195b7545bb24a4e247a965f97ffc2199a182bf"
+                "value": "150923f950656bd9d81de3b328b64f303e2742c3140a2ea3e5ff9e8c8fc97895"
               },
               "entryPoint": "azure-ai-inspector-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-inspector/nightly/azure-ai-inspector-darwin-arm64.zip"
@@ -281,7 +281,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "1a7bd7c34d5af9529379050be0f95dd673301297091b618f907a491973376613"
+                "value": "5bb2b9b62c507b30ea4e48b123590f194f1ca98c97284e9854b1aff946682d6e"
               },
               "entryPoint": "azure-ai-inspector-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-inspector/nightly/azure-ai-inspector-linux-amd64.tar.gz"
@@ -289,7 +289,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "642c0f8cdaaaa1db60e1dff014b54f1abb2a919a1d7243f8f43f5ca65c1d8c94"
+                "value": "a96c461e78a811ff629f1045b7df529f86da46ef420208d79154d925f79eb907"
               },
               "entryPoint": "azure-ai-inspector-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-inspector/nightly/azure-ai-inspector-linux-arm64.tar.gz"
@@ -297,7 +297,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "6982c5a33cb847ed7cffce067dddf6af9262405b71d8ac444b44c2dda604e61c"
+                "value": "d96a7685578338a4f981a496ff1483cb5c4fc810ec86a8ac14a641e741e64dd6"
               },
               "entryPoint": "azure-ai-inspector-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-inspector/nightly/azure-ai-inspector-windows-amd64.zip"
@@ -305,7 +305,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "0522245b7bc79b4c93a6b96499cdb8a5069195ed8b84d45ac75db765a19923ec"
+                "value": "31fbac099e3761a298365ff48f6323fa2080fc811529b2347ae518d98d3da58d"
               },
               "entryPoint": "azure-ai-inspector-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-inspector/nightly/azure-ai-inspector-windows-arm64.zip"

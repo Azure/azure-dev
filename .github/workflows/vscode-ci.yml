@@ -31,6 +31,8 @@ jobs:
 
   build-test:
     runs-on: ${{ matrix.os }}
+    env:
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
     strategy:
       matrix:
         node-version: [22.x]

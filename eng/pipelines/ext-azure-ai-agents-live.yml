@@ -77,6 +77,8 @@ extends:
         jobs:
           - job: Tier2
             displayName: Tier 2 — init/provision/deploy/invoke/down
+            variables:
+              AZURE_DEV_COLLECT_TELEMETRY: "no"
             pool:
               name: $(LINUXPOOL)
               image: $(LINUXVMIMAGE)

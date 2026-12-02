@@ -28,6 +28,9 @@ on:
 permissions:
   contents: read
 
+env:
+  AZURE_DEV_COLLECT_TELEMETRY: "no"
+
 jobs:
   verify-coverage:
     if: inputs.working-directory == ''

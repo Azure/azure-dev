@@ -2,6 +2,8 @@
 set -e
 set -u
 
+export AZURE_DEV_COLLECT_TELEMETRY=yes
+
 say_error() {
     printf "test-telemetry-functions: ERROR: %b\n" "$1" >&2
 }

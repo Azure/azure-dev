@@ -72,6 +72,9 @@ jobs:
       os: linux
 
     variables:
+    - name: AZURE_DEV_COLLECT_TELEMETRY
+      value: "no"
+
     - name: AzdVersion
       value: ${{ parameters.AzdVersion }}
 
@@ -113,6 +116,10 @@ jobs:
   - job: TemplateTest_RunTest
     timeoutInMinutes: 180
     dependsOn: TemplateTest_CreateMatrix
+
+    variables:
+    - name: AZURE_DEV_COLLECT_TELEMETRY
+      value: "no"
 
     strategy:
       matrix: $[ dependencies.TemplateTest_CreateMatrix.outputs['Generate.Matrix'] ]

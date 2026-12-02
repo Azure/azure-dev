@@ -26,8 +26,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
-	"github.com/azure/azure-dev/cli/azd/internal/telemetry"
-	"github.com/azure/azure-dev/cli/azd/internal/tracing"
 	"github.com/azure/azure-dev/cli/azd/pkg/azapi"
 	"github.com/azure/azure-dev/cli/azd/pkg/cloud"
 	"github.com/azure/azure-dev/cli/azd/pkg/config"
@@ -45,7 +43,6 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/attribute"
 )
 
 // The current running configuration for the test suite.
@@ -1048,15 +1045,6 @@ func logHandles(t *testing.T, path string) {
 	}
 
 	t.Logf("handle.exe output:\n%s\n", rr.Stdout)
-
-	// Ensure telemetry is initialized since we're running in a CI environment
-	_ = telemetry.GetTelemetrySystem()
-
-	// Log this to telemetry for ease of correlation
-	_, span := tracing.Start(context.Background(), "test.file_cleanup_failure")
-	span.SetAttributes(attribute.String("handle.stdout", rr.Stdout))
-	span.SetAttributes(attribute.String("ci.build.number", os.Getenv("BUILD_BUILDNUMBER")))
-	span.End()
 }
 
 // Assert that all supported types from the infrastructure provider is marshalled and stored correctly in the environment.

@@ -5,6 +5,8 @@ package cli_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/test/azdcli"
@@ -16,6 +18,11 @@ import (
 
 // Test_CLI_MCP_Server tests that the MCP server starts correctly and can list tools
 func Test_CLI_MCP_Server_ListTools(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("AZD_CONFIG_DIR", configDir)
+	t.Setenv("AZURE_DEV_COLLECT_TELEMETRY", "yes")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+
 	ctx, cancel := newTestContext(t)
 	defer cancel()
 
@@ -45,6 +52,9 @@ func Test_CLI_MCP_Server_ListTools(t *testing.T) {
 	for _, expectedTool := range expectedTools {
 		assert.Contains(t, toolNames, expectedTool, "Expected tool %s not found in available tools", expectedTool)
 	}
+
+	_, err = os.Stat(filepath.Join(configDir, "telemetry"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 
 	t.Logf("Found %d MCP tools: %v", len(result.Tools), toolNames)
 }
@@ -87,7 +97,9 @@ func createMCPClient(t *testing.T, ctx context.Context) (*client.Client, func())
 	cli := azdcli.NewCLI(t)
 
 	// Create stdio client that will start azd mcp start
-	mcpClient, err := client.NewStdioMCPClient(cli.AzdPath, nil, "mcp", "start")
+	mcpClient, err := client.NewStdioMCPClient(
+		cli.AzdPath, []string{"AZURE_DEV_COLLECT_TELEMETRY=no"}, "mcp", "start",
+	)
 	require.NoError(t, err, "Failed to create MCP client")
 
 	// Start the client (this will start the azd mcp start subprocess)

@@ -46,30 +46,35 @@ if (!(Test-Path $ExpectedFieldMap)) {
     exit 1
 }
 
-# Run the script in a way that will result in an error. Telemetry must be
-# enabled so leave off any parameters which disable telemetry.
-if ($NonInteractive) {
-    Write-Host "$Shell -NonInteractive -c `"$PSScriptRoot/install-azd.ps1 -BaseUrl '127.0.0.1/error' -Verbose`""
-    $output = &$Shell -NonInteractive -c "$PSScriptRoot/install-azd.ps1 -BaseUrl '127.0.0.1/error' -Verbose"
+# Run the script in a way that will result in an error, with telemetry enabled.
+$originalTelemetry = $env:AZURE_DEV_COLLECT_TELEMETRY
+try {
+    $env:AZURE_DEV_COLLECT_TELEMETRY = 'yes'
+    if ($NonInteractive) {
+        Write-Host "$Shell -NonInteractive -c `"$PSScriptRoot/install-azd.ps1 -BaseUrl '127.0.0.1/error' -Verbose`""
+        $output = &$Shell -NonInteractive -c "$PSScriptRoot/install-azd.ps1 -BaseUrl '127.0.0.1/error' -Verbose"
 
-    if ($IsLinux -or $IsMacOS) {
-        Write-Host "Running on Linux or macOS, running install-azd-report.sh to get output"
-        $output = & bash -c './install-azd-report.sh --verbose --dry-run' 
+        if ($IsLinux -or $IsMacOS) {
+            Write-Host "Running on Linux or macOS, running install-azd-report.sh to get output"
+            $output = & bash -c './install-azd-report.sh --verbose --dry-run'
+        }
+
+    } else {
+        $originalErrorActionPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        &"./install-azd.ps1" -BaseUrl '127.0.0.1/error' -Verbose *>install.log
+        $ErrorActionPreference = $originalErrorActionPreference
+        $output = Get-Content install.log
+
+        if ($IsLinux -or $IsMacOS) {
+            Write-Host "Running on Linux or macOS, running install-azd-report.sh to get output"
+            $output = & bash -c './install-azd-report.sh --verbose --dry-run'
+        }
+
+        Write-Host $output
     }
-
-} else {
-    $originalErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    &"./install-azd.ps1" -BaseUrl '127.0.0.1/error' -Verbose *>install.log
-    $ErrorActionPreference = $originalErrorActionPreference
-    $output = Get-Content install.log
-
-    if ($IsLinux -or $IsMacOS) {
-        Write-Host "Running on Linux or macOS, running install-azd-report.sh to get output"
-        $output = & bash -c './install-azd-report.sh --verbose --dry-run' 
-    }
-
-    Write-Host $output
+} finally {
+    $env:AZURE_DEV_COLLECT_TELEMETRY = $originalTelemetry
 }
 
 Write-Host "Output type: $($output.GetType().Name)"

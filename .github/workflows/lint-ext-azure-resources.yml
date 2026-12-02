@@ -32,6 +32,8 @@ jobs:
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
+    env:
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]

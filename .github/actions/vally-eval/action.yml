@@ -88,6 +88,8 @@ runs:
     - name: Test report generator
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        AZURE_DEV_COLLECT_TELEMETRY: "no"
       run: go test ./...
 
     - name: Install eval dependencies
@@ -152,6 +154,7 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         JUNIT: ${{ inputs.junit }}
         EVAL_FILE: ${{ inputs.eval-file }}
+        AZURE_DEV_COLLECT_TELEMETRY: "no"
       run: |
         junit_flag=""
         [[ "$JUNIT" == "true" ]] && junit_flag="--junit"

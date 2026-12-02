@@ -103,6 +103,9 @@ jobs:
       dependsOn: CrossBuildCLI_${{ parameters.NameSuffix }}
       condition: and(succeeded(), ne('true', variables['Skip.CrossCompileValidation']))
 
+      variables:
+        AZURE_DEV_COLLECT_TELEMETRY: "no"
+
       pool:
         name: ${{ parameters.ValidateVm.PoolName }}
         image: ${{ parameters.ValidateVm.ImageName }}

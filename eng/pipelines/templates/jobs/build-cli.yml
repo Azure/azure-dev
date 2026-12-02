@@ -26,6 +26,7 @@ jobs:
 
     variables: 
       ${{ insert }}: ${{ parameters.Variables }}
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
       AzureSdkNuGetFeedUrl: https://pkgs.dev.azure.com/azure-sdk/public/_packaging/azure-sdk-for-net/nuget/v3/index.json
       DotNet9NuGetFeedUrl: https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet9/nuget/v3/index.json
 

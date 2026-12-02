@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -573,6 +574,7 @@ func TestCreateAgentResponseReadAndParseClassification(t *testing.T) {
 			originalTransport := recordproxy.Transport
 			t.Cleanup(func() { recordproxy.Transport = originalTransport })
 
+			var postAttempts atomic.Int32
 			recordproxy.Transport = hostedResourceErrorTransport(func(request *http.Request) (*http.Response, error) {
 				if request.Method == http.MethodGet {
 					return &http.Response{
@@ -581,6 +583,9 @@ func TestCreateAgentResponseReadAndParseClassification(t *testing.T) {
 						Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"not_found"}}`)),
 						Request:    request,
 					}, nil
+				}
+				if request.Method == http.MethodPost {
+					postAttempts.Add(1)
 				}
 				return &http.Response{
 					StatusCode: tt.statusCode,
@@ -601,6 +606,7 @@ func TestCreateAgentResponseReadAndParseClassification(t *testing.T) {
 			require.ErrorAs(t, err, &localErr)
 			require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
 			require.Equal(t, tt.wantCode, localErr.Code)
+			require.Equal(t, int32(1), postAttempts.Load())
 		})
 	}
 

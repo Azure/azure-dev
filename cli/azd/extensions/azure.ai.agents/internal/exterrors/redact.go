@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -928,8 +929,8 @@ func decodeJSONEscapedURL(raw string) (string, bool) {
 		if !strings.ContainsRune(current, '\\') {
 			break
 		}
-		var decoded string
-		if err := json.Unmarshal([]byte(`"`+current+`"`), &decoded); err != nil {
+		decoded, ok := decodeJSONStringEscapes(current)
+		if !ok {
 			return "", false
 		}
 		current = decoded
@@ -939,6 +940,90 @@ func decodeJSONEscapedURL(raw string) (string, bool) {
 		return "", false
 	}
 	return current, true
+}
+
+// decodeJSONStringEscapes decodes a JSON string body without outer
+// quotes, failing closed on unescaped quotes or invalid escapes.
+func decodeJSONStringEscapes(raw string) (string, bool) {
+	var out strings.Builder
+	out.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		b := raw[i]
+		if b < 0x20 || b == '"' {
+			return "", false
+		}
+		if b != '\\' {
+			out.WriteByte(b)
+			i++
+			continue
+		}
+		if i+1 >= len(raw) {
+			return "", false
+		}
+		switch raw[i+1] {
+		case '"', '\\', '/':
+			out.WriteByte(raw[i+1])
+			i += 2
+		case 'b':
+			out.WriteByte('\b')
+			i += 2
+		case 'f':
+			out.WriteByte('\f')
+			i += 2
+		case 'n':
+			out.WriteByte('\n')
+			i += 2
+		case 'r':
+			out.WriteByte('\r')
+			i += 2
+		case 't':
+			out.WriteByte('\t')
+			i += 2
+		case 'u':
+			r, ok := parseJSONHex4(raw, i+2)
+			if !ok {
+				return "", false
+			}
+			i += 6
+			if utf16.IsSurrogate(r) {
+				if r >= 0xDC00 || i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+					return "", false
+				}
+				r2, ok := parseJSONHex4(raw, i+2)
+				if !ok || r2 < 0xDC00 || r2 > 0xDFFF {
+					return "", false
+				}
+				r = utf16.DecodeRune(r, r2)
+				i += 6
+			}
+			out.WriteRune(r)
+		default:
+			return "", false
+		}
+	}
+	return out.String(), true
+}
+
+func parseJSONHex4(s string, start int) (rune, bool) {
+	if start+4 > len(s) {
+		return 0, false
+	}
+	var val rune
+	for i := range 4 {
+		c := s[start+i]
+		val <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			val |= rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			val |= rune(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			val |= rune(c-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return val, true
 }
 
 type secretCandidate struct {

@@ -547,6 +547,62 @@ func TestServiceFromAzureRedactsJSONEscapedAndNonJSONResponses(t *testing.T) {
 		}
 	})
 
+	t.Run("decodeJSONEscapedURL handles valid escapes and rejects malformed inputs", func(t *testing.T) {
+		validCases := []struct {
+			name  string
+			input string
+			want  string
+		}{
+			{
+				name:  "single escaped URL",
+				input: `https:\/\/example.test\/a\u003Fb=1`,
+				want:  `https://example.test/a?b=1`,
+			},
+			{
+				name:  "double escaped URL",
+				input: `https:\\/\\/example.test\\/a\\u003Fb=1`,
+				want:  `https://example.test/a?b=1`,
+			},
+			{
+				name:  "UTF-16 surrogate pair",
+				input: `https:\/\/example.test\/\uD83D\uDE00`,
+				want:  "https://example.test/\U0001F600",
+			},
+		}
+		for _, tc := range validCases {
+			t.Run(tc.name, func(t *testing.T) {
+				got, ok := decodeJSONEscapedURL(tc.input)
+				require.True(t, ok)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+
+		invalidCases := []struct {
+			name  string
+			input string
+		}{
+			{name: "unescaped quote", input: `https://example.test/"\/a`},
+			{name: "escaped quote", input: `https:\/\/example.test\/\"a`},
+			{name: "double escaped quote", input: `https:\/\/example.test\/\u005cu0022a`},
+			{name: "unescaped control char", input: "https:\\/\\/example.test/\x01"},
+			{name: "trailing backslash", input: `https://example.test/\`},
+			{name: "unknown escape", input: `https://example.test/\x20`},
+			{name: "short unicode escape", input: `https://example.test/\u003`},
+			{name: "invalid hex digit", input: `https://example.test/\u003G`},
+			{name: "lone high surrogate", input: `https://example.test/\uD83D`},
+			{name: "lone low surrogate", input: `https://example.test/\uDE00`},
+			{name: "high surrogate without low pair", input: `https://example.test/\uD83D\u0041`},
+			{name: "leftover backslash after two passes", input: `https://example.test/\\\\\\a`},
+		}
+		for _, tc := range invalidCases {
+			t.Run(tc.name, func(t *testing.T) {
+				got, ok := decodeJSONEscapedURL(tc.input)
+				assert.False(t, ok)
+				assert.Empty(t, got)
+			})
+		}
+	})
+
 	t.Run("punctuation-separated URLs are sanitized independently", func(t *testing.T) {
 		//nolint:gosec // Synthetic credentials for punctuation-separated URL regression.
 		cases := []struct {

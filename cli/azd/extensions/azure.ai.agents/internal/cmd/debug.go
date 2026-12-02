@@ -37,7 +37,7 @@ var safeResponseMetaPrefixes = []string{
 }
 
 func sanitizeDebugLogMessage(event azcorelog.Event, msg string) string {
-	if event == azcorelog.EventResponseError {
+	if event == azcorelog.EventResponseError || hasResponseErrorSeparator(msg) {
 		return sanitizeResponseErrorLog(msg)
 	}
 	return sanitizeGeneralDebugLog(msg)
@@ -101,9 +101,9 @@ func sanitizeResponseErrorLog(msg string) string {
 		if trimmed == "" {
 			continue
 		}
-		if (separators == 0 && len(kept) == 0) ||
+		if (separators == 0 && (len(kept) == 0 || isHTTPRequestSummaryLine(trimmed))) ||
 			isSafeResponseErrorMetadataLine(trimmed) {
-			kept = append(kept, sanitizeGeneralDebugLog(trimmed))
+			kept = append(kept, trimmed)
 		}
 	}
 	if separators == 0 {
@@ -111,12 +111,30 @@ func sanitizeResponseErrorLog(msg string) string {
 		for _, line := range lines {
 			trimmed := strings.TrimSpace(line)
 			if isSafeResponseErrorMetadataLine(trimmed) {
-				kept = append(kept, sanitizeGeneralDebugLog(trimmed))
+				kept = append(kept, trimmed)
 			}
 		}
 	}
-	kept = append(kept, "[response body omitted]")
-	return strings.Join(kept, " | ")
+	if len(kept) == 0 {
+		return "[response body omitted]"
+	}
+	sanitized := sanitizeGeneralDebugLog(strings.Join(kept, " | "))
+	return sanitized + " | [response body omitted]"
+}
+
+func isHTTPRequestSummaryLine(line string) bool {
+	method, rest, ok := strings.Cut(line, " ")
+	if !ok {
+		return false
+	}
+	switch method {
+	case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS":
+	default:
+		return false
+	}
+	rest = strings.TrimSpace(rest)
+	return len(rest) >= 8 &&
+		(strings.EqualFold(rest[:7], "http://") || strings.EqualFold(rest[:8], "https://"))
 }
 
 func isSafeResponseErrorMetadataLine(line string) bool {

@@ -6,6 +6,7 @@
 package cmd
 
 import (
+	"context"
 	"io"
 	"log"
 	"net/http"
@@ -16,8 +17,13 @@ import (
 	"testing"
 
 	"azureaiagent/internal/exterrors"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	armClientPolicy "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm/policy"
+	armruntime "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm/runtime"
 	azcorelog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -110,6 +116,53 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 
 		assert.Equal(t, input, got)
 		assert.NotContains(t, got, redactedConnectionStringPlaceholder)
+	})
+
+	t.Run("quoted and multi-word connection strings and echoed URL secrets are redacted", func(t *testing.T) {
+		//nolint:gosec // Synthetic test credentials.
+		input := "WARN sql Server=db.example.test;Password='single;quoted''secret';Encrypt=True\n" +
+			"WARN conn Data Source=db.example.test;User ID=sa;" +
+			`Password="double;quoted ""secret"" value";Trust Server Certificate=True` + "\n" +
+			"WARN url https://acct.blob.core.windows.net/c/b?sig=echoed-debug-sig " +
+			"failed: invalid signature echoed-debug-sig"
+
+		got := sanitizeDebugLogMessage(azcorelog.EventRequest, input)
+
+		assert.Contains(t, got, "WARN sql [redacted-connection-string]")
+		assert.Contains(t, got, "WARN conn [redacted-connection-string]")
+		assert.Contains(t, got, "https://acct.blob.core.windows.net/c/b")
+		assert.Contains(t, got, "invalid signature [redacted]")
+		for _, secret := range []string{
+			"single;quoted",
+			"double;quoted",
+			"echoed-debug-sig",
+		} {
+			assert.NotContains(t, got, secret)
+		}
+	})
+
+	t.Run("retry policy auth error with separators omits raw body", func(t *testing.T) {
+		//nolint:gosec // Synthetic test credentials.
+		input := "error AzureDeveloperCLICredential authentication failed\n" +
+			"POST https://svc:pw@login.microsoftonline.com/tenant/oauth2/v2.0/token?client_secret=retry-secret\n" +
+			responseErrorSeparator + "\n" +
+			"RESPONSE 401: 401 Unauthorized\n" +
+			"ERROR CODE: invalid_client retry-secret\n" +
+			responseErrorSeparator + "\n" +
+			"<html>raw auth body secret-from-idp</html>\n" +
+			responseErrorSeparator
+
+		got := sanitizeDebugLogMessage(azcorelog.EventRetryPolicy, input)
+
+		assert.Contains(t, got, "error AzureDeveloperCLICredential authentication failed")
+		assert.Contains(t, got, "POST https://login.microsoftonline.com/tenant/oauth2/v2.0/token")
+		assert.Contains(t, got, "RESPONSE 401: 401 Unauthorized")
+		assert.Contains(t, got, "[response body omitted]")
+		for _, secret := range []string{
+			"svc", "pw", "retry-secret", "secret-from-idp", "<html>",
+		} {
+			assert.NotContains(t, got, secret)
+		}
 	})
 
 	t.Run("response error fallback omits body without separators", func(t *testing.T) {
@@ -250,6 +303,92 @@ func TestSetupDebugLoggingOmitsResponseErrorBody(t *testing.T) {
 		"req-user", "req-pw", "req-sig", "req-frag",
 		"fake-pw", "fake-pw2", "sig=", "fake%2B-sig%3D%3D",
 		"other-sig", "frag-secret", "cannot fetch", "example.test/pkg",
+	} {
+		assert.NotContains(t, logText, secret)
+	}
+}
+
+type failingAuthCredential struct {
+	err error
+}
+
+func (f failingAuthCredential) GetToken(
+	_ context.Context,
+	_ policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	return azcore.AccessToken{}, f.err
+}
+
+func TestSetupDebugLoggingOmitsARMAuthRetryBody(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
+
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	flags.Bool("debug", true, "")
+
+	cleanup := setupDebugLogging(flags)
+	t.Cleanup(cleanup)
+
+	//nolint:gosec // Synthetic credentials test ARM retry logging.
+	tokenURL, err := url.Parse(
+		"https://svc-user:svc-pw@login.microsoftonline.com/tenant/oauth2/v2.0/token?client_secret=arm-secret",
+	)
+	require.NoError(t, err)
+
+	//nolint:gosec // Synthetic HTML body tests raw body omission.
+	authResp := &http.Response{
+		StatusCode: http.StatusUnauthorized,
+		Status:     "401 Unauthorized",
+		Header:     http.Header{"X-Ms-Request-Id": {"req-arm-auth-1"}},
+		Body: io.NopCloser(strings.NewReader(
+			"<html>idp failure with leaked-idp-token</html>",
+		)),
+		Request: &http.Request{
+			Method: http.MethodPost,
+			URL:    tokenURL,
+		},
+	}
+	cred := failingAuthCredential{
+		err: &azidentity.AuthenticationFailedError{
+			RawResponse: authResp,
+		},
+	}
+
+	pipeline, err := armruntime.NewPipeline(
+		"test-module",
+		"v0.0.1",
+		cred,
+		runtime.PipelineOptions{},
+		&armClientPolicy.ClientOptions{
+			ClientOptions: policy.ClientOptions{
+				Retry: policy.RetryOptions{MaxRetries: -1},
+			},
+		},
+	)
+	require.NoError(t, err)
+
+	req, err := runtime.NewRequest(
+		t.Context(),
+		http.MethodGet,
+		"https://management.azure.com/subscriptions/sub-1?api-version=2022-12-01",
+	)
+	require.NoError(t, err)
+	_, err = pipeline.Do(req)
+	require.Error(t, err)
+
+	cleanup()
+
+	matches, err := filepath.Glob(filepath.Join(tmpDir, "azd-ai-agents-*.log"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+
+	logBytes, err := os.ReadFile(matches[0])
+	require.NoError(t, err)
+	logText := string(logBytes)
+
+	assert.Contains(t, logText, "[response body omitted]")
+	for _, secret := range []string{
+		"svc-user", "svc-pw", "arm-secret", "leaked-idp-token", "<html>",
 	} {
 		assert.NotContains(t, logText, secret)
 	}

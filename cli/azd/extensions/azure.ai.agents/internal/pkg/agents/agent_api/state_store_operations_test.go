@@ -4,6 +4,7 @@
 package agent_api
 
 import (
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -244,6 +245,14 @@ func TestStateStoreWriteOutcomeUnknown(t *testing.T) {
 				},
 			},
 			{
+				name: "tls pre-handshake record header",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"},
+				},
+			},
+			{
 				name: "dial",
 				err: &url.Error{
 					Op:  "Put",
@@ -291,6 +300,14 @@ func TestStateStoreWriteOutcomeUnknown(t *testing.T) {
 					Op:  "Put",
 					URL: "https://test.example.com/item",
 					Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset")},
+				},
+			},
+			{
+				name: "post-handshake tls record header",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: tls.RecordHeaderError{Msg: "oversized record received with length 20527"},
 				},
 			},
 		}

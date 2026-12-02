@@ -959,6 +959,203 @@ func TestServiceFromAzureRedactsSensitiveURLParts(t *testing.T) {
 	})
 }
 
+func TestIsPreSendTransportError_TLSRecordHeaderDistinction(t *testing.T) {
+	preHandshakeCases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "value first record not handshake",
+			err:  tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"},
+		},
+		{
+			name: "pointer first record not handshake",
+			err:  &tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"},
+		},
+		{
+			name: "unsupported SSLv2 handshake",
+			err:  tls.RecordHeaderError{Msg: "unsupported SSLv2 handshake received"},
+		},
+	}
+	for _, tt := range preHandshakeCases {
+		t.Run("pre-send/"+tt.name, func(t *testing.T) {
+			wrapped := &url.Error{Op: "Put", URL: "https://example.test/item", Err: tt.err}
+			assert.True(t, IsPreSendTransportError(wrapped))
+			localErr, ok := errors.AsType[*azdext.LocalError](ServiceFromAzure(wrapped, OpCreateAgent))
+			require.True(t, ok)
+			assert.Contains(t, localErr.Suggestion, "TLS proxy")
+		})
+	}
+
+	postHandshakeCases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "value oversized record",
+			err:  tls.RecordHeaderError{Msg: "oversized record received with length 20527"},
+		},
+		{
+			name: "pointer oversized record",
+			err:  &tls.RecordHeaderError{Msg: "oversized record received with length 20527"},
+		},
+		{
+			name: "post-handshake record version mismatch",
+			err:  tls.RecordHeaderError{Msg: "received record with version 301 when expecting version 303"},
+		},
+	}
+	for _, tt := range postHandshakeCases {
+		t.Run("post-handshake/"+tt.name, func(t *testing.T) {
+			wrapped := &url.Error{Op: "Put", URL: "https://example.test/item", Err: tt.err}
+			assert.False(t, IsPreSendTransportError(wrapped))
+			localErr, ok := errors.AsType[*azdext.LocalError](ServiceFromAzure(wrapped, OpCreateAgent))
+			require.True(t, ok)
+			assert.Contains(t, localErr.Suggestion, "TLS proxy")
+		})
+	}
+}
+
+func TestRedactConnectionStringsAndResidualTextScrubbing(t *testing.T) {
+	t.Run("quoted and multi-word connection strings are redacted", func(t *testing.T) {
+		//nolint:gosec // Synthetic test credentials.
+		cases := []struct {
+			name    string
+			input   string
+			want    string
+			secrets []string
+		}{
+			{
+				name:    "single-quoted password",
+				input:   "dial Server=db.example.com;Password='fake-single-secret';Encrypt=True failed",
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"fake-single-secret", "db.example.com"},
+			},
+			{
+				name:    "single-quoted doubled quote and semicolon",
+				input:   "dial Server=db.example.com;Password='it''s;still-secret';Encrypt=True failed",
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"still-secret", "db.example.com"},
+			},
+			{
+				name:    "double-quoted semicolon space and doubled quote",
+				input:   `dial Server=db.example.com;Password="fake; ""secret"" with space";Encrypt=True failed`,
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"secret", "with space", "db.example.com"},
+			},
+			{
+				name:    "JSON-escaped double-quoted value",
+				input:   `dial Server=db.example.com;Password=\"json;escaped-secret\";Encrypt=True failed`,
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"escaped-secret", "db.example.com"},
+			},
+			{
+				name: "multi-word ADO.NET keys",
+				input: "dial Data Source=db.example.com;User ID=sa;" +
+					"Password='multi-word;secret';Trust Server Certificate=True failed",
+				want:    "dial [redacted-connection-string] failed",
+				secrets: []string{"multi-word;secret", "db.example.com"},
+			},
+			{
+				name: "storage multi-word account key",
+				input: "storage Account Name=acct;Account Key=\"storage;key==\";" +
+					"EndpointSuffix=core.windows.net failed",
+				want:    "storage [redacted-connection-string] failed",
+				secrets: []string{"storage;key==", "acct"},
+			},
+		}
+		for _, tt := range cases {
+			t.Run(tt.name, func(t *testing.T) {
+				got := RedactText(tt.input)
+				assert.Equal(t, tt.want, got)
+				for _, secret := range tt.secrets {
+					assert.NotContains(t, got, secret)
+				}
+			})
+		}
+
+		//nolint:gosec // Non-secret connection string fixture.
+		nonSecret := "Data Source=db.example.com;Initial Catalog=app;Encrypt=True"
+		assert.Equal(t, nonSecret, RedactText(nonSecret))
+	})
+
+	t.Run("RedactText scrubs echoed URL secrets outside URL spans", func(t *testing.T) {
+		//nolint:gosec // Synthetic test credentials.
+		input := "GET https://acct:user-secret@acct.blob.core.windows.net/c/b" +
+			"?sv=2024-01-01&sig=echoed-sas-sig#frag-tok " +
+			"failed: sig echoed-sas-sig or user user-secret or frag frag-tok invalid"
+
+		got := RedactText(input)
+
+		assert.Contains(t, got, "https://acct.blob.core.windows.net/c/b")
+		for _, secret := range []string{"user-secret", "echoed-sas-sig", "frag-tok"} {
+			assert.NotContains(t, got, secret)
+		}
+	})
+}
+
+func TestRedactionBoundsFailClosed(t *testing.T) {
+	t.Run("oversized JSON response body is omitted", func(t *testing.T) {
+		padding := strings.Repeat("x", maxRedactJSONBodyBytes)
+		//nolint:gosec // Synthetic test secret.
+		body := `{"error":{"code":"BadRequest","message":"leaked-oversized-secret ` + padding + `"}}`
+		respErr := &azcore.ResponseError{
+			ErrorCode:  "BadRequest",
+			StatusCode: http.StatusBadRequest,
+			RawResponse: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Status:     "400 Bad Request",
+				Body:       io.NopCloser(strings.NewReader(body)),
+			},
+		}
+
+		msg := SafeErrorMessage(respErr)
+
+		assert.Contains(t, msg, "RESPONSE 400: 400 Bad Request")
+		assert.Contains(t, msg, "Response body omitted (exceeds redaction limit)")
+		assert.NotContains(t, msg, "leaked-oversized-secret")
+	})
+
+	t.Run("excessive URL query parameters fail closed without leaking echoed secret", func(t *testing.T) {
+		var params []string
+		for i := range maxURLQueryParams + 10 {
+			params = append(params, fmt.Sprintf("p%d=val-%03d-secret", i, i))
+		}
+		lateSecret := fmt.Sprintf("val-%03d-secret", maxURLQueryParams+5)
+		rawURL := "https://acct.services.ai.azure.com/agents?" + strings.Join(params, "&")
+
+		textOut := RedactText("GET " + rawURL + " echoed " + lateSecret)
+		assert.Equal(t, redactedLimitPlaceholder, textOut)
+		assert.NotContains(t, textOut, lateSecret)
+
+		urlErr := &url.Error{
+			Op:  "Get",
+			URL: rawURL,
+			Err: errors.New("server rejected " + lateSecret),
+		}
+		safeMsg := SafeErrorMessage(urlErr)
+		assert.Equal(t, redactedLimitPlaceholder, safeMsg)
+		assert.NotContains(t, safeMsg, lateSecret)
+
+		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		respErr := &azcore.ResponseError{
+			ErrorCode:  "BadRequest",
+			StatusCode: http.StatusBadRequest,
+			RawResponse: &http.Response{
+				StatusCode: http.StatusBadRequest,
+				Status:     "400 Bad Request",
+				Request:    req,
+				Body: io.NopCloser(strings.NewReader(
+					`{"error":{"message":"invalid parameter ` + lateSecret + `"}}`,
+				)),
+			},
+		}
+		respMsg := SafeErrorMessage(respErr)
+		assert.Contains(t, respMsg, "Response body omitted (exceeds redaction limit)")
+		assert.NotContains(t, respMsg, lateSecret)
+	})
+}
+
 func TestFromHostPreservesServiceDetails(t *testing.T) {
 	st := status.New(codes.Unknown, "request failed")
 	withDetails, err := st.WithDetails(

@@ -2343,8 +2343,8 @@ func validateDeployProjectEndpoint(raw string) error {
 func invalidDeployProjectEndpointError() error {
 	return exterrors.Validation(
 		exterrors.CodeInvalidParameter,
-		"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL without credentials, query, or fragment",
-		"check the configured FOUNDRY_PROJECT_ENDPOINT value and ensure it is a clean https:// project URL",
+		"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL without whitespace, credentials, query, or fragment",
+		"remove any leading, trailing, or embedded whitespace from FOUNDRY_PROJECT_ENDPOINT and ensure it is a clean https:// project URL",
 	)
 }
 

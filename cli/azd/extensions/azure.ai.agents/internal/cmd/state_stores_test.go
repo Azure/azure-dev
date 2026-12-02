@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -589,6 +590,16 @@ func TestStateStoreUncertainWriteGuidance(t *testing.T) {
 		URL: "https://account.services.ai.azure.com/item",
 		Err: x509.UnknownAuthorityError{},
 	}
+	preSendRecordHeaderTLS := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/item",
+		Err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"},
+	}
+	postHandshakeRecordHeaderTLS := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/item",
+		Err: tls.RecordHeaderError{Msg: "oversized record received with length 20527"},
+	}
 	preSendDial := &url.Error{
 		Op:  "Put",
 		URL: "https://account.services.ai.azure.com/item",
@@ -669,6 +680,25 @@ func TestStateStoreUncertainWriteGuidance(t *testing.T) {
 			wantCategory:   azdext.LocalErrorCategoryDependency,
 			wantSuggestion: "TLS proxy",
 			notSuggestion:  "write outcome could not be confirmed",
+		},
+		{
+			name:           "set pre-handshake TLS record header keeps TLS hint",
+			operation:      "items set",
+			err:            preSendRecordHeaderTLS,
+			wrapUnknown:    false,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "TLS proxy",
+			notSuggestion:  "write outcome could not be confirmed",
+		},
+		{
+			name:           "set post-handshake TLS record header marks outcome unknown",
+			operation:      "items set",
+			err:            postHandshakeRecordHeaderTLS,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "write outcome could not be confirmed",
 		},
 		{
 			name:           "set pre-send dial keeps network hint even if wrapped",

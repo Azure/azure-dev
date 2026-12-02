@@ -6,7 +6,10 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	"azureaiagent/internal/pkg/azure"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	armcognitiveservices "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -1419,6 +1423,64 @@ func TestConfigureExistingProjectAcrPreservesConnectionDiscoveryError(t *testing
 	)
 
 	require.ErrorIs(t, err, discoveryErr)
+}
+
+type staticErrorTokenCredential struct {
+	err error
+}
+
+func (s staticErrorTokenCredential) GetToken(
+	_ context.Context,
+	_ policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	return azcore.AccessToken{}, s.err
+}
+
+func TestFoundryProjectConnectionCallersRedactAzureErrors(t *testing.T) {
+	t.Parallel()
+
+	project := FoundryProjectInfo{
+		AccountName: "acct-test",
+		ProjectName: "proj-test",
+	}
+
+	//nolint:gosec // Synthetic test credentials.
+	cred := staticErrorTokenCredential{
+		err: &azcore.ResponseError{
+			StatusCode: http.StatusBadGateway,
+			RawResponse: &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Status:     "502 Bad Gateway",
+				Body: io.NopCloser(strings.NewReader(
+					"<html>proxy failure with leaked-conn-secret</html>",
+				)),
+				Request: &http.Request{
+					Method: http.MethodGet,
+					URL: &url.URL{
+						Scheme:   "https",
+						Host:     "acct-test.services.ai.azure.com",
+						Path:     "/api/projects/proj-test/connections",
+						RawQuery: "skip_token=leaked-skip-token",
+					},
+				},
+			},
+		},
+	}
+
+	_, listErr := listFoundryProjectConnections(t.Context(), cred, project.Endpoint())
+	require.Error(t, listErr)
+	listMsg := azdext.ErrorMessage(listErr)
+	require.Contains(t, listMsg, "Response body omitted (non-JSON)")
+	require.NotContains(t, listMsg, "leaked-conn-secret")
+	require.NotContains(t, listMsg, "leaked-skip-token")
+
+	verifyErr := verifyRegistryConnectionOnProject(t.Context(), cred, project, "my-acr")
+	require.Error(t, verifyErr)
+	verifyMsg := azdext.ErrorMessage(verifyErr)
+	require.Contains(t, verifyMsg, `failed to verify registry connection "my-acr"`)
+	require.Contains(t, verifyMsg, "Response body omitted (non-JSON)")
+	require.NotContains(t, verifyMsg, "leaked-conn-secret")
+	require.NotContains(t, verifyMsg, "leaked-skip-token")
 }
 
 func TestFormatFoundryDeploymentLabel(t *testing.T) {

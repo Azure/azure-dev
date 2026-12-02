@@ -350,14 +350,13 @@ func matchInvalidRequestURLError(err error, depth int) bool {
 		msg == "authorized requests are not permitted for non-TLS protected (https) endpoints"
 }
 
-// IsPreSendTransportError reports whether err is a transport failure that
-// provably occurred before HTTP request bytes could be sent to the service
-// (DNS resolution, TLS handshake, TCP dial, or proxy tunnel setup).
+// IsPreSendTransportError reports whether err is a transport failure
+// that provably occurred before HTTP request bytes were sent.
 func IsPreSendTransportError(err error) bool {
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
 	}
-	if isTLSHandshakeError(err) {
+	if isPreSendTLSError(err) {
 		return true
 	}
 	if opErr, ok := errors.AsType[*net.OpError](err); ok &&
@@ -371,7 +370,7 @@ func transportErrorSuggestion(err error) (string, bool) {
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return "check your network connection, VPN, or Private Endpoint DNS settings", true
 	}
-	if isTLSHandshakeError(err) {
+	if isTLSTransportError(err) {
 		return "check your TLS proxy, firewall, or certificate configuration", true
 	}
 	if _, ok := errors.AsType[*net.OpError](err); ok {
@@ -383,12 +382,12 @@ func transportErrorSuggestion(err error) (string, bool) {
 	return "", false
 }
 
-func isTLSHandshakeError(err error) bool {
-	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
-		return true
+func isPreSendTLSError(err error) bool {
+	if rhe, ok := errors.AsType[tls.RecordHeaderError](err); ok {
+		return isPreHandshakeRecordHeaderMessage(rhe.Msg)
 	}
-	if _, ok := errors.AsType[*tls.RecordHeaderError](err); ok {
-		return true
+	if rhe, ok := errors.AsType[*tls.RecordHeaderError](err); ok && rhe != nil {
+		return isPreHandshakeRecordHeaderMessage(rhe.Msg)
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return true
@@ -406,6 +405,24 @@ func isTLSHandshakeError(err error) bool {
 		return true
 	}
 	return false
+}
+
+func isTLSTransportError(err error) bool {
+	if isPreSendTLSError(err) {
+		return true
+	}
+	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
+		return true
+	}
+	if rhe, ok := errors.AsType[*tls.RecordHeaderError](err); ok && rhe != nil {
+		return true
+	}
+	return false
+}
+
+func isPreHandshakeRecordHeaderMessage(msg string) bool {
+	return msg == "first record does not look like a TLS handshake" ||
+		msg == "unsupported SSLv2 handshake received"
 }
 
 // FromHost converts an error returned by an azd host gRPC service. Service metadata

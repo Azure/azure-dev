@@ -727,6 +727,8 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 			require.Equal(t, azdext.LocalErrorCategoryValidation, localErr.Category)
 			require.Equal(t, exterrors.CodeInvalidParameter, localErr.Code)
 			require.Contains(t, localErr.Message, "FOUNDRY_PROJECT_ENDPOINT")
+			require.Contains(t, localErr.Message, "whitespace")
+			require.Contains(t, localErr.Suggestion, "whitespace")
 			require.Contains(t, localErr.Suggestion, "https://")
 			require.NotContains(t, stderr, "Using endpoint:")
 			require.NotContains(t, stderr, tt.endpoint)

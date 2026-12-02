@@ -863,7 +863,7 @@ func (c *AskerConsole) Select(ctx context.Context, options ConsoleOptions) (int,
 			if i < len(options.OptionDetails) && options.OptionDetails[i] != "" {
 				fmt.Fprintf(&prompt, "    %s\n", options.OptionDetails[i])
 			}
-			if i < len(options.Options)-1 {
+			if i < len(options.OptionDetails) && options.OptionDetails[i] != "" && i < len(options.Options)-1 {
 				prompt.WriteString("\n")
 			}
 		}

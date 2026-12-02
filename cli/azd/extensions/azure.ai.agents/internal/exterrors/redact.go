@@ -21,23 +21,52 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 )
 
 const (
-	redactedURLPlaceholder = "[redacted-url]"
-	maxJSONRedactDepth     = 128
-	responseErrorSeparator = "--------------------------------------------------------------------------------"
+	redactedURLPlaceholder              = "[redacted-url]"
+	redactedConnectionStringPlaceholder = "[redacted-connection-string]"
+	redactedFieldValue                  = "REDACTED"
+	trailingURLPunctuation              = ".,;:)]}\\'"
+	maxJSONRedactDepth                  = 128
+	responseErrorSeparator              = "--------------------------------------------------------------------------------"
+	httpURLSchemePrefixExpr             = `(?:[hH]|\\{1,2}u00[46]8)` +
+		`(?:[tT]|\\{1,2}u00[57]4){2}` +
+		`(?:[pP]|\\{1,2}u00[57]0)` +
+		`(?:[sS]|\\{1,2}u00[57]3)?` +
+		`(?::|\\{1,2}u003[aA])` +
+		`(?:/|\\{1,2}/|\\{1,2}u002[fF]){2}`
+	connectionStringKeyPattern     = `[A-Za-z][A-Za-z0-9_.-]*`
+	connectionStringValuePattern   = `(?:"[^"\\;,}\]\r\n]*"|(?:\\/|[^\s;"'<>\\])*)`
+	connectionStringSegmentPattern = `(?:(?i:SharedAccessSignature)=(?:(?i:SharedAccessSignature)[ \t]+)?` +
+		connectionStringValuePattern + `|` +
+		connectionStringKeyPattern + `=` + connectionStringValuePattern + `)`
 )
 
 var (
-	httpURLPattern = regexp.MustCompile(
-		`(?:[hH]|\\{1,2}u00[46]8)` +
-			`(?:[tT]|\\{1,2}u00[57]4){2}` +
-			`(?:[pP]|\\{1,2}u00[57]0)` +
-			`(?:[sS]|\\{1,2}u00[57]3)?` +
-			`(?::|\\{1,2}u003[aA])` +
-			`(?:/|\\{1,2}/|\\{1,2}u002[fF]){2}[^\s"'<>]+`,
+	httpURLSchemePrefixPattern = regexp.MustCompile(httpURLSchemePrefixExpr)
+	httpURLPattern             = regexp.MustCompile(httpURLSchemePrefixExpr + `[^\s"<>]+`)
+	connectionStringFieldRegex = regexp.MustCompile(`^(?i:[\w-]*connection[_-]?strings?)$`)
+	connectionStringJSONRegex  = regexp.MustCompile(`("(?i:[\w-]*connection[_-]?strings?)"\s*:\s*)"(?:\\.|[^"\\])*"`)
+	rawConnectionStringRegex   = regexp.MustCompile(
+		connectionStringSegmentPattern + `(?:;[ \t]*` + connectionStringSegmentPattern + `)+;?`,
 	)
+	connectionStringKeyNormalizer = strings.NewReplacer("_", "", "-", "")
+	connectionStringSecretKeys    = []string{
+		"SharedAccessKey",
+		"SharedAccessSignature",
+		"AccountKey",
+		"AccessKey",
+		"Password",
+		"Pwd",
+		"Secret",
+		"ClientSecret",
+		"ApiKey",
+		"PrimaryKey",
+		"SecondaryKey",
+		"MasterKey",
+	}
 	safeRequestIDHeaders = []string{
 		"X-Ms-Request-Id",
 		"X-Request-Id",
@@ -78,9 +107,58 @@ func RedactURL(rawURL string) string {
 	return parsed.String()
 }
 
-// RedactText redacts embedded HTTP(S) URLs in place without mutating
-// surrounding text or later URLs before they are redacted.
+// RedactConnectionStrings masks JSON connection-string fields and
+// semicolon-separated Azure-style connection strings containing secret keys.
+func RedactConnectionStrings(text string) string {
+	text = connectionStringJSONRegex.ReplaceAllString(text, `${1}"`+redactedFieldValue+`"`)
+	return rawConnectionStringRegex.ReplaceAllStringFunc(text, func(match string) string {
+		trimmed := strings.TrimRight(match, ".,)]}")
+		suffix := match[len(trimmed):]
+		if !hasConnectionStringSecretKey(trimmed) {
+			return match
+		}
+		return redactedConnectionStringPlaceholder + suffix
+	})
+}
+
+func isConnectionStringFieldName(name string) bool {
+	return connectionStringFieldRegex.MatchString(name)
+}
+
+func hasConnectionStringSecretKey(span string) bool {
+	pairs := 0
+	hasSecret := false
+	for part := range strings.SplitSeq(span, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(part, "=")
+		if !ok || key == "" {
+			return false
+		}
+		pairs++
+		if val != "" && isConnectionStringSecretKey(key) {
+			hasSecret = true
+		}
+	}
+	return pairs >= 2 && hasSecret
+}
+
+func isConnectionStringSecretKey(key string) bool {
+	normalized := connectionStringKeyNormalizer.Replace(key)
+	for _, secretKey := range connectionStringSecretKeys {
+		if strings.EqualFold(normalized, secretKey) {
+			return true
+		}
+	}
+	return false
+}
+
+// RedactText redacts connection strings and embedded HTTP(S) URLs in place
+// without mutating surrounding text or later URLs before they are redacted.
 func RedactText(text string) string {
+	text = RedactConnectionStrings(text)
 	redacted, _ := redactHTTPURLSpans(text)
 	return redacted
 }
@@ -88,8 +166,8 @@ func RedactText(text string) string {
 func redactHTTPURLSpans(text string) (string, []string) {
 	var redactedURLs []string
 	out := httpURLPattern.ReplaceAllStringFunc(text, func(match string) string {
-		head, tail := splitAtJSONDelimiterEscape(match)
-		trimmed := strings.TrimRight(head, `.,;:)]}\`)
+		head, tail := splitURLSpan(match)
+		trimmed := strings.TrimRight(head, trailingURLPunctuation)
 		suffix := head[len(trimmed):]
 
 		candidate := trimmed
@@ -118,12 +196,43 @@ func redactHTTPURLSpans(text string) (string, []string) {
 			redactedURLs = append(redactedURLs, tailURLs...)
 		}
 
-		if escaped || redacted != candidate {
-			return redacted + suffix + tail
-		}
-		return match
+		return redacted + suffix + tail
 	})
 	return out, redactedURLs
+}
+
+// splitURLSpan stops a raw URL match at the earliest JSON delimiter escape
+// or adjacent embedded HTTP(S) URL start so each URL is sanitized independently.
+func splitURLSpan(s string) (string, string) {
+	head, tail := splitAtJSONDelimiterEscape(s)
+	if idx := findEmbeddedURLStart(head); idx > 0 {
+		return head[:idx], s[idx:]
+	}
+	return head, tail
+}
+
+func findEmbeddedURLStart(s string) int {
+	first := httpURLSchemePrefixPattern.FindStringIndex(s)
+	if first == nil || first[1] >= len(s) {
+		return -1
+	}
+	offset := first[1]
+	for offset < len(s) {
+		next := httpURLSchemePrefixPattern.FindStringIndex(s[offset:])
+		if next == nil {
+			return -1
+		}
+		idx := offset + next[0]
+		if !strings.ContainsAny(s[:idx], "?#") {
+			return idx
+		}
+		prev := s[idx-1]
+		if prev != '=' && prev != '?' && prev != '&' && prev != '#' {
+			return idx
+		}
+		offset += next[1]
+	}
+	return -1
 }
 
 // splitAtJSONDelimiterEscape stops a raw URL match before a JSON
@@ -167,7 +276,7 @@ func splitAtJSONDelimiterEscape(s string) (string, string) {
 }
 
 func isURLBoundaryRune(r rune) bool {
-	return unicode.IsSpace(r) || r == '"' || r == '\'' || r == '<' || r == '>'
+	return unicode.IsSpace(r) || r == '"' || r == '<' || r == '>'
 }
 
 // decodeJSONEscapedURL decodes JSON string escapes in a URL token.
@@ -217,7 +326,28 @@ func collectURLSecretCandidates(redactedURLs []string) []secretCandidate {
 		}
 	}
 
-	for _, rawURL := range redactedURLs {
+	queue := slices.Clone(redactedURLs)
+	seen := make(map[string]struct{}, len(queue))
+	enqueueEmbeddedURLs := func(val string) {
+		if val == "" || len(seen) >= 64 || !httpURLSchemePrefixPattern.MatchString(val) {
+			return
+		}
+		_, embedded := redactHTTPURLSpans(val)
+		for _, nested := range embedded {
+			if _, exists := seen[nested]; !exists {
+				queue = append(queue, nested)
+			}
+		}
+	}
+
+	for len(queue) > 0 && len(seen) < 64 {
+		rawURL := queue[0]
+		queue = queue[1:]
+		if _, exists := seen[rawURL]; exists {
+			continue
+		}
+		seen[rawURL] = struct{}{}
+
 		withoutFrag, rawFrag, hasFrag := strings.Cut(rawURL, "#")
 		withoutQuery, rawQuery, _ := strings.Cut(withoutFrag, "?")
 
@@ -282,6 +412,10 @@ func collectURLSecretCandidates(redactedURLs []string) []secretCandidate {
 				add(decKey+"="+decVal, false)
 			}
 			addValueForms(rawVal, decVal, url.QueryEscape(decVal))
+			enqueueEmbeddedURLs(rawVal)
+			if decVal != rawVal {
+				enqueueEmbeddedURLs(decVal)
+			}
 		}
 
 		if hasFrag && rawFrag != "" {
@@ -294,6 +428,10 @@ func collectURLSecretCandidates(redactedURLs []string) []secretCandidate {
 				add("#"+decFrag, false)
 			}
 			addValueForms(rawFrag, decFrag, url.PathEscape(decFrag))
+			enqueueEmbeddedURLs(rawFrag)
+			if decFrag != rawFrag {
+				enqueueEmbeddedURLs(decFrag)
+			}
 		}
 	}
 
@@ -371,6 +509,11 @@ func scrubSegmentWithCandidates(segment string, candidates []secretCandidate) st
 			i += len(redactedURLPlaceholder)
 			continue
 		}
+		if strings.HasPrefix(segment[i:], redactedConnectionStringPlaceholder) {
+			b.WriteString(redactedConnectionStringPlaceholder)
+			i += len(redactedConnectionStringPlaceholder)
+			continue
+		}
 		if strings.HasPrefix(segment[i:], "[redacted]") {
 			b.WriteString("[redacted]")
 			i += len("[redacted]")
@@ -417,8 +560,8 @@ func scrubOutsideURLSpansWithCandidates(text string, candidates []secretCandidat
 	for _, m := range matches {
 		b.WriteString(scrubSegmentWithCandidates(text[pos:m[0]], candidates))
 		raw := text[m[0]:m[1]]
-		head, tail := splitAtJSONDelimiterEscape(raw)
-		trimmed := strings.TrimRight(head, `.,;:)]}\`)
+		head, tail := splitURLSpan(raw)
+		trimmed := strings.TrimRight(head, trailingURLPunctuation)
 		b.WriteString(trimmed)
 		if len(trimmed) < len(head) {
 			b.WriteString(scrubSegmentWithCandidates(head[len(trimmed):], candidates))
@@ -476,7 +619,8 @@ func redactJSONValue(v any, depth int, redactedURLs *[]string) (any, bool) {
 	}
 	switch val := v.(type) {
 	case string:
-		redacted, urls := redactHTTPURLSpans(val)
+		redacted := RedactConnectionStrings(val)
+		redacted, urls := redactHTTPURLSpans(redacted)
 		*redactedURLs = append(*redactedURLs, urls...)
 		return redacted, true
 	case []any:
@@ -492,8 +636,17 @@ func redactJSONValue(v any, depth int, redactedURLs *[]string) (any, bool) {
 	case map[string]any:
 		out := make(map[string]any, len(val))
 		for _, k := range slices.Sorted(maps.Keys(val)) {
-			rk, kURLs := redactHTTPURLSpans(k)
+			rk := RedactConnectionStrings(k)
+			rk, kURLs := redactHTTPURLSpans(rk)
 			*redactedURLs = append(*redactedURLs, kURLs...)
+			if isConnectionStringFieldName(k) {
+				if val[k] == nil {
+					out[rk] = nil
+				} else {
+					out[rk] = redactedFieldValue
+				}
+				continue
+			}
 			sv, ok := redactJSONValue(val[k], depth+1, redactedURLs)
 			if !ok {
 				return nil, false
@@ -655,6 +808,22 @@ func collectNestedErrorURLs(err error, depth int, out *[]string) {
 	collectNestedErrorURLs(errors.Unwrap(err), depth+1, out)
 }
 
+// SafeErrorMessage renders err for logs or user-facing diagnostics without
+// exposing raw non-JSON response bodies, credentials, or connection strings.
+func SafeErrorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	if respErr, ok := errors.AsType[*azcore.ResponseError](err); ok {
+		return safeResponseErrorMessage(respErr)
+	}
+	if authErr, ok := errors.AsType[*azidentity.AuthenticationFailedError](err); ok &&
+		authErr.RawResponse != nil {
+		return safeHTTPResponseMessage(authErr.RawResponse, "", false)
+	}
+	return safeErrorMessage(err)
+}
+
 func safeErrorMessage(err error) string {
 	if err == nil {
 		return ""
@@ -685,7 +854,8 @@ func safeErrorMessage(err error) string {
 		redactedURLs = append(redactedURLs, rawURL)
 	}
 
-	// Phase 1b: redact remaining HTTP(S) URLs strictly by span.
+	// Phase 1b: redact connection strings and remaining HTTP(S) URLs strictly by span.
+	text = RedactConnectionStrings(text)
 	text, httpURLs := redactHTTPURLSpans(text)
 	redactedURLs = append(redactedURLs, httpURLs...)
 

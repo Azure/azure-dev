@@ -7,10 +7,12 @@ import (
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/recordproxy"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 )
@@ -801,6 +806,103 @@ func TestTelephonyTransportErrorDoesNotExposeRequestURL(t *testing.T) {
 	_, err := client.GetGATelephonyBinding(t.Context(), "sensitive-agent", "sensitive-binding")
 	require.EqualError(t, err, "sending telephony request failed")
 	require.NotContains(t, err.Error(), "sensitive")
+}
+
+type failingTelephonyCredential struct {
+	err error
+}
+
+func (c failingTelephonyCredential) GetToken(
+	context.Context, policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	return azcore.AccessToken{}, c.err
+}
+
+func TestTelephonyGetPreservesUnwrapForTransportAndAuthClassification(t *testing.T) {
+	tests := []struct {
+		name           string
+		transportErr   error
+		credErr        error
+		wantCategory   azdext.LocalErrorCategory
+		wantCode       string
+		wantSuggestion string
+	}{
+		{
+			name: "DNS failure preserves DNS hint",
+			transportErr: &url.Error{
+				Op:  "Get",
+				URL: "https://sensitive.example.test/api/projects/proj/agents/sensitive-agent/telephony/bindings",
+				Err: &net.DNSError{Err: "no such host", Name: "sensitive.example.test"},
+			},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "Private Endpoint DNS",
+		},
+		{
+			name: "TLS failure preserves TLS hint",
+			transportErr: &url.Error{
+				Op:  "Get",
+				URL: "https://sensitive.example.test/api/projects/proj/agents/sensitive-agent/telephony/bindings",
+				Err: x509.UnknownAuthorityError{},
+			},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "TLS proxy",
+		},
+		{
+			name:           "azidentity credential failure preserves login hint",
+			credErr:        errors.New("AzureDeveloperCLICredential: not logged in, run azd auth login"),
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+		{
+			name:           "AuthenticationFailedError preserves login hint",
+			credErr:        &azidentity.AuthenticationFailedError{},
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var cred azcore.TokenCredential = fakeCredential{}
+			if tt.credErr != nil {
+				cred = failingTelephonyCredential{err: tt.credErr}
+			}
+			recordproxy.Transport = &telephonyRoundTripperFunc{
+				do: func(*http.Request) (*http.Response, error) {
+					return nil, tt.transportErr
+				},
+			}
+
+			client := NewAgentClient("https://sensitive.example.test/api/projects/proj", cred)
+			ctx := policy.WithRetryOptions(t.Context(), policy.RetryOptions{MaxRetries: -1})
+			_, err := client.ListTelephonyBindings(ctx, "sensitive-agent", TelephonyBindingListOptions{})
+			require.EqualError(t, err, "sending telephony request failed")
+			require.NotContains(t, err.Error(), "sensitive")
+
+			classified := exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding)
+			localErr, ok := errors.AsType[*azdext.LocalError](classified)
+			require.True(t, ok, "expected *azdext.LocalError, got %T: %v", classified, classified)
+			require.Equal(t, tt.wantCategory, localErr.Category)
+			require.Equal(t, tt.wantCode, localErr.Code)
+			require.Contains(t, localErr.Suggestion, tt.wantSuggestion)
+			require.NotContains(t, localErr.Message, "sensitive")
+		})
+	}
+}
+
+type telephonyRoundTripperFunc struct {
+	do func(*http.Request) (*http.Response, error)
+}
+
+func (f *telephonyRoundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f.do(req)
 }
 
 func TestTelephonyTransportErrorPreservesContextCancellation(t *testing.T) {

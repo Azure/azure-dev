@@ -7,6 +7,7 @@ package cmd
 
 import (
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"azureaiagent/internal/exterrors"
 	azcorelog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/spf13/pflag"
@@ -125,6 +127,80 @@ func TestSanitizeDebugLogMessage(t *testing.T) {
 			assert.NotContains(t, got, leaked)
 		}
 	})
+
+	t.Run("general log sanitizes punctuation-separated adjacent URLs", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for adjacent URL debug log test.
+		input := "endpoints https://one.test/a,https://u:fake-pass@two.test/b?sig=fake-sig"
+		got := sanitizeDebugLogMessage(azcorelog.EventRequest, input)
+		assert.Equal(t, "endpoints https://one.test/a,https://two.test/b", got)
+		for _, secret := range []string{"fake-pass", "sig=", "fake-sig"} {
+			assert.NotContains(t, got, secret)
+		}
+	})
+}
+
+func TestSetupDebugLoggingSanitizesStandardLogger(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Chdir(tmpDir)
+
+	// Construct the response error before enabling debug logging so only
+	// Go's standard logger writes to the debug file.
+	//nolint:gosec // Synthetic credentials for standard logger response-error regression.
+	reqURL, err := url.Parse("https://req-user:req-pw@example.test/teams/package?sig=req-sig#req-frag")
+	require.NoError(t, err)
+	//nolint:gosec // Synthetic credentials for standard logger response-error regression.
+	body := `{"error":{"code":"BadRequest","message":"secret body https://acct:fake-pw@example.test/pkg?sig=body-sig"}}`
+	respErr := runtime.NewResponseError(&http.Response{
+		StatusCode: http.StatusBadRequest,
+		Status:     "400 Bad Request",
+		Header:     http.Header{"X-Ms-Request-Id": {"req-std-123"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request: &http.Request{
+			Method: http.MethodGet,
+			URL:    reqURL,
+		},
+	})
+
+	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	flags.Bool("debug", true, "")
+
+	cleanup := setupDebugLogging(flags)
+	t.Cleanup(cleanup)
+
+	log.Printf("postdeploy: Teams app packaging raw failed: %v", respErr)
+	log.Printf("postdeploy: Teams app packaging safe failed: %s", exterrors.SafeErrorMessage(respErr))
+	//nolint:gosec // Synthetic credentials for standard logger redaction regression.
+	log.Printf(
+		"connect failed: %s and %s",
+		"Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKey=fake-key==",
+		"https://one.test/a,https://u:fake-pass@two.test/b?sig=fake-sig",
+	)
+
+	cleanup()
+
+	matches, err := filepath.Glob(filepath.Join(tmpDir, "azd-ai-agents-*.log"))
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+
+	logBytes, err := os.ReadFile(matches[0])
+	require.NoError(t, err)
+	logText := string(logBytes)
+
+	assert.Contains(t, logText, "GET https://example.test/teams/package")
+	assert.Contains(t, logText, "400 Bad Request")
+	assert.Contains(t, logText, "ERROR CODE: BadRequest")
+	assert.Contains(t, logText, "REQUEST ID: req-std-123")
+	assert.Contains(t, logText, "[response body omitted]")
+	assert.Contains(t, logText, "[redacted-connection-string]")
+	assert.Contains(t, logText, "https://one.test/a,https://two.test/b")
+	for _, secret := range []string{
+		"req-user", "req-pw", "req-sig", "req-frag",
+		"secret body", "fake-pw", "body-sig",
+		"ns.servicebus.windows.net", "fake-key==",
+		"fake-pass", "fake-sig", "sig=",
+	} {
+		assert.NotContains(t, logText, secret)
+	}
 }
 
 func TestSetupDebugLoggingOmitsResponseErrorBody(t *testing.T) {

@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"azure.ai.projects/synthesis"
@@ -2320,9 +2321,9 @@ func writeExistingAgentVersionWarningIfPresent(
 }
 
 // validateDeployProjectEndpoint ensures FOUNDRY_PROJECT_ENDPOINT is
-// an absolute https:// URL without credentials, query, or fragment.
+// an absolute https:// URL without whitespace, credentials, query, or fragment.
 func validateDeployProjectEndpoint(raw string) error {
-	if strings.TrimSpace(raw) != raw {
+	if strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
 		return invalidDeployProjectEndpointError()
 	}
 	parsed, err := url.Parse(raw)

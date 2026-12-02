@@ -5,9 +5,11 @@ package project
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,6 +26,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output/ux"
 	"github.com/stretchr/testify/require"
@@ -685,6 +688,9 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		},
 		{name: "leading whitespace", endpoint: " https://example.test/api/projects/demo"},
 		{name: "trailing whitespace", endpoint: "https://example.test/api/projects/demo "},
+		{name: "embedded space", endpoint: "https://example.test/api projects/demo"},
+		{name: "embedded tab", endpoint: "https://example.test/api\tprojects/demo"},
+		{name: "embedded newline", endpoint: "https://example.test/api\nprojects/demo"},
 		{
 			name:     "userinfo credentials",
 			endpoint: userinfoEndpoint,
@@ -769,4 +775,193 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		require.Equal(t, azdext.LocalErrorCategoryValidation, localErr.Category)
 		require.Equal(t, exterrors.CodeInvalidParameter, localErr.Code)
 	})
+}
+
+type failingProjectCredential struct {
+	err   error
+	calls int
+}
+
+func (c *failingProjectCredential) GetToken(
+	context.Context, policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	c.calls++
+	return azcore.AccessToken{}, c.err
+}
+
+func TestPreflightVoiceTelephonyClassifiesTransportAndAuthErrors(t *testing.T) {
+	desired := desiredTelephonyState{
+		bindings: []desiredTelephonyBinding{{
+			provider:       agent_api.TelephonyProviderTwilio,
+			identity:       "+14255550123",
+			connectionName: "twilio-conn",
+		}},
+	}
+
+	tests := []struct {
+		name           string
+		transportErr   error
+		credErr        error
+		wantCategory   azdext.LocalErrorCategory
+		wantCode       string
+		wantSuggestion string
+	}{
+		{
+			name:           "DNS failure returns dependency with DNS hint",
+			transportErr:   &net.DNSError{Err: "no such host", Name: "sensitive.example.test"},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "Private Endpoint DNS",
+		},
+		{
+			name:           "TLS failure returns dependency with TLS hint",
+			transportErr:   x509.UnknownAuthorityError{},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "TLS proxy",
+		},
+		{
+			name:           "credential failure returns auth with login hint",
+			credErr:        errors.New("AzureDeveloperCLICredential: not logged in, run azd auth login"),
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+		{
+			name:           "AuthenticationFailedError returns auth with login hint",
+			credErr:        &azidentity.AuthenticationFailedError{},
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+			recordproxy.Transport = hostedResourceErrorTransport(func(*http.Request) (*http.Response, error) {
+				return nil, tt.transportErr
+			})
+
+			var cred azcore.TokenCredential = hostedResourceErrorCredential{}
+			if tt.credErr != nil {
+				cred = &failingProjectCredential{err: tt.credErr}
+			}
+
+			client := agent_api.NewAgentClient("https://sensitive.example.test/api/projects/demo", cred)
+			ctx := policy.WithRetryOptions(t.Context(), policy.RetryOptions{MaxRetries: -1})
+
+			err := preflightVoiceTelephonyState(ctx, client, "sensitive-agent", desired)
+			var localErr *azdext.LocalError
+			require.ErrorAs(t, err, &localErr)
+			require.Equal(t, tt.wantCategory, localErr.Category)
+			require.Equal(t, tt.wantCode, localErr.Code)
+			require.Contains(t, localErr.Suggestion, tt.wantSuggestion)
+			require.NotContains(t, localErr.Message, "sensitive")
+		})
+	}
+}
+
+type promptEndpointEnvServer struct {
+	promptMemoryEnvServer
+}
+
+func (s *promptEndpointEnvServer) GetCurrent(
+	context.Context, *azdext.EmptyRequest,
+) (*azdext.EnvironmentResponse, error) {
+	return &azdext.EnvironmentResponse{Environment: &azdext.Environment{Name: "test-env"}}, nil
+}
+
+func (s *promptEndpointEnvServer) GetConfig(
+	context.Context, *azdext.GetConfigRequest,
+) (*azdext.GetConfigResponse, error) {
+	return &azdext.GetConfigResponse{Found: false}, nil
+}
+
+func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
+	//nolint:gosec // Synthetic URL credentials for prompt-deploy endpoint validation.
+	userinfoEndpoint := "https://svc-user:fake-cred@example.test/api/projects/demo"
+
+	cases := []struct {
+		name     string
+		endpoint string
+		secrets  []string
+	}{
+		{name: "leading whitespace", endpoint: " https://example.test/api/projects/demo"},
+		{name: "trailing whitespace", endpoint: "https://example.test/api/projects/demo "},
+		{name: "embedded space", endpoint: "https://example.test/api projects/demo"},
+		{name: "plain http", endpoint: "http://example.test/api/projects/demo"},
+		{
+			name:     "userinfo credentials",
+			endpoint: userinfoEndpoint,
+			secrets:  []string{"svc-user", "fake-cred"},
+		},
+		{
+			name:     "query string",
+			endpoint: "https://example.test/api/projects/demo?sig=fake-signature",
+			secrets:  []string{"sig=", "fake-signature"},
+		},
+		{
+			name:     "fragment",
+			endpoint: "https://example.test/api/projects/demo#frag-token",
+			secrets:  []string{"frag-token"},
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			agent, services := promptModelServices(t, "gpt-4.1")
+			props, err := structpb.NewStruct(map[string]any{
+				"kind":         "prompt",
+				"model":        "gpt-4.1",
+				"instructions": "Be helpful.",
+			})
+			require.NoError(t, err)
+			agent.AdditionalProperties = props
+
+			envServer := &promptEndpointEnvServer{
+				promptMemoryEnvServer: promptMemoryEnvServer{
+					stubEnvServer: stubEnvServer{
+						values: map[string]string{
+							"FOUNDRY_PROJECT_ENDPOINT": tt.endpoint,
+						},
+					},
+				},
+			}
+			cred := &failingProjectCredential{err: errors.New("credential should not be invoked")}
+			httpCalls := 0
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+			recordproxy.Transport = hostedResourceErrorTransport(func(*http.Request) (*http.Response, error) {
+				httpCalls++
+				return nil, errors.New("HTTP transport should not be invoked")
+			})
+
+			provider := &AgentServiceTargetProvider{
+				azdClient:          newEnvTestClient(t, envServer),
+				env:                &azdext.Environment{Name: "test-env"},
+				serviceConfig:      agent,
+				projectServices:    services,
+				projectPath:        t.TempDir(),
+				credential:         cred,
+				deployContextReady: true,
+			}
+
+			_, deployErr := provider.Deploy(t.Context(), agent, &azdext.ServiceContext{}, &azdext.TargetResource{}, nil)
+			var localErr *azdext.LocalError
+			require.ErrorAs(t, deployErr, &localErr)
+			require.Equal(t, azdext.LocalErrorCategoryValidation, localErr.Category)
+			require.Equal(t, exterrors.CodeInvalidParameter, localErr.Code)
+			require.Contains(t, localErr.Message, "FOUNDRY_PROJECT_ENDPOINT")
+			require.Contains(t, localErr.Suggestion, "https://")
+			require.Zero(t, cred.calls, "prompt deploy must reject invalid endpoints before requesting credentials")
+			require.Zero(t, httpCalls, "prompt deploy must reject invalid endpoints before sending HTTP requests")
+			require.NotContains(t, localErr.Message, tt.endpoint)
+			for _, secret := range tt.secrets {
+				require.NotContains(t, localErr.Message, secret)
+				require.NotContains(t, localErr.Suggestion, secret)
+			}
+		})
+	}
 }

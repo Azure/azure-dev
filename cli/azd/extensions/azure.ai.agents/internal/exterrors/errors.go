@@ -350,6 +350,23 @@ func matchInvalidRequestURLError(err error, depth int) bool {
 		msg == "authorized requests are not permitted for non-TLS protected (https) endpoints"
 }
 
+// IsPreSendTransportError reports whether err is a transport failure that
+// provably occurred before HTTP request bytes could be sent to the service
+// (DNS resolution, TLS handshake, TCP dial, or proxy tunnel setup).
+func IsPreSendTransportError(err error) bool {
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	if isTLSHandshakeError(err) {
+		return true
+	}
+	if opErr, ok := errors.AsType[*net.OpError](err); ok &&
+		(opErr.Op == "dial" || opErr.Op == "proxyconnect") {
+		return true
+	}
+	return false
+}
+
 func transportErrorSuggestion(err error) (string, bool) {
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return "check your network connection, VPN, or Private Endpoint DNS settings", true

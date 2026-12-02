@@ -318,7 +318,8 @@ func (a *stateStoreAction) run(ctx context.Context, operation string, args []str
 		}
 		classified := exterrors.ServiceFromAzure(err, exterrors.CodeStateStoreOperation)
 		if operation == "items set" || operation == "items delete" {
-			if _, ok := errors.AsType[*agent_api.StateStoreWriteOutcomeUnknownError](err); ok {
+			if _, ok := errors.AsType[*agent_api.StateStoreWriteOutcomeUnknownError](err); ok &&
+				!exterrors.IsPreSendTransportError(err) {
 				if local, ok := errors.AsType[*azdext.LocalError](classified); ok &&
 					(local.Category == azdext.LocalErrorCategoryInternal ||
 						local.Category == azdext.LocalErrorCategoryDependency) {

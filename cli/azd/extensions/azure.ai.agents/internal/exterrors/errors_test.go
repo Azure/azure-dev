@@ -525,6 +525,225 @@ func TestServiceFromAzureRedactsJSONEscapedAndNonJSONResponses(t *testing.T) {
 		}
 	})
 
+	t.Run("punctuation-separated URLs are sanitized independently", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for punctuation-separated URL regression.
+		cases := []struct {
+			name    string
+			input   string
+			want    string
+			secrets []string
+		}{
+			{
+				name:    "comma separated",
+				input:   "see https://one.test/a,https://u:fake-pass@two.test/b?sig=fake-sig",
+				want:    "see https://one.test/a,https://two.test/b",
+				secrets: []string{"fake-pass", "sig=", "fake-sig"},
+			},
+			{
+				name:    "semicolon separated with fragment",
+				input:   "see https://one.test/a;https://u:fake-pass@two.test/b?sig=fake-sig#frag-secret",
+				want:    "see https://one.test/a;https://two.test/b",
+				secrets: []string{"fake-pass", "sig=", "fake-sig", "frag-secret"},
+			},
+			{
+				name:    "first URL has query before comma-separated second URL",
+				input:   "see https://one.test/a?k=first-secret,https://u:fake-pass@two.test/b?sig=fake-sig",
+				want:    "see https://one.test/a,https://two.test/b",
+				secrets: []string{"first-secret", "fake-pass", "sig=", "fake-sig"},
+			},
+			{
+				name:    "JSON-escaped comma-separated URLs",
+				input:   `see https:\/\/one.test\/a,https:\/\/u:fake-pass@two.test\/b\u003fsig=fake-sig`,
+				want:    "see https://one.test/a,https://two.test/b",
+				secrets: []string{"fake-pass", "sig=", "fake-sig"},
+			},
+			{
+				name:    "query parameter holding nested URL strips entire query",
+				input:   "see https://one.test/a?next=https://u:fake-pass@two.test/b?sig=fake-sig",
+				want:    "see https://one.test/a",
+				secrets: []string{"fake-pass", "sig=", "fake-sig", "two.test"},
+			},
+		}
+
+		for _, tt := range cases {
+			t.Run(tt.name, func(t *testing.T) {
+				got := RedactText(tt.input)
+				assert.Equal(t, tt.want, got)
+				for _, secret := range tt.secrets {
+					assert.NotContains(t, got, secret)
+				}
+
+				classified := ServiceFromAzure(
+					errors.New(tt.input+" failed for fake-pass and fake-sig"),
+					OpCreateAgent,
+				)
+				msg := azdext.ErrorMessage(classified)
+				for _, secret := range tt.secrets {
+					assert.NotContains(t, msg, secret, "leaked %q in %q", secret, msg)
+				}
+			})
+		}
+	})
+
+	t.Run("literal and escaped apostrophes inside URLs do not leak credentials or queries", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for apostrophe URL regression.
+		cases := []struct {
+			name    string
+			input   string
+			want    string
+			secrets []string
+		}{
+			{
+				name:    "literal apostrophe in path with query",
+				input:   "fetch https://host.test/o'brien?sig=fake-secret failed",
+				want:    "fetch https://host.test/o'brien failed",
+				secrets: []string{"sig=", "fake-secret"},
+			},
+			{
+				name:    "literal apostrophe in userinfo",
+				input:   "fetch https://o'brien:fake-password@host.test/ failed",
+				want:    "fetch https://host.test/ failed",
+				secrets: []string{"o'brien", "fake-password"},
+			},
+			{
+				name:    "escaped apostrophe in path with query",
+				input:   `fetch https:\/\/host.test\/o\u0027brien\u003fsig=fake-secret failed`,
+				want:    "fetch https://host.test/o'brien failed",
+				secrets: []string{"sig=", "fake-secret"},
+			},
+			{
+				name:    "escaped apostrophe in userinfo",
+				input:   `fetch https:\/\/o\u0027brien:fake-password@host.test\/ failed`,
+				want:    "fetch https://host.test/ failed",
+				secrets: []string{"o'brien", "fake-password"},
+			},
+			{
+				name:    "single-quoted URL preserves outer quotes and strips query",
+				input:   "fetch 'https://host.test/o'brien?sig=fake-secret' failed",
+				want:    "fetch 'https://host.test/o'brien' failed",
+				secrets: []string{"sig=", "fake-secret"},
+			},
+		}
+
+		for _, tt := range cases {
+			t.Run(tt.name, func(t *testing.T) {
+				got := RedactText(tt.input)
+				assert.Equal(t, tt.want, got)
+				for _, secret := range tt.secrets {
+					assert.NotContains(t, got, secret)
+				}
+
+				classified := ServiceFromAzure(errors.New(tt.input), OpGetAgent)
+				msg := azdext.ErrorMessage(classified)
+				for _, secret := range tt.secrets {
+					assert.NotContains(t, msg, secret, "leaked %q in %q", secret, msg)
+				}
+			})
+		}
+
+		// Also verify through JSON response error decoding.
+		//nolint:gosec // Synthetic credentials for JSON response apostrophe regression.
+		body := `{"error":{"code":"InvalidRequest","message":` +
+			`"failed https:\/\/host.test\/o\u0027brien\u003fsig=fake-secret and ` +
+			`https:\/\/o\u0027brien:fake-password@host.test\/"}}`
+		respErr := runtime.NewResponseError(&http.Response{
+			StatusCode: http.StatusBadRequest,
+			Status:     "400 Bad Request",
+			Body:       io.NopCloser(strings.NewReader(body)),
+		})
+		msg := azdext.ErrorMessage(ServiceFromAzure(respErr, OpCreateAgent))
+		assert.Contains(t, msg, "https://host.test/o'brien")
+		assert.Contains(t, msg, "https://host.test/")
+		for _, secret := range []string{"sig=", "fake-secret", "fake-password"} {
+			assert.NotContains(t, msg, secret)
+		}
+	})
+
+	t.Run("clean first URL followed by JSON delimiter escape still redacts trailing URL", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for clean-first-URL delimiter escape regression.
+		cases := []struct {
+			name  string
+			input string
+			want  string
+		}{
+			{
+				name:  "newline escape",
+				input: `https://ok.test/a\nhttps://user:fake-pw@h2.test/b?sig=fake-secret`,
+				want:  `https://ok.test/a\nhttps://h2.test/b`,
+			},
+			{
+				name:  "unicode space escape",
+				input: `https://ok.test/a\u0020https://user:fake-pw@h2.test/b?sig=fake-secret`,
+				want:  `https://ok.test/a\u0020https://h2.test/b`,
+			},
+			{
+				name:  "double-escaped newline",
+				input: `https://ok.test/a\\nhttps://user:fake-pw@h2.test/b?sig=fake-secret`,
+				want:  `https://ok.test/a\\nhttps://h2.test/b`,
+			},
+		}
+
+		for _, tt := range cases {
+			t.Run(tt.name, func(t *testing.T) {
+				got := RedactText(tt.input)
+				assert.Equal(t, tt.want, got)
+				for _, secret := range []string{"user", "fake-pw", "sig=", "fake-secret"} {
+					assert.NotContains(t, got, secret)
+				}
+
+				classified := ServiceFromAzure(errors.New(tt.input), OpGetAgent)
+				msg := azdext.ErrorMessage(classified)
+				assert.Contains(t, msg, tt.want)
+				for _, secret := range []string{"user", "fake-pw", "sig=", "fake-secret"} {
+					assert.NotContains(t, msg, secret)
+				}
+			})
+		}
+	})
+
+	t.Run("JSON response body masks connection-string properties and scrubs connection strings in text", func(t *testing.T) {
+		//nolint:gosec // Synthetic credentials for JSON connection-string regression.
+		body := `{"connectionString":"Endpoint=sb://top.servicebus.windows.net/;SharedAccessKey=top-secret-key",` +
+			`"CONNECTION_STRING":"Endpoint=sb://upper.servicebus.windows.net/",` +
+			`"primary_connection_string":"DefaultEndpointsProtocol=https;AccountName=a;AccountKey=acct-secret==",` +
+			`"error":{"code":"InvalidConfig",` +
+			`"message":"failed Endpoint=sb://msg.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=msg-secret-key== and ` +
+			`Server=tcp:db.database.windows.net,1433;Database=app;User=admin;Password=sql-secret-pass; ` +
+			`(keeping Content-Type: application/json; charset=utf-8 and Endpoint=sb://ns/;EntityPath=queue)",` +
+			`"details":[{"secondaryConnectionString":"Endpoint=sb://nested.servicebus.windows.net/;SharedAccessKey=nested-secret",` +
+			`"nestedJson":"{\"connectionString\":\"Endpoint=sb://inner.servicebus.windows.net/;SharedAccessKey=inner-secret\"}"}]}}`
+
+		respErr := runtime.NewResponseError(&http.Response{
+			StatusCode: http.StatusBadRequest,
+			Status:     "400 Bad Request",
+			Header:     http.Header{"X-Ms-Request-Id": {"req-conn-1"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		})
+
+		got := ServiceFromAzure(respErr, OpCreateAgent)
+
+		var serviceErr *azdext.ServiceError
+		require.ErrorAs(t, got, &serviceErr)
+		assert.Contains(t, serviceErr.Message, `"connectionString": "REDACTED"`)
+		assert.Contains(t, serviceErr.Message, `"CONNECTION_STRING": "REDACTED"`)
+		assert.Contains(t, serviceErr.Message, `"primary_connection_string": "REDACTED"`)
+		assert.Contains(t, serviceErr.Message, `"secondaryConnectionString": "REDACTED"`)
+		assert.Contains(t, serviceErr.Message, "[redacted-connection-string]")
+		assert.Contains(t, serviceErr.Message, "Content-Type: application/json; charset=utf-8")
+		assert.Contains(t, serviceErr.Message, "Endpoint=sb://ns/;EntityPath=queue")
+		for _, secret := range []string{
+			"top.servicebus.windows.net", "top-secret-key",
+			"upper.servicebus.windows.net",
+			"acct-secret==",
+			"msg.servicebus.windows.net", "msg-secret-key==",
+			"db.database.windows.net", "sql-secret-pass",
+			"nested.servicebus.windows.net", "nested-secret",
+			"inner.servicebus.windows.net", "inner-secret",
+		} {
+			assert.NotContains(t, serviceErr.Message, secret, "leaked %q in %q", secret, serviceErr.Message)
+		}
+	})
+
 	t.Run("residual scrub removes short and percent-encoded secrets", func(t *testing.T) {
 		//nolint:gosec // Synthetic test credentials.
 		err := errors.New(

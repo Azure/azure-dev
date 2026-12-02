@@ -224,7 +224,7 @@ func (c *AgentClient) stateStoreRequest(
 	resp, err := c.pipeline.Do(req)
 	if err != nil {
 		err = exterrors.WrapPipelineError(resp, err, "sending state store request")
-		if method != http.MethodGet {
+		if method != http.MethodGet && !(resp == nil && exterrors.IsPreSendTransportError(err)) {
 			return &StateStoreWriteOutcomeUnknownError{Err: err}
 		}
 		return err

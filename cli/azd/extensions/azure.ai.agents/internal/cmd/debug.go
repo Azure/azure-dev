@@ -8,9 +8,9 @@ import (
 	"io"
 	"log"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"azureaiagent/internal/exterrors"
@@ -21,45 +21,20 @@ import (
 const (
 	responseErrorSeparator              = "--------------------------------------------------------------------------------"
 	redactedConnectionStringPlaceholder = "[redacted-connection-string]"
-	connectionStringKeyPattern          = `[A-Za-z][A-Za-z0-9_.-]*`
-	connectionStringValuePattern        = `(?:\\/|[^\s;"'<>\\])*`
-	connectionStringSegmentPattern      = `(?:(?i:SharedAccessSignature)=(?:(?i:SharedAccessSignature)[ \t]+)?` +
-		connectionStringValuePattern + `|` +
-		connectionStringKeyPattern + `=` + connectionStringValuePattern + `)`
 )
 
-var (
-	connectionStringJSONRegex = regexp.MustCompile(`("(?i:[\w-]*connection[_-]?string)"\s*:\s*)"(?:\\.|[^"\\])*"`)
-	rawConnectionStringRegex  = regexp.MustCompile(
-		connectionStringSegmentPattern + `(?:;[ \t]*` + connectionStringSegmentPattern + `)+;?`,
-	)
-	connectionStringKeyNormalizer = strings.NewReplacer("_", "", "-", "")
-	connectionStringSecretKeys    = []string{
-		"SharedAccessKey",
-		"SharedAccessSignature",
-		"AccountKey",
-		"AccessKey",
-		"Password",
-		"Pwd",
-		"Secret",
-		"ClientSecret",
-		"ApiKey",
-		"PrimaryKey",
-		"SecondaryKey",
-		"MasterKey",
-	}
-	safeResponseMetaPrefixes = []string{
-		"response ",
-		"error code",
-		"x-ms-request-id:",
-		"x-ms-correlation-request-id:",
-		"x-ms-client-request-id:",
-		"x-request-id:",
-		"request-id:",
-		"apim-request-id:",
-		"traceparent:",
-	}
-)
+var safeResponseMetaPrefixes = []string{
+	"response ",
+	"error code",
+	"request id:",
+	"x-ms-request-id:",
+	"x-ms-correlation-request-id:",
+	"x-ms-client-request-id:",
+	"x-request-id:",
+	"request-id:",
+	"apim-request-id:",
+	"traceparent:",
+}
 
 func sanitizeDebugLogMessage(event azcorelog.Event, msg string) string {
 	if event == azcorelog.EventResponseError {
@@ -69,52 +44,43 @@ func sanitizeDebugLogMessage(event azcorelog.Event, msg string) string {
 }
 
 func sanitizeGeneralDebugLog(msg string) string {
-	msg = connectionStringJSONRegex.ReplaceAllString(msg, `${1}"REDACTED"`)
-	msg = redactRawConnectionStrings(msg)
 	return exterrors.RedactText(msg)
 }
 
-// redactRawConnectionStrings redacts bounded semicolon-separated Azure-style
-// key=value connection strings that include a known secret key.
-func redactRawConnectionStrings(msg string) string {
-	return rawConnectionStringRegex.ReplaceAllStringFunc(msg, func(match string) string {
-		trimmed := strings.TrimRight(match, ".,)]}")
-		suffix := match[len(trimmed):]
-		if !hasConnectionStringSecretKey(trimmed) {
-			return match
-		}
-		return redactedConnectionStringPlaceholder + suffix
-	})
-}
-
-func hasConnectionStringSecretKey(span string) bool {
-	pairs := 0
-	hasSecret := false
-	for part := range strings.SplitSeq(span, ";") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		key, val, ok := strings.Cut(part, "=")
-		if !ok || key == "" {
-			return false
-		}
-		pairs++
-		if val != "" && isConnectionStringSecretKey(key) {
-			hasSecret = true
-		}
+func sanitizeStandardLogMessage(msg string) string {
+	if hasResponseErrorSeparator(msg) {
+		return sanitizeResponseErrorLog(msg)
 	}
-	return pairs >= 2 && hasSecret
+	return sanitizeGeneralDebugLog(msg)
 }
 
-func isConnectionStringSecretKey(key string) bool {
-	normalized := connectionStringKeyNormalizer.Replace(key)
-	for _, secretKey := range connectionStringSecretKeys {
-		if strings.EqualFold(normalized, secretKey) {
+func hasResponseErrorSeparator(msg string) bool {
+	for line := range strings.SplitSeq(msg, "\n") {
+		if strings.TrimSpace(line) == responseErrorSeparator {
 			return true
 		}
 	}
 	return false
+}
+
+type sanitizingLogWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (s *sanitizingLogWriter) Write(p []byte) (int, error) {
+	msg := string(p)
+	hadNewline := strings.HasSuffix(msg, "\n")
+	sanitized := sanitizeStandardLogMessage(strings.TrimSuffix(msg, "\n"))
+	if hadNewline {
+		sanitized += "\n"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := io.WriteString(s.w, sanitized); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // sanitizeResponseErrorLog strips raw response bodies from SDK error
@@ -192,9 +158,12 @@ func setupDebugLogging(flags *pflag.FlagSet) func() {
 		closeFile = func() { logFile.Close() } //nolint:gosec // best-effort cleanup of debug log file
 	}
 
-	log.SetOutput(w)
+	var writeMu sync.Mutex
+	log.SetOutput(&sanitizingLogWriter{mu: &writeMu, w: w})
 	azcorelog.SetListener(func(event azcorelog.Event, msg string) {
 		msg = sanitizeDebugLogMessage(event, msg)
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		fmt.Fprintf(w, "[%s] %s: %s\n", time.Now().Format(time.RFC3339), event, msg)
 	})
 

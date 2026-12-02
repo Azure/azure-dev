@@ -91,6 +91,21 @@ func (e *TelephonyWriteOutcomeUnknownError) Unwrap() error {
 	return e.Err
 }
 
+type telephonyRequestError struct {
+	err error
+}
+
+func (e *telephonyRequestError) Error() string {
+	return "sending telephony request failed"
+}
+
+func (e *telephonyRequestError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
 var (
 	telephonyPhoneNumberPattern = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
 	telephonyTargetNamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -492,7 +507,7 @@ func (c *AgentClient) gaTelephonyRequest(
 			(resp != nil && resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices) {
 			return "", &exterrors.ResponseReadError{Context: "reading telephony response body failed"}
 		}
-		return "", fmt.Errorf("sending telephony request failed")
+		return "", &telephonyRequestError{err: err}
 	}
 	defer resp.Body.Close()
 	expected := http.StatusOK

@@ -576,7 +576,10 @@ func resolveTasksTarget(
 					"deploy the service or supply --project-endpoint: %w", service, endpointErr)
 			}
 			projects[deploymentEndpoint] = true
-			if selected == "" {
+			// Prefer a completed match, but retain all project matches for the
+			// ambiguity check and reject names with only incomplete deployments.
+			if selected == "" || (strings.TrimSpace(values["AGENT_"+toServiceKey(selected)+"_VERSION"]) == "" &&
+				strings.TrimSpace(values["AGENT_"+toServiceKey(service)+"_VERSION"]) != "") {
 				selected = service
 			}
 		}

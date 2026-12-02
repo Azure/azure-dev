@@ -638,7 +638,7 @@ func (r *templatePlanResolver) recordOwningSubscription(kind, subscription strin
 }
 
 func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
-	if env.outputs != nil {
+	if env.outputs != nil && !r.skipFunctions {
 		return env.outputs
 	}
 	beforeSkipped := r.skippedCount
@@ -671,7 +671,7 @@ func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
 		}
 		result[name] = env.value(output)
 	}
-	if r.skippedCount == beforeSkipped {
+	if !r.skipFunctions && r.skippedCount == beforeSkipped {
 		env.outputs = result
 	}
 	return result
@@ -688,7 +688,7 @@ func valueMeetsMinLength(value any, minLen int) bool {
 	}
 }
 
-func (e *planEnvironment) requiredChildParameterBindings() planBindingMask {
+func (e *planEnvironment) requiredParameterBindings() planBindingMask {
 	var mask planBindingMask
 	definitions, _ := e.template["parameters"].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(definitions)) {
@@ -698,10 +698,12 @@ func (e *planEnvironment) requiredChildParameterBindings() planBindingMask {
 		}
 		if minLen, ok := definition["minLength"].(float64); ok && minLen >= 1 {
 			value := e.parameter(name)
-			if valueMeetsMinLength(value, int(minLen)) {
-				continue
+			if !valueMeetsMinLength(value, int(minLen)) {
+				mask |= planBindings(value)
 			}
-			mask |= planBindings(value)
+		}
+		if _, hasAllowed := definition["allowedValues"]; hasAllowed {
+			mask |= planBindings(e.parameter(name)) & (planBindingFederationRole | planBindingUnknown)
 		}
 	}
 	return mask
@@ -758,6 +760,7 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 	var mask planBindingMask
 	for _, node := range r.nodes {
 		if node.inactive {
+			mask |= planBindings(node.env.value(node.raw["condition"])) & planBindingFederationRole
 			continue
 		}
 		if node.missing != "" || node.raw["resources"] != nil {
@@ -784,7 +787,7 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 				}
 			}
 			if child != nil {
-				mask |= child.requiredChildParameterBindings()
+				mask |= child.requiredParameterBindings()
 				mask |= environmentBindings(child)
 			}
 			continue
@@ -793,6 +796,7 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 	}
 	if r.root != nil {
 		mask |= environmentBindings(r.root)
+		mask |= r.root.requiredParameterBindings() & (planBindingFederationRole | planBindingUnknown)
 	}
 	if len(r.unresolved) > 0 || len(r.unresolvedAccounts) > 0 {
 		mask |= planBindingUnknown

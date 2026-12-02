@@ -58,7 +58,10 @@ func planBindings(values ...any) planBindingMask {
 		case map[string]any:
 			for key, field := range current {
 				if strings.EqualFold(key, "copy") {
-					mask |= planBindingUnknown
+					loop, isObject := field.(map[string]any)
+					if _, hasInput := planObjectField(loop, "input"); !isObject || hasInput {
+						mask |= planBindingUnknown
+					}
 				}
 				mask |= planBindings(field)
 			}
@@ -349,7 +352,8 @@ func (e *planEnvironment) value(raw any) any {
 
 func (e *planEnvironment) variable(name string) any {
 	key := strings.ToLower(name)
-	if result, found := e.variables[key]; found {
+	cacheable := e.resolver == nil || !e.resolver.skipFunctions
+	if result, found := e.variables[key]; found && cacheable {
 		return result
 	}
 	if e.active[key] || len(e.active) >= 64 {
@@ -367,7 +371,7 @@ func (e *planEnvironment) variable(name string) any {
 	for variable, raw := range definitions {
 		if strings.EqualFold(variable, name) {
 			result := e.value(raw)
-			if e.resolver == nil || e.resolver.skippedCount == beforeSkipped {
+			if cacheable && (e.resolver == nil || e.resolver.skippedCount == beforeSkipped) {
 				e.variables[key] = result
 			}
 			return result
@@ -595,8 +599,12 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 		}
 	}
 	if name == "empty" && len(args) == 1 {
-		if unknown, ok := args[0].(planUnknown); ok && unknown.nonEmpty && unknown.bindings == 0 {
-			return false
+		if unknown, ok := args[0].(planUnknown); ok && unknown.nonEmpty {
+			// Identification can assume a non-empty role; dependency scans must retain its binding.
+			if unknown.bindings == 0 ||
+				unknown.bindings == planBindingFederationRole && e.resolver != nil && !e.resolver.skipFunctions {
+				return false
+			}
 		}
 	}
 	for _, arg := range args {

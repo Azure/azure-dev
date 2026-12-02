@@ -242,9 +242,10 @@ extends:
               # and AzureCLI@2 isolates AZURE_CONFIG_DIR per task.
               - task: AzureCLI@2
                 displayName: Run feature E2E live tests
-                # `go test -timeout` self-caps at 145 min — under this 150 min
-                # step budget — so tests exit cleanly before ADO force-kills the
-                # step.
+                # The script enforces a shared 145 min wall-clock budget across
+                # all discovered packages (via per-package `go test -timeout`),
+                # staying under this 150 min step cap so tests honoring
+                # `t.Deadline()` can finish before ADO force-kills the step.
                 timeoutInMinutes: 150
                 inputs:
                   azureSubscription: ${{ parameters.serviceConnection }}
@@ -283,11 +284,42 @@ extends:
                     echo "Discovered feature E2E test files:"
                     echo "$test_files"
 
-                    # -count=1 disables Go's test cache (live tests must always
-                    # re-run); -p 1 runs packages sequentially to avoid
-                    # subscription and model-quota contention.
-                    go test -count=1 -p 1 -timeout 145m -v ./tests/feature-e2e/... 2>&1 \
-                      | tee "$(Build.ArtifactStagingDirectory)/logs/feature-e2e.log"
+                    # Discover runnable test packages explicitly so we can
+                    # enforce a shared 145 min wall-clock budget across all
+                    # packages (`go test -timeout` applies per test binary, not
+                    # across `./...`). Assign first so set -e catches go list
+                    # errors.
+                    pkg_list="$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./tests/feature-e2e/...)"
+                    mapfile -t packages < <(printf '%s\n' "$pkg_list" | sed '/^$/d' | sort)
+                    if [ "${#packages[@]}" -eq 0 ]; then
+                      echo "##vso[task.logissue type=warning]No runnable Go test packages found under tests/feature-e2e; skipping test execution."
+                      exit 0
+                    fi
+
+                    log_file="$(Build.ArtifactStagingDirectory)/logs/feature-e2e.log"
+                    : > "$log_file"
+
+                    # Run packages sequentially to avoid subscription and
+                    # model-quota contention, deducting elapsed wall-clock time
+                    # from the shared 145 min suite budget. -count=1 disables
+                    # Go's test cache so live tests always re-run.
+                    suite_budget_seconds=$((145 * 60))
+                    exit_code=0
+                    for pkg in "${packages[@]}"; do
+                      remaining=$((suite_budget_seconds - SECONDS))
+                      if [ "$remaining" -le 0 ]; then
+                        echo "##vso[task.logissue type=error]Aggregate 145m test budget exhausted before running $pkg." | tee -a "$log_file"
+                        exit_code=1
+                        break
+                      fi
+
+                      echo "=== Running $pkg (timeout: ${remaining}s) ===" | tee -a "$log_file"
+                      if ! go test -count=1 -timeout "${remaining}s" -v "$pkg" 2>&1 | tee -a "$log_file"; then
+                        exit_code=1
+                      fi
+                    done
+
+                    exit "$exit_code"
                 env:
                   AZURE_AI_AGENTS_E2E_LIVE: "1"
                   E2E_LOCATION: eastus2

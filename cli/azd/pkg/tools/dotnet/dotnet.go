@@ -29,6 +29,9 @@ const (
 	SingleFileAspireHostName = "apphost.cs"
 	// AspireSdkDirective is the SDK directive that must be present in single-file Aspire AppHosts
 	AspireSdkDirective = "#:sdk Aspire.AppHost.Sdk"
+	// AspireAppHostPackageID is the package that current single-file Aspire AppHosts reference with a
+	// "#:package" directive instead of the obsolete AspireSdkDirective.
+	AspireAppHostPackageID = "Aspire.Hosting.AppHost"
 )
 
 // DotNetProjectExtensions lists all valid .NET project file extensions
@@ -556,7 +559,8 @@ func (cli *Cli) IsAspireHostProject(ctx context.Context, projectPath string) (bo
 // A file-based Aspire AppHost must meet all of these conditions:
 // 1. File name: Must be named apphost.cs (case-insensitive) - verified by caller
 // 2. No sibling .NET project files: The directory must NOT contain .csproj, .fsproj, or .vbproj files
-// 3. SDK Directive: Must contain the AspireSdkDirective in the file content
+// 3. Aspire directive: Must contain the AspireSdkDirective, or a "#:package" directive for
+// AspireAppHostPackageID (with or without a version), in the file content
 func (cli *Cli) IsSingleFileAspireHost(filePath string) (bool, error) {
 	// Verify filename as a safety check (case-insensitive)
 	fileName := filepath.Base(filePath)
@@ -583,7 +587,27 @@ func (cli *Cli) IsSingleFileAspireHost(filePath string) (bool, error) {
 		return false, fmt.Errorf("reading file '%s': %w", filePath, err)
 	}
 
-	return strings.Contains(string(content), AspireSdkDirective), nil
+	return strings.Contains(string(content), AspireSdkDirective) ||
+		hasAspireAppHostPackageDirective(string(content)), nil
+}
+
+// hasAspireAppHostPackageDirective reports whether content has a "#:package Aspire.Hosting.AppHost" directive, as
+// used by current single-file AppHosts. The version ("@<version>") is optional, since it can come from central
+// package management, and the package ID is matched case-insensitively.
+func hasAspireAppHostPackageDirective(content string) bool {
+	for line := range strings.Lines(content) {
+		directive, ok := strings.CutPrefix(strings.TrimSpace(line), "#:package")
+		if !ok || directive == "" || (directive[0] != ' ' && directive[0] != '\t') {
+			continue
+		}
+
+		packageID, _, _ := strings.Cut(strings.TrimSpace(directive), "@")
+		if strings.EqualFold(strings.TrimSpace(packageID), AspireAppHostPackageID) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func NewCli(commandRunner exec.CommandRunner) *Cli {

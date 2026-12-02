@@ -10,6 +10,7 @@ import (
 	"iter"
 	"log"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/azure/azure-dev/cli/azd/internal/mapper"
@@ -24,6 +25,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/github"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -204,13 +206,13 @@ func (s *projectService) Get(ctx context.Context, req *azdext.EmptyRequest) (*az
 		if errors.Is(err, azdcontext.ErrNoProject) {
 			reason = azdext.ProjectErrorReasonNotFound
 		}
-		return nil, withProjectErrorReason(err, reason)
+		return nil, withProjectErrorReason(ctx, err, reason)
 	}
 
 	var project *azdext.ProjectConfig
 	if err := mapper.WithResolver(s.envResolver()).Convert(projectConfig, &project); err != nil {
 		return nil, withProjectErrorReason(
-			fmt.Errorf("converting project config to proto: %w", err), azdext.ProjectErrorReasonReadFailed)
+			ctx, fmt.Errorf("converting project config to proto: %w", err), azdext.ProjectErrorReasonReadFailed)
 	}
 
 	return &azdext.GetProjectResponse{
@@ -218,7 +220,11 @@ func (s *projectService) Get(ctx context.Context, req *azdext.EmptyRequest) (*az
 	}, nil
 }
 
-func withProjectErrorReason(err error, reason string) error {
+func withProjectErrorReason(ctx context.Context, err error, reason string) error {
+	if !slices.Contains(metadata.ValueFromIncomingContext(ctx, azdext.ProjectErrorInfoMetadataKey), "1") {
+		return err
+	}
+
 	mapped := mapHostError(err)
 	st := status.Convert(mapped)
 	withDetails, detailErr := st.WithDetails(&errdetails.ErrorInfo{

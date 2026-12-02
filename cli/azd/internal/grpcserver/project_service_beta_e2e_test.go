@@ -119,13 +119,22 @@ func TestServerE2E_ProjectGetErrorInfo(t *testing.T) {
 			server := NewProjectService(projectContext, nil, nil, projectConfig, nil, nil)
 			client, ctx := dialProjectSDK(t, startProjectE2EServer(t, server))
 
-			_, stableErr := client.Project().Get(ctx, &azdext.EmptyRequest{})
-			_, betaErr := client.ProjectBeta().Get(ctx, &v1beta.EmptyRequest{})
-			for _, err := range []error{stableErr, betaErr} {
-				st, ok := status.FromError(err)
+			_, stableLegacyErr := client.Project().Get(ctx, &azdext.EmptyRequest{})
+			_, betaLegacyErr := client.ProjectBeta().Get(ctx, &v1beta.EmptyRequest{})
+			optIn := azdext.WithProjectErrorInfo(ctx)
+			_, stableErr := client.Project().Get(optIn, &azdext.EmptyRequest{})
+			_, betaErr := client.ProjectBeta().Get(optIn, &v1beta.EmptyRequest{})
+			for _, pair := range [][2]error{{stableLegacyErr, stableErr}, {betaLegacyErr, betaErr}} {
+				legacy, ok := status.FromError(pair[0])
 				require.True(t, ok)
-				require.Equal(t, codes.Unknown, st.Code())
-				require.Contains(t, st.Message(), tt.message)
+				require.Equal(t, codes.Unknown, legacy.Code())
+				require.Contains(t, legacy.Message(), tt.message)
+				require.Empty(t, legacy.Details(), "legacy clients require a detail-free status")
+
+				st, ok := status.FromError(pair[1])
+				require.True(t, ok)
+				require.Equal(t, legacy.Code(), st.Code())
+				require.Equal(t, legacy.Message(), st.Message())
 				details := st.Details()
 				require.Len(t, details, 1)
 				info, ok := details[0].(*errdetails.ErrorInfo)
@@ -133,7 +142,6 @@ func TestServerE2E_ProjectGetErrorInfo(t *testing.T) {
 				require.Equal(t, "azd.project", info.GetDomain())
 				require.Equal(t, tt.reason, azdext.ProjectErrorReason(st))
 			}
-			require.Equal(t, status.Convert(stableErr).Message(), status.Convert(betaErr).Message())
 		})
 	}
 }

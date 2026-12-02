@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -62,11 +63,7 @@ func Test_ProjectService_NoProject(t *testing.T) {
 	importManager := project.NewImportManager(&project.DotNetImporter{})
 	service := NewProjectService(lazyAzdContext, nil, nil, lazyProjectConfig, importManager, ghCli)
 	_, err := service.Get(*mockContext.Context, &azdext.EmptyRequest{})
-	st, ok := status.FromError(err)
-	require.True(t, ok)
-	require.Equal(t, codes.Unknown, st.Code())
-	require.Equal(t, azdcontext.ErrNoProject.Error(), st.Message())
-	require.Equal(t, azdext.ProjectErrorReasonNotFound, azdext.ProjectErrorReason(st))
+	require.ErrorIs(t, err, azdcontext.ErrNoProject)
 }
 
 func TestProjectGetPreservesExistingStatus(t *testing.T) {
@@ -76,7 +73,8 @@ func TestProjectGetPreservesExistingStatus(t *testing.T) {
 	service := &projectService{
 		lazyProjectConfig: lazy.NewLazy(func() (*project.ProjectConfig, error) { return nil, original.Err() }),
 	}
-	_, err = service.Get(t.Context(), &azdext.EmptyRequest{})
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("azd-project-error-info", "1"))
+	_, err = service.Get(ctx, &azdext.EmptyRequest{})
 	st, ok := status.FromError(err)
 	require.True(t, ok)
 	require.Equal(t, original.Code(), st.Code())

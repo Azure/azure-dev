@@ -28,7 +28,7 @@ trigger: none
 pr: none
 
 schedules:
-  # Daily at 00:00 UTC (08:00 Asia/Shanghai, UTC+8).
+  # Daily at 00:00 UTC.
   - cron: "0 0 * * *"
     displayName: Daily live feature E2E
     branches:

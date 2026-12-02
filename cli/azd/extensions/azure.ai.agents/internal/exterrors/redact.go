@@ -1791,6 +1791,7 @@ func SafeErrorMessage(err error) string {
 			return ""
 		}
 		msg, bodyBounded := safeResponseErrorMessageWithBodyState(respErr)
+		//nolint:errorlint // Direct identity, not errors.Is.
 		if err == respErr || !bodyBounded {
 			return msg
 		}
@@ -1805,6 +1806,7 @@ func SafeErrorMessage(err error) string {
 		}
 		if authErr.RawResponse != nil {
 			msg, bodyBounded := safeHTTPResponseMessageWithBodyState(authErr.RawResponse, "", false)
+			//nolint:errorlint // Direct identity, not errors.Is.
 			if err == authErr || !bodyBounded {
 				return msg
 			}

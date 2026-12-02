@@ -7,7 +7,6 @@ Current maturity status of Azure Developer CLI features. See [Feature Stages](..
 | Feature | Stage |
 |---|---|
 | `add` | Beta |
-| [`ai agent tasks list/show` (extension)](../../cli/azd/extensions/azure.ai.agents/README.md#tasks-inspection) | Stable (CLI; service availability and permissions still apply) |
 | `auth` | Stable |
 | `config` | Stable |
 | `deploy` | Stable |

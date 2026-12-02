@@ -1322,7 +1322,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 		"Existing ACR ARM resource ID for source builds in a new Foundry project (same subscription only)",
 	)
 	previewFlag(cmd, "acr-resource-id", featureflags.FoundryACRReuse)
-	previewHelp(cmd, featureflags.FoundryACRReuse, []string{initACRHelp}, nil)
+	previewHelp(cmd, featureflags.FoundryACRReuse, []string{initACRHelp})
 	acrConnectionUsage := "Foundry Azure Container Registry connection name to use for an existing project; " +
 		"incompatible with code deploy"
 	cmd.Flags().StringVar(&flags.acrConnection, "acr-connection", "",
@@ -1406,7 +1406,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 		agent_api.ManagedAgentHarnessMicrosoftCopilot, agent_api.ManagedAgentHarnessGitHubCopilot)
 	previewFlagUsage(cmd, "instructions", featureflags.ManagedHarness,
 		"System instructions for a prompt agent. Written to azure.yaml; not supported for hosted agents.")
-	previewHelp(cmd, featureflags.A2A, []string{initA2AHelp}, nil)
+	previewHelp(cmd, featureflags.A2A, []string{initA2AHelp})
 	cmd.Flags().StringVar(&flags.infra, "infra", "",
 		"Eject infrastructure-as-code from azure.yaml. Existing infrastructure is preserved and "+
 			"Foundry files are generated as a separate infra/foundry layer. "+

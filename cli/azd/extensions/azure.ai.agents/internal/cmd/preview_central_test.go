@@ -129,8 +129,6 @@ func TestPreviewLocalValidationPrecedesGate(t *testing.T) {
 			exterrors.CodeInvalidParameter, `unsupported --infra value "bogus"`},
 		{[]string{"invoke", "--no-wait", "--environment", "", "hi"}, exterrors.CodeConflictingArguments,
 			"--no-wait requires --long-running"},
-		{[]string{"invoke", "--long-running", "hi"}, exterrors.CodeFeatureNotEnabled,
-			`preview feature "agents.long_running" is disabled`},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			clearPreviewProcess(t)
@@ -146,7 +144,12 @@ func TestPreviewLocalValidationPrecedesGate(t *testing.T) {
 			if tc.message != "" {
 				require.Equal(t, tc.message, localErr.Message)
 			}
-			require.Zero(t, env.reads.Load())
+			if tc.args[0] == "invoke" {
+				// GA invoke reaches root project-context telemetry before local validation.
+				require.EqualValues(t, 1, env.reads.Load())
+			} else {
+				require.Zero(t, env.reads.Load())
+			}
 			entries, err := os.ReadDir(".")
 			require.NoError(t, err)
 			require.Empty(t, entries)
@@ -284,10 +287,10 @@ func TestRequiredPreviewFeatures(t *testing.T) {
 		{[]string{"init", "--harness", "unknown"}, none},
 		{[]string{"init", "--kind", "prompt-voice", "--voice", "v", "--harness", "microsoft_copilot_preview"},
 			[]featureflags.Feature{featureflags.ManagedHarness}},
-		{[]string{"invoke", "--long-running"}, []featureflags.Feature{featureflags.LongRunning}},
+		{[]string{"invoke", "--long-running"}, none},
 		{[]string{"invoke", "--long-running=false"}, none},
-		{[]string{"invoke", "--no-wait"}, []featureflags.Feature{featureflags.LongRunning}},
-		{[]string{"invoke", "--long-running", "--no-wait"}, []featureflags.Feature{featureflags.LongRunning}},
+		{[]string{"invoke", "--no-wait"}, none},
+		{[]string{"invoke", "--long-running", "--no-wait"}, none},
 		{[]string{"invoke", "--protocol", "responses"}, none},
 		{[]string{"invocations", "show"}, none},
 		{[]string{"invocations", "follow"}, none},
@@ -347,10 +350,6 @@ func TestPreviewHelpHiddenWhenOff(t *testing.T) {
 		path   []string
 		absent []string
 	}{
-		{nil, []string{"\n  invocations"}},
-		{[]string{"invoke"}, []string{
-			"--long-running", "--no-wait", "Long-running Invocations", "Run the long task",
-		}},
 		{[]string{"add"}, []string{"alpha.agents"}},
 	} {
 		t.Run(strings.Join(tc.path, "_"), func(t *testing.T) {
@@ -375,9 +374,6 @@ func TestPreviewHelpShownPerFeature(t *testing.T) {
 		present []string
 		absent  []string
 	}{
-		{featureflags.LongRunning, []string{"invoke"},
-			[]string{"--long-running", "--no-wait", "Long-running Invocations", "Run the long task"}, nil},
-		{featureflags.LongRunning, nil, []string{"\n  invocations"}, nil},
 		{featureflags.ManagedHarness, []string{"init"},
 			[]string{"including one using --harness", "--harness string"}, nil},
 	} {
@@ -451,19 +447,19 @@ func TestPreviewHelpIgnoresHostAndEnvironmentSelection(t *testing.T) {
 	clearPreviewProcess(t)
 	t.Chdir(t.TempDir())
 	_, env := startPreviewCommandServer(t, map[string]any{
-		"agents": map[string]any{"long_running": "on"},
+		"agents": map[string]any{"a2a": "on"},
 	}, nil, nil)
 	text, err := executeRoot(t, "invoke", "-e", "help-env", "--help")
 	require.NoError(t, err)
-	require.NotContains(t, text, "--long-running")
+	require.NotContains(t, text, "--a2a-version")
 	require.Contains(t, text, "Voice Agents")
 	require.Zero(t, env.reads.Load())
 
 	t.Setenv("AZD_ENVIRONMENT", "host-env")
-	t.Setenv(featureflags.LongRunning.EnvVar, "true")
+	t.Setenv(featureflags.A2A.EnvVar, "true")
 	text, err = executeRoot(t, "invoke", "--help")
 	require.NoError(t, err)
-	require.Contains(t, text, "--long-running")
+	require.Contains(t, text, "--a2a-version")
 	require.Zero(t, env.reads.Load())
 }
 
@@ -471,10 +467,10 @@ func TestPreviewHelpNeedsNoHost(t *testing.T) {
 	clearPreviewProcess(t)
 	t.Setenv("AZD_SERVER", "127.0.0.1:1")
 	t.Setenv("AZD_ACCESS_TOKEN", "test-token")
-	t.Setenv(featureflags.LongRunning.EnvVar, "true")
+	t.Setenv(featureflags.A2A.EnvVar, "true")
 	text, err := executeRoot(t, "invoke", "--help")
 	require.NoError(t, err)
-	require.Contains(t, text, "--long-running")
+	require.Contains(t, text, "--a2a-version")
 	require.Contains(t, text, "Voice Agents")
 }
 

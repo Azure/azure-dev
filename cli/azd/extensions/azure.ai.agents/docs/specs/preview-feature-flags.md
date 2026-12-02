@@ -227,6 +227,19 @@ The Projects extension owns `microsoft.foundry`. Its `Deploy` and `Preview` meth
 
 Provider initialization, infrastructure state and parameter queries, synthesis, lifecycle hooks, and Bicep eject do not check the BYO AKS switch. BYO AKS infrastructure uses the standard Foundry `azd down` path without requiring the switch, including its confirmation, `--force` behavior, and target resource-group deletion.
 
+### Tasks inspection policy
+
+`tasks list` and `tasks show <task-id>` are generally available without a CLI
+preview gate. Discovery, help, and operations ignore the legacy
+`AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` variable (unset, false, invalid, or true)
+and emit no preview notice. Pure local argument validation still runs before
+target resolution, authentication, and service access.
+
+Tasks are read-only service resources, not aliases for Responses invocations or
+invocation lifecycle commands. CLI availability does not grant service-side access,
+permissions, or protocol support. The Tasks service wire contract, including its
+`Foundry-Features: Routines=V2Preview` request header, is unchanged.
+
 ### A2A compatibility policy
 
 Init offers `a2a` only with this preview on. Explicit parsed selections, including
@@ -333,8 +346,9 @@ Extension metadata and shell completion are built from the complete static tree.
 
 An explicit HTTP `--agent-endpoint` carries no kind or harness information. It remains unclassified, with no additional authenticated definition lookup, so managed-harness enforcement cannot cover that route. Text invoke does not accept voice WebSocket endpoints.
 
-Read, show, endpoint discovery, invocation show/follow/cancel, delete, and down
-retain access when agent-kind opt-ins are disabled. BYO AKS infrastructure
+Existing read, show, endpoint discovery, invocation show/follow/cancel, delete, and down
+retain access when agent-kind opt-ins are disabled. Tasks list/show inspection
+is also available unconditionally. BYO AKS infrastructure
 state and parameter queries, Bicep eject, and teardown do not require its
 switch; teardown follows the standard Foundry
 `azd down` path and deletes the target resource group with all resources inside

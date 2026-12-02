@@ -5,11 +5,11 @@
 ## Status and goal
 
 - **Component:** `cli/azd/extensions/azure.ai.agents`
-- **Scope:** Independent, default-off agent previews, BYO AKS initialization/adoption/provisioning/preview, retained RBAC warnings, and the shared Foundry existing-ACR-reuse gate. Voice is GA and is not gated.
+- **Scope:** Independent, default-off agent previews, BYO AKS initialization/adoption/provisioning/preview, retained RBAC warnings, and the shared Foundry existing-ACR-reuse gate. Voice and long-running invocation are GA and are not gated.
 
 Keep preview opt-in decisions inside the owning extensions until the extension framework supports discovery and evaluation. The Agents extension owns its private preview evaluator; the Projects extension independently checks the shared BYO AKS switch for provisioning and provisioning preview when effective AKS hosting is enabled. Use the canonical `AZD_ALPHA_ENABLE_<NAME>` syntax so a future framework implementation can honor the same variables. General hosted agents and plain prompt functionality without new ACR reuse intent are not gated.
 
-Managed harness means `kind: prompt` with harness type `microsoft_copilot_preview` or legacy `github_copilot_preview`. Voice, prompt-voice, and hosted definitions advertising `invocations_ws` or `voice_conversation_engine` are available unconditionally. Long-running means starting a background Responses invocation through `--long-running` or `--no-wait`, not ordinary invocation lifecycle commands.
+Managed harness means `kind: prompt` with harness type `microsoft_copilot_preview` or legacy `github_copilot_preview`. Voice, prompt-voice, and hosted definitions advertising `invocations_ws` or `voice_conversation_engine` are available unconditionally. Long-running Responses invocation through `--long-running` / `--no-wait` and the `invocations` lifecycle group are available unconditionally, with flags, help blocks, and command discovery always visible. Remote Responses-only execution, `--no-wait` dependencies, incompatible-option validation, and lifecycle protocol restrictions remain unchanged; see [the invocation contract](long-running-agent-invoke.md).
 
 ## Ownership and code organization
 
@@ -85,7 +85,6 @@ if err := featureflags.RequireWithWriter(featureflags.ManagedHarness, out); err 
 | Declaration | Feature ID | Process environment key | Scope |
 | --- | --- | --- | --- |
 | `ManagedHarness` | `agents.managed_harness` | `AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS` | Prompt agents that run on a Copilot harness |
-| `LongRunning` | `agents.long_running` | `AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` | Long-running Responses invocations |
 | `A2A` | `agents.a2a` | `AZD_ALPHA_ENABLE_AGENTS_A2A` | A2A init selection, explicit wire versions, and the 1.0 message default |
 | `MemorySnapshot` | `agents.memory_snapshot` | `AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT` | Hosted agent memory snapshots |
 | `BYOAKS` | `agents.byo_aks` | `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS` | Existing AKS project initialization, adoption, provisioning, and provisioning preview |
@@ -294,11 +293,10 @@ Normal project configuration, deployment environments, runtime settings, and com
 
 | Annotation | Placed on | Effect |
 | --- | --- | --- |
-| `previewFlag(cmd, name, feature)` | `invoke --long-running`, `invoke --no-wait`, `invoke --a2a-version`, `init --acr-resource-id` | Setting the flag requires the feature (a bool only when true). The flag is hidden while the feature is off |
+| `previewFlag(cmd, name, feature)` | `invoke --a2a-version`, `init --acr-resource-id` | Setting the flag requires the feature (a bool only when true). The flag is hidden while the feature is off |
 | `previewFlag(cmd, name, feature, values...)` | `init --harness microsoft_copilot_preview` or `github_copilot_preview`, `init --protocol a2a` | Only the listed values require the feature, including repeated or comma-separated slice values. The flag stays visible |
 | `previewCommand(cmd, feature)` | none today | The command and its children require the feature and are hidden while off |
-| `discoverCommand(cmd, feature)` | `invocations` | Hidden from help while off. The group and its subcommands still run |
-| `previewHelp(cmd, feature, long, examples)` | Long-running and A2A version help blocks | The blocks are removed while off |
+| `previewHelp(cmd, feature, long)` | A2A version help blocks | The blocks are removed while off |
 | `previewHelpText(cmd, feature, onText, offText)` | Existing inline preview mentions in command descriptions | Replaces the text only while off; enabled help retains its original wording |
 | `previewFlagUsage(cmd, name, feature, usage)` | `init --protocol`, `--instructions` | The flag keeps working. Its usage omits the feature while off |
 | `gateAgentServices(cmd)` | `invoke`, `run`, `optimize deploy`, `optimize apply`, `endpoint update` | Marks the context so shared selectors classify every selected agent service |
@@ -333,7 +331,7 @@ Extension metadata and shell completion are built from the complete static tree.
 
 ## Enforcement limits
 
-An explicit HTTP `--agent-endpoint` carries no kind or harness information. It remains unclassified, with no additional authenticated definition lookup, so managed-harness enforcement cannot cover that route. The deterministic long-running check applies to every endpoint before invocation, authentication, or conversation/session persistence. Text invoke does not accept voice WebSocket endpoints.
+An explicit HTTP `--agent-endpoint` carries no kind or harness information. It remains unclassified, with no additional authenticated definition lookup, so managed-harness enforcement cannot cover that route. Text invoke does not accept voice WebSocket endpoints.
 
 Read, show, endpoint discovery, invocation show/follow/cancel, delete, and down
 retain access when agent-kind opt-ins are disabled. BYO AKS infrastructure

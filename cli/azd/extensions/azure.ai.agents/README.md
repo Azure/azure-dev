@@ -17,12 +17,11 @@ requirements, and Bicep/Terraform ejection and cleanup semantics.
 
 ## Preview feature switches
 
-All seven preview capabilities are off by default. Each switch is controlled independently.
+All six preview capabilities are off by default. Each switch is controlled independently.
 
 | Feature ID | Scope | Environment variable |
 | --- | --- | --- |
 | `agents.managed_harness` | Prompt agents using `microsoft_copilot_preview` or legacy `github_copilot_preview` harnesses | `AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS` |
-| `agents.long_running` | Starting background Responses invocations with `--long-running` / `--no-wait` | `AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` |
 | `agents.a2a` | A2A init selection, explicit wire versions, and the 1.0 message default; existing A2A 0.3 invocation remains available without opt-in | `AZD_ALPHA_ENABLE_AGENTS_A2A` |
 | `agents.memory_snapshot` | Hosted agent memory snapshot opt-in | `AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT` |
 | `agents.byo_aks` | [Existing AKS project initialization, adoption, provisioning, and provisioning preview](../azure.ai.projects/README.md#existing-aks-hosting) | `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS` |
@@ -33,7 +32,6 @@ Override a switch in your shell or CI before running azd:
 
 ```bash
 export AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS=true
-export AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING=true
 export AZD_ALPHA_ENABLE_AGENTS_A2A=true
 export AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT=true
 export AZD_ALPHA_ENABLE_AGENTS_BYO_AKS=true
@@ -64,8 +62,7 @@ Root help always lists the canonical switches and their scopes. While a
 feature is off, its command-specific flags and help sections are hidden.
 Enabling a feature preserves the existing help without adding new text or
 revealing flags that were already hidden, including `--harness`.
-This covers `invoke --long-running`, `invoke --no-wait`, and the
-`invocations` group. Hidden commands still run. Using a disabled preview fails with a
+Hidden commands still run. Using a disabled preview fails with a
 `feature_not_enabled` error that names the preview feature ID and suggests
 setting its canonical variable to `true` in the shell or CI.
 
@@ -98,7 +95,7 @@ in final output and JSON `messages`.
 
 - An explicit HTTP `--agent-endpoint` stays unclassified. The extension does
   not query its remote definition, so the managed harness check does not cover
-  that route. The long-running check still applies. Text invoke does not
+  that route. Text invoke does not
   accept voice WebSocket endpoints.
 - Agent read and cleanup commands stay available with agent-kind previews off. This includes
   show, endpoint show, invocations show, follow, and cancel, delete, and down.
@@ -1023,6 +1020,27 @@ Use `--output raw` to inspect the complete HTTP response and JSON-RPC envelope.
 
 A2A hosted-agent session affinity is service-controlled, even with a session or
 context ID. In-memory task stores may return `TaskNotFound` on later requests.
+
+## Long-running invocations
+
+Long-running agent invocation is generally available without a preview opt-in.
+`invoke --long-running`, `invoke --no-wait`, and the `invocations` command group
+are always discoverable in help. This graduation applies to the CLI capability;
+service, protocol, subscription, and regional availability requirements remain unchanged.
+
+```bash
+azd ai agent invoke "Hello" --long-running --no-wait
+azd ai agent invocations show
+azd ai agent invocations follow
+azd ai agent invocations cancel
+```
+
+`--long-running` continues service-side execution after disconnection and remains
+remote Responses-only. `--no-wait` requires `--long-running` and returns after
+receiving the Response ID. Explicit `--timeout` and `--output raw` remain
+unsupported with `--long-running`. Lifecycle protocol support, authentication,
+ID selection, persistence, replay, and cancellation behavior are unchanged; see
+[long-running invocation primitives](docs/specs/long-running-agent-invoke.md).
 
 ## Invoke latency diagnostics
 

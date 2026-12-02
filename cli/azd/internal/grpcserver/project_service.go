@@ -22,9 +22,8 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 	"github.com/azure/azure-dev/cli/azd/pkg/templates"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/github"
-	"google.golang.org/grpc"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -201,24 +200,36 @@ func (s *projectService) serviceConfig(cfg config.Config, serviceName string) (c
 func (s *projectService) Get(ctx context.Context, req *azdext.EmptyRequest) (*azdext.GetProjectResponse, error) {
 	projectConfig, err := s.lazyProjectConfig.GetValue()
 	if err != nil {
-		reason := "read_failed"
+		reason := azdext.ProjectErrorReasonReadFailed
 		if errors.Is(err, azdcontext.ErrNoProject) {
-			reason = "not_found"
+			reason = azdext.ProjectErrorReasonNotFound
 		}
-		// Keep the legacy status and message for clients that depend on them.
-		_ = grpc.SetTrailer(ctx, metadata.Pairs("azd-project-get-error", reason))
-		return nil, err
+		return nil, withProjectErrorReason(err, reason)
 	}
 
 	var project *azdext.ProjectConfig
 	if err := mapper.WithResolver(s.envResolver()).Convert(projectConfig, &project); err != nil {
-		_ = grpc.SetTrailer(ctx, metadata.Pairs("azd-project-get-error", "read_failed"))
-		return nil, fmt.Errorf("converting project config to proto: %w", err)
+		return nil, withProjectErrorReason(
+			fmt.Errorf("converting project config to proto: %w", err), azdext.ProjectErrorReasonReadFailed)
 	}
 
 	return &azdext.GetProjectResponse{
 		Project: project,
 	}, nil
+}
+
+func withProjectErrorReason(err error, reason string) error {
+	mapped := mapHostError(err)
+	st := status.Convert(mapped)
+	withDetails, detailErr := st.WithDetails(&errdetails.ErrorInfo{
+		Domain: azdext.ProjectErrorDomain,
+		Reason: reason,
+	})
+	if detailErr != nil {
+		log.Printf("failed to attach project ErrorInfo to gRPC status: %v", detailErr)
+		return mapped
+	}
+	return withDetails.Err()
 }
 
 // envResolver returns a resolver backed by the environment for the current session (honoring

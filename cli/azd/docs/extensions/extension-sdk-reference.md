@@ -738,10 +738,17 @@ gRPC client connecting to the azd framework. Auto-discovers the socket via
 
 Always call `defer client.Close()` after creation.
 
-`Project().Get()` and `ProjectBeta().Get()` can return the `azd-project-get-error`
-gRPC trailer on failure: `not_found` means there is no project, and `read_failed`
-means the host could not read or convert the project configuration. The RPC
-status and message are unchanged. Older hosts may omit the trailer.
+`Project().Get()` and `ProjectBeta().Get()` can return a `google.rpc.ErrorInfo`
+status detail in the `azd.project` domain. Extract it from the returned error
+with `azdext.ProjectErrorReason(status.Convert(err))`:
+
+- `PROJECT_NOT_FOUND`: project discovery found no project.
+- `PROJECT_READ_FAILED`: project loading or conversion failed. Use the existing
+  status message to diagnose the underlying failure.
+
+The detail does not change the RPC status code, message, or existing details.
+Older hosts may omit it. A missing or unrecognized reason is inconclusive;
+do not treat it as `PROJECT_NOT_FOUND`.
 
 #### Service configuration persistence
 

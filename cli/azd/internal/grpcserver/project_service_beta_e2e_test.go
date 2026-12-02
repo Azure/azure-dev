@@ -18,6 +18,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -83,7 +84,7 @@ func dialProjectSDK(t *testing.T, serverInfo *ServerInfo) (*azdext.AzdClient, co
 	return client, azdext.WithAccessToken(t.Context(), accessToken)
 }
 
-func TestServerE2E_ProjectGetErrorTrailer(t *testing.T) {
+func TestServerE2E_ProjectGetErrorInfo(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name     string
@@ -91,11 +92,11 @@ func TestServerE2E_ProjectGetErrorTrailer(t *testing.T) {
 		reason   string
 		message  string
 	}{
-		{name: "missing project", reason: "not_found", message: azdcontext.ErrNoProject.Error()},
-		{name: "invalid project", manifest: "name: [", reason: "read_failed", message: "parsing project file"},
+		{name: "missing project", reason: "PROJECT_NOT_FOUND", message: azdcontext.ErrNoProject.Error()},
+		{name: "invalid project", manifest: "name: [", reason: "PROJECT_READ_FAILED", message: "parsing project file"},
 		{
 			name: "conversion failure", manifest: "name: test\nresourceGroup: '${'\n",
-			reason: "read_failed", message: "converting project config to proto",
+			reason: "PROJECT_READ_FAILED", message: "converting project config to proto",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,16 +119,21 @@ func TestServerE2E_ProjectGetErrorTrailer(t *testing.T) {
 			server := NewProjectService(projectContext, nil, nil, projectConfig, nil, nil)
 			client, ctx := dialProjectSDK(t, startProjectE2EServer(t, server))
 
-			var stableTrailers, betaTrailers metadata.MD
-			_, stableErr := client.Project().Get(ctx, &azdext.EmptyRequest{}, grpc.Trailer(&stableTrailers))
-			_, betaErr := client.ProjectBeta().Get(ctx, &v1beta.EmptyRequest{}, grpc.Trailer(&betaTrailers))
+			_, stableErr := client.Project().Get(ctx, &azdext.EmptyRequest{})
+			_, betaErr := client.ProjectBeta().Get(ctx, &v1beta.EmptyRequest{})
 			for _, err := range []error{stableErr, betaErr} {
-				require.Equal(t, codes.Unknown, status.Code(err))
-				require.Contains(t, status.Convert(err).Message(), tt.message)
+				st, ok := status.FromError(err)
+				require.True(t, ok)
+				require.Equal(t, codes.Unknown, st.Code())
+				require.Contains(t, st.Message(), tt.message)
+				details := st.Details()
+				require.Len(t, details, 1)
+				info, ok := details[0].(*errdetails.ErrorInfo)
+				require.True(t, ok)
+				require.Equal(t, "azd.project", info.GetDomain())
+				require.Equal(t, tt.reason, azdext.ProjectErrorReason(st))
 			}
 			require.Equal(t, status.Convert(stableErr).Message(), status.Convert(betaErr).Message())
-			require.Equal(t, []string{tt.reason}, stableTrailers.Get("azd-project-get-error"))
-			require.Equal(t, []string{tt.reason}, betaTrailers.Get("azd-project-get-error"))
 		})
 	}
 }

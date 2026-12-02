@@ -14,9 +14,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azapi"
@@ -60,23 +61,30 @@ func Test_ProjectService_NoProject(t *testing.T) {
 	// Create the service with ImportManager.
 	importManager := project.NewImportManager(&project.DotNetImporter{})
 	service := NewProjectService(lazyAzdContext, nil, nil, lazyProjectConfig, importManager, ghCli)
-	stream := &projectSaveTransport{}
-	ctx := grpc.NewContextWithServerTransportStream(*mockContext.Context, stream)
-	_, err := service.Get(ctx, &azdext.EmptyRequest{})
-	require.ErrorIs(t, err, azdcontext.ErrNoProject)
-	require.Equal(t, []string{"not_found"}, stream.trailers.Get("azd-project-get-error"))
+	_, err := service.Get(*mockContext.Context, &azdext.EmptyRequest{})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, codes.Unknown, st.Code())
+	require.Equal(t, azdcontext.ErrNoProject.Error(), st.Message())
+	require.Equal(t, azdext.ProjectErrorReasonNotFound, azdext.ProjectErrorReason(st))
 }
 
-func TestProjectGetReadFailureDoesNotReportMissingProject(t *testing.T) {
-	readErr := errors.New("invalid project configuration")
+func TestProjectGetPreservesExistingStatus(t *testing.T) {
+	original, err := status.New(codes.PermissionDenied, "project configuration is not readable").
+		WithDetails(&errdetails.ErrorInfo{Domain: "azd.test", Reason: "EXISTING_REASON"})
+	require.NoError(t, err)
 	service := &projectService{
-		lazyProjectConfig: lazy.NewLazy(func() (*project.ProjectConfig, error) { return nil, readErr }),
+		lazyProjectConfig: lazy.NewLazy(func() (*project.ProjectConfig, error) { return nil, original.Err() }),
 	}
-	stream := &projectSaveTransport{}
-	ctx := grpc.NewContextWithServerTransportStream(t.Context(), stream)
-	_, err := service.Get(ctx, &azdext.EmptyRequest{})
-	require.ErrorIs(t, err, readErr)
-	require.Equal(t, []string{"read_failed"}, stream.trailers.Get("azd-project-get-error"))
+	_, err = service.Get(t.Context(), &azdext.EmptyRequest{})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, original.Code(), st.Code())
+	require.Equal(t, original.Message(), st.Message())
+	require.Equal(t, azdext.ProjectErrorReasonReadFailed, azdext.ProjectErrorReason(st))
+	details := st.Proto().GetDetails()
+	require.Len(t, details, 2)
+	require.True(t, proto.Equal(original.Proto().GetDetails()[0], details[0]))
 }
 
 // Test_ProjectService_Flow validates the complete project service flow:

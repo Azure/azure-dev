@@ -26,14 +26,22 @@ import (
 )
 
 func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
+	const detailedPrompt = "Choose:\n  Alpha\n    First choice\n\n  Bravo\n    Second choice\nEnter the option name:"
 	for _, tt := range []struct {
 		name     string
 		stdin    string
 		noPrompt bool
 		want     int
+		details  []string
+		output   string
 	}{
-		{name: "Explicit", stdin: "Bravo\n", want: 1},
-		{name: "Default", stdin: "\n"},
+		{name: "Explicit", stdin: "Bravo\n", want: 1, output: detailedPrompt},
+		{name: "Default", stdin: "\n", output: detailedPrompt},
+		{
+			name: "FirstChoiceWithoutHint", stdin: "Bravo\n", want: 1,
+			details: []string{"", "Second choice"},
+			output:  "Choose:\n  Alpha\n  Bravo\n    Second choice\nEnter the option name:",
+		},
 		{name: "NoPrompt", noPrompt: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,10 +49,14 @@ func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
 			console := NewConsole(tt.noPrompt, false, Writers{Output: writer},
 				ConsoleHandles{Stdin: strings.NewReader(tt.stdin), Stdout: writer}, &output.NoneFormatter{}, nil)
 
+			details := tt.details
+			if details == nil {
+				details = []string{"First choice", "Second choice"}
+			}
 			selected, err := console.Select(t.Context(), ConsoleOptions{
 				Message:                "Choose:",
 				Options:                []string{"Alpha", "Bravo"},
-				OptionDetails:          []string{"First choice", "Second choice"},
+				OptionDetails:          details,
 				ShowOptionDetailsBelow: true,
 				DefaultValue:           "Alpha",
 			})
@@ -53,7 +65,7 @@ func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
 			if tt.noPrompt {
 				require.Empty(t, writer.String())
 			} else {
-				require.Contains(t, writer.String(), "Choose:\n  Alpha\n    First choice\n  Bravo\n    Second choice\n")
+				require.Contains(t, writer.String(), tt.output)
 			}
 		})
 	}

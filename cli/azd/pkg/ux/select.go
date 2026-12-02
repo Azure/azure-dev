@@ -78,6 +78,7 @@ type Select struct {
 	filter             string
 	choices            []*indexedSelectChoice
 	filteredChoices    []*indexedSelectChoice
+	hasDetails         bool
 	selectedChoice     *indexedSelectChoice
 	hasValidationError bool
 	validationMessage  string
@@ -97,11 +98,13 @@ func NewSelect(options *SelectOptions) *Select {
 	}
 
 	selectOptions := make([]*indexedSelectChoice, len(mergedOptions.Choices))
+	hasDetails := false
 	for index, value := range mergedOptions.Choices {
 		selectOptions[index] = &indexedSelectChoice{
 			Index:        index,
 			SelectChoice: value,
 		}
+		hasDetails = hasDetails || value.Detail != ""
 	}
 
 	// Define default hint message
@@ -120,6 +123,7 @@ func NewSelect(options *SelectOptions) *Select {
 		options:         &mergedOptions,
 		filteredChoices: selectOptions,
 		choices:         selectOptions,
+		hasDetails:      hasDetails,
 	}
 }
 
@@ -239,36 +243,45 @@ func (p *Select) applyFilter() {
 	}
 }
 
-func (p *Select) renderOptions(printer Printer, indent string) {
-	// Options
-	if p.cancelled || p.complete {
-		return
+func (p *Select) optionsText(printer Printer, height int, trailer string) string {
+	count := min(len(p.filteredChoices), p.options.DisplayCount)
+	if count == 0 {
+		return ""
 	}
 
-	totalOptionsCount := len(p.choices)
-	filteredOptionsCount := len(p.filteredChoices)
-	selected := *p.currentIndex
-
-	start := selected - p.options.DisplayCount/2
-	end := start + p.options.DisplayCount
-
-	if start < 0 {
-		start = 0
-		end = min(filteredOptionsCount, p.options.DisplayCount)
-	} else if end > filteredOptionsCount {
-		end = filteredOptionsCount
-		start = max(0, filteredOptionsCount-p.options.DisplayCount)
+	text := p.choiceWindowText(count, true)
+	width := printer.Width()
+	if height <= 0 || width <= 0 {
+		return text
 	}
 
-	if start > 0 {
-		if start >= 9 {
-			printer.Fprintf("%s  ...\n", indent)
-		} else {
-			printer.Fprintf("%s  ...\n", indent)
+	rows := height - printer.Size().Rows - CountLineBreaks(trailer, width)
+	if CountLineBreaks(text, width) <= rows {
+		return text
+	}
+
+	// Prefer a compact window with more choices over a smaller window with blank separators.
+	for ; count > 1; count-- {
+		text = p.choiceWindowText(count, false)
+		if CountLineBreaks(text, width) <= rows {
+			return text
 		}
 	}
+	return p.choiceWindowText(1, false)
+}
 
-	digitWidth := len(fmt.Sprintf("%d", totalOptionsCount)) // Calculate the width of the digit prefix
+func (p *Select) choiceWindowText(count int, separated bool) string {
+	const indent = "  "
+	var text strings.Builder
+	filteredOptionsCount := len(p.filteredChoices)
+	selected := *p.currentIndex
+	start := max(0, min(selected-count/2, filteredOptionsCount-count))
+	end := start + count
+	if start > 0 {
+		fmt.Fprintf(&text, "%s  ...\n", indent)
+	}
+
+	digitWidth := len(strconv.Itoa(len(p.choices)))
 	underline := color.New(color.Underline).SprintfFunc()
 
 	for index, option := range p.filteredChoices[start:end] {
@@ -294,7 +307,7 @@ func (p *Select) renderOptions(printer Printer, indent string) {
 
 		if start+index == selected {
 			prefix := ">"
-			printer.Fprintf("%s%s %s%s\n",
+			fmt.Fprintf(&text, "%s%s %s%s\n",
 				indent,
 				output.WithHighLightFormat(prefix),
 				output.WithHighLightFormat(digitPrefix),
@@ -302,29 +315,28 @@ func (p *Select) renderOptions(printer Printer, indent string) {
 			)
 		} else {
 			prefix := " "
-			printer.Fprintf("%s%s %s%s\n", indent, prefix, digitPrefix, displayValue)
+			fmt.Fprintf(&text, "%s%s %s%s\n", indent, prefix, digitPrefix, displayValue)
 		}
 
 		if option.Detail != "" {
-			printer.Fprintf("%s    %*s%s\n", indent, len(digitPrefix), "", output.WithGrayFormat("%s", option.Detail))
-
-			// Separate detailed items with a blank line for readability.
-			if start+index < end-1 {
-				printer.Fprintln()
+			fmt.Fprintf(&text, "%s    %*s%s\n", indent, len(digitPrefix), "", output.WithGrayFormat("%s", option.Detail))
+			if separated && start+index < end-1 {
+				text.WriteByte('\n')
 			}
 		}
 	}
 
 	if end < filteredOptionsCount {
 		if end >= 10 {
-			printer.Fprintf("%s ...\n", indent)
+			fmt.Fprintf(&text, "%s ...\n", indent)
 		} else {
-			printer.Fprintf("%s  ...\n", indent)
+			fmt.Fprintf(&text, "%s  ...\n", indent)
 		}
 	}
+	return text.String()
 }
 
-func (p *Select) renderValidation(printer Printer) {
+func (p *Select) validationText() string {
 	p.hasValidationError = false
 	p.validationMessage = ""
 
@@ -334,20 +346,18 @@ func (p *Select) renderValidation(printer Printer) {
 		p.validationMessage = "No options found matching the filter"
 	}
 
-	// Validation error
 	if !p.showHelp && p.hasValidationError {
-		printer.Fprintln(output.WithWarningFormat("  %s", p.validationMessage))
+		return output.WithWarningFormat("  %s", p.validationMessage) + "\n"
 	}
 
-	// Hint
 	if p.showHelp && p.options.HelpMessage != "" {
-		printer.Fprintln()
-		printer.Fprintf(
-			"%s %s\n",
+		return fmt.Sprintf(
+			"\n%s %s\n",
 			output.WithHintFormat(BoldString("  Hint:")),
 			output.WithHintFormat(p.options.HelpMessage),
 		)
 	}
+	return ""
 }
 
 func (p *Select) renderMessage(printer Printer) {
@@ -394,6 +404,12 @@ func (p *Select) Render(printer Printer) error {
 		p.selectedChoice = p.choices[*p.currentIndex]
 	}
 
+	height := 0
+	if p.hasDetails && !p.complete && !p.cancelled {
+		if sized, ok := printer.(interface{ refreshTerminalSize() int }); ok {
+			height = sized.refreshTerminalSize()
+		}
+	}
 	p.renderMessage(printer)
 
 	if p.complete || p.cancelled {
@@ -401,9 +417,8 @@ func (p *Select) Render(printer Printer) error {
 	}
 
 	p.applyFilter()
-	p.renderOptions(printer, "  ")
-	p.renderValidation(printer)
-	p.renderFooter(printer)
+	trailer := p.validationText() + p.footerText()
+	printer.Fprintf("%s%s", p.optionsText(printer, height, trailer), trailer)
 
 	if p.cursorPosition != nil {
 		printer.SetCursorPosition(*p.cursorPosition)
@@ -412,16 +427,10 @@ func (p *Select) Render(printer Printer) error {
 	return nil
 }
 
-func (p *Select) renderFooter(printer Printer) {
-	if p.cancelled || p.complete {
-		return
-	}
-
-	printer.Fprintln()
-	printer.Fprintln(output.WithGrayFormat("───────────────────────────────────"))
+func (p *Select) footerText() string {
+	hint := "Use arrows to move"
 	if p.options.HelpMessage != "" {
-		printer.Fprintln(output.WithGrayFormat("Use arrows to move, type ? for hint"))
-	} else {
-		printer.Fprintln(output.WithGrayFormat("Use arrows to move"))
+		hint += ", type ? for hint"
 	}
+	return "\n" + output.WithGrayFormat("───────────────────────────────────") + "\n" + output.WithGrayFormat(hint) + "\n"
 }

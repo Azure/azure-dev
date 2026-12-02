@@ -4,6 +4,7 @@
 package provisioning
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 
@@ -41,6 +42,130 @@ func TestBYOPlanNestedDeploymentName(t *testing.T) {
 			assert.Equal(t, "outer", planField(env.value("[deployment()]"), "name"))
 		})
 	}
+}
+
+func TestBYOPlanCopyLoops(t *testing.T) {
+	template := map[string]any{
+		"variables": map[string]any{
+			"copy": []any{map[string]any{
+				"name":  "clusterIds",
+				"count": "[length(parameters('clusters'))]",
+				"input": "[parameters('clusters')[copyIndex('clusterIds')]]",
+			}},
+		},
+	}
+	env := (&templatePlanResolver{}).environment(template, map[string]func() any{
+		"clusters": func() any { return []any{offlineClusterID} },
+	}, planScope{}, "root", "test")
+	resolved := env.value(map[string]any{
+		"allowProjectManagement": true,
+		"copy": []any{map[string]any{
+			"name":  "agentHostingConfigurations",
+			"count": "[length(variables('clusterIds'))]",
+			"input": map[string]any{
+				"hostingType":       "ManagedCluster",
+				"clusterResourceId": "[variables('clusterIds')[copyIndex('agentHostingConfigurations')]]",
+				"indexPlusOne":      "[copyIndex('agentHostingConfigurations', 1)]",
+			},
+		}},
+	})
+	object, ok := resolved.(map[string]any)
+	require.True(t, ok)
+	assert.NotContains(t, object, "copy")
+	assert.Equal(t, []any{map[string]any{
+		"hostingType":       "ManagedCluster",
+		"clusterResourceId": offlineClusterID,
+		"indexPlusOne":      float64(1),
+	}}, object["agentHostingConfigurations"])
+
+	unresolvedEnv := (&templatePlanResolver{}).environment(template, nil, planScope{}, "root", "test")
+	unresolvedObj, ok := unresolvedEnv.value(map[string]any{"copy": []any{map[string]any{
+		"name": "agentHostingConfigurations", "count": "[length(parameters('runtimeClusters'))]", "input": map[string]any{},
+	}}}).(map[string]any)
+	require.True(t, ok)
+	assert.IsType(t, planUnknown{}, unresolvedObj["agentHostingConfigurations"])
+
+	merged := env.value("[union(createObject('allowProjectManagement', true(), 'nested', createObject('a', 1)), " +
+		"createObject('nested', createObject('b', 2), 'agentHostingConfigurations', createArray('aks')))]")
+	assert.Equal(t, map[string]any{
+		"allowProjectManagement":     true,
+		"nested":                     map[string]any{"a": float64(1), "b": float64(2)},
+		"agentHostingConfigurations": []any{"aks"},
+	}, merged)
+	assert.IsType(t, planUnknown{}, env.value("[union(createArray('a'), createArray('b'))]"))
+	assert.Equal(t, "{1}-0", env.value("[format('{0}-{1}', '{1}', 0)]"))
+	assert.IsType(t, planUnknown{}, env.value("[format('{0}', 1.5)]"))
+
+	loopResolver := &templatePlanResolver{}
+	loopEnv := loopResolver.environment(map[string]any{"resources": map[string]any{"acc": map[string]any{
+		"type": "Microsoft.CognitiveServices/accounts", "name": "cog",
+		"copy": map[string]any{"name": "accounts", "count": "[length(parameters('runtimeClusters'))]"},
+	}}}, nil, planScope{}, "root", "test")
+	loopResolver.walk(loopEnv, "", 0)
+	assert.IsType(t, planUnknown{}, loopEnv.resources["acc"].env.value("[copyIndex('accounts')]"))
+}
+
+func TestBYOPlanUnresolvedCopyBindings(t *testing.T) {
+	for _, count := range []any{
+		"[parameters('hostingPrincipalId')]", "[parameters('runtimeCount')]", -1.0, 1.5, 129.0,
+	} {
+		for _, variable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("count=%v/variable=%t", count, variable), func(t *testing.T) {
+				loop := map[string]any{
+					"name": "principals", "count": count,
+					"input": "[parameters('workloadPrincipalId')]",
+				}
+				env := (&templatePlanResolver{}).environment(
+					map[string]any{"variables": map[string]any{"copy": []any{loop}}},
+					map[string]func() any{
+						"hostingprincipalid": func() any {
+							return planUnknown{reason: "automatic hosting principal", bindings: planBindingHostingPrincipal}
+						},
+						"workloadprincipalid": func() any {
+							return planUnknown{reason: "automatic workload principal", bindings: planBindingWorkloadPrincipal}
+						},
+					}, planScope{}, "root", "test",
+				)
+				var result any
+				if variable {
+					result = env.variable("principals")
+				} else {
+					result = planField(env.value(map[string]any{"copy": []any{loop}}), "principals")
+				}
+				assert.IsType(t, planUnknown{}, result)
+				expected := planBindingWorkloadPrincipal
+				if count == "[parameters('hostingPrincipalId')]" {
+					expected |= planBindingHostingPrincipal
+				}
+				assert.Equal(t, expected, planBindings(result))
+			})
+		}
+	}
+}
+
+func TestBYOPlanCopiedVariableReevaluatesAfterBindingScan(t *testing.T) {
+	resolver := &templatePlanResolver{}
+	env := resolver.environment(map[string]any{"variables": map[string]any{"copy": []any{map[string]any{
+		"name": "names", "count": 1.0, "input": "[uniqueString('cluster')]",
+	}}}}, nil, planScope{}, "root", "test")
+	calls := 0
+	env.function = func(name string, args []string) any {
+		if resolver.skipFunctions {
+			return resolver.function(name, args)
+		}
+		calls++
+		return "resolved-cluster"
+	}
+	var scanned any
+	env.scanBindings(func() any {
+		scanned = env.variable("names")
+		return scanned
+	})
+	require.IsType(t, []any{}, scanned)
+	assert.IsType(t, planUnknown{}, scanned.([]any)[0])
+	assert.Equal(t, []any{"resolved-cluster"}, env.variable("names"))
+	assert.Equal(t, []any{"resolved-cluster"}, env.variable("names"))
+	assert.Equal(t, 1, calls, "normal evaluation is cached, but speculative evaluation is not")
 }
 
 func TestBYOPlanConsumedParameters(t *testing.T) {
@@ -124,6 +249,18 @@ func TestBYOPlanConsumedParameters(t *testing.T) {
 				"properties": map[string]any{"principalId": "[parameters('config').principalId]"},
 			}},
 			wantHostingReq: true,
+		},
+		{
+			name: "format and union retain unresolved principal bindings",
+			resources: map[string]any{"grant": map[string]any{
+				"type": "Microsoft.Authorization/roleAssignments", "name": "grant",
+				"properties": map[string]any{
+					"principalId": "[format('{0}', parameters('forwardedHostingPrincipal'))]",
+					"metadata":    "[union(createObject('principal', parameters('forwardedWorkloadPrincipal')), null())]",
+				},
+			}},
+			wantHostingReq:  true,
+			wantWorkloadReq: true,
 		},
 		{
 			name: "unknown-condition and false-condition child outputs trigger coalesce fallback",

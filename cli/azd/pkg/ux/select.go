@@ -307,6 +307,11 @@ func (p *Select) renderOptions(printer Printer, indent string) {
 
 		if option.Detail != "" {
 			printer.Fprintf("%s    %*s%s\n", indent, len(digitPrefix), "", output.WithGrayFormat("%s", option.Detail))
+
+			// Separate detailed items with a blank line for readability.
+			if start+index < end-1 {
+				printer.Fprintln()
+			}
 		}
 	}
 

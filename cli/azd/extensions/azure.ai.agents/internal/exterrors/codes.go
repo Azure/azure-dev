@@ -249,6 +249,7 @@ const (
 	OpProvisionMemoryStore    = "provision_memory_store"
 	OpPackTeamsApp            = "pack_teams_app"
 	OpPublishTeamsApp         = "publish_teams_app"
+	OpStartOptimize           = "start_optimize"
 )
 
 // Operation names for Responses and Invocations protocol resources.

@@ -2271,6 +2271,67 @@ Foundry project services can be provisioned as network-secured, VNet-bound accou
 
 For an existing AKS cluster, set `agentHosting.clusterResourceId` on that project service. [Existing AKS hosting](../azure.ai.projects/README.md#existing-aks-hosting) describes default or independently supplied Storage and hosting/workload identities, read-only preflight, required grants, and lifecycle limitations. A native registry is created only when an Agent requires building a container image and the Foundry account uses public networking. Foundry networking is optional through `network:`. Private account networking rejects automatic registry creation, including with AKS hosting; select an external registry for source builds, or use prebuilt images with `docker.imagePassthrough: true` or code/ZIP deployments without automatic registry creation. Customers must ensure build and AKS access to an external registry. Terraform eject is not supported for this mode.
 
+## Cost optimization
+
+Without `--config`, pass `--goal reduce_cost` to search for cheaper models that
+preserve quality, and list the candidate deployments with `--target-model`
+(repeatable or comma-separated). Interactive runs ask for the goal when `--goal`
+is omitted; choosing **Reduce cost** asks you to select at least one target model
+other than the current model. The other confirmed baseline parts (instructions,
+skills, tools) are still optimized, so you still choose an optimization model.
+With `--no-prompt`, `--goal reduce_cost` requires `--target-model`. `--target-model`
+also works with the default quality goal to include model search.
+
+```bash
+azd ai agent optimize --goal reduce_cost --target-model gpt-4.1-mini --target-model gpt-4.1-nano
+```
+
+`--goal` and `--target-model` cannot be combined with `--config`. In a request
+file, set `optimization_configuration.goal: reduce_cost` in an agent or prompt
+optimization `--config` file instead.
+List the alternative models in `agent_optimization_space.model_search_space`; the
+service validates the search space against the goal. Results show a `Cost/task` column
+whenever candidates report a measured cost.
+
+```yaml
+optimization_configuration:
+  type: agent_optimization
+  goal: reduce_cost
+  agent_optimization_space:
+    target_attributes: [model]
+    model_search_space: [gpt-4.1-mini, gpt-4.1-nano]
+```
+
+## Optimization request files and the local agent
+
+In an azd project, an agent or prompt optimization `--config` request targets the
+local agent service: the one selected with `--agent`, the one whose deployed name
+matches the request, or the only agent service. Its deployed name and version
+replace the request's `target_configuration`, with a warning when they differ.
+When the deployed name differs from the request's agent and `--agent` is not
+set, azd asks you to confirm the local agent; with `--no-prompt`, it continues
+after the warning.
+For hosted agents, the local baseline (`.agent_configs/baseline`, then `skills/`)
+replaces authored `baseline_agent_configuration` values, including with
+`--no-prompt`; authored values fill only parts the local project lacks, and
+`AZURE_AI_MODEL_DEPLOYMENT_NAME` is used only when neither names a model.
+Outside an azd project, the request is sent as authored. Skill optimization
+requests keep their authored target unless `--agent` selects a service.
+
+When `--project-endpoint` targets a different Foundry project than the azd
+environment's `FOUNDRY_PROJECT_ENDPOINT`, a `--config` request is sent as authored
+and the job is not recorded in the local environment or baseline. The output shows
+`optimize status` and `optimize deploy` commands that include `--project-endpoint`
+instead of local evaluation links or `optimize apply`. Combining that
+endpoint with `--agent`, or omitting `--config`, is rejected because the local agent
+and baseline belong to the environment's project. When azd cannot list model
+deployments for the target project, pass `--target-model` instead of using the
+picker.
+
+Optimization runs your agent, so its tools and permissions may be used during
+optimization. See
+[Optimize agent instructions, skills, tools, and models](https://learn.microsoft.com/azure/foundry/agents/how-to/optimize-agent-targets).
+
 ## Skill optimization from traces
 
 Use the existing optimization job API to learn reusable skills from recorded agent
@@ -2301,17 +2362,25 @@ azd ai agent optimize status <job-id> --watch --project-endpoint <project-endpoi
 
 In an initialized azd project, the project endpoint can be resolved from the
 environment instead. Explicit identities and version pins in the request remain
-authoritative unless you supply an agent override.
+authoritative unless you supply an agent override; a warning names the local agent
+when they differ. Skill optimization reads the Foundry skills referenced in the
+request, so it warns when the local agent project has a `skills/` directory, whose
+files are neither uploaded nor updated.
 
 The service owns trace selection, conversation context, and attribution of existing
 human annotations and automated/rubric assessments. These recorded assessments do
 not require `--eval`, a new evaluation run, or a dataset supplied by azd.
 Skill requests reject the agent-search flags `--dataset`, `--eval-model`,
 `--evaluator`, and `--max-candidates`. To explicitly request fresh assessment,
-author `evaluation_configuration` with an `evaluation_model` and either existing
-`evaluators` or `evaluator_generation_configuration` (`type: agent_traces`,
-optional `prompt`). This requires a registered target agent; `training_set` is
+author `evaluation_configuration` with an `evaluation_model` and exactly one
+evaluator: either one existing entry in `evaluators` or
+`evaluator_generation_configuration` (`type: agent_traces`, optional `prompt` and
+`trace_window`). This requires a registered target agent; `training_set` is
 not accepted. The CLI never injects evaluation into skill requests.
+Optionally set `optimization_configuration.training_split_ratio` (greater than 0
+and less than 1; service default 0.7) to control how selected traces are split
+between learning and validation. `optimization_model_configuration.model` accepts
+a deployment name or an admin-connected `connection/deployment` reference.
 
 ### Other trace and baseline inputs
 

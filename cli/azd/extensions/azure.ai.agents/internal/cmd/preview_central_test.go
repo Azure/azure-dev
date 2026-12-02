@@ -447,18 +447,19 @@ func TestPreviewHelpIgnoresHostAndEnvironmentSelection(t *testing.T) {
 	clearPreviewProcess(t)
 	t.Chdir(t.TempDir())
 	_, env := startPreviewCommandServer(t, map[string]any{
-		"agents": map[string]any{"long_running": "on"},
+		"agents": map[string]any{"a2a": "on"},
 	}, nil, nil)
 	text, err := executeRoot(t, "invoke", "-e", "help-env", "--help")
 	require.NoError(t, err)
-	require.Contains(t, text, "--long-running")
+	require.NotContains(t, text, "--a2a-version")
 	require.Contains(t, text, "Voice Agents")
 	require.Zero(t, env.reads.Load())
 
 	t.Setenv("AZD_ENVIRONMENT", "host-env")
+	t.Setenv(featureflags.A2A.EnvVar, "true")
 	text, err = executeRoot(t, "invoke", "--help")
 	require.NoError(t, err)
-	require.Contains(t, text, "--long-running")
+	require.Contains(t, text, "--a2a-version")
 	require.Zero(t, env.reads.Load())
 }
 
@@ -466,9 +467,10 @@ func TestPreviewHelpNeedsNoHost(t *testing.T) {
 	clearPreviewProcess(t)
 	t.Setenv("AZD_SERVER", "127.0.0.1:1")
 	t.Setenv("AZD_ACCESS_TOKEN", "test-token")
+	t.Setenv(featureflags.A2A.EnvVar, "true")
 	text, err := executeRoot(t, "invoke", "--help")
 	require.NoError(t, err)
-	require.Contains(t, text, "--long-running")
+	require.Contains(t, text, "--a2a-version")
 	require.Contains(t, text, "Voice Agents")
 }
 

@@ -357,7 +357,7 @@ in any order, any time.
 | `tier0/0.34-init-byo-aks-infra.yaml` | BYO AKS Terraform rejection without mutations and local standard Bicep eject; no Azure or Kubernetes operations |
 | `tier0/0.34-init-env-acr-same-group.yaml` | Environment-only registry selection in a Foundry teardown group fails before prompts or mutations |
 | `tier0/0.34-optimize-skills-help.yaml` | Offline skill optimization guidance and report download discovery |
-| `tier0/0.34-tasks-help-validation.yaml` | Tasks list/show discovery, one-page pagination help, local validation, and the shared long-running preview gate |
+| `tier0/0.34-tasks-help-validation.yaml` | Tasks GA list/show discovery, one-page pagination help, local validation, and legacy-switch independence |
 | `tier0/0.35-optimize-candidate-watch-conflict.yaml` | Candidate inspection and job watch conflict rejected before authentication |
 | `tier0/0.35-init-acr-existing-project-template.yaml` | `init --acr-resource-id` rejects a template's referenced existing project endpoint before creating project files or an environment |
 | `tier0/0.35-run-invoke-local-a2a.yaml` | Terminal-only A2A-only `run` and local 1.0 invoke: text, unchanged file bytes, raw JSON/SSE, allocated port, fixed `POST /a2a` route, no Foundry headers/state, and unsupported flags |

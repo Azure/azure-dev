@@ -104,7 +104,7 @@ in final output and JSON `messages`.
   path, which deletes the target resource group and all resources inside it.
   External ACR reuse is stricter: preview, down, recovery, and eject require
   `AZD_ALPHA_ENABLE_FOUNDRY_ACR_REUSE=true`, including for a BYO AKS project.
-  The new Tasks inspection commands are an exception: they require `agents.long_running`.
+  Tasks inspection is also available without a CLI preview opt-in.
 - These checks do not govern requests from the evaluations or routines
   extensions.
 
@@ -2141,27 +2141,24 @@ Snapshots reuse version initialization; they are not conversation or session-sta
 backups. Snapshot capture, restore, and persistence guarantees belong to the hosting
 SDK and service.
 
-## Tasks inspection (Preview)
+## Tasks inspection
 
 Inspect existing hosted-agent Tasks with `azd ai agent tasks list` and
-`azd ai agent tasks show <task-id>`. Both use the existing long-running preview
-switch; there is no separate Tasks flag:
+`azd ai agent tasks show <task-id>`. Both are generally available without a CLI
+preview opt-in:
 
 ```bash
-export AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING=true
 azd ai agent tasks list --agent-name support-agent --output table
 azd ai agent tasks show 'task-id-from-list' --output table
 ```
 
-When the switch is off, Tasks are hidden from root discovery, but direct
-`tasks --help`, `tasks list --help`, and `tasks show --help` remain available.
-Inside the extension, actual list/show operations fail with `feature_not_enabled`
-before target resolution, Tasks authentication, or Tasks service calls. Pure
-argument validation runs first, even while the preview is off. This is not a
-host-wide no-authentication guarantee: before launching direct extension commands,
-azd loads the selected environment and can resolve its Key Vault references,
-including references unrelated to Tasks. Turning the CLI switch on does not enable
-service-side preview access or grant project permissions.
+Tasks discovery and list/show operations remain available regardless of the legacy
+`AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` value, with no preview notice. Pure argument
+validation runs before target resolution, authentication, or service calls inside
+the extension. This is not a host-wide no-authentication guarantee: before launching
+direct extension commands, azd loads the selected environment and can resolve its
+Key Vault references, including references unrelated to Tasks. CLI availability does
+not grant service-side access or project permissions.
 
 ### Target selection
 
@@ -2263,7 +2260,7 @@ project-scoped ID without an agent filter. They do not create, update, cancel,
 resume, lease, or run Tasks, invoke agents, or persist a selected Task. They do
 not provide polling, watch, delete, `--all`, protocol/version selectors, or
 invocation lifecycle aliases. Status/order/filter meaning and availability are
-controlled by the hosted-agent Tasks service; CLI opt-in alone does not establish
+controlled by the hosted-agent Tasks service; CLI availability alone does not establish
 support for every agent or protocol. Reads can change between calls, so pages
 are not promised to be a stable snapshot. A 403 can indicate missing preview
 access or permissions; `hosted_agent_required` specifically means the target

@@ -31,7 +31,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"azureaiagent/internal/exterrors"
-	"azureaiagent/internal/featureflags"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/recordproxy"
 )
@@ -87,8 +86,7 @@ func TestTasksCommandContract(t *testing.T) {
 		for _, flag := range []string{"protocol", "version", "before", "task-id", "agent-endpoint"} {
 			require.Nil(t, child.Flags().Lookup(flag))
 		}
-		features := requiredPreviewFeatures(child)
-		require.Contains(t, features, featureflags.LongRunning)
+		require.Empty(t, requiredPreviewFeatures(child))
 	}
 	for _, operation := range []string{"create", "update", "delete", "select", "cancel", "attachments"} {
 		_, remaining, err := cmd.Find([]string{operation})
@@ -152,33 +150,65 @@ func TestTasksValidationBeforeFactory(t *testing.T) {
 	}
 }
 
-func TestTasksGateBeforeFactoryWithoutAuthentication(t *testing.T) {
-	for _, tt := range []struct {
-		args    []string
-		message string
-	}{
-		{[]string{"list"}, featureflags.LongRunning.ID},
-		{[]string{"show", "exact-id"}, featureflags.LongRunning.ID},
-		{[]string{"list", "--limit=0"}, "--limit"},
-		{[]string{"show", ""}, "non-empty"},
-	} {
-		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
-			t.Setenv(featureflags.LongRunning.EnvVar, "false")
-			t.Setenv("AZD_ACCESS_TOKEN", "")
-			t.Setenv("AZD_SERVER", "127.0.0.1:1")
-			called := false
-			group := newTasksCommandWithFactory(&azdext.ExtensionContext{},
-				func(context.Context, *tasksFlags, bool) (*tasksAction, func(), error) {
-					called = true
-					return nil, nil, errors.New("unexpected factory/auth/API resolution")
+func TestTasksLegacySwitchCannotDisableCommands(t *testing.T) {
+	for _, value := range []string{"", "false", "invalid", "true"} {
+		t.Run("switch="+value, func(t *testing.T) {
+			t.Setenv("AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING", value)
+			if value == "" {
+				require.NoError(t, os.Unsetenv("AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING"))
+			}
+			for _, tt := range []struct {
+				args    []string
+				message string
+				called  bool
+			}{
+				{[]string{"list"}, "", true},
+				{[]string{"show", "exact-id"}, "", true},
+				{[]string{"list", "--limit=0"}, "--limit", false},
+				{[]string{"show", ""}, "non-empty", false},
+			} {
+				t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+					t.Setenv("AZD_ACCESS_TOKEN", "")
+					t.Setenv("AZD_SERVER", "127.0.0.1:1")
+					called := false
+					api := &tasksAPIMock{}
+					if tt.called {
+						if tt.args[0] == "list" {
+							api.On("ListTasks", mock.Anything,
+								agent_api.TaskListOptions{AgentName: "worker", Limit: 20, Order: "desc"}).
+								Return(json.RawMessage(`{"data":[{"id":"exact-id"}]}`), nil).Once()
+						} else {
+							api.On("GetTask", mock.Anything, "exact-id").
+								Return(json.RawMessage(`{"id":"exact-id"}`), nil).Once()
+						}
+					}
+					group := newTasksCommandWithFactory(&azdext.ExtensionContext{},
+						func(context.Context, *tasksFlags, bool) (*tasksAction, func(), error) {
+							called = true
+							return &tasksAction{api: api, target: &AgentContext{Name: "worker"}}, func() {}, nil
+						})
+					root := &cobra.Command{Use: "agent", PersistentPreRunE: enforcePreviewFeatures}
+					root.AddCommand(group)
+					root.SetArgs(append([]string{"tasks"}, tt.args...))
+					var writer bytes.Buffer
+					root.SetOut(&writer)
+					root.SetErr(&writer)
+					err := root.ExecuteContext(t.Context())
+					if tt.message != "" {
+						require.ErrorContains(t, err, tt.message)
+					} else {
+						require.NoError(t, err)
+						require.Contains(t, writer.String(), "exact-id")
+					}
+					require.Equal(t, tt.called, called)
+					require.NotContains(t, strings.ToLower(writer.String()), "preview")
+					api.AssertExpectations(t)
 				})
-			root := &cobra.Command{Use: "agent", PersistentPreRunE: enforcePreviewFeatures}
-			root.AddCommand(group)
-			root.SetArgs(append([]string{"tasks"}, tt.args...))
-			root.SetOut(io.Discard)
-			root.SetErr(io.Discard)
-			require.ErrorContains(t, root.ExecuteContext(t.Context()), tt.message)
-			require.False(t, called)
+			}
+			text, err := executeRoot(t, "--help")
+			require.NoError(t, err)
+			require.Contains(t, text, "tasks")
+			require.NotContains(t, text, "AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING")
 		})
 	}
 }

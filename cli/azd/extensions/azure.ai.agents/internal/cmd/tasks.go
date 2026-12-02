@@ -28,7 +28,6 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 
 	"azureaiagent/internal/exterrors"
-	"azureaiagent/internal/featureflags"
 	"azureaiagent/internal/pkg/agents/agent_api"
 )
 
@@ -71,7 +70,6 @@ func newTasksCommandWithFactory(extCtx *azdext.ExtensionContext, factory tasksAc
 		Long:    "Inspect existing hosted-agent Tasks without creating, changing, or selecting a Task.",
 		Example: "  azd ai agent tasks list\n  azd ai agent tasks show <task-id>",
 	}
-	previewCommand(cmd, featureflags.LongRunning)
 	for _, operation := range []string{"list", "show"} {
 		cmd.AddCommand(newTasksOperationCommand(extCtx, operation, factory))
 	}

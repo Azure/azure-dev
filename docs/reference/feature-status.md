@@ -81,17 +81,6 @@ Current maturity status of Azure Developer CLI features. See [Feature Stages](..
 | Deployment Stacks | Alpha |
 | Extensions | Stable |
 
-## Extension Features
-
-| Feature | Stage |
-|---|---|
-| [Agents long-running invocation](../../cli/azd/extensions/azure.ai.agents/README.md#long-running-invocations) (`invoke --long-running`, `--no-wait`, and `invocations`) | Stable (GA) |
-
-Long-running invocation requires no preview opt-in. This is a CLI capability
-graduation, not a change to service, protocol, subscription, or regional
-availability. Remote Responses-only execution and existing option and lifecycle
-restrictions remain unchanged.
-
 ## Extension gRPC Contracts
 
 | Capability | Contract stage | Stable since | Beta status |

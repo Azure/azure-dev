@@ -676,7 +676,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 	}
 
 	//nolint:gosec // Synthetic URL credentials.
-	userinfoEndpoint := "https://svc-user:fake-cred@example.test/api/projects/demo?sig=fake-sig#frag-token"
+	userinfoEndpoint := "  HTTPS://svc-user:fake-cred@Example.Test/api/projects/demo/?sig=fake-sig#frag-token  "
 
 	invalidCases := []struct {
 		name     string
@@ -722,32 +722,13 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		})
 	}
 
-	t.Run("trims surrounding whitespace on https endpoint", func(t *testing.T) {
-		rawEndpoint := "  https://example.test/api/projects/demo  "
+	t.Run("normalizes whitespace, host, slash, and strips secrets", func(t *testing.T) {
 		var (
 			prep    *deployPrepResult
 			prepErr error
 		)
 		stderr := captureStderr(t, func() {
 			prep, prepErr = provider.prepareDeploy(
-				serviceConfig,
-				agentDef,
-				map[string]string{"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint},
-				[]agent_yaml.AgentBuildOption{
-					agent_yaml.WithImageURL("registry.example.test/my-agent:latest"),
-				},
-			)
-		})
-
-		require.NoError(t, prepErr)
-		require.Equal(t, "https://example.test/api/projects/demo", prep.projectEndpoint)
-		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo\n")
-	})
-
-	t.Run("redacts credentials, query, and fragment when printing endpoint", func(t *testing.T) {
-		var prepErr error
-		stderr := captureStderr(t, func() {
-			_, prepErr = provider.prepareDeploy(
 				serviceConfig,
 				agentDef,
 				map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint},
@@ -758,10 +739,116 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		})
 
 		require.NoError(t, prepErr)
+		require.Equal(t, "https://example.test/api/projects/demo", prep.projectEndpoint)
 		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo\n")
 		for _, secret := range []string{"svc-user", "fake-cred", "sig=", "fake-sig", "frag-token"} {
 			require.NotContains(t, stderr, secret)
 		}
+	})
+
+	t.Run("deploy paths send requests using normalized endpoint", func(t *testing.T) {
+		assertCleanRequest := func(t *testing.T, gotURL *url.URL, wantPath string) {
+			t.Helper()
+			require.NotNil(t, gotURL)
+			require.Equal(t, "https", gotURL.Scheme)
+			require.Equal(t, "example.test", gotURL.Host)
+			require.Equal(t, wantPath, gotURL.Path)
+			require.Nil(t, gotURL.User)
+			require.Empty(t, gotURL.Fragment)
+			require.Empty(t, gotURL.Query().Get("sig"))
+			require.NotEmpty(t, gotURL.Query().Get("api-version"))
+		}
+
+		t.Run("memory stores", func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var gotURL *url.URL
+			recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+					Request:    req,
+				}, nil
+			})
+
+			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}}
+			err := p.provisionMemoryStores(
+				t.Context(),
+				&ServiceTargetAgentConfig{
+					MemoryStores: []MemoryStore{{
+						Name:           "store-1",
+						ChatModel:      "gpt-4.1",
+						EmbeddingModel: "text-embedding-3-large",
+					}},
+				},
+				userinfoEndpoint,
+				nil,
+			)
+			require.Error(t, err)
+			assertCleanRequest(t, gotURL, "/api/projects/demo/memory_stores/store-1")
+		})
+
+		t.Run("createAgent", func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var gotURL *url.URL
+			recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+					Request:    req,
+				}, nil
+			})
+
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint}
+			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
+			_, err := p.createAgent(t.Context(), "my-service", hostedResourceRequest("1", "2Gi"), env)
+			require.Error(t, err)
+			assertCleanRequest(t, gotURL, "/api/projects/demo/agents/foundry-agent")
+		})
+
+		t.Run("voice agent", func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var gotURL *url.URL
+			recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+					Request:    req,
+				}, nil
+			})
+
+			instructions := "Be helpful."
+			va := agent_yaml.VoiceAgent{
+				AgentDefinition: agent_yaml.AgentDefinition{
+					Name: "my-voice-agent",
+					Kind: agent_yaml.AgentKindPromptVoice,
+				},
+				Model:        &agent_yaml.Model{Id: "gpt-realtime"},
+				Instructions: &instructions,
+			}
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint}
+			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
+			_, err := p.deployVoiceAgent(
+				t.Context(),
+				&azdext.ServiceConfig{Name: "my-voice-agent"},
+				va,
+				env,
+				func(string) {},
+			)
+			require.Error(t, err)
+			assertCleanRequest(t, gotURL, "/api/projects/demo/agents/my-voice-agent")
+		})
 	})
 
 	t.Run("provisionMemoryStores rejects invalid endpoint before HTTP", func(t *testing.T) {
@@ -959,4 +1046,63 @@ func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("normalizes endpoint before calling Foundry", func(t *testing.T) {
+		agent, services := promptModelServices(t, "gpt-4.1")
+		props, err := structpb.NewStruct(map[string]any{
+			"kind":         "prompt",
+			"model":        "gpt-4.1",
+			"instructions": "Be helpful.",
+		})
+		require.NoError(t, err)
+		agent.AdditionalProperties = props
+
+		//nolint:gosec // Synthetic URL credentials.
+		rawEndpoint := "  HTTPS://svc-user:fake-cred@Demo.Services.AI.Azure.Com/api/projects/demo/?sig=fake-sig#frag-token  "
+		envServer := &promptEndpointEnvServer{
+			promptMemoryEnvServer: promptMemoryEnvServer{
+				stubEnvServer: stubEnvServer{
+					values: map[string]string{
+						"AZURE_SUBSCRIPTION_ID":    "sub-1",
+						"AZURE_RESOURCE_GROUP":     "rg-1",
+						"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint,
+					},
+				},
+			},
+		}
+
+		var gotURL *url.URL
+		originalTransport := recordproxy.Transport
+		t.Cleanup(func() { recordproxy.Transport = originalTransport })
+		recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+			gotURL = req.URL
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+				Request:    req,
+			}, nil
+		})
+
+		provider := &AgentServiceTargetProvider{
+			azdClient:          newEnvTestClient(t, envServer),
+			env:                &azdext.Environment{Name: "test-env"},
+			serviceConfig:      agent,
+			projectServices:    services,
+			projectPath:        t.TempDir(),
+			credential:         hostedResourceErrorCredential{},
+			deployContextReady: true,
+		}
+
+		_, deployErr := provider.Deploy(t.Context(), agent, &azdext.ServiceContext{}, &azdext.TargetResource{}, nil)
+		require.Error(t, deployErr)
+		require.NotNil(t, gotURL)
+		require.Equal(t, "https", gotURL.Scheme)
+		require.Equal(t, "demo.services.ai.azure.com", gotURL.Host)
+		require.Equal(t, "/api/projects/demo/agents/"+agent.Name, gotURL.Path)
+		require.Nil(t, gotURL.User)
+		require.Empty(t, gotURL.Fragment)
+		require.Empty(t, gotURL.Query().Get("sig"))
+		require.Equal(t, ProjectEndpointAPIVersion, gotURL.Query().Get("api-version"))
+	})
 }

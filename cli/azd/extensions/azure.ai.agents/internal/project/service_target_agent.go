@@ -1722,7 +1722,12 @@ func (p *AgentServiceTargetProvider) Deploy(
 		azdEnv[kval.Key] = kval.Value
 	}
 	if rawEndpoint, ok := azdEnv["FOUNDRY_PROJECT_ENDPOINT"]; ok {
-		azdEnv["FOUNDRY_PROJECT_ENDPOINT"] = strings.TrimSpace(rawEndpoint)
+		trimmed := strings.TrimSpace(rawEndpoint)
+		if normalized, err := validateDeployProjectEndpoint(trimmed); err == nil {
+			azdEnv["FOUNDRY_PROJECT_ENDPOINT"] = normalized
+		} else {
+			azdEnv["FOUNDRY_PROJECT_ENDPOINT"] = trimmed
+		}
 	}
 	p.dependencyEnv = azdEnv
 	endConfiguration()
@@ -2324,8 +2329,8 @@ func writeExistingAgentVersionWarningIfPresent(
 	return false
 }
 
-// validateDeployProjectEndpoint trims surrounding whitespace and
-// checks FOUNDRY_PROJECT_ENDPOINT is an https:// URL with a host.
+// validateDeployProjectEndpoint checks FOUNDRY_PROJECT_ENDPOINT is
+// https:// with a host and strips userinfo, query, fragment, and /.
 func validateDeployProjectEndpoint(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	parsed, err := url.Parse(trimmed)
@@ -2338,7 +2343,11 @@ func validateDeployProjectEndpoint(raw string) (string, error) {
 			"check FOUNDRY_PROJECT_ENDPOINT and ensure it starts with https://",
 		)
 	}
-	return trimmed, nil
+	normalized := &url.URL{
+		Scheme: strings.ToLower(parsed.Scheme),
+		Host:   strings.ToLower(parsed.Host),
+	}
+	return normalized.String() + strings.TrimRight(parsed.EscapedPath(), "/"), nil
 }
 
 // prepareDeploy handles the common pre-deploy logic shared by container and code
@@ -2516,8 +2525,12 @@ func (p *AgentServiceTargetProvider) patchAgentEndpointFields(
 		return nil
 	}
 
+	projectEndpoint, err := validateDeployProjectEndpoint(azdEnv["FOUNDRY_PROJECT_ENDPOINT"])
+	if err != nil {
+		return err
+	}
 	agentClient := agent_api.NewAgentClient(
-		strings.TrimSpace(azdEnv["FOUNDRY_PROJECT_ENDPOINT"]),
+		projectEndpoint,
 		p.credential,
 	)
 
@@ -2526,7 +2539,7 @@ func (p *AgentServiceTargetProvider) patchAgentEndpointFields(
 		AgentCard:     agentCard,
 	}
 
-	_, err := agentClient.PatchAgent(ctx, agentName, patchRequest, agent_api.AgentEndpointAPIVersion)
+	_, err = agentClient.PatchAgent(ctx, agentName, patchRequest, agent_api.AgentEndpointAPIVersion)
 	if err != nil {
 		return exterrors.ServiceFromAzure(err, exterrors.OpUpdateAgent)
 	}
@@ -4968,8 +4981,12 @@ func (p *AgentServiceTargetProvider) createAgent(
 	defer phasetelemetry.Start(ctx, phasetelemetry.AgentCreateOrUpdate)()
 
 	// Create agent client
+	projectEndpoint, err := validateDeployProjectEndpoint(azdEnv["FOUNDRY_PROJECT_ENDPOINT"])
+	if err != nil {
+		return nil, err
+	}
 	agentClient := agent_api.NewAgentClient(
-		strings.TrimSpace(azdEnv["FOUNDRY_PROJECT_ENDPOINT"]),
+		projectEndpoint,
 		p.credential,
 	)
 

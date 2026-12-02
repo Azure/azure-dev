@@ -5,14 +5,17 @@ package project
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +27,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output/ux"
 	"github.com/stretchr/testify/require"
@@ -429,4 +433,676 @@ func TestHostedAgentResourceErrorsAcrossDeploymentModes(t *testing.T) {
 			require.Contains(t, azdext.ErrorSuggestion(deployErr), "container.resources.cpu")
 		})
 	}
+}
+
+func TestPreflightGetAgentErrorsUseGetAgentOperation(t *testing.T) {
+	t.Run("deployHostedCodeAgent preflight GetAgent 403 attributes to get_agent", func(t *testing.T) {
+		originalTransport := recordproxy.Transport
+		t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+		writeRequests := 0
+		recordproxy.Transport = hostedResourceErrorTransport(func(request *http.Request) (*http.Response, error) {
+			if request.Method != http.MethodGet {
+				writeRequests++
+			}
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden","message":"access denied"}}`)),
+				Request:    request,
+			}, nil
+		})
+
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		provider := &AgentServiceTargetProvider{
+			credential:    hostedResourceErrorCredential{},
+			dependencyEnv: env,
+		}
+		zipPath := filepath.Join(t.TempDir(), "agent.zip")
+		require.NoError(t, os.WriteFile(zipPath, []byte("test-zip"), 0o600))
+
+		_, err := provider.deployHostedCodeAgent(
+			t.Context(),
+			&azdext.ServiceConfig{Name: "my-service"},
+			&azdext.ServiceContext{Package: []*azdext.Artifact{{
+				Location: zipPath,
+				Metadata: map[string]string{"type": "code-zip", "sha256": "test-sha"},
+			}}},
+			func(string) {},
+			agent_yaml.ContainerAgent{
+				AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent"},
+				CodeConfiguration: &agent_yaml.CodeConfiguration{
+					Runtime:    "python_3_13",
+					EntryPoint: "agent.py",
+				},
+			},
+			env,
+		)
+
+		require.Error(t, err)
+		require.Zero(t, writeRequests)
+		serviceErr, ok := errors.AsType[*azdext.ServiceError](err)
+		require.True(t, ok, "expected *azdext.ServiceError, got %T: %v", err, err)
+		require.Equal(t, exterrors.OpGetAgent+".Forbidden", serviceErr.ErrorCode)
+		require.Equal(t, http.StatusForbidden, serviceErr.StatusCode)
+	})
+
+	t.Run("container createAgent preflight GetAgent transport error attributes to get_agent_transport", func(t *testing.T) {
+		originalTransport := recordproxy.Transport
+		t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+		writeRequests := 0
+		recordproxy.Transport = hostedResourceErrorTransport(func(request *http.Request) (*http.Response, error) {
+			if request.Method != http.MethodGet {
+				writeRequests++
+			}
+			return nil, &nonRetriableTransportError{msg: "dial tcp: connection refused"}
+		})
+
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		provider := &AgentServiceTargetProvider{
+			credential:    hostedResourceErrorCredential{},
+			dependencyEnv: env,
+		}
+
+		_, err := provider.createAgent(t.Context(), "my-service", hostedResourceRequest("1", "2Gi"), env)
+		require.Error(t, err)
+		require.Zero(t, writeRequests)
+		localErr, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok, "expected *azdext.LocalError, got %T: %v", err, err)
+		require.Equal(t, azdext.LocalErrorCategoryDependency, localErr.Category)
+		require.Equal(t, exterrors.OpGetAgent+exterrors.SuffixTransport, localErr.Code)
+	})
+}
+
+type failingReadCloser struct {
+	err error
+}
+
+func (f failingReadCloser) Read([]byte) (int, error) { return 0, f.err }
+func (f failingReadCloser) Close() error             { return nil }
+
+type nonRetriableReadError struct {
+	err error
+}
+
+func (e *nonRetriableReadError) Error() string { return e.err.Error() }
+func (e *nonRetriableReadError) Unwrap() error { return e.err }
+func (e *nonRetriableReadError) NonRetriable() {}
+
+func TestCreateAgentResponseReadAndParseClassification(t *testing.T) {
+	t.Run("preflight GetAgent truncated 200 body classifies as get_agent_response_read", func(t *testing.T) {
+		originalTransport := recordproxy.Transport
+		t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+		writeRequests := 0
+		recordproxy.Transport = hostedResourceErrorTransport(func(request *http.Request) (*http.Response, error) {
+			if request.Method != http.MethodGet {
+				writeRequests++
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       failingReadCloser{err: &nonRetriableReadError{err: io.ErrUnexpectedEOF}},
+				Request:    request,
+			}, nil
+		})
+
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		provider := &AgentServiceTargetProvider{
+			credential:    hostedResourceErrorCredential{},
+			dependencyEnv: env,
+		}
+
+		_, err := provider.createAgent(t.Context(), "my-service", hostedResourceRequest("1", "2Gi"), env)
+		require.Error(t, err)
+		require.Zero(t, writeRequests)
+		localErr, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok, "expected *azdext.LocalError, got %T: %v", err, err)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpGetAgent+exterrors.SuffixResponseRead, localErr.Code)
+	})
+	for _, tt := range []struct {
+		name       string
+		statusCode int
+		wantCode   string
+	}{
+		{"truncated 201 body classifies as create_agent_response_read", http.StatusCreated, "create_agent_response_read"},
+		{"truncated 503 body does not classify as post-success read error", http.StatusServiceUnavailable, "create_agent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var postAttempts atomic.Int32
+			recordproxy.Transport = hostedResourceErrorTransport(func(request *http.Request) (*http.Response, error) {
+				if request.Method == http.MethodGet {
+					return &http.Response{
+						StatusCode: http.StatusNotFound,
+						Header:     http.Header{"Content-Type": {"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"not_found"}}`)),
+						Request:    request,
+					}, nil
+				}
+				if request.Method == http.MethodPost {
+					postAttempts.Add(1)
+				}
+				return &http.Response{
+					StatusCode: tt.statusCode,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       failingReadCloser{err: io.ErrUnexpectedEOF},
+					Request:    request,
+				}, nil
+			})
+
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+			provider := &AgentServiceTargetProvider{
+				credential:    hostedResourceErrorCredential{},
+				dependencyEnv: env,
+			}
+
+			_, err := provider.createAgent(t.Context(), "my-service", hostedResourceRequest("1", "2Gi"), env)
+			var localErr *azdext.LocalError
+			require.ErrorAs(t, err, &localErr)
+			require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+			require.Equal(t, tt.wantCode, localErr.Code)
+			require.Equal(t, int32(1), postAttempts.Load())
+		})
+	}
+
+	t.Run("invalid JSON 201 body classifies as create_agent_response_parse", func(t *testing.T) {
+		originalTransport := recordproxy.Transport
+		t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+		recordproxy.Transport = hostedResourceErrorTransport(func(request *http.Request) (*http.Response, error) {
+			if request.Method == http.MethodGet {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"not_found"}}`)),
+					Request:    request,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusCreated,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`<!DOCTYPE html><html>gateway html</html>`)),
+				Request:    request,
+			}, nil
+		})
+
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		provider := &AgentServiceTargetProvider{
+			credential:    hostedResourceErrorCredential{},
+			dependencyEnv: env,
+		}
+
+		_, err := provider.createAgent(t.Context(), "my-service", hostedResourceRequest("1", "2Gi"), env)
+		require.Error(t, err)
+		localErr, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok, "expected *azdext.LocalError, got %T: %v", err, err)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpCreateAgent+exterrors.SuffixResponseParse, localErr.Code)
+	})
+}
+
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stderr = w
+	defer func() {
+		os.Stderr = origStderr
+		_ = w.Close()
+		_ = r.Close()
+	}()
+
+	fn()
+	require.NoError(t, w.Close())
+	out, err := io.ReadAll(r)
+	require.NoError(t, err)
+	return string(out)
+}
+
+func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
+	provider := &AgentServiceTargetProvider{}
+	serviceConfig := &azdext.ServiceConfig{Name: "my-agent"}
+	agentDef := agent_yaml.ContainerAgent{
+		AgentDefinition: agent_yaml.AgentDefinition{
+			Name: "my-agent",
+			Kind: agent_yaml.AgentKindHosted,
+		},
+	}
+
+	//nolint:gosec // Synthetic URL credentials.
+	userinfoEndpoint := "  HTTPS://svc-user:fake-cred@Example.Test/api/projects/demo/?sig=fake-sig#frag-token  "
+
+	invalidCases := []struct {
+		name     string
+		endpoint string
+		secrets  []string
+	}{
+		{name: "missing scheme", endpoint: "example.services.ai.azure.com/api/projects/demo"},
+		{name: "plain http", endpoint: "http://example.services.ai.azure.com/api/projects/demo"},
+		{name: "missing host", endpoint: "https:///api/projects/demo"},
+		{name: "opaque url", endpoint: "https:example.services.ai.azure.com/api/projects/demo"},
+		{
+			name:     "malformed escape",
+			endpoint: "https://example.test/%ZZ?sig=fake-signature",
+			secrets:  []string{"fake-signature"},
+		},
+	}
+
+	for _, tt := range invalidCases {
+		t.Run(tt.name, func(t *testing.T) {
+			var prepErr error
+			stderr := captureStderr(t, func() {
+				_, prepErr = provider.prepareDeploy(
+					serviceConfig,
+					agentDef,
+					map[string]string{"FOUNDRY_PROJECT_ENDPOINT": tt.endpoint},
+					nil,
+				)
+			})
+
+			var localErr *azdext.LocalError
+			require.ErrorAs(t, prepErr, &localErr)
+			require.Equal(t, azdext.LocalErrorCategoryValidation, localErr.Category)
+			require.Equal(t, exterrors.CodeInvalidParameter, localErr.Code)
+			require.Contains(t, localErr.Message, "FOUNDRY_PROJECT_ENDPOINT")
+			require.Contains(t, localErr.Suggestion, "https://")
+			require.NotContains(t, stderr, "Using endpoint:")
+			require.NotContains(t, stderr, tt.endpoint)
+			require.NotContains(t, localErr.Message, tt.endpoint)
+			for _, secret := range tt.secrets {
+				require.NotContains(t, stderr, secret)
+				require.NotContains(t, localErr.Message, secret)
+			}
+		})
+	}
+
+	t.Run("normalizes whitespace, host, slash, and strips secrets", func(t *testing.T) {
+		var (
+			prep    *deployPrepResult
+			prepErr error
+		)
+		stderr := captureStderr(t, func() {
+			prep, prepErr = provider.prepareDeploy(
+				serviceConfig,
+				agentDef,
+				map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint},
+				[]agent_yaml.AgentBuildOption{
+					agent_yaml.WithImageURL("registry.example.test/my-agent:latest"),
+				},
+			)
+		})
+
+		require.NoError(t, prepErr)
+		require.Equal(t, "https://example.test/api/projects/demo", prep.projectEndpoint)
+		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo\n")
+		for _, secret := range []string{"svc-user", "fake-cred", "sig=", "fake-sig", "frag-token"} {
+			require.NotContains(t, stderr, secret)
+		}
+	})
+
+	t.Run("deploy paths send requests using normalized endpoint", func(t *testing.T) {
+		assertCleanRequest := func(t *testing.T, gotURL *url.URL, wantPath string) {
+			t.Helper()
+			require.NotNil(t, gotURL)
+			require.Equal(t, "https", gotURL.Scheme)
+			require.Equal(t, "example.test", gotURL.Host)
+			require.Equal(t, wantPath, gotURL.Path)
+			require.Nil(t, gotURL.User)
+			require.Empty(t, gotURL.Fragment)
+			require.Empty(t, gotURL.Query().Get("sig"))
+			require.NotEmpty(t, gotURL.Query().Get("api-version"))
+		}
+
+		t.Run("memory stores", func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var gotURL *url.URL
+			recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+					Request:    req,
+				}, nil
+			})
+
+			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}}
+			err := p.provisionMemoryStores(
+				t.Context(),
+				&ServiceTargetAgentConfig{
+					MemoryStores: []MemoryStore{{
+						Name:           "store-1",
+						ChatModel:      "gpt-4.1",
+						EmbeddingModel: "text-embedding-3-large",
+					}},
+				},
+				userinfoEndpoint,
+				nil,
+			)
+			require.Error(t, err)
+			assertCleanRequest(t, gotURL, "/api/projects/demo/memory_stores/store-1")
+		})
+
+		t.Run("createAgent", func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var gotURL *url.URL
+			recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+					Request:    req,
+				}, nil
+			})
+
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint}
+			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
+			_, err := p.createAgent(t.Context(), "my-service", hostedResourceRequest("1", "2Gi"), env)
+			require.Error(t, err)
+			assertCleanRequest(t, gotURL, "/api/projects/demo/agents/foundry-agent")
+		})
+
+		t.Run("voice agent", func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var gotURL *url.URL
+			recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+					Request:    req,
+				}, nil
+			})
+
+			instructions := "Be helpful."
+			va := agent_yaml.VoiceAgent{
+				AgentDefinition: agent_yaml.AgentDefinition{
+					Name: "my-voice-agent",
+					Kind: agent_yaml.AgentKindPromptVoice,
+				},
+				Model:        &agent_yaml.Model{Id: "gpt-realtime"},
+				Instructions: &instructions,
+			}
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint}
+			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
+			_, err := p.deployVoiceAgent(
+				t.Context(),
+				&azdext.ServiceConfig{Name: "my-voice-agent"},
+				va,
+				env,
+				func(string) {},
+			)
+			require.Error(t, err)
+			assertCleanRequest(t, gotURL, "/api/projects/demo/agents/my-voice-agent")
+		})
+	})
+
+	t.Run("provisionMemoryStores rejects invalid endpoint before HTTP", func(t *testing.T) {
+		err := provider.provisionMemoryStores(
+			t.Context(),
+			&ServiceTargetAgentConfig{
+				MemoryStores: []MemoryStore{{
+					Name:           "store-1",
+					ChatModel:      "gpt-4.1",
+					EmbeddingModel: "text-embedding-3-large",
+				}},
+			},
+			"example.services.ai.azure.com/api/projects/demo",
+			nil,
+		)
+
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, err, &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryValidation, localErr.Category)
+		require.Equal(t, exterrors.CodeInvalidParameter, localErr.Code)
+	})
+}
+
+type failingProjectCredential struct {
+	err   error
+	calls int
+}
+
+func (c *failingProjectCredential) GetToken(
+	context.Context, policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	c.calls++
+	return azcore.AccessToken{}, c.err
+}
+
+func TestPreflightVoiceTelephonyClassifiesTransportAndAuthErrors(t *testing.T) {
+	desired := desiredTelephonyState{
+		bindings: []desiredTelephonyBinding{{
+			provider:       agent_api.TelephonyProviderTwilio,
+			identity:       "+14255550123",
+			connectionName: "twilio-conn",
+		}},
+	}
+
+	tests := []struct {
+		name           string
+		transportErr   error
+		credErr        error
+		wantCategory   azdext.LocalErrorCategory
+		wantCode       string
+		wantSuggestion string
+	}{
+		{
+			name:           "DNS failure returns dependency with DNS hint",
+			transportErr:   &net.DNSError{Err: "no such host", Name: "sensitive.example.test"},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "Private Endpoint DNS",
+		},
+		{
+			name:           "TLS failure returns dependency with TLS hint",
+			transportErr:   x509.UnknownAuthorityError{},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "TLS proxy",
+		},
+		{
+			name:           "credential failure returns auth with login hint",
+			credErr:        errors.New("AzureDeveloperCLICredential: not logged in, run azd auth login"),
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+		{
+			name:           "AuthenticationFailedError returns auth with login hint",
+			credErr:        &azidentity.AuthenticationFailedError{},
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+			recordproxy.Transport = hostedResourceErrorTransport(func(*http.Request) (*http.Response, error) {
+				return nil, tt.transportErr
+			})
+
+			var cred azcore.TokenCredential = hostedResourceErrorCredential{}
+			if tt.credErr != nil {
+				cred = &failingProjectCredential{err: tt.credErr}
+			}
+
+			client := agent_api.NewAgentClient("https://sensitive.example.test/api/projects/demo", cred)
+			ctx := policy.WithRetryOptions(t.Context(), policy.RetryOptions{MaxRetries: -1})
+
+			err := preflightVoiceTelephonyState(ctx, client, "sensitive-agent", desired)
+			var localErr *azdext.LocalError
+			require.ErrorAs(t, err, &localErr)
+			require.Equal(t, tt.wantCategory, localErr.Category)
+			require.Equal(t, tt.wantCode, localErr.Code)
+			require.Contains(t, localErr.Suggestion, tt.wantSuggestion)
+			require.NotContains(t, localErr.Message, "sensitive")
+		})
+	}
+}
+
+type promptEndpointEnvServer struct {
+	promptMemoryEnvServer
+}
+
+func (s *promptEndpointEnvServer) GetCurrent(
+	context.Context, *azdext.EmptyRequest,
+) (*azdext.EnvironmentResponse, error) {
+	return &azdext.EnvironmentResponse{Environment: &azdext.Environment{Name: "test-env"}}, nil
+}
+
+func (s *promptEndpointEnvServer) GetConfig(
+	context.Context, *azdext.GetConfigRequest,
+) (*azdext.GetConfigResponse, error) {
+	return &azdext.GetConfigResponse{Found: false}, nil
+}
+
+func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
+	cases := []struct {
+		name     string
+		endpoint string
+		secrets  []string
+	}{
+		{name: "missing scheme", endpoint: "example.services.ai.azure.com/api/projects/demo"},
+		{name: "plain http", endpoint: "http://example.services.ai.azure.com/api/projects/demo"},
+		{name: "missing host", endpoint: "https:///api/projects/demo"},
+		{name: "opaque url", endpoint: "https:example.services.ai.azure.com/api/projects/demo"},
+		{
+			name:     "malformed escape",
+			endpoint: "https://example.test/%ZZ?sig=fake-signature",
+			secrets:  []string{"fake-signature"},
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			agent, services := promptModelServices(t, "gpt-4.1")
+			props, err := structpb.NewStruct(map[string]any{
+				"kind":         "prompt",
+				"model":        "gpt-4.1",
+				"instructions": "Be helpful.",
+			})
+			require.NoError(t, err)
+			agent.AdditionalProperties = props
+
+			envServer := &promptEndpointEnvServer{
+				promptMemoryEnvServer: promptMemoryEnvServer{
+					stubEnvServer: stubEnvServer{
+						values: map[string]string{
+							"FOUNDRY_PROJECT_ENDPOINT": tt.endpoint,
+						},
+					},
+				},
+			}
+			cred := &failingProjectCredential{err: errors.New("credential should not be invoked")}
+			httpCalls := 0
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+			recordproxy.Transport = hostedResourceErrorTransport(func(*http.Request) (*http.Response, error) {
+				httpCalls++
+				return nil, errors.New("HTTP transport should not be invoked")
+			})
+
+			provider := &AgentServiceTargetProvider{
+				azdClient:          newEnvTestClient(t, envServer),
+				env:                &azdext.Environment{Name: "test-env"},
+				serviceConfig:      agent,
+				projectServices:    services,
+				projectPath:        t.TempDir(),
+				credential:         cred,
+				deployContextReady: true,
+			}
+
+			_, deployErr := provider.Deploy(t.Context(), agent, &azdext.ServiceContext{}, &azdext.TargetResource{}, nil)
+			var localErr *azdext.LocalError
+			require.ErrorAs(t, deployErr, &localErr)
+			require.Equal(t, azdext.LocalErrorCategoryValidation, localErr.Category)
+			require.Equal(t, exterrors.CodeInvalidParameter, localErr.Code)
+			require.Contains(t, localErr.Message, "FOUNDRY_PROJECT_ENDPOINT")
+			require.Contains(t, localErr.Suggestion, "https://")
+			require.Zero(t, cred.calls, "prompt deploy must reject invalid endpoints before requesting credentials")
+			require.Zero(t, httpCalls, "prompt deploy must reject invalid endpoints before sending HTTP requests")
+			require.NotContains(t, localErr.Message, tt.endpoint)
+			for _, secret := range tt.secrets {
+				require.NotContains(t, localErr.Message, secret)
+				require.NotContains(t, localErr.Suggestion, secret)
+			}
+		})
+	}
+
+	t.Run("normalizes endpoint before calling Foundry", func(t *testing.T) {
+		agent, services := promptModelServices(t, "gpt-4.1")
+		props, err := structpb.NewStruct(map[string]any{
+			"kind":         "prompt",
+			"model":        "gpt-4.1",
+			"instructions": "Be helpful.",
+		})
+		require.NoError(t, err)
+		agent.AdditionalProperties = props
+
+		//nolint:gosec // Synthetic URL credentials.
+		rawEndpoint := "  HTTPS://svc-user:fake-cred@Demo.Services.AI.Azure.Com/api/projects/demo/?sig=fake-sig#frag-token  "
+		envServer := &promptEndpointEnvServer{
+			promptMemoryEnvServer: promptMemoryEnvServer{
+				stubEnvServer: stubEnvServer{
+					values: map[string]string{
+						"AZURE_SUBSCRIPTION_ID":    "sub-1",
+						"AZURE_RESOURCE_GROUP":     "rg-1",
+						"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint,
+					},
+				},
+			},
+		}
+
+		var gotURL *url.URL
+		originalTransport := recordproxy.Transport
+		t.Cleanup(func() { recordproxy.Transport = originalTransport })
+		recordproxy.Transport = hostedResourceErrorTransport(func(req *http.Request) (*http.Response, error) {
+			gotURL = req.URL
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Forbidden"}}`)),
+				Request:    req,
+			}, nil
+		})
+
+		provider := &AgentServiceTargetProvider{
+			azdClient:          newEnvTestClient(t, envServer),
+			env:                &azdext.Environment{Name: "test-env"},
+			serviceConfig:      agent,
+			projectServices:    services,
+			projectPath:        t.TempDir(),
+			credential:         hostedResourceErrorCredential{},
+			deployContextReady: true,
+		}
+
+		_, deployErr := provider.Deploy(t.Context(), agent, &azdext.ServiceContext{}, &azdext.TargetResource{}, nil)
+		require.Error(t, deployErr)
+		require.NotNil(t, gotURL)
+		require.Equal(t, "https", gotURL.Scheme)
+		require.Equal(t, "demo.services.ai.azure.com", gotURL.Host)
+		require.Equal(t, "/api/projects/demo/agents/"+agent.Name, gotURL.Path)
+		require.Nil(t, gotURL.User)
+		require.Empty(t, gotURL.Fragment)
+		require.Empty(t, gotURL.Query().Get("sig"))
+		require.Equal(t, ProjectEndpointAPIVersion, gotURL.Query().Get("api-version"))
+	})
 }

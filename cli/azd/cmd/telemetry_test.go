@@ -411,6 +411,14 @@ func TestTelemetryFieldConstants(t *testing.T) {
 
 		dependencyCount := fields.ExtensionDependencyUpdateCount.Int(2)
 		require.Equal(t, "extension.dependency_update_count", string(dependencyCount.Key))
+
+		hostingMode := extensionFields.AgentHostingMode.String("byo_aks")
+		require.Equal(t, "ext.agent.hosting.mode", string(hostingMode.Key))
+		require.Equal(t, "byo_aks", hostingMode.Value.AsString())
+		require.Equal(t, fields.SystemMetadata, extensionFields.AgentHostingMode.Classification)
+		require.Equal(t, fields.FeatureInsight, extensionFields.AgentHostingMode.Purpose)
+		require.Equal(t, "N/A", extensionFields.AgentHostingMode.Endpoint)
+		require.False(t, extensionFields.AgentHostingMode.IsMeasurement)
 	})
 
 	// Provision validation telemetry fields (emitted by both the Bicep

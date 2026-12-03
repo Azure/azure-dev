@@ -754,8 +754,6 @@ there is no completion callback.
 The SDK's host starts the stream before registration, registers handlers, and
 waits for registration acknowledgment before signaling readiness. Core enforces
 the installed extension's capability and declared provider ownership.
-This API targets azd 1.38.0; consumers must require a host containing it and pin
-a published SDK containing these helpers before releasing.
 
 ## Client & Utilities
 

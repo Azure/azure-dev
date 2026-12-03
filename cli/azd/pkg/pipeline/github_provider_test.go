@@ -142,23 +142,58 @@ func Test_credentialNameSanitizer(t *testing.T) {
 }
 
 func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
-	for authType, step := range map[PipelineAuthType]string{
-		AuthTypeFederated:         gitHubFederatedLoginStep,
-		AuthTypeClientCredentials: gitHubClientCredentialsLoginStep,
-	} {
-		t.Run(string(authType), func(t *testing.T) {
+	tests := []struct {
+		authType  PipelineAuthType
+		wantSnips []string
+		wantNot   []string
+	}{
+		{
+			authType: AuthTypeFederated,
+			wantSnips: []string{
+				"      - name: Log in with Azure (Federated Credentials)\n        run: |",
+				`--federated-credential-provider "github"`,
+				"permissions:\n  id-token: write\n  contents: read",
+			},
+			wantNot: []string{
+				"AZURE_CREDENTIALS",
+			},
+		},
+		{
+			authType: AuthTypeClientCredentials,
+			wantSnips: []string{
+				"      - name: Log in with Azure (Client Credentials)\n        run: |",
+				"AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}",
+			},
+			wantNot: []string{
+				"--federated-credential-provider",
+				"permissions:",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(string(tc.authType), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "azure-dev.yml")
 			require.NoError(t, generatePipelineDefinition(path, projectProperties{
 				CiProvider: ciProviderGitHubActions,
 				BranchName: "main",
-				AuthType:   authType,
+				AuthType:   tc.authType,
 			}))
 			content, err := os.ReadFile(path)
 			require.NoError(t, err)
-			require.Contains(t, normalizeEOL(content), step)
-			require.Contains(t, gitHubWorkflowAuthReminder(authType, false), step)
-			if authType == AuthTypeFederated {
-				require.Contains(t, normalizeEOL(content), gitHubFederatedPermissions)
+			generated := normalizeEOL(content)
+
+			reminder, err := gitHubWorkflowAuthReminder(tc.authType, false)
+			require.NoError(t, err)
+			require.NotContains(t, reminder, "\r")
+			require.NotContains(t, reminder, "\n\n      - name:")
+
+			for _, snip := range tc.wantSnips {
+				require.Contains(t, generated, snip)
+				require.Contains(t, reminder, snip)
+			}
+			for _, unwanted := range tc.wantNot {
+				require.NotContains(t, reminder, unwanted)
 			}
 		})
 	}
@@ -185,7 +220,9 @@ func Test_gitHubWorkflowAuthReminder_matchesTerraformTemplate(t *testing.T) {
 				wantCount = 2 // provision and deploy steps
 			}
 			require.Equal(t, wantCount, strings.Count(normalizeEOL(content), envLine))
-			require.Contains(t, gitHubWorkflowAuthReminder(authType, true), envLine)
+			reminder, err := gitHubWorkflowAuthReminder(authType, true)
+			require.NoError(t, err)
+			require.Contains(t, reminder, envLine)
 		})
 	}
 }

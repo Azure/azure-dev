@@ -680,7 +680,10 @@ func (pm *PipelineManager) Configure(
 		if pm.configOptions.pipelineFileExisted && previousAuthType != authType {
 			switch {
 			case pm.ciProviderType == ciProviderGitHubActions && previousAuthType != "":
-				authReminder = gitHubWorkflowAuthReminder(authType, usesTerraform(infra.Options))
+				authReminder, err = gitHubWorkflowAuthReminder(authType, usesTerraform(infra.Options))
+				if err != nil {
+					return result, fmt.Errorf("rendering workflow auth reminder: %w", err)
+				}
 			case pm.ciProviderType == ciProviderAzureDevOps && authType == AuthTypeClientCredentials:
 				authReminder = output.WithWarningFormat(azdoClientCredentialsReminder)
 			case pm.ciProviderType == ciProviderAzureDevOps && previousAuthType == AuthTypeClientCredentials:

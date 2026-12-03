@@ -88,28 +88,17 @@ type generatedInfraEntry struct {
 // GenerateLegacy generates infrastructure through the legacy importer for projects without extension providers.
 // The caller is responsible for writing the returned files.
 func (m *InfraGenerationManager) GenerateLegacy(ctx context.Context, config *ProjectConfig) (fs.FS, error) {
-	if slices.ContainsFunc(config.InfrastructureConfigs(), isExtensionInfraEntry) {
+	if slices.ContainsFunc(config.InfrastructureConfigs(), usesCustomProviderFromExtension) {
 		return nil, fmt.Errorf("legacy infrastructure generation cannot be used with extension providers")
 	}
 
+	// The legacy importer returns Aspire infrastructure as soon as it finds an AppHost, which would
+	// silently drop the resources section.
+	if len(config.Resources) > 0 && m.importer.HasAppHost(ctx, config) {
+		return nil, fmt.Errorf("generation cannot combine an Aspire AppHost with a resources section")
+	}
+
 	return m.importer.GenerateAllInfrastructure(ctx, config)
-}
-
-// GenerateExtensions delegates extension-backed infrastructure entries to their generators and saves the replacement
-// entries to the project file. Extension entries must have distinct output paths.
-func (m *InfraGenerationManager) GenerateExtensions(
-	ctx context.Context, config *ProjectConfig, options *v1beta.InfraGenerateOptions,
-) error {
-	if options == nil {
-		return fmt.Errorf("infrastructure generation requires a non-nil options message")
-	}
-
-	prepared, err := m.PrepareExtensions(config)
-	if err != nil {
-		return err
-	}
-
-	return prepared.Generate(ctx, options)
 }
 
 // PreparedInfraGeneration holds the validated entries and resolved extension generators for a project.
@@ -124,13 +113,6 @@ func (m *InfraGenerationManager) PrepareExtensions(config *ProjectConfig) (*Prep
 	// TODO: this first pass just assumes we want to convert _everything_, but I'd like to change
 	// it to allow you to select specific layers to convert.
 	entries := config.InfrastructureConfigs()
-	if !slices.ContainsFunc(entries, isExtensionInfraEntry) {
-		return nil, fmt.Errorf("extension infrastructure generation requires at least one extension provider")
-	}
-
-	if len(config.Resources) > 0 {
-		return nil, fmt.Errorf("generation cannot combine a resources section with extension infrastructure entries")
-	}
 
 	projectFile := m.azdContext.ProjectPath()
 
@@ -143,7 +125,7 @@ func (m *InfraGenerationManager) PrepareExtensions(config *ProjectConfig) (*Prep
 	outputPaths := make(map[string]string)
 
 	for _, entry := range entries {
-		if !isExtensionInfraEntry(entry) {
+		if !usesCustomProviderFromExtension(entry) {
 			continue
 		}
 
@@ -194,22 +176,6 @@ func (p *PreparedInfraGeneration) Generate(ctx context.Context, options *v1beta.
 	return nil
 }
 
-// ExtensionOutputPaths returns the folders extension generators write into for config.
-// Paths are project-relative unless the project configures an absolute infra path.
-func (m *InfraGenerationManager) ExtensionOutputPaths(config *ProjectConfig) []string {
-	infraEntries := config.InfrastructureConfigs()
-
-	var paths []string
-
-	for _, entry := range infraEntries {
-		if isExtensionInfraEntry(entry) {
-			paths = append(paths, generationOutputPath(entry))
-		}
-	}
-
-	return paths
-}
-
 // generationOutputPath returns the cleaned, forward-slash-separated, project-relative folder an extension
 // entry generates into.
 func generationOutputPath(entry provisioning.Options) string {
@@ -243,8 +209,8 @@ func sanitizeGenerationDirectoryName(name string) string {
 	return name
 }
 
-// isExtensionInfraEntry returns true if entry uses a provider that isn't built into azd.
-func isExtensionInfraEntry(entry provisioning.Options) bool {
+// usesCustomProviderFromExtension returns true if entry uses a provider that isn't built into azd.
+func usesCustomProviderFromExtension(entry provisioning.Options) bool {
 	return entry.Provider != provisioning.NotSpecified &&
 		!slices.Contains(provisioning.BuiltInProviderKinds(), entry.Provider)
 }

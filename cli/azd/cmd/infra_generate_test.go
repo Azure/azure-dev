@@ -45,7 +45,7 @@ func Test_NewInfraGenerateAction_Constructor(t *testing.T) {
 	flags := &infraGenerateFlags{}
 	console := mockinput.NewMockConsole()
 	calledAs := CmdCalledAs("infra generate")
-	a := newInfraGenerateAction(nil, nil, nil, flags, console, nil, nil, calledAs)
+	a := newInfraGenerateAction(nil, nil, nil, nil, flags, console, nil, nil, calledAs)
 	ia := a.(*infraGenerateAction)
 	require.Same(t, flags, ia.flags)
 	require.Equal(t, calledAs, ia.calledAs)

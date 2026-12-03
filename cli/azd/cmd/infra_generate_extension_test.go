@@ -18,6 +18,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
 	"github.com/azure/azure-dev/cli/azd/pkg/ioc"
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
+	"github.com/azure/azure-dev/cli/azd/pkg/tools/dotnet"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -83,6 +84,7 @@ func generationExtensionActionWithSource(
 	azdCtx := azdcontext.NewAzdContextWithDirectory(dir)
 	return &infraGenerateAction{
 		projectConfig:      config,
+		importer:           project.NewImportManager(nil),
 		generationManager:  project.NewInfraGenerationManager(project.NewImportManager(nil), container, azdCtx),
 		extensionActivator: &actionGenerationActivator{},
 		azdCtx:             azdCtx,
@@ -150,6 +152,7 @@ func TestInfraGenerateExtensionUsesResolvedAzureYml(t *testing.T) {
 
 	action := &infraGenerateAction{
 		projectConfig:      config,
+		importer:           project.NewImportManager(nil),
 		generationManager:  manager,
 		extensionActivator: &actionGenerationActivator{},
 		azdCtx:             azdCtx,
@@ -307,6 +310,62 @@ func TestInfraGenerateExtensionPreflightErrorsBeforeOverwrite(t *testing.T) {
 			require.False(t, overwriteSuggestion)
 		})
 	}
+}
+
+func TestInfraGenerateExtensionRejectsLegacyResources(t *testing.T) {
+	const source = `name: example
+infra:
+  layers:
+    - name: data
+      provider: resources
+resources:
+  cache:
+    type: db.redis
+`
+
+	// Validation should stop before generation. If the generator runs, its nil callback will panic.
+	action, dir := generationExtensionActionWithSource(t, &actionInfrastructureGenerator{}, source)
+	action.flags.force = false
+	writeExistingOutput(t, dir)
+
+	_, err := action.Run(t.Context())
+	require.EqualError(t, err, "generation cannot combine a resources section with custom infrastructure providers")
+}
+
+func TestInfraGenerateExtensionRejectsAspireAppHost(t *testing.T) {
+	const source = `name: example
+infra:
+  layers:
+    - name: data
+      provider: resources
+services:
+  apphost:
+    project: ./apphost.cs
+    language: dotnet
+    host: containerapp
+`
+
+	// Validation should stop before generation. If the generator runs, its nil callback will panic.
+	action, dir := generationExtensionActionWithSource(t, &actionInfrastructureGenerator{}, source)
+	action.flags.force = false
+	writeExistingOutput(t, dir)
+
+	// A single-file AppHost is detected from its SDK directive, so the dotnet CLI isn't needed.
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, dotnet.SingleFileAspireHostName), []byte(dotnet.AspireSdkDirective+"\n"), 0o600))
+	importer := project.NewImportManager(project.NewDotNetImporter(dotnet.NewCli(nil), nil, nil, nil, nil))
+	action.importer = importer
+
+	_, err := action.Run(t.Context())
+	require.EqualError(t, err, "generation cannot combine an Aspire AppHost with custom infrastructure providers")
+}
+
+// writeExistingOutput puts a file in the "data" layer's default output folder, so reaching the overwrite
+// confirmation would fail the test.
+func writeExistingOutput(t *testing.T, dir string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "infra", "data"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "infra", "data", "notes.txt"), []byte("x"), 0o600))
 }
 
 func TestInfraGenerateNonEmptyExtensionFolder(t *testing.T) {

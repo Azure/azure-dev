@@ -66,6 +66,7 @@ type infraGenerationProviderActivator interface {
 
 type infraGenerateAction struct {
 	projectConfig      *project.ProjectConfig
+	importer           *project.ImportManager
 	generationManager  *project.InfraGenerationManager
 	extensionActivator infraGenerationProviderActivator
 	console            input.Console
@@ -79,6 +80,7 @@ type infraGenerateAction struct {
 // calledAs identifies the invoked command name for alias-specific warnings.
 func newInfraGenerateAction(
 	projectConfig *project.ProjectConfig,
+	importer *project.ImportManager,
 	generationManager *project.InfraGenerationManager,
 	extensionActivator *middleware.ExtensionActivator,
 	flags *infraGenerateFlags,
@@ -89,6 +91,7 @@ func newInfraGenerateAction(
 ) actions.Action {
 	return &infraGenerateAction{
 		projectConfig:      projectConfig,
+		importer:           importer,
 		flags:              flags,
 		console:            console,
 		azdCtx:             azdCtx,
@@ -171,6 +174,15 @@ func (a *infraGenerateAction) runLegacyGeneration(ctx context.Context) error {
 }
 
 func (a *infraGenerateAction) runExtensionGeneration(ctx context.Context, providerNames []string) error {
+	if len(a.projectConfig.Resources) > 0 {
+		return fmt.Errorf("generation cannot combine a resources section with custom infrastructure providers")
+	}
+
+	// Extension generation would skip the infrastructure normally produced by the legacy importer.
+	if a.importer.HasAppHost(ctx, a.projectConfig) {
+		return fmt.Errorf("generation cannot combine an Aspire AppHost with custom infrastructure providers")
+	}
+
 	//nolint:lll
 	cleanupActivatedProviders, err := a.extensionActivator.EnsureInfraGenerationProviders(
 		ctx, providerNames, a.flags.EnvironmentName)

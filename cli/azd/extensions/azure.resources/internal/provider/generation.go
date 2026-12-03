@@ -73,7 +73,7 @@ func (g *GenerationProvider) Generate(
 }
 
 // writeGeneratedFiles writes files under the validated outputPath in projectPath.
-// It checks every destination before writing and overwrites files only when force is true.
+// It checks for existing destinations before writing and replaces them only when force is true.
 func writeGeneratedFiles(
 	ctx context.Context, projectPath, outputPath string, files map[string][]byte, force bool,
 ) error {
@@ -90,25 +90,13 @@ func writeGeneratedFiles(
 		}
 
 		target := path.Join(outputPath, name)
-		info, err := root.Stat(target)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		_, err := root.Lstat(target)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("checking generation destination %q: %w", target, err)
 		}
-		if info.IsDir() {
-			return fmt.Errorf("generation destination %q is a directory", target)
-		}
-		if !force {
+		if err == nil && !force {
 			return fmt.Errorf("generated file %q already exists; use --force to overwrite it", target)
 		}
-	}
-
-	const generatedFileMode = 0o600
-	flags := os.O_WRONLY | os.O_CREATE
-	if !force {
-		flags |= os.O_EXCL
 	}
 
 	for _, name := range names {
@@ -117,32 +105,46 @@ func writeGeneratedFiles(
 		}
 
 		target := path.Join(outputPath, name)
-		if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := root.MkdirAll(path.Dir(target), 0o755); err != nil {
 			return fmt.Errorf("creating generation directory: %w", err)
 		}
-
-		file, err := root.OpenFile(target, flags, generatedFileMode)
-		if err != nil {
-			return fmt.Errorf("opening generated file %q: %w", target, err)
-		}
-
-		if force {
-			// OpenFile's mode applies only to new files. Restrict access before replacing contents.
-			if err := file.Chmod(generatedFileMode); err != nil {
-				return fmt.Errorf("restricting permissions on generated file %q: %w", target, errors.Join(err, file.Close()))
-			}
-			if err := file.Truncate(0); err != nil {
-				return fmt.Errorf("truncating generated file %q: %w", target, errors.Join(err, file.Close()))
-			}
-		}
-
-		_, writeErr := file.Write(files[name])
-		if err := errors.Join(writeErr, file.Close()); err != nil {
+		if err := writeGeneratedFile(root, target, files[name], force); err != nil {
 			return fmt.Errorf("writing generated file %q: %w", target, err)
 		}
 	}
 
 	return nil
+}
+
+func writeGeneratedFile(root *os.Root, name string, content []byte, force bool) (err error) {
+	const generatedFileMode = 0o600
+	flags := os.O_WRONLY | os.O_CREATE
+	if !force {
+		flags |= os.O_EXCL
+	}
+	file, err := root.OpenFile(name, flags, generatedFileMode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeErr := file.Close()
+		if err == nil {
+			err = closeErr
+		}
+	}()
+
+	if force {
+		// The open mode applies only to new files. Restrict access before replacing contents.
+		if err := file.Chmod(generatedFileMode); err != nil {
+			return fmt.Errorf("restricting file permissions: %w", err)
+		}
+		if err := file.Truncate(0); err != nil {
+			return fmt.Errorf("truncating file: %w", err)
+		}
+	}
+
+	_, err = file.Write(content)
+	return err
 }
 
 func validGenerationPath(value string) bool {

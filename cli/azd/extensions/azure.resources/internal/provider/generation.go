@@ -105,10 +105,9 @@ func writeGeneratedFiles(
 		}
 	}
 
+	const generatedFileMode = 0o600
 	flags := os.O_WRONLY | os.O_CREATE
-	if force {
-		flags |= os.O_TRUNC
-	} else {
+	if !force {
 		flags |= os.O_EXCL
 	}
 
@@ -122,9 +121,19 @@ func writeGeneratedFiles(
 			return fmt.Errorf("creating generation directory: %w", err)
 		}
 
-		file, err := root.OpenFile(target, flags, 0o644)
+		file, err := root.OpenFile(target, flags, generatedFileMode)
 		if err != nil {
 			return fmt.Errorf("opening generated file %q: %w", target, err)
+		}
+
+		if force {
+			// OpenFile's mode applies only to new files. Restrict access before replacing contents.
+			if err := file.Chmod(generatedFileMode); err != nil {
+				return fmt.Errorf("restricting permissions on generated file %q: %w", target, errors.Join(err, file.Close()))
+			}
+			if err := file.Truncate(0); err != nil {
+				return fmt.Errorf("truncating generated file %q: %w", target, errors.Join(err, file.Close()))
+			}
 		}
 
 		_, writeErr := file.Write(files[name])

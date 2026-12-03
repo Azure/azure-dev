@@ -240,7 +240,7 @@ func TestIsValidMacAddress(t *testing.T) {
 func TestLoadOrCalculate(t *testing.T) {
 	const cacheFileName = "test-machine-id.cache"
 	cachedHash := fields.Sha256Hash("cached")
-	const cachedUUID = "123e4567-e89b-12d3-a456-426614174000"
+	const cachedUUID = "123e4567-e89b-42d3-a456-426614174000"
 	calculatedID := fields.Sha256Hash("calculated")
 	tests := []struct {
 		name      string
@@ -293,6 +293,13 @@ func TestLoadOrCalculate(t *testing.T) {
 		{
 			name:      "replaces noncanonical UUID",
 			cached:    new("{" + cachedUUID + "}"),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces version 1 UUID",
+			cached:    new("123e4567-e89b-12d3-a456-426614174000"),
 			wantValue: calculatedID,
 			wantCalls: 1,
 			wantCache: calculatedID,

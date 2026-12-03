@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 	"github.com/azure/azure-dev/cli/azd/test/azdcli"
 	"github.com/azure/azure-dev/cli/azd/test/mocks"
+	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
@@ -168,10 +170,21 @@ func Test_CLI_Telemetry_MachineIdPersistsAcrossCommands(t *testing.T) {
 	cli := azdcli.NewCLI(t)
 	dir := tempDirWithDiagnostics(t)
 	configDir := filepath.Join(dir, "config")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	require.NoError(t, os.MkdirAll(configDir, osutil.PermissionDirectory))
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 
-	machineIds := make([]string, 0, 2)
+	// Seed a valid ID that cannot match a value calculated from the host.
+	const seededId = "8c1d6f5e-2b7a-4e3c-9f1d-0a2b3c4d5e6f"
+	cachePath := filepath.Join(configDir, "machine-id.cache")
+	require.NoError(t, os.WriteFile(cachePath, []byte(seededId), osutil.PermissionFile))
+
+	// Route the background uploader to a closed local port so test telemetry never leaves the host.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	blockedProxy := "http://" + listener.Addr().String()
+	require.NoError(t, listener.Close())
+
 	for i := range 2 {
 		tracePath := filepath.Join(dir, fmt.Sprintf("trace-%d.json", i))
 		/* #nosec G204 - Executes the harness-selected test binary with fixed arguments and a temporary trace path. */
@@ -182,11 +195,17 @@ func Test_CLI_Telemetry_MachineIdPersistsAcrossCommands(t *testing.T) {
 			"AZD_CONFIG_DIR="+configDir,
 			// Trace-file export requires telemetry to be enabled.
 			"AZURE_DEV_COLLECT_TELEMETRY=yes",
+			"AZD_IN_CLOUDSHELL=",
+			"HTTPS_PROXY="+blockedProxy, "https_proxy="+blockedProxy,
+			"HTTP_PROXY="+blockedProxy, "http_proxy="+blockedProxy,
+			"NO_PROXY=", "no_proxy=",
 			"NO_COLOR=1",
 		)
 
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, "%s", output)
+		waitForTelemetryUpload(ctx, t, filepath.Join(configDir, "telemetry", "upload.lock"))
+
 		traceContent, err := os.ReadFile(tracePath)
 		require.NoError(t, err)
 
@@ -205,14 +224,38 @@ func Test_CLI_Telemetry_MachineIdPersistsAcrossCommands(t *testing.T) {
 			}
 		}
 		require.NoError(t, scanner.Err())
-		require.NotEmpty(t, machineId, "expected an exported config list command span")
-		machineIds = append(machineIds, machineId)
+		require.Equal(t, seededId, machineId)
 	}
 
-	cachedId, err := os.ReadFile(filepath.Join(configDir, "machine-id.cache"))
+	cachedId, err := os.ReadFile(cachePath)
 	require.NoError(t, err)
-	require.Equal(t, string(cachedId), machineIds[0])
-	require.Equal(t, string(cachedId), machineIds[1])
+	require.Equal(t, seededId, string(cachedId))
+}
+
+// waitForTelemetryUpload waits for the background uploader started by a command to release its lock,
+// then removes the lock so the next command's uploader can be detected.
+func waitForTelemetryUpload(ctx context.Context, t *testing.T, lockPath string) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	for {
+		if _, err := os.Stat(lockPath); err == nil {
+			break
+		}
+		select {
+		case <-waitCtx.Done():
+			t.Fatalf("background telemetry upload did not start: %v", waitCtx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	lock := flock.New(lockPath)
+	locked, err := lock.TryLockContext(waitCtx, 100*time.Millisecond)
+	require.NoError(t, err)
+	require.True(t, locked)
+	require.NoError(t, lock.Unlock())
+	require.NoError(t, os.Remove(lockPath))
 }
 
 // Verifies telemetry usage data generated for simple commands, such as when environments are created.

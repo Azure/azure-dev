@@ -93,7 +93,8 @@ func isValidMachineId(id string) bool {
 	}
 
 	parsed, err := uuid.Parse(id)
-	return err == nil && parsed.String() == id
+	// Only random UUIDs are accepted because version-1 UUIDs can embed a raw MAC address.
+	return err == nil && parsed.String() == id && parsed.Version() == 4 && parsed.Variant() == uuid.RFC4122
 }
 
 func getMacAddress() (string, bool) {

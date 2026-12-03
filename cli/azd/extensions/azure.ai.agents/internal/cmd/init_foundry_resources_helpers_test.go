@@ -6,7 +6,10 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +19,8 @@ import (
 	"azureaiagent/internal/pkg/azure"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	armcognitiveservices "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -1419,6 +1424,90 @@ func TestConfigureExistingProjectAcrPreservesConnectionDiscoveryError(t *testing
 	)
 
 	require.ErrorIs(t, err, discoveryErr)
+}
+
+type staticErrorTokenCredential struct {
+	err error
+}
+
+func (s staticErrorTokenCredential) GetToken(
+	_ context.Context,
+	_ policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	return azcore.AccessToken{}, s.err
+}
+
+func TestFoundryProjectConnectionCallersRedactAzureErrors(t *testing.T) {
+	t.Parallel()
+
+	project := FoundryProjectInfo{
+		AccountName: "acct-test",
+		ProjectName: "proj-test",
+	}
+
+	//nolint:gosec // Synthetic test credentials.
+	cred := staticErrorTokenCredential{
+		err: &azcore.ResponseError{
+			StatusCode: http.StatusBadGateway,
+			RawResponse: &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Status:     "502 Bad Gateway",
+				Body: io.NopCloser(strings.NewReader(
+					"<html>proxy failure with leaked-conn-secret</html>",
+				)),
+				Request: &http.Request{
+					Method: http.MethodGet,
+					URL: &url.URL{
+						Scheme:   "https",
+						Host:     "acct-test.services.ai.azure.com",
+						Path:     "/api/projects/proj-test/connections",
+						RawQuery: "skip_token=leaked-skip-token",
+					},
+				},
+			},
+		},
+	}
+
+	_, listErr := listFoundryProjectConnections(t.Context(), cred, project.Endpoint())
+	require.Error(t, listErr)
+	listSvcErr, ok := errors.AsType[*azdext.ServiceError](listErr)
+	require.True(t, ok, "expected *azdext.ServiceError, got %T", listErr)
+	require.Equal(t, exterrors.OpListFoundryConnections+".502", listSvcErr.ErrorCode)
+	listMsg := azdext.ErrorMessage(listErr)
+	require.Contains(t, listMsg, "Response body omitted (non-JSON)")
+	require.NotContains(t, listMsg, "leaked-conn-secret")
+	require.NotContains(t, listMsg, "leaked-skip-token")
+
+	verifyErr := verifyRegistryConnectionOnProject(t.Context(), cred, project, "my-acr")
+	require.Error(t, verifyErr)
+	verifySvcErr, ok := errors.AsType[*azdext.ServiceError](verifyErr)
+	require.True(t, ok, "expected *azdext.ServiceError, got %T", verifyErr)
+	require.Equal(t, exterrors.OpListFoundryConnections+".502", verifySvcErr.ErrorCode)
+	verifyMsg := azdext.ErrorMessage(verifyErr)
+	require.Contains(t, verifyMsg, "Response body omitted (non-JSON)")
+	require.NotContains(t, verifyMsg, "leaked-conn-secret")
+	require.NotContains(t, verifyMsg, "leaked-skip-token")
+
+	t.Run("preserves auth and timeout classifications", func(t *testing.T) {
+		authCred := staticErrorTokenCredential{
+			err: &azidentity.AuthenticationFailedError{},
+		}
+		authErr := verifyRegistryConnectionOnProject(t.Context(), authCred, project, "my-acr")
+		localAuth, ok := errors.AsType[*azdext.LocalError](authErr)
+		require.True(t, ok)
+		require.Equal(t, azdext.LocalErrorCategoryAuth, localAuth.Category)
+		require.Equal(t, exterrors.CodeAuthFailed, localAuth.Code)
+
+		timeoutCred := staticErrorTokenCredential{
+			err: context.DeadlineExceeded,
+		}
+		timeoutErr := verifyRegistryConnectionOnProject(t.Context(), timeoutCred, project, "my-acr")
+		localTimeout, ok := errors.AsType[*azdext.LocalError](timeoutErr)
+		require.True(t, ok)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localTimeout.Category)
+		require.Equal(t, exterrors.CodeDeadlineExceeded, localTimeout.Code)
+		require.ErrorIs(t, timeoutErr, context.DeadlineExceeded)
+	})
 }
 
 func TestFormatFoundryDeploymentLabel(t *testing.T) {

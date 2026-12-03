@@ -4,7 +4,12 @@
 
 - **PRD:** [GitHub issue #9676](https://github.com/Azure/azure-dev/issues/9676)
 - **Component:** `cli/azd/extensions/azure.ai.agents`
-- **Feature status:** Preview
+- **Feature status:** Generally available (CLI capability; no preview opt-in)
+
+`invoke --long-running`, `invoke --no-wait`, and the `invocations` group are
+available unconditionally and always visible in help. Service, protocol,
+subscription, and regional availability requirements and the restrictions below
+are unchanged.
 
 ## Goal
 

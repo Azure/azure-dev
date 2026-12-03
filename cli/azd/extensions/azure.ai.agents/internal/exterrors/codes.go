@@ -210,6 +210,7 @@ const (
 // These are usually paired with [Internal] for unexpected failures
 // that are not directly caused by user input.
 const (
+	CodeDeadlineExceeded              = "deadline_exceeded"
 	CodeAzdClientFailed               = "azd_client_failed"
 	CodeCognitiveServicesClientFailed = "cognitiveservices_client_failed"
 	CodeContainerStartFailed          = "container_start_failed"
@@ -219,10 +220,19 @@ const (
 	CodeMultipleBotsForMsaAppID       = "multiple_bots_for_msa_app_id"
 )
 
+// Suffixes appended to operation names by [ServiceFromAzure] when a request
+// fails outside an HTTP error status response.
+const (
+	SuffixTransport     = "_transport"
+	SuffixResponseRead  = "_response_read"
+	SuffixResponseParse = "_response_parse"
+)
+
 // Operation names for [ServiceFromAzure] errors.
 // These are prefixed to the Azure error code (e.g., "create_agent.NotFound").
 const (
 	OpGetFoundryProject       = "get_foundry_project"
+	OpListFoundryConnections  = "list_foundry_connections"
 	OpContainerBuild          = "container_build"
 	OpContainerPackage        = "container_package"
 	OpContainerPublish        = "container_publish"
@@ -249,6 +259,7 @@ const (
 	OpProvisionMemoryStore    = "provision_memory_store"
 	OpPackTeamsApp            = "pack_teams_app"
 	OpPublishTeamsApp         = "publish_teams_app"
+	OpStartOptimize           = "start_optimize"
 )
 
 // Operation names for Responses and Invocations protocol resources.

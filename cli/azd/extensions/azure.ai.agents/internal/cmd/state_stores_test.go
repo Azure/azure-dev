@@ -6,11 +6,15 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -561,39 +565,196 @@ func TestStateStoreWriteServerErrorGuidance(t *testing.T) {
 }
 
 func TestStateStoreUncertainWriteGuidance(t *testing.T) {
+	midFlightDrop := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/api/projects/project/agents/worker/endpoint/state_stores/s/items/k",
+		Err: io.ErrUnexpectedEOF,
+	}
+	midFlightReadReset := &url.Error{
+		Op:  "Delete",
+		URL: "https://account.services.ai.azure.com/api/projects/project/agents/worker/endpoint/state_stores/s/items/k",
+		Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")},
+	}
+	midFlightWritePipe := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/api/projects/project/agents/worker/endpoint/state_stores/s/items/k",
+		Err: &net.OpError{Op: "write", Net: "tcp", Err: errors.New("broken pipe")},
+	}
+	preSendDNS := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/item",
+		Err: &net.DNSError{Err: "no such host", Name: "account.services.ai.azure.com"},
+	}
+	preSendTLS := &url.Error{
+		Op:  "Delete",
+		URL: "https://account.services.ai.azure.com/item",
+		Err: x509.UnknownAuthorityError{},
+	}
+	preSendRecordHeaderTLS := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/item",
+		Err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"},
+	}
+	postHandshakeRecordHeaderTLS := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/item",
+		Err: tls.RecordHeaderError{Msg: "oversized record received with length 20527"},
+	}
+	preSendDial := &url.Error{
+		Op:  "Put",
+		URL: "https://account.services.ai.azure.com/item",
+		Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
+	}
+
 	for _, tt := range []struct {
-		name      string
-		operation string
-		err       error
-		wantCode  string
+		name           string
+		operation      string
+		err            error
+		wrapUnknown    bool
+		wantCode       string
+		wantCategory   azdext.LocalErrorCategory
+		wantSuggestion string
+		notSuggestion  string
 	}{
-		{"set transport", "items set", io.ErrUnexpectedEOF, exterrors.CodeStateStoreOperation},
-		{"delete transport", "items delete", io.ErrUnexpectedEOF, exterrors.CodeStateStoreOperation},
-		{"set invalid response", "items set", errors.New("invalid state store response JSON"),
-			exterrors.CodeStateStoreOperation},
-		{"delete cancelled", "items delete", context.Canceled, exterrors.CodeCancelled},
+		{
+			name:           "set bare EOF transport",
+			operation:      "items set",
+			err:            io.ErrUnexpectedEOF,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation,
+			wantCategory:   azdext.LocalErrorCategoryInternal,
+			wantSuggestion: "write outcome could not be confirmed",
+		},
+		{
+			name:           "delete bare EOF transport",
+			operation:      "items delete",
+			err:            io.ErrUnexpectedEOF,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation,
+			wantCategory:   azdext.LocalErrorCategoryInternal,
+			wantSuggestion: "write outcome could not be confirmed",
+		},
+		{
+			name:           "set mid-flight EOF drop",
+			operation:      "items set",
+			err:            midFlightDrop,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "write outcome could not be confirmed",
+		},
+		{
+			name:           "delete mid-flight read reset",
+			operation:      "items delete",
+			err:            midFlightReadReset,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "write outcome could not be confirmed",
+		},
+		{
+			name:           "set mid-flight write drop",
+			operation:      "items set",
+			err:            midFlightWritePipe,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "write outcome could not be confirmed",
+		},
+		{
+			name:           "set pre-send DNS keeps network hint",
+			operation:      "items set",
+			err:            preSendDNS,
+			wrapUnknown:    false,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "Private Endpoint DNS",
+			notSuggestion:  "write outcome could not be confirmed",
+		},
+		{
+			name:           "delete pre-send TLS keeps TLS hint",
+			operation:      "items delete",
+			err:            preSendTLS,
+			wrapUnknown:    false,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "TLS proxy",
+			notSuggestion:  "write outcome could not be confirmed",
+		},
+		{
+			name:           "set pre-handshake TLS record header keeps TLS hint",
+			operation:      "items set",
+			err:            preSendRecordHeaderTLS,
+			wrapUnknown:    false,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "TLS proxy",
+			notSuggestion:  "write outcome could not be confirmed",
+		},
+		{
+			name:           "set post-handshake TLS record header marks outcome unknown",
+			operation:      "items set",
+			err:            postHandshakeRecordHeaderTLS,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "write outcome could not be confirmed",
+		},
+		{
+			name:           "set pre-send dial keeps network hint even if wrapped",
+			operation:      "items set",
+			err:            preSendDial,
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation + exterrors.SuffixTransport,
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantSuggestion: "check your network connection, proxy, or firewall settings",
+			notSuggestion:  "write outcome could not be confirmed",
+		},
+		{
+			name:           "set invalid response",
+			operation:      "items set",
+			err:            errors.New("invalid state store response JSON"),
+			wrapUnknown:    true,
+			wantCode:       exterrors.CodeStateStoreOperation,
+			wantCategory:   azdext.LocalErrorCategoryInternal,
+			wantSuggestion: "write outcome could not be confirmed",
+		},
+		{
+			name:         "delete cancelled",
+			operation:    "items delete",
+			err:          context.Canceled,
+			wrapUnknown:  true,
+			wantCode:     exterrors.CodeCancelled,
+			wantCategory: azdext.LocalErrorCategoryUser,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			a, api, _, writer := newStateStoreTestAction(t)
 			a.flags.store, a.flags.yes, a.flags.ifMatch = "store", true, `"etag"`
 			a.request.Value = json.RawMessage(`{}`)
-			unknown := &agent_api.StateStoreWriteOutcomeUnknownError{Err: tt.err}
+			returnedErr := tt.err
+			if tt.wrapUnknown {
+				returnedErr = &agent_api.StateStoreWriteOutcomeUnknownError{Err: tt.err}
+			}
 			if tt.operation == "items set" {
 				api.On("SetStateStoreItem", mock.Anything, "worker", "store", "key", a.request, `"etag"`).
-					Return(nil, unknown).Once()
+					Return(nil, returnedErr).Once()
 			} else {
 				api.On("DeleteStateStoreItem", mock.Anything, "worker", "store", "key", `"etag"`).
-					Return(nil, unknown).Once()
+					Return(nil, returnedErr).Once()
 			}
 			err := a.run(t.Context(), tt.operation, []string{"key"})
 			local, ok := errors.AsType[*azdext.LocalError](err)
 			require.True(t, ok, "expected a structured local error, got %v", err)
 			require.Equal(t, tt.wantCode, local.Code)
-			if tt.wantCode == exterrors.CodeCancelled {
+			require.Equal(t, tt.wantCategory, local.Category)
+			if tt.wantSuggestion == "" {
 				require.Empty(t, local.Suggestion)
 			} else {
-				require.Contains(t, local.Suggestion, "write outcome could not be confirmed")
-				require.Contains(t, local.Suggestion, "check the item's current state")
+				require.Contains(t, local.Suggestion, tt.wantSuggestion)
+			}
+			if tt.notSuggestion != "" {
+				require.NotContains(t, local.Suggestion, tt.notSuggestion)
 			}
 			require.Empty(t, writer.String())
 		})

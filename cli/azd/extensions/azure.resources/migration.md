@@ -11,7 +11,7 @@ Move top-level `resources` into a named `infra.layers` entry's `config`.
 Resource-to-resource `uses` references must stay within the same entry.
 Core service `uses` references do not resolve extension-owned resources; review
 those dependencies and use infrastructure layer dependencies where appropriate.
-Core `azd add` and `azd infra gen` do not support the extension's configuration.
+Core `azd add` does not support the extension's configuration.
 After migrating, use `azd resources add` to add resources interactively.
 The migrated resources layer is selected automatically, with confirmation before updating it.
 
@@ -47,3 +47,9 @@ legacy generator's keys. For entry `resources`, for example, copy an existing
 `AZURE_RESOURCES_RESOURCES__RESOURCE_STORAGE_ID`. Update custom output references as described in the
 [environment-key contract](./README.md#environment-keys).
 Standard `SERVICE_<SERVICE>_*` host-binding keys do not change.
+
+To switch a migrated layer to native Bicep, run `azd infra generate` with an azd
+version that supports extension exports. The command writes Bicep files and
+replaces the selected `resources` layer's provider and configuration in
+`azure.yaml` so future provisioning uses those files. See
+[Export infrastructure to Bicep](./README.md#export-infrastructure-to-bicep).

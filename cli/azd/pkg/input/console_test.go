@@ -26,7 +26,8 @@ import (
 )
 
 func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
-	const detailedPrompt = "Choose:\n  Alpha\n    First choice\n\n  Bravo\n    Second choice\nEnter the option name:"
+	const entryPrompt = "Enter the option name (or hit enter to use the default Alpha): "
+	const detailedPrompt = "Choose:\n  Alpha\n    First choice\n\n  Bravo\n    Second choice\n" + entryPrompt
 	for _, tt := range []struct {
 		name     string
 		stdin    string
@@ -40,7 +41,7 @@ func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
 		{
 			name: "FirstChoiceWithoutHint", stdin: "Bravo\n", want: 1,
 			details: []string{"", "Second choice"},
-			output:  "Choose:\n  Alpha\n  Bravo\n    Second choice\nEnter the option name:",
+			output:  "Choose:\n  Alpha\n  Bravo\n    Second choice\n" + entryPrompt,
 		},
 		{name: "NoPrompt", noPrompt: true},
 	} {

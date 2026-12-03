@@ -168,6 +168,80 @@ func TestInfraGenerateExtensionUsesResolvedAzureYml(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(dir, "azure.yaml"))
 }
 
+const multiEntryGenerationProject = `name: example
+infra:
+  layers:
+    - name: data
+      provider: resources
+    - name: network
+      provider: bicep
+      path: infra/existing-network
+      module: network
+    - name: queue
+      provider: resources
+`
+
+func TestInfraGenerateExtensionReplacesOnlyExtensionEntries(t *testing.T) {
+	generator := &actionInfrastructureGenerator{generate: func(
+		_ context.Context, request *v1beta.InfraGenerateRequest,
+	) (*v1beta.InfraGenerateResponse, error) {
+		return &v1beta.InfraGenerateResponse{Entry: &v1beta.ProvisioningOptions{
+			Provider: "terraform", Path: request.OutputPath,
+		}}, nil
+	}}
+
+	// Before: the Bicep network layer sits between two layers that use the resources extension.
+	action, dir := generationExtensionActionWithSource(t, generator, multiEntryGenerationProject)
+
+	_, err := action.Run(t.Context())
+	require.NoError(t, err)
+
+	// After: data and queue use Terraform at their own paths. The Bicep network layer is unchanged.
+	saved, err := os.ReadFile(filepath.Join(dir, "azure.yaml"))
+	require.NoError(t, err)
+	require.YAMLEq(t, `name: example
+infra:
+  layers:
+    - name: data
+      provider: terraform
+      path: infra/data
+    - name: network
+      provider: bicep
+      path: infra/existing-network
+      module: network
+    - name: queue
+      provider: terraform
+      path: infra/queue
+`, string(saved))
+}
+
+func TestInfraGenerateExtensionRejectsReplacementForDifferentEntry(t *testing.T) {
+	var generated []string
+	// Return a valid replacement for data before trying to rename queue to network.
+	generator := &actionInfrastructureGenerator{generate: func(
+		_ context.Context, request *v1beta.InfraGenerateRequest,
+	) (*v1beta.InfraGenerateResponse, error) {
+		generated = append(generated, request.Entry.Name)
+		replacement := &v1beta.ProvisioningOptions{Provider: "terraform", Path: request.OutputPath}
+		if request.Entry.Name == "queue" {
+			replacement.Name = "network"
+		}
+		return &v1beta.InfraGenerateResponse{Entry: replacement}, nil
+	}}
+
+	// Before: data and queue use the resources extension, and network uses Bicep.
+	action, dir := generationExtensionActionWithSource(t, generator, multiEntryGenerationProject)
+
+	_, err := action.Run(t.Context())
+	require.ErrorContains(t, err, `replacement infrastructure entry "network" cannot rename entry "queue"`)
+	require.Equal(t, []string{"data", "queue"}, generated)
+
+	// After: azure.yaml is unchanged. Even the valid data replacement was not saved.
+	saved, err := os.ReadFile(filepath.Join(dir, "azure.yaml"))
+	require.NoError(t, err)
+	require.YAMLEq(t, multiEntryGenerationProject, string(saved))
+}
+
 func TestInfraGenerateActivatesOnlyConfiguredGenerators(t *testing.T) {
 	active, cleaned := false, false
 	generator := &actionInfrastructureGenerator{}

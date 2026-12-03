@@ -33,7 +33,6 @@ func TestGenerationOutputPathSanitizesDefaultDirectory(t *testing.T) {
 		{"data. ", "infra/data"},
 		{"../data", "infra/.._data"},
 		{"..", "infra/_"},
-		{"", "infra"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,23 +40,19 @@ func TestGenerationOutputPathSanitizesDefaultDirectory(t *testing.T) {
 		})
 	}
 
-	require.Equal(t, "custom/output", generationOutputPath(provisioning.Options{
-		Name: "data?", Path: "custom/output",
+}
+
+func TestGenerationOutputPathIgnoresEntryPath(t *testing.T) {
+	require.Equal(t, "infra/data", generationOutputPath(provisioning.Options{
+		Name: "data", Path: "custom/output",
 	}))
 }
 
-func TestGenerationOutputPathCleansExplicitPath(t *testing.T) {
-	tests := map[string]string{
-		"./infra/data": "infra/data",
-		"infra/data/":  "infra/data",
-		"infra//data":  "infra/data",
-		"../data":      "../data",
-	}
-	for input, want := range tests {
-		t.Run(input, func(t *testing.T) {
-			require.Equal(t, want, generationOutputPath(provisioning.Options{Name: "data", Path: input}))
-		})
-	}
+func TestGenerationOutputPathUnnamed(t *testing.T) {
+	require.Equal(t, "infra", generationOutputPath(provisioning.Options{}))
+
+	require.Equal(t, "infra", generationOutputPath(provisioning.Options{Path: "custom/output"}),
+		"path is ignored and doesn't affect infra path")
 }
 
 func TestGenerationOutputPathWindowsDeviceNames(t *testing.T) {
@@ -115,6 +110,43 @@ func generationTestConfig(t *testing.T, source string) *ProjectConfig {
 	require.NoError(t, err)
 	config.Path = dir
 	return config
+}
+
+func TestPrepareExtensionGenerationWithNamedTopLevelInfra(t *testing.T) {
+	config := generationTestConfig(t, `name: example
+infra:
+  name: data
+  provider: resources
+  path: custom/output
+`)
+	manager := generationTestManager(t, &testInfrastructureGenerator{}, config)
+
+	prepared, err := manager.PrepareExtensions(config)
+	require.NoError(t, err)
+	require.Equal(t, []string{"infra/data"}, prepared.OutputPaths())
+}
+
+func TestPrepareExtensionGenerationWithUnnamedTopLevelInfra(t *testing.T) {
+	config := generationTestConfig(t, `name: example
+infra:
+  provider: resources
+  path: custom/output
+`)
+	manager := generationTestManager(t, &testInfrastructureGenerator{}, config)
+
+	prepared, err := manager.PrepareExtensions(config)
+	require.NoError(t, err)
+	require.Equal(t, []string{"infra"}, prepared.OutputPaths())
+}
+
+func TestExtensionGenerationConfigRejectsUnnamedLayeredInfra(t *testing.T) {
+	_, err := Parse(t.Context(), `name: example
+layers:
+  - name: data
+    infra:
+      - provider: resources
+`)
+	require.ErrorContains(t, err, "name must be specified for each provisioning layer")
 }
 
 func TestInfraGenerationMethodsRequireMatchingProjectMode(t *testing.T) {

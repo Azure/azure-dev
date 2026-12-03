@@ -149,21 +149,20 @@ Pin a published SDK containing the API before publishing the extension.
 
 ### Test from this checkout
 
-From the repository root on Linux, WSL, or macOS, with Go, Git, and `shasum`
-available, run:
+From the repository root on Windows, Linux, or macOS, with PowerShell 7.4 or
+later, Git, and the Go toolchain required by this checkout, run:
 
-```sh
-bash "eng/scripts/test-azure-resources.sh"
+```powershell
+pwsh -NoProfile -File "cli/azd/extensions/azure.resources/Test-AzureResources.ps1" -GenerateOnly
 ```
 
-In Bash, run the `source` command it prints to enter the temporary project and
-use the local azd build with a separate `AZD_CONFIG_DIR`. The sample has a
-storage resource in the `data` layer and an existing Bicep layer.
-Run `azd infra generate --no-prompt` to export `data` and check that the existing
-layer stays unchanged. Generation does not require Azure sign-in or Bicep.
-For interactive testing, follow the sign-in instructions above and run
-`azd resources add` before exporting the layer. The script does not provision
-anything and leaves the workspace in place for inspection.
+The [script](./Test-AzureResources.ps1) builds and installs
+the extension from this checkout in an isolated azd configuration. It exports
+the `data` layer to `infra/data` without Azure sign-in or deployment and prints
+how to open the temporary workspace to inspect the result.
+
+Omit `-GenerateOnly` to sign in and deploy before and after export. **Azure
+charges may apply.** The script prints the cleanup command for the test environment.
 
 ## Delete resources safely
 

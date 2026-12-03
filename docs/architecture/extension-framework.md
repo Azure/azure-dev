@@ -105,7 +105,7 @@ Extensions can access these azd services via gRPC:
 - **Follow-up (beta)** — Contribute command-level guidance from project lifecycle handlers; see the [SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#project-lifecycle-follow-up)
 - **Container** — Container registry operations
 - **Framework** — Framework service operations
-- **Infrastructure Generation (beta)** — Generate sources without provisioning initialization, then acknowledge successful writes so the extension can convert its configuration. See [the SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta).
+- **Infrastructure Generation (beta)** — Write infrastructure sources without provisioning initialization and return a replacement infrastructure entry that core validates and saves to `azure.yaml`. See [the SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta).
 - **Service Target** — Deployment target operations
 
 Structured deploy messages use the stable event stream in azd 1.40.0 or

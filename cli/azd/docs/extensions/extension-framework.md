@@ -1170,7 +1170,7 @@ Extensions can declare the following capabilities in their manifest:
 - **`service-target-provider`**: Provide custom service deployment targets
 - **`framework-service-provider`**: Provide custom language frameworks and build systems
 - **`provisioning-provider`**: Provide a custom infrastructure provisioning experience (alternative to Bicep / Terraform)
-- **`infra-generation-provider` (beta)**: Export infrastructure sources and update configuration after successful file writes
+- **`infra-generation-provider` (beta)**: Write infrastructure sources and return a replacement infrastructure entry for azd to validate and save
 - **`validation-provider`**: Contribute validation checks to azd's provision validation and future validation pipelines
 - **`metadata`**: Provide comprehensive metadata about commands and configuration schemas
 

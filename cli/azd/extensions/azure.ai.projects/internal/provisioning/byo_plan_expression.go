@@ -25,6 +25,8 @@ type planBindingMask uint8
 const (
 	planBindingHostingPrincipal planBindingMask = 1 << iota
 	planBindingWorkloadPrincipal
+	planBindingFederationRole
+	planBindingUnknown
 )
 
 // This adapter evaluates only the local expressions needed to identify a deployment plan.
@@ -33,6 +35,37 @@ type planUnknown struct {
 	reason   string
 	bindings planBindingMask
 	nonEmpty bool
+}
+
+type planUnknownPresence planUnknown
+
+type planLazyOutput struct {
+	env  *planEnvironment
+	name string
+	raw  any
+}
+
+func (o planLazyOutput) value() any {
+	key := "output:" + strings.ToLower(o.name)
+	if o.env.active[key] {
+		return planUnknown{
+			reason:   "cyclic local output reference at " + o.env.path + "/" + o.name,
+			bindings: planBindingUnknown,
+		}
+	}
+	o.env.active[key] = true
+	defer delete(o.env.active, key)
+	return o.env.value(o.raw)
+}
+
+func (o planLazyOutput) bindingMask() planBindingMask {
+	key := "output bindings:" + strings.ToLower(o.name)
+	if o.env.active[key] {
+		return planBindingUnknown
+	}
+	o.env.active[key] = true
+	defer delete(o.env.active, key)
+	return o.env.scanBindings(o.value)
 }
 
 type planPartialID struct {
@@ -47,10 +80,20 @@ func planBindings(values ...any) planBindingMask {
 		switch current := value.(type) {
 		case planUnknown:
 			mask |= current.bindings
+		case planUnknownPresence:
+			mask |= current.bindings
 		case planPartialID:
 			mask |= current.bindings
+		case planLazyOutput:
+			mask |= current.bindingMask()
 		case map[string]any:
-			for _, field := range current {
+			for key, field := range current {
+				if strings.EqualFold(key, "copy") {
+					loop, isObject := field.(map[string]any)
+					if _, hasInput := planObjectField(loop, "input"); !isObject || hasInput {
+						mask |= planBindingUnknown
+					}
+				}
 				mask |= planBindings(field)
 			}
 		case []any:
@@ -205,6 +248,29 @@ type planEnvironment struct {
 	walked     bool
 }
 
+func planObjectFieldNames(object map[string]any, key string) []string {
+	names := slices.Sorted(maps.Keys(object))
+	return slices.DeleteFunc(names, func(name string) bool {
+		return !strings.EqualFold(name, key)
+	})
+}
+
+func lookupPlanObject(object map[string]any, key string) (any, bool) {
+	var matched any
+	found := false
+	for _, name := range planObjectFieldNames(object, key) {
+		value := object[name]
+		if output, ok := value.(planLazyOutput); ok {
+			value = output.value()
+		}
+		if unknown, ok := value.(planUnknownPresence); ok {
+			return planUnknown(unknown), true
+		}
+		matched, found = value, true
+	}
+	return matched, found
+}
+
 func (e *planEnvironment) scanBindings(evals ...func() any) planBindingMask {
 	if e.resolver != nil {
 		prev := e.resolver.skipFunctions
@@ -227,10 +293,8 @@ func planField(value any, key string) any {
 	if !ok {
 		return planUnknown{reason: "expected an object when selecting " + key, bindings: planBindings(value)}
 	}
-	for name, field := range object {
-		if strings.EqualFold(name, key) {
-			return field
-		}
+	if matched, found := lookupPlanObject(object, key); found {
+		return matched
 	}
 	return planUnknown{reason: "object has no " + key + " property"}
 }
@@ -280,10 +344,10 @@ func (e *planEnvironment) value(raw any) any {
 		expression, err := parser.expression(0)
 		parser.space()
 		if err != nil {
-			return planUnknown{reason: err.Error()}
+			return planUnknown{reason: err.Error(), bindings: planBindingUnknown}
 		}
 		if parser.pos != len(parser.text) {
-			return planUnknown{reason: "ARM expression contains unsupported trailing syntax"}
+			return planUnknown{reason: "ARM expression contains unsupported trailing syntax", bindings: planBindingUnknown}
 		}
 		return e.evaluate(expression, 0)
 	case map[string]any:
@@ -328,11 +392,14 @@ func (e *planEnvironment) value(raw any) any {
 
 func (e *planEnvironment) variable(name string) any {
 	key := strings.ToLower(name)
-	if result, found := e.variables[key]; found {
+	cacheable := e.resolver == nil || !e.resolver.skipFunctions
+	if result, found := e.variables[key]; found && cacheable {
 		return result
 	}
 	if e.active[key] || len(e.active) >= 64 {
-		return planUnknown{reason: "variable " + name + " is cyclic or exceeds the local dependency limit"}
+		return planUnknown{
+			reason: "variable " + name + " is cyclic or exceeds the local dependency limit", bindings: planBindingUnknown,
+		}
 	}
 	definitions, _ := e.template["variables"].(map[string]any)
 	e.active[key] = true
@@ -344,19 +411,19 @@ func (e *planEnvironment) variable(name string) any {
 	for variable, raw := range definitions {
 		if strings.EqualFold(variable, name) {
 			result := e.value(raw)
-			if e.resolver == nil || e.resolver.skippedCount == beforeSkipped {
+			if cacheable && (e.resolver == nil || e.resolver.skippedCount == beforeSkipped) {
 				e.variables[key] = result
 			}
 			return result
 		}
 	}
-	return planUnknown{reason: "variable " + name + " is not defined in " + e.path}
+	return planUnknown{reason: "variable " + name + " is not defined in " + e.path, bindings: planBindingUnknown}
 }
 
 func (e *planEnvironment) parameter(name string) any {
 	key := strings.ToLower(name)
 	if e.active["parameter:"+key] {
-		return planUnknown{reason: "parameter " + name + " has a cyclic default expression"}
+		return planUnknown{reason: "parameter " + name + " has a cyclic default expression", bindings: planBindingUnknown}
 	}
 	e.active["parameter:"+key] = true
 	defer delete(e.active, "parameter:"+key)
@@ -373,12 +440,14 @@ func (e *planEnvironment) parameter(name string) any {
 			}
 		}
 	}
-	return planUnknown{reason: "parameter " + name + " has no resolved value/default in " + e.path}
+	return planUnknown{
+		reason: "parameter " + name + " has no resolved value/default in " + e.path, bindings: planBindingUnknown,
+	}
 }
 
 func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 	if depth > 64 {
-		return planUnknown{reason: "ARM expression evaluation exceeds the local nesting limit"}
+		return planUnknown{reason: "ARM expression evaluation exceeds the local nesting limit", bindings: planBindingUnknown}
 	}
 	eval := func(arg planExpression) any { return e.evaluate(arg, depth+1) }
 	if expression.base != nil {
@@ -475,13 +544,7 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 				if missing != "" {
 					return planUnknown{reason: missing, bindings: planBindings(value) | selectorMask}
 				}
-				value = nil
-				for name, item := range current {
-					if strings.EqualFold(name, key) {
-						value = item
-						break
-					}
-				}
+				value, _ = lookupPlanObject(current, key)
 			case []any:
 				index, ok := selector.(float64)
 				if !ok || index != math.Trunc(index) {
@@ -576,8 +639,12 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 		}
 	}
 	if name == "empty" && len(args) == 1 {
-		if unknown, ok := args[0].(planUnknown); ok && unknown.nonEmpty && unknown.bindings == 0 {
-			return false
+		if unknown, ok := args[0].(planUnknown); ok && unknown.nonEmpty {
+			// Identification can assume a non-empty role; dependency scans must retain its binding.
+			if unknown.bindings == 0 ||
+				unknown.bindings == planBindingFederationRole && e.resolver != nil && !e.resolver.skipFunctions {
+				return false
+			}
 		}
 	}
 	for _, arg := range args {
@@ -585,6 +652,9 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 			unknown.bindings = argBindings
 			unknown.nonEmpty = false
 			return unknown
+		}
+		if unknown, ok := arg.(planUnknownPresence); ok {
+			return planUnknown{reason: unknown.reason, bindings: argBindings}
 		}
 		if partial, ok := arg.(planPartialID); ok {
 			return planUnknown{reason: partial.missing, bindings: argBindings}
@@ -615,6 +685,9 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 		case "deployment":
 			return map[string]any{"name": e.deployment}
 		case "copyindex":
+			if e.copyIndex < 0 {
+				return planUnknown{reason: "resource copy index cannot be resolved when copy count is unknown"}
+			}
 			return float64(e.copyIndex)
 		}
 	}
@@ -646,6 +719,23 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 			case []any:
 				length = len(value)
 			case map[string]any:
+				var presenceUnknown string
+				unconditional := 0
+				for _, key := range slices.Sorted(maps.Keys(value)) {
+					if unknown, ok := value[key].(planUnknownPresence); ok {
+						if presenceUnknown == "" {
+							presenceUnknown = unknown.reason
+						}
+					} else {
+						unconditional++
+					}
+				}
+				if presenceUnknown != "" {
+					if name == "empty" && unconditional > 0 {
+						return false
+					}
+					return planUnknown{reason: presenceUnknown, bindings: argBindings}
+				}
 				length = len(value)
 			case nil:
 				if name == "empty" {
@@ -691,7 +781,31 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 					if !ok {
 						return planUnknown{reason: "shallowMerge input is not a resolved object", bindings: argBindings}
 					}
-					maps.Copy(result, object)
+					for _, key := range slices.Sorted(maps.Keys(object)) {
+						entry := object[key]
+						existingKey := key
+						existed := false
+						for candidate := range result {
+							if strings.EqualFold(candidate, key) {
+								existingKey = candidate
+								existed = true
+								break
+							}
+						}
+						if unknown, isPresence := entry.(planUnknownPresence); isPresence && existed {
+							if _, prevUnknown := result[existingKey].(planUnknownPresence); !prevUnknown {
+								result[existingKey] = planUnknown{
+									reason:   unknown.reason,
+									bindings: unknown.bindings | planBindings(result[existingKey]),
+								}
+								continue
+							}
+						}
+						if existed && existingKey != key {
+							delete(result, existingKey)
+						}
+						result[key] = entry
+					}
 				}
 				return result
 			}
@@ -797,7 +911,7 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 		if !ok {
 			return planUnknown{
 				reason:   "ARM function " + expression.name + " has unsupported plan argument types",
-				bindings: argBindings,
+				bindings: argBindings | planBindingUnknown,
 			}
 		}
 		stringsOnly[i] = value
@@ -827,7 +941,7 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 	}
 	return planUnknown{
 		reason:   "ARM function " + expression.name + " is not supported by the local plan adapter",
-		bindings: argBindings,
+		bindings: argBindings | planBindingUnknown,
 	}
 }
 

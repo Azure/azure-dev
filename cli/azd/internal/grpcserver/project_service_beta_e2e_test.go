@@ -18,6 +18,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -39,6 +40,11 @@ func newRealProjectServiceServer(t *testing.T) (azdext.ProjectServiceServer, *pr
 func newProjectE2EServer(t *testing.T, options ...ServerOption) (*ServerInfo, *projectService) {
 	t.Helper()
 	projectServer, ps := newRealProjectServiceServer(t)
+	return startProjectE2EServer(t, projectServer, options...), ps
+}
+
+func startProjectE2EServer(t *testing.T, projectServer azdext.ProjectServiceServer, options ...ServerOption) *ServerInfo {
+	t.Helper()
 	server := NewServer(
 		projectServer,
 		azdext.UnimplementedEnvironmentServiceServer{},
@@ -64,7 +70,7 @@ func newProjectE2EServer(t *testing.T, options ...ServerOption) (*ServerInfo, *p
 	serverInfo, err := server.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, server.Stop()) })
-	return serverInfo, ps
+	return serverInfo
 }
 
 func dialProjectSDK(t *testing.T, serverInfo *ServerInfo) (*azdext.AzdClient, context.Context) {
@@ -76,6 +82,68 @@ func dialProjectSDK(t *testing.T, serverInfo *ServerInfo) (*azdext.AzdClient, co
 	require.NoError(t, err)
 	t.Cleanup(client.Close)
 	return client, azdext.WithAccessToken(t.Context(), accessToken)
+}
+
+func TestServerE2E_ProjectGetErrorInfo(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		manifest string
+		reason   string
+		message  string
+	}{
+		{name: "missing project", reason: "PROJECT_NOT_FOUND", message: azdcontext.ErrNoProject.Error()},
+		{name: "invalid project", manifest: "name: [", reason: "PROJECT_READ_FAILED", message: "parsing project file"},
+		{
+			name: "conversion failure", manifest: "name: test\nresourceGroup: '${'\n",
+			reason: "PROJECT_READ_FAILED", message: "converting project config to proto",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if tt.manifest != "" {
+				require.NoError(t, os.WriteFile(azdcontext.NewAzdContextWithDirectory(dir).ProjectPath(),
+					[]byte(tt.manifest), 0600))
+			}
+			projectContext := lazy.NewLazy(func() (*azdcontext.AzdContext, error) {
+				return azdcontext.NewAzdContextFromWd(dir)
+			})
+			projectConfig := lazy.NewLazy(func() (*project.ProjectConfig, error) {
+				projectCtx, err := projectContext.GetValue()
+				if err != nil {
+					return nil, err
+				}
+				return project.Load(t.Context(), projectCtx.ProjectPath())
+			})
+			server := NewProjectService(projectContext, nil, nil, projectConfig, nil, nil)
+			client, ctx := dialProjectSDK(t, startProjectE2EServer(t, server))
+
+			_, stableLegacyErr := client.Project().Get(ctx, &azdext.EmptyRequest{})
+			_, betaLegacyErr := client.ProjectBeta().Get(ctx, &v1beta.EmptyRequest{})
+			optIn := azdext.WithProjectErrorInfo(ctx)
+			_, stableErr := client.Project().Get(optIn, &azdext.EmptyRequest{})
+			_, betaErr := client.ProjectBeta().Get(optIn, &v1beta.EmptyRequest{})
+			for _, pair := range [][2]error{{stableLegacyErr, stableErr}, {betaLegacyErr, betaErr}} {
+				legacy, ok := status.FromError(pair[0])
+				require.True(t, ok)
+				require.Equal(t, codes.Unknown, legacy.Code())
+				require.Contains(t, legacy.Message(), tt.message)
+				require.Empty(t, legacy.Details(), "legacy clients require a detail-free status")
+
+				st, ok := status.FromError(pair[1])
+				require.True(t, ok)
+				require.Equal(t, legacy.Code(), st.Code())
+				require.Equal(t, legacy.Message(), st.Message())
+				details := st.Details()
+				require.Len(t, details, 1)
+				info, ok := details[0].(*errdetails.ErrorInfo)
+				require.True(t, ok)
+				require.Equal(t, "azd.project", info.GetDomain())
+				require.Equal(t, tt.reason, azdext.ProjectErrorReason(st))
+			}
+		})
+	}
 }
 
 func TestServerE2E_BetaProjectServiceAddServiceSucceeds(t *testing.T) {

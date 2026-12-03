@@ -14,8 +14,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azapi"
@@ -60,7 +63,26 @@ func Test_ProjectService_NoProject(t *testing.T) {
 	importManager := project.NewImportManager(&project.DotNetImporter{})
 	service := NewProjectService(lazyAzdContext, nil, nil, lazyProjectConfig, importManager, ghCli)
 	_, err := service.Get(*mockContext.Context, &azdext.EmptyRequest{})
-	require.Error(t, err)
+	require.ErrorIs(t, err, azdcontext.ErrNoProject)
+}
+
+func TestProjectGetPreservesExistingStatus(t *testing.T) {
+	original, err := status.New(codes.PermissionDenied, "project configuration is not readable").
+		WithDetails(&errdetails.ErrorInfo{Domain: "azd.test", Reason: "EXISTING_REASON"})
+	require.NoError(t, err)
+	service := &projectService{
+		lazyProjectConfig: lazy.NewLazy(func() (*project.ProjectConfig, error) { return nil, original.Err() }),
+	}
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("azd-project-error-info", "1"))
+	_, err = service.Get(ctx, &azdext.EmptyRequest{})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	require.Equal(t, original.Code(), st.Code())
+	require.Equal(t, original.Message(), st.Message())
+	require.Equal(t, azdext.ProjectErrorReasonReadFailed, azdext.ProjectErrorReason(st))
+	details := st.Proto().GetDetails()
+	require.Len(t, details, 2)
+	require.True(t, proto.Equal(original.Proto().GetDetails()[0], details[0]))
 }
 
 // Test_ProjectService_Flow validates the complete project service flow:

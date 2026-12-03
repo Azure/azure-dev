@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"azure.resources/internal/resources"
@@ -61,6 +62,11 @@ func TestGenerationWritesSourcesAndReturnsEntryWithoutMutatingProject(t *testing
 				actual, err := root.ReadFile(filepath.Join(request.OutputPath, name))
 				require.NoError(t, err)
 				require.Equal(t, contents, actual)
+				if runtime.GOOS != "windows" {
+					info, err := root.Stat(filepath.Join(request.OutputPath, name))
+					require.NoError(t, err)
+					require.Zero(t, info.Mode().Perm()&0o077)
+				}
 			}
 			require.Equal(t, "bicep", result.Entry.Provider)
 			require.Equal(t, request.OutputPath, result.Entry.Path)
@@ -170,8 +176,11 @@ func TestGenerationRefusesExistingFilesWithoutForce(t *testing.T) {
 func TestGenerationForceOverwritesExistingFiles(t *testing.T) {
 	request := generationRequest(t)
 	target := filepath.Join(request.ProjectPath, request.OutputPath, "main.bicep")
+
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o700))
 	require.NoError(t, os.WriteFile(target, []byte("existing"), 0o600))
+	require.NoError(t, os.Chmod(target, 0o600))
+
 	request.Options.Force = true
 	_, err := NewGenerationProvider().Generate(t.Context(), request)
 	require.NoError(t, err)
@@ -181,6 +190,12 @@ func TestGenerationForceOverwritesExistingFiles(t *testing.T) {
 	actual, err := root.ReadFile(filepath.Join(request.OutputPath, "main.bicep"))
 	require.NoError(t, err)
 	require.NotEqual(t, "existing", string(actual))
+
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(target)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 func TestGenerationRejectsInvalidInputsBeforeWriting(t *testing.T) {

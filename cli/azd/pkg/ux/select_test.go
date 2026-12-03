@@ -217,6 +217,65 @@ func TestSelect_Render_hintedChoicesFitTerminal(t *testing.T) {
 	}
 }
 
+func TestSelect_Render_hintedLayoutStaysStableAcrossSelections(t *testing.T) {
+	const width = 80
+	longDetail := "Detail: " + strings.Repeat("text ", 16) + "end."
+	for _, tt := range []struct {
+		name        string
+		message     string
+		height      int
+		choices     []*SelectChoice
+		count       int
+		wantVisible int
+	}{
+		{
+			name:    "WrappedQuestion",
+			message: strings.Repeat("Choose ", 9) + "a method",
+			height:  21,
+			choices: []*SelectChoice{
+				{Label: "Managed identity", Detail: longDetail},
+				{Label: "Service principal", Detail: longDetail},
+				{Label: "Client credentials", Detail: "Detail: Uses a secret."},
+				{Label: "Skip", Detail: "Detail: Skip setup."},
+			},
+			count:       4,
+			wantVisible: 4,
+		},
+		{
+			name:    "ScrollMarkers",
+			message: "Choose",
+			height:  15,
+			choices: []*SelectChoice{
+				{Label: "Alpha", Detail: "Detail: A"},
+				{Label: "Bravo", Detail: "Detail: B"},
+				{Label: "Charlie", Detail: "Detail: C"},
+				{Label: "Delta", Detail: "Detail: D"},
+				{Label: "Echo", Detail: "Detail: E"},
+			},
+			count:       3,
+			wantVisible: 2,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewSelect(&SelectOptions{Message: tt.message, Choices: tt.choices, DisplayCount: tt.count})
+			for i, choice := range s.choices {
+				s.currentIndex = new(i)
+				s.selectedChoice = choice
+				var buf bytes.Buffer
+				printer := newFixedSizeSelectPrinter(&buf, width, tt.height)
+				require.NoError(t, s.Render(printer))
+				rendered := specialTextRegex.ReplaceAllString(buf.String(), "")
+				_, list, found := strings.Cut(rendered, "  Filter: Type to filter list\n\n")
+				require.True(t, found, rendered)
+				assert.Contains(t, list, "  > "+choice.Label+"\n")
+				assert.Equal(t, tt.wantVisible, strings.Count(list, "\n      Detail:"), list)
+				assert.NotContains(t, list, "\n\n    ", "should not add gaps to the compact choice window")
+				assert.LessOrEqual(t, printer.Size().Rows, tt.height)
+			}
+		})
+	}
+}
+
 func TestSelect_Render_initial_withoutFilteringSeparatesPromptAndChoices(t *testing.T) {
 	var buf bytes.Buffer
 	printer := NewPrinter(&buf)

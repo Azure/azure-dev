@@ -249,91 +249,131 @@ func (p *Select) optionsText(printer Printer, height int, trailer string) string
 		return ""
 	}
 
-	text := p.choiceWindowText(count, true)
 	width := printer.Width()
 	if height <= 0 || width <= 0 {
-		return text
+		return p.choiceWindowText(count, true)
 	}
 
 	rows := height - printer.Size().Rows - CountLineBreaks(trailer, width)
-	if CountLineBreaks(text, width) <= rows {
-		return text
-	}
+	rows -= p.extraSelectedLabelRows(width)
+	count, separated := p.fitChoiceWindow(count, width, rows)
+	return p.choiceWindowText(count, separated)
+}
 
-	// Prefer a compact window with more choices over a smaller window with blank separators.
-	for ; count > 1; count-- {
-		text = p.choiceWindowText(count, false)
-		if CountLineBreaks(text, width) <= rows {
-			return text
+func (p *Select) extraSelectedLabelRows(width int) int {
+	// Reserve room for the tallest question, regardless of which label is appended to it.
+	question := "? " + formatPromptMessage(p.options.Message)
+	current := question
+	if p.selectedChoice != nil {
+		current += p.selectedChoice.Label
+	}
+	currentRows := CountLineBreaks(current, width)
+	mostRows := currentRows
+	for _, option := range p.choices {
+		mostRows = max(mostRows, CountLineBreaks(question+option.Label, width))
+	}
+	return mostRows - currentRows
+}
+
+func (p *Select) fitChoiceWindow(count, width, rows int) (int, bool) {
+	total := len(p.filteredChoices)
+	type windowSize struct{ rows, hints int }
+	sizes := make([]windowSize, total+1)
+	for i, option := range p.filteredChoices {
+		sizes[i+1] = sizes[i]
+		sizes[i+1].rows += CountLineBreaks(p.choiceText(option, option.Label, false), width)
+		if option.Detail != "" {
+			sizes[i+1].hints++
 		}
 	}
-	return p.choiceWindowText(1, false)
+
+	// Every possible scroll position must fit so arrow keys don't change the layout.
+	fits := func(count int, separated bool) bool {
+		for start := 0; start+count <= total; start++ {
+			end := start + count
+			before, after := selectWindowEllipses(start, end, total)
+			used := sizes[end].rows - sizes[start].rows + CountLineBreaks(before+after, width)
+			if separated {
+				used += sizes[end-1].hints - sizes[start].hints
+			}
+			if used > rows {
+				return false
+			}
+		}
+		return true
+	}
+	if fits(count, true) {
+		return count, true
+	}
+	for ; count > 1; count-- {
+		if fits(count, false) {
+			return count, false
+		}
+	}
+	return 1, false
 }
 
 func (p *Select) choiceWindowText(count int, separated bool) string {
-	const indent = "  "
 	var text strings.Builder
 	filteredOptionsCount := len(p.filteredChoices)
 	selected := *p.currentIndex
 	start := max(0, min(selected-count/2, filteredOptionsCount-count))
 	end := start + count
-	if start > 0 {
-		fmt.Fprintf(&text, "%s  ...\n", indent)
-	}
-
-	digitWidth := len(strconv.Itoa(len(p.choices)))
-	underline := color.New(color.Underline).SprintfFunc()
-
+	before, after := selectWindowEllipses(start, end, filteredOptionsCount)
+	text.WriteString(before)
 	for index, option := range p.filteredChoices[start:end] {
-		displayValue := option.Label
-
-		// Underline the matching portion of the string
-		if p.filter != "" {
-			matchIndex := strings.Index(strings.ToLower(displayValue), strings.ToLower(p.filter))
-			if matchIndex > -1 {
-				displayValue = fmt.Sprintf("%s%s%s",
-					displayValue[:matchIndex],                                    // Start of the string
-					underline(displayValue[matchIndex:matchIndex+len(p.filter)]), // Highlighted filter
-					displayValue[matchIndex+len(p.filter):],                      // End of the string
-				)
-			}
-		}
-
-		// Show item digit prefixes
-		digitPrefix := ""
-		if *p.options.DisplayNumbers {
-			digitPrefix = fmt.Sprintf("%*d. ", digitWidth, option.Index+1) // Padded digit prefix
-		}
-
-		if start+index == selected {
-			prefix := ">"
-			fmt.Fprintf(&text, "%s%s %s%s\n",
-				indent,
-				output.WithHighLightFormat(prefix),
-				output.WithHighLightFormat(digitPrefix),
-				output.WithHighLightFormat(displayValue),
-			)
-		} else {
-			prefix := " "
-			fmt.Fprintf(&text, "%s%s %s%s\n", indent, prefix, digitPrefix, displayValue)
-		}
-
-		if option.Detail != "" {
-			fmt.Fprintf(&text, "%s    %*s%s\n", indent, len(digitPrefix), "", output.WithGrayFormat("%s", option.Detail))
-			if separated && start+index < end-1 {
-				text.WriteByte('\n')
-			}
+		text.WriteString(p.choiceText(option, p.highlightedChoiceLabel(option.Label), start+index == selected))
+		if separated && option.Detail != "" && start+index < end-1 {
+			text.WriteByte('\n')
 		}
 	}
-
-	if end < filteredOptionsCount {
-		if end >= 10 {
-			fmt.Fprintf(&text, "%s ...\n", indent)
-		} else {
-			fmt.Fprintf(&text, "%s  ...\n", indent)
-		}
-	}
+	text.WriteString(after)
 	return text.String()
+}
+
+func selectWindowEllipses(start, end, total int) (before, after string) {
+	if start > 0 {
+		before = "    ...\n"
+	}
+	if end < total {
+		after = "    ...\n"
+		if end >= 10 {
+			after = "   ...\n"
+		}
+	}
+	return before, after
+}
+
+func (p *Select) highlightedChoiceLabel(label string) string {
+	if p.filter != "" {
+		matchIndex := strings.Index(strings.ToLower(label), strings.ToLower(p.filter))
+		if matchIndex > -1 {
+			matchEnd := matchIndex + len(p.filter)
+			return label[:matchIndex] + color.New(color.Underline).Sprint(label[matchIndex:matchEnd]) + label[matchEnd:]
+		}
+	}
+	return label
+}
+
+func (p *Select) choiceText(option *indexedSelectChoice, label string, selected bool) string {
+	digitPrefix := ""
+	if *p.options.DisplayNumbers {
+		digitWidth := len(strconv.Itoa(len(p.choices)))
+		digitPrefix = fmt.Sprintf("%*d. ", digitWidth, option.Index+1)
+	}
+	digitPadding := len(digitPrefix)
+	marker := " "
+	if selected {
+		marker = output.WithHighLightFormat(">")
+		digitPrefix = output.WithHighLightFormat(digitPrefix)
+		label = output.WithHighLightFormat(label)
+	}
+
+	line := fmt.Sprintf("  %s %s%s\n", marker, digitPrefix, label)
+	if option.Detail != "" {
+		line += fmt.Sprintf("      %*s%s\n", digitPadding, "", output.WithGrayFormat("%s", option.Detail))
+	}
+	return line
 }
 
 func (p *Select) validationText() string {

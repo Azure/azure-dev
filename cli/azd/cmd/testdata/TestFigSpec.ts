@@ -1707,6 +1707,15 @@ const completionSpec: Fig.Spec = {
 									],
 								},
 								{
+									name: ['--goal'],
+									description: 'Optimization goal: improve_quality or reduce_cost (service default improve_quality)',
+									args: [
+										{
+											name: 'goal',
+										},
+									],
+								},
+								{
 									name: ['--max-candidates'],
 									description: 'Maximum number of optimization candidates to generate (must be >= 1; service default when omitted)',
 									args: [
@@ -1753,6 +1762,16 @@ const completionSpec: Fig.Spec = {
 									args: [
 										{
 											name: 'project-endpoint',
+										},
+									],
+								},
+								{
+									name: ['--target-model'],
+									description: 'Model deployment to search as a candidate serving model (repeatable or comma-separated)',
+									isRepeatable: true,
+									args: [
+										{
+											name: 'target-model',
 										},
 									],
 								},
@@ -2548,6 +2567,156 @@ const completionSpec: Fig.Spec = {
 												{
 													name: 'output',
 													suggestions: ['json', 'table'],
+												},
+											],
+										},
+									],
+								},
+							],
+						},
+						{
+							name: ['tasks'],
+							description: 'Inspect hosted-agent Tasks.',
+							subcommands: [
+								{
+									name: ['list'],
+									description: 'List one page of Tasks for a hosted agent.',
+									options: [
+										{
+											name: ['--after'],
+											description: 'Opaque last_id from the previous JSON response',
+											args: [
+												{
+													name: 'after',
+												},
+											],
+										},
+										{
+											name: ['--agent-name', '-n'],
+											description: 'Deployed agent name or local service name (resolved or selected when omitted)',
+											args: [
+												{
+													name: 'agent-name',
+												},
+											],
+										},
+										{
+											name: ['--has-error'],
+											description: 'Filter by error presence (true or false)',
+										},
+										{
+											name: ['--lease-expired'],
+											description: 'Filter by expired lease (true or false)',
+										},
+										{
+											name: ['--lease-owner'],
+											description: 'Filter by lease owner',
+											args: [
+												{
+													name: 'lease-owner',
+												},
+											],
+										},
+										{
+											name: ['--limit'],
+											description: 'Maximum results per page (1-100)',
+											args: [
+												{
+													name: 'limit',
+												},
+											],
+										},
+										{
+											name: ['--omit-attachment-values'],
+											description: 'Omit attachment values in JSON output',
+										},
+										{
+											name: ['--order'],
+											description: 'Service-defined order: asc or desc',
+											args: [
+												{
+													name: 'order',
+												},
+											],
+										},
+										{
+											name: ['--output', '-o'],
+											description: 'The output format',
+											args: [
+												{
+													name: 'output',
+													suggestions: ['json', 'table'],
+												},
+											],
+										},
+										{
+											name: ['--project-endpoint', '-p'],
+											description: 'Foundry project endpoint URL',
+											args: [
+												{
+													name: 'project-endpoint',
+												},
+											],
+										},
+										{
+											name: ['--session-id'],
+											description: 'Filter by exact session ID',
+											args: [
+												{
+													name: 'session-id',
+												},
+											],
+										},
+										{
+											name: ['--source-type'],
+											description: 'Filter by source type',
+											args: [
+												{
+													name: 'source-type',
+												},
+											],
+										},
+										{
+											name: ['--status'],
+											description: 'Filter: pending, in_progress, suspended, or completed',
+											args: [
+												{
+													name: 'status',
+												},
+											],
+										},
+										{
+											name: ['--tag'],
+											description: 'Repeatable key:value tag equality (split at first colon)',
+											isRepeatable: true,
+											args: [
+												{
+													name: 'tag',
+												},
+											],
+										},
+									],
+								},
+								{
+									name: ['show'],
+									description: 'Show a Task by its exact ID.',
+									options: [
+										{
+											name: ['--output', '-o'],
+											description: 'The output format',
+											args: [
+												{
+													name: 'output',
+													suggestions: ['json', 'table'],
+												},
+											],
+										},
+										{
+											name: ['--project-endpoint', '-p'],
+											description: 'Foundry project endpoint URL',
+											args: [
+												{
+													name: 'project-endpoint',
 												},
 											],
 										},

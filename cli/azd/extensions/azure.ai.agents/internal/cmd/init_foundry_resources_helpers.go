@@ -81,7 +81,11 @@ func listFoundryProjectConnections(
 	if err != nil {
 		return nil, fmt.Errorf("creating Foundry projects client: %w", err)
 	}
-	return client.GetAllConnections(ctx)
+	conns, err := client.GetAllConnections(ctx)
+	if err != nil {
+		return nil, exterrors.ServiceFromAzure(err, exterrors.OpListFoundryConnections)
+	}
+	return conns, nil
 }
 
 func verifyFoundryProjectConnection(
@@ -577,7 +581,10 @@ func configureFoundryProjectEnv(
 	}
 	connections, err := foundryClient.GetAllConnections(ctx)
 	if err != nil {
-		fmt.Printf("Could not get Microsoft Foundry project connections: %v. Please set connection environment variables manually.\n", err)
+		fmt.Printf(
+			"Could not get Microsoft Foundry project connections: %s. Please set connection environment variables manually.\n",
+			exterrors.SafeErrorMessage(err),
+		)
 		return nil
 	}
 
@@ -592,7 +599,11 @@ func configureFoundryProjectEnv(
 		case azure.ConnectionTypeAppInsights:
 			connWithCreds, err := foundryClient.GetConnectionWithCredentials(ctx, conn.Name)
 			if err != nil {
-				fmt.Printf("Could not get full details for Application Insights connection '%s': %v\n", conn.Name, err)
+				fmt.Printf(
+					"Could not get full details for Application Insights connection '%s': %s\n",
+					conn.Name,
+					exterrors.SafeErrorMessage(err),
+				)
 				continue
 			}
 			if connWithCreds != nil {

@@ -4,10 +4,14 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,16 +221,13 @@ func TestOptimizePreviewTargets(t *testing.T) {
 						content := gaOptimizationTestConfig
 						if mode.remote {
 							content = strings.ReplaceAll(content, "deployed-agent", "remote-agent")
-							if !mode.explicit {
-								wantName = "remote-agent"
-							}
 						}
 						flags.configFile = writeTestFile(t, root, "optimization.json", content)
 						args = append(args, "--config", flags.configFile)
 					}
 					action := &OptimizeAction{flags: flags, envName: "dev", noPrompt: true, noticeWriter: io.Discard}
 					cfg, _, project, err := action.resolveConfig(t.Context())
-					if tc.feature.ID != "" && !enabled && (!mode.remote || mode.explicit) {
+					if tc.feature.ID != "" && !enabled {
 						localErr, ok := errors.AsType[*azdext.LocalError](err)
 						require.True(t, ok, "%v", err)
 						require.Equal(t, exterrors.CodeFeatureNotEnabled, localErr.Code)
@@ -236,16 +237,12 @@ func TestOptimizePreviewTargets(t *testing.T) {
 						require.Equal(t, exterrors.CodeFeatureNotEnabled, localErr.Code)
 					} else {
 						require.NoError(t, err)
+						// The local agent project is authoritative even when the request file names another agent.
 						require.Equal(t, wantName, cfg.Agent.Name)
-						if mode.remote && !mode.explicit {
-							require.Empty(t, project)
-							require.Empty(t, action.serviceName)
-						} else {
-							require.Equal(t, root, project)
-							require.Equal(t, "assistant", action.serviceName)
-						}
-						if mode.config && !mode.explicit {
-							require.Equal(t, "4", cfg.Agent.Version)
+						require.Equal(t, root, project)
+						require.Equal(t, "assistant", action.serviceName)
+						if mode.config {
+							require.Equal(t, "8", cfg.Agent.Version)
 						}
 					}
 					require.Empty(t, envServer.setKeys)
@@ -655,6 +652,83 @@ func TestApplyOverrides_NoPrompt_EvalYAML_WithDataset_Succeeds(t *testing.T) {
 	assert.Equal(t, dataFile, cfg.DatasetFile, "configured dataset should be preserved")
 }
 
+func TestApplyOverrides_NoPromptGoalAndTargetModels(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, goal, wantErr string
+		targetModels        []string
+		wantSpace           []string
+	}{
+		{name: "reduce cost", goal: optimize_api.GoalReduceCost,
+			targetModels: []string{" mini ", "nano", "MINI"}, wantSpace: []string{"mini", "nano"}},
+		{name: "quality with target models", goal: optimize_api.GoalImproveQuality,
+			targetModels: []string{"mini"}, wantSpace: []string{"mini"}},
+		{name: "reduce cost requires target models", goal: optimize_api.GoalReduceCost,
+			wantErr: "requires at least one --target-model"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dataFile := writeTestFile(t, t.TempDir(), "data.jsonl", `{"input":"hi"}`+"\n")
+			cfg := &OptimizeConfig{
+				Config: optconfig.Config{
+					Agent: optconfig.AgentRef{
+						Name: "travel-agent", Model: "gpt-4o",
+						Instruction: optconfig.InstructionRef{Value: "You are a travel agent."},
+					},
+					DatasetFile: dataFile,
+					Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+				},
+				Options: &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
+			}
+			action := &OptimizeAction{
+				flags:    &optimizeFlags{goal: tt.goal, targetModels: tt.targetModels},
+				noPrompt: true,
+			}
+
+			err := action.applyOverrides(t.Context(), cfg, "")
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			request, _, err := cfg.ToRequest()
+			require.NoError(t, err)
+			config := request.OptimizationConfiguration
+			assert.Equal(t, tt.goal, config.Goal)
+			assert.Equal(t, tt.wantSpace, config.AgentOptimizationSpace.ModelSearchSpace)
+			assert.Nil(t, config.AgentOptimizationSpace.TargetAttributes, "service auto-detects targets")
+		})
+	}
+}
+
+func TestOptimizeGoalAndTargetModelFlagValidation(t *testing.T) {
+	t.Parallel()
+	configFile := writeTestFile(t, t.TempDir(), "request.json", "{}")
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"invalid goal", []string{"--goal", "faster"}, "--goal must be"},
+		{"empty target model", []string{"--target-model", " "}, "--target-model must not be empty"},
+		{"empty quoted target model", []string{"--target-model", ""}, "--target-model must not be empty"},
+		{"empty assigned target model", []string{"--target-model="}, "--target-model must not be empty"},
+		{"goal with config", []string{"--config", configFile, "--goal", "reduce_cost"},
+			"--goal cannot be combined with --config"},
+		{"target model with config", []string{"--config", configFile, "--target-model", "mini"},
+			"--target-model cannot be combined with --config"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := newOptimizeCommand(&azdext.ExtensionContext{NoPrompt: true})
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(tt.args)
+			require.ErrorContains(t, cmd.Execute(), tt.wantErr)
+		})
+	}
+}
+
 func TestResolveOptimizeDataset_NoPrompt_ReturnsError(t *testing.T) {
 	t.Parallel()
 
@@ -689,6 +763,57 @@ func TestApplyOverrides_NoPrompt_NoDataset_ReturnsError(t *testing.T) {
 	err := action.applyOverrides(t.Context(), cfg, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "a dataset is required")
+}
+
+func TestApplyOverrides_HostedRequestFileUsesLocalBaseline(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, baseline, wantPrompt string
+		wantSkills                 int
+		wantWarning                string
+		wantModel                  string
+	}{
+		{"fills omitted values", `{"current_model":"baseline"}`, "Local prompt.", 1, "", "baseline"},
+		{"local values win", `{"current_model":"baseline","system_prompt":"Authored.","skills":[]}`,
+			"Local prompt.", 1, "baseline_agent_configuration system_prompt, skills in the request file", "baseline"},
+		{"matching authored values are not reported",
+			`{"current_model":"baseline","system_prompt":"Local prompt."}`, "Local prompt.", 1, "", "baseline"},
+		{"environment default fills a missing model", `{"system_prompt":"Local prompt."}`,
+			"Local prompt.", 1, "", "env-default"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			project := t.TempDir()
+			writeAgentConfigDir(t, filepath.Join(project, optconfig.AgentConfigsDir), optconfig.BaselineDir,
+				"Local prompt.", nil)
+			require.NoError(t, os.MkdirAll(filepath.Join(project, "skills"), 0750))
+			writeTestFile(t, filepath.Join(project, "skills"), "clock.md", "Read the UTC clock.")
+			config := strings.Replace(gaOptimizationTestConfig,
+				`"baseline_agent_configuration":{"system_prompt":"Explicit prompt","current_model":"baseline"}`,
+				`"baseline_agent_configuration":`+tt.baseline, 1)
+			cfg, err := LoadOptimizeConfig(writeTestFile(t, t.TempDir(), "optimization.json", config))
+			require.NoError(t, err)
+
+			var notices bytes.Buffer
+			action := &OptimizeAction{flags: &optimizeFlags{}, noPrompt: true, noticeWriter: &notices,
+				deployedModel: func(context.Context) string { return "env-default" }}
+			require.NoError(t, action.applyOverrides(t.Context(), cfg, project))
+			request, _, err := cfg.ToRequest()
+			require.NoError(t, err)
+			if tt.wantWarning == "" {
+				assert.Empty(t, notices.String())
+			} else {
+				assert.Contains(t, notices.String(), tt.wantWarning)
+			}
+
+			baseline := request.OptimizationConfiguration.BaselineAgentConfiguration
+			require.NotNil(t, baseline)
+			assert.Equal(t, tt.wantModel, baseline.CurrentModel)
+			assert.Equal(t, tt.wantPrompt, baseline.SystemPrompt)
+			require.NotNil(t, baseline.Skills)
+			assert.Len(t, baseline.Skills, tt.wantSkills)
+		})
+	}
 }
 
 func TestApplyOverrides_PromptAgentUsesServiceSideDefinition(t *testing.T) {
@@ -878,6 +1003,52 @@ func TestPrintOptimizeResults_ShowsStrategyColumn(t *testing.T) {
 	assert.Contains(t, out, "skills")
 }
 
+func TestPrintOptimizeResults_ShowsCostColumn(t *testing.T) {
+	t.Parallel()
+
+	cost := func(perTask float64) *optimize_api.CandidateEvaluation {
+		return &optimize_api.CandidateEvaluation{
+			Score:         new(0.9),
+			CandidateCost: &optimize_api.CandidateCost{EstimatedCostPerTask: &perTask},
+		}
+	}
+	status := &optimize_api.OptimizeJobStatus{
+		Result: &optimize_api.OptimizeResult{CandidateSummary: &optimize_api.CandidateSummary{BestID: "c1"}},
+		CandidateResults: []optimize_api.CandidateResult{
+			{CandidateID: "base", Name: "baseline", Evaluation: cost(0.002)},
+			{CandidateID: "c1", Name: "candidate_1", Evaluation: cost(0.0005)},
+		},
+	}
+
+	var buf strings.Builder
+	printOptimizeResults(t.Context(), &buf, status, true, "")
+	out := buf.String()
+
+	assert.Contains(t, out, "Cost/task")
+	assert.Contains(t, out, "$0.00200")
+	assert.Contains(t, out, "$0.00050")
+	assert.Contains(t, out, "optimize apply --candidate c1")
+}
+
+func TestPrintOptimizeResultsForOtherProject(t *testing.T) {
+	t.Parallel()
+
+	status := &optimize_api.OptimizeJobStatus{
+		Result: &optimize_api.OptimizeResult{CandidateSummary: &optimize_api.CandidateSummary{BestID: "c1"}},
+		CandidateResults: []optimize_api.CandidateResult{
+			{CandidateID: "c1", Name: "candidate_1", Evaluation: &optimize_api.CandidateEvaluation{Score: new(0.9)}},
+		},
+	}
+
+	var buf strings.Builder
+	printOptimizeResultsForProject(t.Context(), &buf, status, true, "", "https://other.example/api/projects/p")
+	out := buf.String()
+
+	assert.NotContains(t, out, "optimize apply")
+	assert.Contains(t, out, "optimize deploy --candidate c1")
+	assert.Contains(t, out, "--project-endpoint https://other.example/api/projects/p")
+}
+
 func TestPrintOptimizeResults_NoStrategyColumnWhenNoMutations(t *testing.T) {
 	t.Parallel()
 
@@ -928,4 +1099,87 @@ func TestPrintOptimizeResults_StrategyDashForMixedMutations(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "expected a baseline row with score 0.800 in output:\n%s", out)
+}
+
+func TestSubmitJobSavesBaselineOnlyWhenAccepted(t *testing.T) {
+	t.Setenv("AZD_SERVER", "")
+	for _, tt := range []struct {
+		name        string
+		requestType string
+		status      int
+		body        string
+		wantErr     string
+	}{
+		{name: "accepted", status: http.StatusAccepted, body: `{"id":"job-1","status":"queued"}`},
+		{
+			name: "accepted prompt optimization keeps local baseline", requestType: "prompt_optimization",
+			status: http.StatusAccepted, body: `{"id":"job-1","status":"queued"}`,
+		},
+		{
+			name: "rejected", status: http.StatusBadRequest,
+			body:    `{"error":{"code":"invalid_request","message":"model_search_space is invalid"}}`,
+			wantErr: "model_search_space is invalid",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+			cfg, err := LoadOptimizeConfig(writeTestFile(t, t.TempDir(), "optimization.json", gaOptimizationTestConfig))
+			require.NoError(t, err)
+			if tt.requestType != "" {
+				cfg.Request.OptimizationConfiguration.Type = tt.requestType
+			}
+			root := t.TempDir()
+			action := &OptimizeAction{flags: &optimizeFlags{}, client: newTestOptimizeClient(server.URL)}
+
+			_, _, err = action.submitJob(t.Context(), &bytes.Buffer{}, server.URL, cfg, root)
+			baselinePath := filepath.Join(root, filepath.FromSlash(optconfig.BaselineConfigRelPath()))
+			if tt.requestType == "prompt_optimization" {
+				require.NoError(t, err)
+				assert.NoFileExists(t, baselinePath)
+				assert.Empty(t, cfg.Agent.ConfigFile)
+				return
+			}
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				assert.FileExists(t, baselinePath)
+				return
+			}
+			serviceErr, ok := errors.AsType[*azdext.ServiceError](err)
+			require.True(t, ok, "expected a service error, got %v", err)
+			assert.Equal(t, http.StatusBadRequest, serviceErr.StatusCode)
+			assert.Contains(t, serviceErr.Message, tt.wantErr)
+			assert.NotContains(t, serviceErr.Message, "endpoint is reachable")
+			assert.NoFileExists(t, baselinePath)
+			assert.Empty(t, cfg.Agent.ConfigFile)
+		})
+	}
+}
+
+func TestPromptAgentServingModelResolvesDeployment(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, model string
+		env         map[string]string
+		want        string
+	}{
+		{"literal deployment", "gpt-4.1", nil, "gpt-4.1"},
+		{"environment reference", "${PROMPT_MODEL}", map[string]string{"PROMPT_MODEL": "gpt-4o"}, "gpt-4o"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service := &azdext.ServiceConfig{Name: "agent", Host: AiAgentHost,
+				AdditionalProperties: mustStruct(t, map[string]any{
+					"kind": "prompt", "name": "agent", "model": tt.model, "instructions": "Help.",
+				})}
+			project := &azdext.ProjectConfig{Path: t.TempDir(),
+				Services: map[string]*azdext.ServiceConfig{"agent": service}}
+			assert.Equal(t, tt.want, promptAgentServingModel(project, service, tt.env))
+		})
+	}
+	assert.Empty(t, promptAgentServingModel(nil, nil, nil))
 }

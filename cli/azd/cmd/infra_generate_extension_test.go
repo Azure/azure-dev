@@ -285,11 +285,6 @@ func TestInfraGenerateExtensionPreflightErrorsBeforeOverwrite(t *testing.T) {
 			entry:       "      provider: unsupported\n      path: infra/data\n",
 			expectedErr: `infrastructure provider "unsupported" does not have an available infra-generation-provider`,
 		},
-		{
-			name:        "invalid output path",
-			entry:       "      provider: resources\n      path: .\n",
-			expectedErr: `output path "." must be project-relative`,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

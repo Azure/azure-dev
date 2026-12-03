@@ -117,9 +117,9 @@ azd infra generate
 ```
 
 The extension generates the same Bicep sources used for provisioning, without
-contacting Azure or initializing its provisioning provider. By default, sources
-are written to `infra/<layer-name>/`; an explicitly configured layer `path`
-is used instead and must stay within the project.
+contacting Azure or initializing its provisioning provider. Named entries export
+to `infra/<entry-name>/`. A standalone `infra` entry (ie, no layers) may omit its name,
+in which case it exports to `infra/`. The entry's `path` does not override the export destination.
 
 The extension writes the files and returns a replacement provider entry.
 After generation succeeds, core replaces the original named
@@ -135,9 +135,11 @@ location has been saved, Bicep provisioning prompts for the parameter rather
 than using the resources provider's quota-aware location selection.
 
 If generated files already exist, this extension refuses to overwrite them.
-Use `azd infra generate --force` to allow overwriting. A file
-write failure prevents configuration conversion. If configuration conversion fails after
-writing, the command reports the failure and retains the generated files.
+Use `azd infra generate --force` to allow overwriting.
+
+A file write failure prevents configuration conversion. If configuration
+conversion fails after writing, the command reports the failure and retains
+the generated files.
 Changes to the selected entry during generation are rejected rather than overwritten.
 
 Generation uses the beta-only `infra-generation-provider` capability and requires

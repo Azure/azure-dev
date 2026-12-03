@@ -137,7 +137,7 @@ func (m *InfraGenerationManager) PrepareExtensions(config *ProjectConfig) (*Prep
 		outputPath := prepared.request.OutputPath
 		if previous, exists := outputPaths[outputPath]; exists {
 			return nil, fmt.Errorf(
-				"infrastructure entries %q and %q share output path %q; configure a distinct path for each entry",
+				"infrastructure entries %q and %q share output path %q; use names that produce distinct output paths",
 				previous, entry.Name, outputPath)
 		}
 		outputPaths[outputPath] = entry.Name
@@ -179,10 +179,6 @@ func (p *PreparedInfraGeneration) Generate(ctx context.Context, options *v1beta.
 // generationOutputPath returns the cleaned, forward-slash-separated, project-relative folder an extension
 // entry generates into.
 func generationOutputPath(entry provisioning.Options) string {
-	if entry.Path != "" {
-		return path.Clean(filepath.ToSlash(entry.Path))
-	}
-
 	if entry.Name == "" {
 		return "infra"
 	}
@@ -220,6 +216,11 @@ func usesCustomProviderFromExtension(entry provisioning.Options) bool {
 func (m *InfraGenerationManager) prepareEntry(
 	config *ProjectConfig, document *yaml.Node, entry provisioning.Options,
 ) (generatedInfraEntry, error) {
+	format := config.Format()
+	if format != ProjectFormatFlat && entry.Name == "" {
+		return generatedInfraEntry{}, fmt.Errorf("name must be specified for each layered infrastructure entry to generate")
+	}
+
 	provider, err := m.resolveGenerator(entry.Provider)
 	if err != nil {
 		return generatedInfraEntry{}, err
@@ -244,7 +245,6 @@ func (m *InfraGenerationManager) prepareEntry(
 	// Paths are compared and sent to extensions in slash form so the result doesn't depend on the host OS.
 	entry.Path = filepath.ToSlash(entry.Path)
 
-	format := config.Format()
 	original, err := captureUnchangedEntry(config, document, entry, format)
 	if err != nil {
 		return generatedInfraEntry{}, err

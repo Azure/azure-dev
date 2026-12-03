@@ -720,13 +720,14 @@ type BetaInfraGenerationProvider interface {
 
 The request includes the project directory, infrastructure entry, planned
 project-relative output directory, and an explicit `*v1beta.InfraGenerateOptions`.
-Without an explicit entry path, core uses `infra/<name>` (or `infra` for an unnamed
-entry). The directory name replaces control characters and `<>:"/\|?*` with
-underscores and removes trailing periods and spaces. On Windows, reserved device
-names are prefixed with `_` using Go's `filepath.IsLocal` check.
+Core uses `infra/<name>` (or `infra` for an unnamed entry). The directory name replaces 
+control characters and `<>:"/\|?*` with underscores and removes trailing periods and spaces. 
+On Windows, reserved device names are prefixed with `_` using Go's `filepath.IsLocal` check.
 A name reduced to empty becomes `_`. The YAML entry name is unchanged.
 Options are required, and the SDK rejects `nil`. Before invoking generators,
 `azd infra generate` resolves providers and validates all extension entries.
+Planned output directories must be distinct when compared case-insensitively,
+regardless of the operating system.
 For non-empty planned output folders, it then asks before overwriting. With
 `--no-prompt`, those folders cause an error unless `--force` is set.
 `options.force` is true if the user passed `--force` or approved the overwrite.

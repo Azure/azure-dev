@@ -183,10 +183,12 @@ func Test_CLI_Telemetry_MachineIdPersistsAcrossCommands(t *testing.T) {
 	// Route the background uploader to a local proxy that rejects every request, so test telemetry never leaves
 	// the host. Each request signals that an uploader is transmitting, which it only does while holding its lock.
 	uploadAttempts := make(chan struct{}, 16)
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		select {
-		case uploadAttempts <- struct{}{}:
-		default:
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Host, ".in.applicationinsights.azure.com") {
+			select {
+			case uploadAttempts <- struct{}{}:
+			default:
+			}
 		}
 		w.WriteHeader(http.StatusBadGateway)
 	}))
@@ -204,6 +206,7 @@ func Test_CLI_Telemetry_MachineIdPersistsAcrossCommands(t *testing.T) {
 			// Trace-file export requires telemetry to be enabled.
 			"AZURE_DEV_COLLECT_TELEMETRY=yes",
 			"AZD_IN_CLOUDSHELL=",
+			"AZD_SKIP_UPDATE_CHECK=true",
 			"HTTPS_PROXY="+proxy.URL, "https_proxy="+proxy.URL,
 			"HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL,
 			"NO_PROXY=", "no_proxy=",

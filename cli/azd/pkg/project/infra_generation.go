@@ -122,7 +122,6 @@ func (m *InfraGenerationManager) PrepareExtensions(config *ProjectConfig) (*Prep
 	}
 
 	var pending []generatedInfraEntry
-	outputPaths := make(map[string]string)
 
 	for _, entry := range entries {
 		if !usesCustomProviderFromExtension(entry) {
@@ -135,12 +134,14 @@ func (m *InfraGenerationManager) PrepareExtensions(config *ProjectConfig) (*Prep
 		}
 
 		outputPath := prepared.request.OutputPath
-		if previous, exists := outputPaths[outputPath]; exists {
-			return nil, fmt.Errorf(
-				"infrastructure entries %q and %q share output path %q; use names that produce distinct output paths",
-				previous, entry.Name, outputPath)
+		for _, previous := range pending {
+			// Reject collisions consistently even when the current filesystem is case-sensitive.
+			if strings.EqualFold(previous.request.OutputPath, outputPath) {
+				return nil, fmt.Errorf(
+					"infrastructure entries %q and %q share output path %q; use names that produce distinct output paths",
+					previous.identity.Name, entry.Name, outputPath)
+			}
 		}
-		outputPaths[outputPath] = entry.Name
 
 		pending = append(pending, prepared)
 	}

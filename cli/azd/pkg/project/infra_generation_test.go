@@ -139,6 +139,21 @@ infra:
 	require.Equal(t, []string{"infra"}, prepared.OutputPaths())
 }
 
+func TestPrepareExtensionGenerationRejectsCaseInsensitiveOutputPathCollision(t *testing.T) {
+	config := generationTestConfig(t, `name: example
+infra:
+  layers:
+    - name: data
+      provider: resources
+    - name: Data
+      provider: resources
+`)
+	manager := generationTestManager(t, &testInfrastructureGenerator{}, config)
+
+	_, err := manager.PrepareExtensions(config)
+	require.ErrorContains(t, err, `infrastructure entries "data" and "Data" share output path "infra/Data"`)
+}
+
 func TestExtensionGenerationConfigRejectsUnnamedLayeredInfra(t *testing.T) {
 	_, err := Parse(t.Context(), `name: example
 layers:
@@ -149,7 +164,7 @@ layers:
 	require.ErrorContains(t, err, "name must be specified for each provisioning layer")
 }
 
-func TestInfraGenerationMethodsRequireMatchingProjectMode(t *testing.T) {
+func TestGenerateLegacyRejectsExtensionProviders(t *testing.T) {
 	t.Parallel()
 
 	extensionConfig := generationTestConfig(t, generationProject)

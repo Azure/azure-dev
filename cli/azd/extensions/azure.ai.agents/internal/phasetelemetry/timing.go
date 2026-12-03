@@ -191,11 +191,8 @@ func (t *Timing) End(ctx context.Context, err error) {
 	reportCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 	result := outcome(err)
-	if err != nil && ctx.Err() != nil && result != "timeout" {
-		result = "canceled"
-		if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-			result = "timeout"
-		}
+	if result == "canceled" && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+		result = "timeout"
 	}
 	if result == "error" && timedOut {
 		result = "timeout"

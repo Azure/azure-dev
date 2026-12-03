@@ -399,8 +399,6 @@ func TestPreviewInvokeLocalBypassesAndReadAccess(t *testing.T) {
 	clearPreviewProcess(t)
 	for _, definition := range []map[string]any{
 		{"kind": "prompt", "harness": map[string]any{"type": "microsoft_copilot_preview"}},
-		{"kind": "hosted", "enableMemorySnapshot": true},
-		{"kind": "hosted", "EnableMemorySnapshot": true},
 	} {
 		props, err := structpb.NewStruct(definition)
 		require.NoError(t, err)

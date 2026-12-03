@@ -426,15 +426,6 @@ The following rules define the runtime and source-governance boundaries:
 
 First-party event contracts:
 
-Agents versions with this change refine all provider phase outcomes using request
-termination state: nil returned errors stay `success`; explicit deadline/network
-timeouts stay `timeout`; other errored returns on terminated requests are `timeout`
-for deadline causes and `canceled` otherwise. Remaining errors use the returned-error
-classifier, with observed polling timeouts changing only `error` to `timeout`.
-Projects continues to use returned errors and the polling marker without the
-request-state refinement. These rules are independent of snapshot attribution
-and do not replace the original business error.
-
 | Extension | `extension.event` | Trigger | Extension attributes |
 |-----------|-------------------|---------|----------------------|
 | `azure.ai.projects` | `agent.hosting.selected` | Foundry provision `Deploy` resolves effective `agentHosting.enabled=true` from `azure.yaml`, `$ref`, or on-disk parameters after template-source resolution. Field registration alone does not emit; runtime collection requires an `azure.ai.projects` release implementing this contract. Once per `Deploy` before `Deploy`-time validation (ACR checks, the `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS` preview gate, on-disk resource-ID checks), preflight, and ARM deploy, including later failures. Failures before `Deploy` template-source resolution (`Initialize`/synthesis validation for invalid `azure.yaml`/`$ref` hosting IDs, brownfield `endpoint` + `agentHosting`, or embedded ACR/network conflicts, plus pre-provision checks and template resolution failures) do not emit. Excludes `Preview` (`azd provision --preview`), non-BYO projects, outdated on-disk templates missing `agentHosting`, `enabled=false` overrides, and malformed `agentHosting` inputs | `ext.agent.hosting.mode`: `byo_aks`. No resource IDs, cluster metadata, paths, or outcomes; correlate outcomes on `operation_Id` with `cmd.provision`, `cmd.up`, or `agent.phase.completed`, and container packaging with `agent.context.resolved` |

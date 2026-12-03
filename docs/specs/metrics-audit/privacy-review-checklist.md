@@ -113,9 +113,8 @@ hook is added. No new error-code field is collected.
 No agent names, versions, service names, request IDs, paths, URLs, credentials,
 or configuration contents are introduced. Outcomes belong to individual deployment
 attempts, not unique users or the whole command. Snapshot capture or restore is
-not measured, and missing markers do not mean disabled. Timeout/cancellation leave the backend outcome
-unknown. Request termination state/cause is used for errored hosted returns
-without replacing the original error. Existing phase reporting boundaries,
+not measured, and missing markers do not mean disabled. Timeout/cancellation
+leave the backend outcome unknown. Outcome classification is unchanged. Existing phase reporting boundaries,
 one-second budget and best-effort loss remain applicable; missing events do not
 prove non-execution or define a complete deployment-success denominator.
 

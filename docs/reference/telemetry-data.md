@@ -578,16 +578,6 @@ Only Agents extension versions that implement `ext.agent.memory.snapshot` can
 emit it. Registration alone does not enable reporting, and source implementation
 does not establish release availability or ingestion.
 
-Agents versions with this change also refine outcome classification across all
-Agents provider phases:
-a nil returned error is `success`, and an explicit deadline or network timeout
-is `timeout`. Other errored returns on terminated requests use the request cause:
-deadline means `timeout`, otherwise `canceled`. Remaining returned errors use the
-existing classifier, with observed polling timeouts changing only `error` to
-`timeout`. Projects continues to use the returned error and observed polling
-marker, not request termination state. Snapshot attribution does not change these
-rules, and the original business error is preserved.
-
 Each concrete first-party field has its own classification, purpose, and
 endpoint declaration. Current declarations use `SystemMetadata` with endpoint
 `N/A`. Product classification enums use `FeatureInsight`; agent Init and all

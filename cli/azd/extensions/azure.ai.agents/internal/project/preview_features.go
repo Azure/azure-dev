@@ -76,13 +76,10 @@ func RequireDefinitionFeatureNotices(definition map[string]any) ([]string, error
 // DefinitionFeatures returns the preview features used by a definition.
 func DefinitionFeatures(definition map[string]any) []featureflags.Feature {
 	var features []featureflags.Feature
-	for key, value := range definition {
-		if isMemorySnapshotKey(key) {
-			if enabled, _ := value.(bool); enabled {
-				features = append(features, featureflags.MemorySnapshot)
-				break
-			}
-		}
+	yamlSnapshot, _ := definition["enableMemorySnapshot"].(bool)
+	apiSnapshot, _ := definition["enable_memory_snapshot"].(bool)
+	if yamlSnapshot || apiSnapshot {
+		features = append(features, featureflags.MemorySnapshot)
 	}
 	feature := PreviewFeature(definition)
 	if feature.ID != "" {

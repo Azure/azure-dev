@@ -1507,7 +1507,7 @@ func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 	const (
 		removeReminder = "Remove `keepAzSessionActive: true`"
 		addReminder    = "Add `keepAzSessionActive: true` back"
-		authPrompt     = "Select the authentication method for this Azure DevOps pipeline:"
+		authPrompt     = "Which authentication method does this pipeline currently use?"
 	)
 	for _, tc := range []struct {
 		name             string
@@ -1696,6 +1696,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 		usingMsi             bool
 		usingAppRegistration bool
 		selectOption         string
+		wantHelp             string
 		wantPrompted         bool
 		wantOptionCount      int
 		want                 pipelineAuthSelection
@@ -1785,11 +1786,28 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			},
 		},
 		{
-			name:                 "existing service principal skips prompt on GitHub",
+			name:                 "legacy GitHub service principal prompts for client credentials",
 			ciProvider:           ciProviderGitHubActions,
 			usingAppRegistration: true,
+			selectOption:         "Client Credentials (SP + Secret)",
+			wantPrompted:         true,
+			wantOptionCount:      2,
+			wantHelp:             "AZURE_CREDENTIALS",
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
+				authType:             AuthTypeClientCredentials,
+			},
+		},
+		{
+			name:                 "legacy GitHub service principal defaults to federated",
+			ciProvider:           ciProviderGitHubActions,
+			usingAppRegistration: true,
+			wantPrompted:         true,
+			wantOptionCount:      2,
+			wantHelp:             "AZURE_CREDENTIALS",
+			want: pipelineAuthSelection{
+				usingAppRegistration: true,
+				authType:             AuthTypeFederated,
 			},
 		},
 		{
@@ -1799,6 +1817,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			selectOption:         "Client Credentials (SP + Secret)",
 			wantPrompted:         true,
 			wantOptionCount:      2,
+			wantHelp:             "azconnection",
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
@@ -1810,6 +1829,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			usingAppRegistration: true,
 			wantPrompted:         true,
 			wantOptionCount:      2,
+			wantHelp:             "azconnection",
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
@@ -1833,10 +1853,11 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			prompted := false
 			mockContext.Console.WhenSelect(func(options input.ConsoleOptions) bool {
 				return options.Message == "Select how to authenticate the pipeline to Azure:" ||
-					options.Message == "Select the authentication method for this Azure DevOps pipeline:"
+					options.Message == "Which authentication method does this pipeline currently use?"
 			}).RespondFn(func(options input.ConsoleOptions) (any, error) {
 				prompted = true
 				require.True(t, options.ShowOptionDetailsBelow)
+				require.Contains(t, options.Help, tt.wantHelp)
 				require.Len(t, options.Options, tt.wantOptionCount)
 				require.Len(t, options.OptionDetails, tt.wantOptionCount)
 				selectOption := cmp.Or(tt.selectOption, options.DefaultValue.(string))

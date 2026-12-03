@@ -1593,19 +1593,24 @@ func (pm *PipelineManager) resolvePipelineAuth(
 			authType = saved
 		}
 
-		// Azure DevOps reruns update the service connection in place, so ask once for environments configured
-		// before the method was saved instead of silently switching it to federation.
-		if usingAppRegistration && authType == "" && pm.ciProviderType == ciProviderAzureDevOps {
+		// Environments configured before the method was saved don't record it, so ask once instead of silently
+		// switching the pipeline to federation.
+		if usingAppRegistration && authType == "" {
+			help := "If you're not sure, check the Azure login step in .github/workflows/azure-dev.yml. " +
+				"`--federated-credential-provider` means federated, and `AZURE_CREDENTIALS` means client credentials."
+			if pm.ciProviderType == ciProviderAzureDevOps {
+				help = "If you're not sure, check Project settings > Service connections > azconnection. " +
+					"\"Workload identity federation\" means federated, and " +
+					"\"Service principal (secret)\" means client credentials."
+			}
 			options := []string{optionOidc, optionClientSec}
 			selected, err := pm.console.Select(ctx, input.ConsoleOptions{
-				Message:                "Select the authentication method for this Azure DevOps pipeline:",
+				Message:                "Which authentication method does this pipeline currently use?",
 				Options:                options,
 				OptionDetails:          []string{detailOidc, detailClientSec},
 				ShowOptionDetailsBelow: true,
 				DefaultValue:           optionOidc,
-				Help: "If you're not sure, check Project settings > Service connections > azconnection. " +
-					"\"Workload identity federation\" means federated, and " +
-					"\"Service principal (secret)\" means client credentials.",
+				Help:                   help,
 			})
 			if err != nil {
 				return pipelineAuthSelection{}, fmt.Errorf("prompting for authentication type: %w", err)

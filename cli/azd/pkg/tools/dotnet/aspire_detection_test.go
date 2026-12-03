@@ -288,6 +288,16 @@ builder.Build().Run();`
 			expectedValid: false,
 		},
 		{
+			name:          "PackageAfterSingleLineBlockComment",
+			directives:    "/* AppHost */\n#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageAfterMultiLineBlockComment",
+			directives:    "/*\n * AppHost\n */\n#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
 			name:          "PackageAfterCode",
 			directives:    "var x = 1;\n#:package Aspire.Hosting.AppHost@13.1.0",
 			expectedValid: false,

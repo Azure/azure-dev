@@ -1522,6 +1522,7 @@ func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 		{
 			// The legacy prompt picks client credentials, then the unflagged rerun reuses it without a reminder.
 			name:             "legacy prompt then unflagged rerun",
+			env:              map[string]string{AzurePipelineClientIdEnvVarName: "app-id"},
 			existingPipeline: true,
 			wantPrompts:      1,
 			wantAuthType:     AuthTypeClientCredentials,
@@ -1693,6 +1694,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 		authTypeArg          string
 		ciProvider           ciProviderType
 		savedAuthType        string
+		savedClientId        string
 		usingMsi             bool
 		usingAppRegistration bool
 		selectOption         string
@@ -1786,7 +1788,16 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			},
 		},
 		{
+			name:                 "existing service principal without saved client ID skips prompt",
+			ciProvider:           ciProviderGitHubActions,
+			usingAppRegistration: true,
+			want: pipelineAuthSelection{
+				usingAppRegistration: true,
+			},
+		},
+		{
 			name:                 "legacy GitHub service principal prompts for client credentials",
+			savedClientId:        "app-id",
 			ciProvider:           ciProviderGitHubActions,
 			usingAppRegistration: true,
 			selectOption:         "Client Credentials (SP + Secret)",
@@ -1800,6 +1811,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 		},
 		{
 			name:                 "legacy GitHub service principal defaults to federated",
+			savedClientId:        "app-id",
 			ciProvider:           ciProviderGitHubActions,
 			usingAppRegistration: true,
 			wantPrompted:         true,
@@ -1812,6 +1824,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 		},
 		{
 			name:                 "legacy Azure DevOps service principal prompts for client credentials",
+			savedClientId:        "app-id",
 			ciProvider:           ciProviderAzureDevOps,
 			usingAppRegistration: true,
 			selectOption:         "Client Credentials (SP + Secret)",
@@ -1825,6 +1838,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 		},
 		{
 			name:                 "legacy Azure DevOps service principal defaults to federated",
+			savedClientId:        "app-id",
 			ciProvider:           ciProviderAzureDevOps,
 			usingAppRegistration: true,
 			wantPrompted:         true,
@@ -1875,6 +1889,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				ciProviderType: tt.ciProvider,
 				env: environment.NewWithValues("dev", map[string]string{
 					AzurePipelineAuthTypeEnvVarName: tt.savedAuthType,
+					AzurePipelineClientIdEnvVarName: tt.savedClientId,
 				}),
 			}
 

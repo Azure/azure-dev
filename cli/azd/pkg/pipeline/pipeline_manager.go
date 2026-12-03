@@ -1594,8 +1594,10 @@ func (pm *PipelineManager) resolvePipelineAuth(
 		}
 
 		// Environments configured before the method was saved don't record it, so ask once instead of silently
-		// switching the pipeline to federation.
-		if usingAppRegistration && authType == "" {
+		// switching the pipeline to federation. A saved client ID shows azd configured a pipeline before; a new
+		// pipeline that reuses an existing service principal defaults to federation without asking.
+		savedClientId, _ := pm.env.LookupDotenv(AzurePipelineClientIdEnvVarName)
+		if usingAppRegistration && authType == "" && savedClientId != "" {
 			help := "If you're not sure, check the Azure login step in .github/workflows/azure-dev.yml. " +
 				"`--federated-credential-provider` means federated, and `AZURE_CREDENTIALS` means client credentials."
 			if pm.ciProviderType == ciProviderAzureDevOps {

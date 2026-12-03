@@ -593,10 +593,21 @@ func (cli *Cli) IsSingleFileAspireHost(filePath string) (bool, error) {
 
 // hasAspireAppHostPackageDirective reports whether content has a "#:package Aspire.Hosting.AppHost" directive, as
 // used by current single-file AppHosts. The version ("@<version>") is optional, since it can come from central
-// package management, and the package ID is matched case-insensitively.
+// package management, and the package ID is matched case-insensitively. Directives must come before any code, so
+// scanning stops at the first line that is not blank, a "#" directive or a "//" comment. That also skips anything
+// inside a block comment.
 func hasAspireAppHostPackageDirective(content string) bool {
+	content = strings.TrimPrefix(content, "\uFEFF")
 	for line := range strings.Lines(content) {
-		directive, ok := strings.CutPrefix(strings.TrimSpace(line), "#:package")
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		if !strings.HasPrefix(line, "#") {
+			return false
+		}
+
+		directive, ok := strings.CutPrefix(line, "#:package")
 		if !ok || directive == "" || (directive[0] != ' ' && directive[0] != '\t') {
 			continue
 		}

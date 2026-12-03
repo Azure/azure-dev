@@ -2,6 +2,20 @@
 
 <!-- cspell:ignore kseager -->
 
+## 1.1.2 (2026-12-03)
+
+### Bugs Fixed
+
+- [[#11037]](https://github.com/Azure/azure-dev/pull/11037) Fix `azd down` for BYO AKS Foundry accounts to delete Foundry projects and accounts before removing their same-group hosting identity, save recovery state for retries, and prompt before provisioning when unfinished cleanup state remains. Thanks @yiliuTo for the contribution!
+- [[#11049]](https://github.com/Azure/azure-dev/pull/11049) Fix BYO AKS automatic `hostingPrincipalId` and `workloadPrincipalId` binding detection to derive requirements from the compiled ARM deployment plan. Thanks @jessiezhu-m for the contribution!
+- [[#11036]](https://github.com/Azure/azure-dev/pull/11036) Fix provisioning to reject `agentHosting` when the on-disk Bicep template does not declare an `agentHosting` parameter instead of silently dropping it. Thanks @jessiezhu-m for the contribution!
+- [[#10977]](https://github.com/Azure/azure-dev/pull/10977) Fix `predeploy` so `azd deploy` no longer prompts for or seeds `AI_PROJECT_DEPLOYMENTS` and `AZURE_AI_MODEL_DEPLOYMENT_NAME` before provisioning.
+
+### Other Changes
+
+- [[#10974]](https://github.com/Azure/azure-dev/pull/10974) Add usage telemetry for BYO AKS hosting selection during Foundry provisioning without recording resource IDs or cluster metadata.
+- [[#10998]](https://github.com/Azure/azure-dev/pull/10998) Remove verbose BYO AKS preflight reports in favor of concise grouped prerequisite failures, preserve full error details across host serialization, and redact credentials from BYO error URLs. Thanks @yiliuTo for the contribution!
+
 ## 1.1.1 (2026-11-17)
 
 ### Bugs Fixed

@@ -258,6 +258,16 @@ builder.Build().Run();`
 			expectedValid: true,
 		},
 		{
+			name:          "PackageAfterUTF8BOM",
+			directives:    "\uFEFF#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageAfterShebangAndLineComment",
+			directives:    "#!/usr/bin/env dotnet\n// AppHost\n#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
 			name:          "OtherAspirePackageOnly",
 			directives:    "#:package Aspire.Hosting.Dotnet@13.1.0",
 			expectedValid: false,
@@ -270,6 +280,16 @@ builder.Build().Run();`
 		{
 			name:          "PackageInComment",
 			directives:    "// #:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: false,
+		},
+		{
+			name:          "PackageInBlockComment",
+			directives:    "/*\n#:package Aspire.Hosting.AppHost@13.1.0\n*/",
+			expectedValid: false,
+		},
+		{
+			name:          "PackageAfterCode",
+			directives:    "var x = 1;\n#:package Aspire.Hosting.AppHost@13.1.0",
 			expectedValid: false,
 		},
 	}

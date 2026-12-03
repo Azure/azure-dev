@@ -248,20 +248,25 @@ type planEnvironment struct {
 	walked     bool
 }
 
+func planObjectFieldNames(object map[string]any, key string) []string {
+	names := slices.Sorted(maps.Keys(object))
+	return slices.DeleteFunc(names, func(name string) bool {
+		return !strings.EqualFold(name, key)
+	})
+}
+
 func lookupPlanObject(object map[string]any, key string) (any, bool) {
 	var matched any
 	found := false
-	for _, name := range slices.Sorted(maps.Keys(object)) {
-		if strings.EqualFold(name, key) {
-			value := object[name]
-			if output, ok := value.(planLazyOutput); ok {
-				value = output.value()
-			}
-			if unknown, ok := value.(planUnknownPresence); ok {
-				return planUnknown(unknown), true
-			}
-			matched, found = value, true
+	for _, name := range planObjectFieldNames(object, key) {
+		value := object[name]
+		if output, ok := value.(planLazyOutput); ok {
+			value = output.value()
 		}
+		if unknown, ok := value.(planUnknownPresence); ok {
+			return planUnknown(unknown), true
+		}
+		matched, found = value, true
 	}
 	return matched, found
 }

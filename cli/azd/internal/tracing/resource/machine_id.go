@@ -67,7 +67,7 @@ func loadOrCalculate(calc func() string, cacheFileName string) string {
 	//nolint:gosec // G304: cacheFile is under the azd user config directory
 	bytes, err := os.ReadFile(cacheFile)
 	if err == nil {
-		if cached := strings.TrimSpace(string(bytes)); cached != "" {
+		if cached := strings.TrimSpace(string(bytes)); isValidMachineId(cached) {
 			return cached
 		}
 	}
@@ -79,6 +79,21 @@ func loadOrCalculate(calc func() string, cacheFileName string) string {
 	}
 
 	return value
+}
+
+// isValidMachineId reports whether id has a format that azd generates for machine.id.
+func isValidMachineId(id string) bool {
+	if len(id) == 64 {
+		for _, c := range id {
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+		return true
+	}
+
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id
 }
 
 func getMacAddress() (string, bool) {

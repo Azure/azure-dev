@@ -163,6 +163,58 @@ func Test_CLI_Telemetry_AgencyAttribution(t *testing.T) {
 	}
 }
 
+// Verifies telemetry reuses the persisted machine ID across separate CLI processes.
+func Test_CLI_Telemetry_MachineIdPersistsAcrossCommands(t *testing.T) {
+	cli := azdcli.NewCLI(t)
+	dir := tempDirWithDiagnostics(t)
+	configDir := filepath.Join(dir, "config")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+
+	machineIds := make([]string, 0, 2)
+	for i := range 2 {
+		tracePath := filepath.Join(dir, fmt.Sprintf("trace-%d.json", i))
+		/* #nosec G204 - Executes the harness-selected test binary with fixed arguments and a temporary trace path. */
+		cmd := exec.CommandContext(ctx, cli.AzdPath, "config", "list", "--trace-log-file", tracePath)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), cli.Env...)
+		cmd.Env = append(cmd.Env,
+			"AZD_CONFIG_DIR="+configDir,
+			// Trace-file export requires telemetry to be enabled.
+			"AZURE_DEV_COLLECT_TELEMETRY=yes",
+			"NO_COLOR=1",
+		)
+
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		traceContent, err := os.ReadFile(tracePath)
+		require.NoError(t, err)
+
+		scanner := bufio.NewScanner(bytes.NewReader(traceContent))
+		machineId := ""
+		for scanner.Scan() {
+			if scanner.Text() == "" {
+				continue
+			}
+			var span Span
+			require.NoError(t, json.Unmarshal(scanner.Bytes(), &span))
+			if span.Name == "cmd.config.list" {
+				id, ok := attributesMap(span.Resource)[fields.MachineIdKey.Key].(string)
+				require.True(t, ok, "expected machine ID to be string type")
+				machineId = id
+			}
+		}
+		require.NoError(t, scanner.Err())
+		require.NotEmpty(t, machineId, "expected an exported config list command span")
+		machineIds = append(machineIds, machineId)
+	}
+
+	cachedId, err := os.ReadFile(filepath.Join(configDir, "machine-id.cache"))
+	require.NoError(t, err)
+	require.Equal(t, string(cachedId), machineIds[0])
+	require.Equal(t, string(cachedId), machineIds[1])
+}
+
 // Verifies telemetry usage data generated for simple commands, such as when environments are created.
 func Test_CLI_Telemetry_UsageData_Simple_Command(t *testing.T) {
 	// CLI process and working directory are isolated

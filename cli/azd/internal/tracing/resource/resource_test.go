@@ -4,7 +4,6 @@
 package resource
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/internal/runcontext/agentdetect"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk"
@@ -239,6 +239,9 @@ func TestIsValidMacAddress(t *testing.T) {
 
 func TestLoadOrCalculate(t *testing.T) {
 	const cacheFileName = "test-machine-id.cache"
+	cachedHash := fields.Sha256Hash("cached")
+	const cachedUUID = "123e4567-e89b-12d3-a456-426614174000"
+	calculatedID := fields.Sha256Hash("calculated")
 	tests := []struct {
 		name      string
 		cached    *string
@@ -247,24 +250,52 @@ func TestLoadOrCalculate(t *testing.T) {
 		wantCache string
 	}{
 		{
-			name:      "reuses cached value",
-			cached:    new("cached-id\n"),
-			wantValue: "cached-id",
+			name:      "reuses cached hash",
+			cached:    new(cachedHash + "\n"),
+			wantValue: cachedHash,
 			wantCalls: 0,
-			wantCache: "cached-id\n",
+			wantCache: cachedHash + "\n",
+		},
+		{
+			name:      "reuses cached UUID",
+			cached:    new(cachedUUID),
+			wantValue: cachedUUID,
+			wantCalls: 0,
+			wantCache: cachedUUID,
 		},
 		{
 			name:      "writes and returns calculated value",
-			wantValue: "calculated-1",
+			wantValue: calculatedID,
 			wantCalls: 1,
-			wantCache: "calculated-1",
+			wantCache: calculatedID,
 		},
 		{
 			name:      "replaces empty cache",
 			cached:    new(" \n"),
-			wantValue: "calculated-1",
+			wantValue: calculatedID,
 			wantCalls: 1,
-			wantCache: "calculated-1",
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces raw MAC address",
+			cached:    new("01:23:45:67:89:ab"),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces truncated hash",
+			cached:    new(cachedHash[:63]),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces noncanonical UUID",
+			cached:    new("{" + cachedUUID + "}"),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
 		},
 	}
 
@@ -280,7 +311,10 @@ func TestLoadOrCalculate(t *testing.T) {
 			calls := 0
 			calc := func() string {
 				calls++
-				return fmt.Sprintf("calculated-%d", calls)
+				if calls == 1 {
+					return calculatedID
+				}
+				return uuid.NewString()
 			}
 
 			require.Equal(t, tt.wantValue, loadOrCalculate(calc, cacheFileName))

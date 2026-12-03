@@ -5,7 +5,7 @@ or declare them in `azure.yaml`.
 
 ## Get started
 
-You need azd 1.38.0 or later, an Azure subscription, and Bicep. Install Bicep
+You'll need the latest azd, an Azure subscription, and Bicep. Install Bicep
 and make `bicep` available on your `PATH`, or set `AZD_BICEP_TOOL_PATH` to its
 executable. The extension does not install Bicep for you.
 
@@ -141,9 +141,27 @@ writing, the command reports the failure and retains the generated files.
 Changes to the selected entry during generation are rejected rather than overwritten.
 
 Generation uses the beta-only `infra-generation-provider` capability and requires
-an azd host and SDK containing `InfraGenerationService` (target azd 1.38.0).
+an azd host and SDK containing `InfraGenerationService` (target azd 1.41.0).
 This extension's local SDK replacement supports development before that release.
 Pin a published SDK containing the API before publishing the extension.
+
+### Test from this checkout
+
+From the repository root on Linux, WSL, or macOS, with Go, Git, and `shasum`
+available, run:
+
+```sh
+bash "eng/scripts/test-azure-resources.sh"
+```
+
+In Bash, run the `source` command it prints to enter the temporary project and
+use the local azd build with a separate `AZD_CONFIG_DIR`. The sample has a
+storage resource in the `data` layer and an existing Bicep layer.
+Run `azd infra generate --no-prompt` to export `data` and check that the existing
+layer stays unchanged. Generation does not require Azure sign-in or Bicep.
+For interactive testing, follow the sign-in instructions above and run
+`azd resources add` before exporting the layer. The script does not provision
+anything and leaves the workspace in place for inspection.
 
 ## Delete resources safely
 

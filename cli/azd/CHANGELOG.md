@@ -1,14 +1,17 @@
 # Release History
 
-## 1.41.0-beta.1 (Unreleased)
-
-### Features Added
-
-### Breaking Changes
+## 1.40.1 (2026-12-02)
 
 ### Bugs Fixed
 
+- [[#11051]](https://github.com/Azure/azure-dev/pull/11051) Fix `azd pipeline config` continuing after a rejected Azure DevOps `git push` and misreporting post-push policy, connection, and pipeline queue failures as push errors. Thanks @MaxonT for the contribution!
+- [[#10995]](https://github.com/Azure/azure-dev/pull/10995) Fix `azd pipeline config` silently accepting prompt defaults under `--no-prompt` (including CI/CD and AI-agent environments) by returning an error requiring interactive input.
+- [[#11021]](https://github.com/Azure/azure-dev/pull/11021) Fix `azd pipeline config` client-credentials selection configuring federated OIDC instead of a service principal secret, mapping the wrong Terraform secret name, and resetting existing app registration passwords.
+
 ### Other Changes
+
+- [[#11030]](https://github.com/Azure/azure-dev/pull/11030) Improve `azd pipeline config` GitHub workflow and settings links and streamline GitHub and Azure DevOps setup prompt wording.
+- [[#11021]](https://github.com/Azure/azure-dev/pull/11021) Improve `azd pipeline config` authentication prompts with per-option hints, a recommended default label, and actionable error guidance for GitHub enterprise policy and authentication switching.
 
 ## 1.40.0 (2026-11-25)
 

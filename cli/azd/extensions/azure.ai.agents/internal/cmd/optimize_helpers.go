@@ -693,6 +693,12 @@ func candidateDisplayName(name string, isBest bool) string {
 // candidate results table. When showEval/showStrategy are true the
 // respective columns are included.
 func candidateTableHeader(showEval, showStrategy bool) (header, sep string) {
+	return candidateTableHeaderWithCost(showEval, false, showStrategy)
+}
+
+// candidateTableHeaderWithCost is candidateTableHeader with an optional
+// per-task cost column placed before Strategy.
+func candidateTableHeaderWithCost(showEval, showCost, showStrategy bool) (header, sep string) {
 	header = fmt.Sprintf("  %-20s %8s", "Candidate", "Score")
 	sep = fmt.Sprintf("  %-20s %8s",
 		strings.Repeat("─", 20),
@@ -700,6 +706,10 @@ func candidateTableHeader(showEval, showStrategy bool) (header, sep string) {
 	if showEval {
 		header += "  Eval"
 		sep += "  " + strings.Repeat("─", 4)
+	}
+	if showCost {
+		header += fmt.Sprintf("  %10s", "Cost/task")
+		sep += "  " + strings.Repeat("─", 10)
 	}
 	if showStrategy {
 		header += "  Strategy"
@@ -716,6 +726,14 @@ func formatCandidateRow(
 	name string, score *float64, evalCell string,
 	strategyKeys []string, showEval, showStrategy bool,
 ) string {
+	return formatCandidateRowWithCost(name, score, nil, evalCell, strategyKeys, showEval, false, showStrategy)
+}
+
+// formatCandidateRowWithCost is formatCandidateRow with an optional per-task cost column in USD.
+func formatCandidateRowWithCost(
+	name string, score, costPerTask *float64, evalCell string,
+	strategyKeys []string, showEval, showCost, showStrategy bool,
+) string {
 	scoreText := "-"
 	if score != nil {
 		scoreText = fmt.Sprintf("%.3f", *score)
@@ -726,6 +744,13 @@ func formatCandidateRow(
 			evalCell = "-"
 		}
 		line += fmt.Sprintf("  %-4s", evalCell)
+	}
+	if showCost {
+		costText := "-"
+		if costPerTask != nil {
+			costText = fmt.Sprintf("$%.5f", *costPerTask)
+		}
+		line += fmt.Sprintf("  %10s", costText)
 	}
 	if showStrategy {
 		if len(strategyKeys) == 0 {

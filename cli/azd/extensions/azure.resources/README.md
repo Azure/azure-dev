@@ -116,8 +116,8 @@ Run the core generation command to take ownership of the infrastructure:
 azd infra generate
 ```
 
-The extension generates the same Bicep sources used for provisioning, without
-contacting Azure or initializing its provisioning provider. Named entries export
+The extension generates Bicep sources from the same resource definitions used for
+provisioning, without contacting Azure or initializing its provisioning provider. Named entries export
 to `infra/<entry-name>/`. A standalone `infra` entry (ie, no layers) may omit its name,
 in which case it exports to `infra/`. The entry's `path` does not override the export destination.
 
@@ -128,6 +128,13 @@ infrastructure entry in place with `provider: bicep`, the output
 preserved, as are other layers, services, and unrelated YAML comments.
 The resource `config` is removed. Future provisioning uses the exported files
 instead of regenerating them from resource declarations.
+
+The exported Bicep creates the resource group only if it does not exist. This
+preserves existing group tags, including `azd-resources-owner`, when you
+provision the export and later restore the original `resources` entry for the
+same project and environment. If the exported Bicep creates the group first, it
+does not set an ownership tag. The `resources` provider will not adopt that
+group if you later restore the original entry.
 
 For a managed Foundry project, the exported parameter file references the
 entry-scoped AI deployment location saved by the resources provider. If no

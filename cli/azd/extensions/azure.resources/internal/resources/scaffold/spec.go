@@ -13,6 +13,9 @@ type InfraSpec struct {
 	// An empty name preserves resource naming for projects without layers.
 	LayerName string
 
+	// PreserveExistingResourceGroup prevents exported Bicep from replacing live resource group tags.
+	PreserveExistingResourceGroup bool
+
 	Parameters []Parameter
 
 	Services []ServiceSpec

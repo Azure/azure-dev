@@ -63,7 +63,7 @@ func TestInfraGenerationServiceRejectsUndeclaredProvider(t *testing.T) {
 		},
 	})
 	require.NoError(t, service.Stream(stream))
-	err := (&azdext.InfraGenerationEnvelope{}).GetError(stream.response)
+	err := (&azdext.BetaInfraGenerationEnvelope{}).GetError(stream.response)
 	require.ErrorContains(t, err, "does not declare")
 }
 
@@ -111,7 +111,7 @@ func TestInfraGenerationServiceRejectsEmptyProviderName(t *testing.T) {
 	})
 
 	require.NoError(t, service.Stream(stream))
-	err := (&azdext.InfraGenerationEnvelope{}).GetError(stream.response)
+	err := (&azdext.BetaInfraGenerationEnvelope{}).GetError(stream.response)
 	require.ErrorContains(t, err, "infrastructure generator name is required")
 	require.Empty(t, service.providers.owners)
 }

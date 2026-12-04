@@ -26,11 +26,11 @@ import (
 )
 
 var (
-	// listenCapabilities makes [ExtensionsMiddleware] start an extension (via `listen`) before every
-	// top-level azd command, whether or not the command uses it. Only add a capability here if azd
-	// may call the extension from many commands, like lifecycle events. If a single command needs
-	// it, that command can start the extension with ExtensionActivator instead, which is how
-	// `azd infra generate` handles InfraGenerationProviderCapability.
+	// listenCapabilities determines which extensions [ExtensionsMiddleware] starts via `listen`.
+	// Only commands that register the middleware start these extensions, whether or not the
+	// command uses them. Reserve this list for capabilities used by multiple commands, such as
+	// lifecycle events. For a command-specific capability, use [ExtensionActivator] instead,
+	// as `azd infra generate` does for InfraGenerationProviderCapability.
 	listenCapabilities = []extensions.CapabilityType{
 		extensions.LifecycleEventsCapability,
 		extensions.ServiceTargetProviderCapability,

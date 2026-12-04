@@ -39,6 +39,9 @@ var tags = {
 }
 
 // Organize resources in a resource group
+{{ if .PreserveExistingResourceGroup -}}
+@onlyIfNotExists()
+{{ end -}}
 resource rg 'Microsoft.Resources/resourceGroups@2021-04-01' = {
   name: 'rg-${environmentName}-${uniqueString(subscription().id, environmentName{{if .LayerName}}, layerName{{end}})}'
   location: location

@@ -11,23 +11,23 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
 )
 
-// InfraGenerationEnvelope provides broker operations for the beta generation stream.
-type InfraGenerationEnvelope struct{}
+// BetaInfraGenerationEnvelope provides broker operations for the beta generation stream.
+type BetaInfraGenerationEnvelope struct{}
 
-var _ grpcbroker.MessageEnvelope[v1beta.InfraGenerationMessage] = (*InfraGenerationEnvelope)(nil)
+var _ grpcbroker.MessageEnvelope[v1beta.InfraGenerationMessage] = (*BetaInfraGenerationEnvelope)(nil)
 
 // GetRequestId returns the envelope's correlation ID.
-func (e *InfraGenerationEnvelope) GetRequestId(_ context.Context, msg *v1beta.InfraGenerationMessage) string {
+func (e *BetaInfraGenerationEnvelope) GetRequestId(_ context.Context, msg *v1beta.InfraGenerationMessage) string {
 	return msg.GetRequestId()
 }
 
 // SetRequestId sets the envelope's correlation ID.
-func (e *InfraGenerationEnvelope) SetRequestId(_ context.Context, msg *v1beta.InfraGenerationMessage, id string) {
+func (e *BetaInfraGenerationEnvelope) SetRequestId(_ context.Context, msg *v1beta.InfraGenerationMessage, id string) {
 	msg.RequestId = id
 }
 
 // GetError decodes a structured generation error.
-func (e *InfraGenerationEnvelope) GetError(msg *v1beta.InfraGenerationMessage) error {
+func (e *BetaInfraGenerationEnvelope) GetError(msg *v1beta.InfraGenerationMessage) error {
 	if msg.Error == nil {
 		return nil
 	}
@@ -39,7 +39,7 @@ func (e *InfraGenerationEnvelope) GetError(msg *v1beta.InfraGenerationMessage) e
 }
 
 // SetError encodes a structured generation error.
-func (e *InfraGenerationEnvelope) SetError(msg *v1beta.InfraGenerationMessage, err error) {
+func (e *BetaInfraGenerationEnvelope) SetError(msg *v1beta.InfraGenerationMessage, err error) {
 	if err == nil {
 		msg.Error = nil
 		return
@@ -51,7 +51,7 @@ func (e *InfraGenerationEnvelope) SetError(msg *v1beta.InfraGenerationMessage, e
 }
 
 // GetInnerMessage returns the request or response carried by the envelope.
-func (e *InfraGenerationEnvelope) GetInnerMessage(msg *v1beta.InfraGenerationMessage) any {
+func (e *BetaInfraGenerationEnvelope) GetInnerMessage(msg *v1beta.InfraGenerationMessage) any {
 	switch m := msg.MessageType.(type) {
 	case *v1beta.InfraGenerationMessage_RegisterRequest:
 		return m.RegisterRequest
@@ -67,17 +67,17 @@ func (e *InfraGenerationEnvelope) GetInnerMessage(msg *v1beta.InfraGenerationMes
 }
 
 // IsProgressMessage reports false because generation has no progress messages.
-func (e *InfraGenerationEnvelope) IsProgressMessage(_ *v1beta.InfraGenerationMessage) bool {
+func (e *BetaInfraGenerationEnvelope) IsProgressMessage(_ *v1beta.InfraGenerationMessage) bool {
 	return false
 }
 
 // GetProgressMessage returns no progress text for this protocol.
-func (e *InfraGenerationEnvelope) GetProgressMessage(_ *v1beta.InfraGenerationMessage) string {
+func (e *BetaInfraGenerationEnvelope) GetProgressMessage(_ *v1beta.InfraGenerationMessage) string {
 	return ""
 }
 
 // CreateProgressMessage reports unsupported progress as an explicit protocol error.
-func (e *InfraGenerationEnvelope) CreateProgressMessage(id, message string) *v1beta.InfraGenerationMessage {
+func (e *BetaInfraGenerationEnvelope) CreateProgressMessage(id, message string) *v1beta.InfraGenerationMessage {
 	msg := &v1beta.InfraGenerationMessage{RequestId: id}
 	e.SetError(msg, fmt.Errorf("infrastructure generation does not support progress messages: %s", message))
 	return msg

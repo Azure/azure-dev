@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"azure.resources/internal/resources"
@@ -61,7 +62,15 @@ func TestGenerationWritesSourcesAndReturnsEntryWithoutMutatingProject(t *testing
 			for name, contents := range expected {
 				actual, err := root.ReadFile(filepath.Join(request.OutputPath, name))
 				require.NoError(t, err)
-				require.Equal(t, contents, actual)
+				if name == "main.bicep" {
+					const group = "resource rg 'Microsoft.Resources/resourceGroups@"
+					const createOnlyGroup = "@onlyIfNotExists()\n" + group
+					require.NotContains(t, string(contents), "@onlyIfNotExists()")
+					require.Contains(t, string(actual), createOnlyGroup)
+					require.Equal(t, string(contents), strings.Replace(string(actual), createOnlyGroup, group, 1))
+				} else {
+					require.Equal(t, contents, actual)
+				}
 				if runtime.GOOS != "windows" {
 					info, err := root.Stat(filepath.Join(request.OutputPath, name))
 					require.NoError(t, err)

@@ -60,7 +60,7 @@ func (m *infraGenerationManager) ensureStream(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("opening infrastructure generation stream: %w", err)
 	}
-	broker := grpcbroker.NewMessageBroker(stream, &InfraGenerationEnvelope{}, m.id, m.logger)
+	broker := grpcbroker.NewMessageBroker(stream, &BetaInfraGenerationEnvelope{}, m.id, m.logger)
 	if err := broker.On(m.generate); err != nil {
 		broker.Close()
 		return err

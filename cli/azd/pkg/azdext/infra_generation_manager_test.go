@@ -55,7 +55,7 @@ func newFakeInfraGenerationHost() *fakeInfraGenerationHost {
 }
 
 func (h *fakeInfraGenerationHost) Stream(stream v1beta.InfraGenerationService_StreamServer) error {
-	broker := grpcbroker.NewMessageBroker(stream, &InfraGenerationEnvelope{}, "host", nil)
+	broker := grpcbroker.NewMessageBroker(stream, &BetaInfraGenerationEnvelope{}, "host", nil)
 	if err := broker.On(func(
 		_ context.Context, request *v1beta.RegisterInfraGenerationProviderRequest,
 	) (*v1beta.InfraGenerationMessage, error) {

@@ -57,7 +57,7 @@ func (g *GenerationProvider) Generate(
 	}
 
 	files, err := resources.GenerateFromConfig(ctx, resources.GenerateRequest{
-		Name: entry.Name, Config: entry.Config.AsMap(),
+		Name: entry.Name, Config: entry.Config.AsMap(), PreserveExistingResourceGroup: true,
 	})
 	if err != nil {
 		return nil, err

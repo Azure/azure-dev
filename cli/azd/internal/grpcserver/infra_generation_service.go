@@ -52,7 +52,7 @@ func (s *InfraGenerationService) Stream(stream v1beta.InfraGenerationService_Str
 		return err
 	}
 
-	broker := grpcbroker.NewMessageBroker(stream, &azdext.InfraGenerationEnvelope{}, extension.Id, log.Default())
+	broker := grpcbroker.NewMessageBroker(stream, &azdext.BetaInfraGenerationEnvelope{}, extension.Id, log.Default())
 	defer func() {
 		broker.Close()
 		s.providers.Release(broker)

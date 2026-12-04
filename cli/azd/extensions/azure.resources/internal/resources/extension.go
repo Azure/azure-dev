@@ -9,6 +9,9 @@ import "context"
 type GenerateRequest struct {
 	Name   string
 	Config map[string]any
+
+	// PreserveExistingResourceGroup leaves the generated group's existing tags and properties untouched.
+	PreserveExistingResourceGroup bool
 }
 
 // GenerateFromConfig validates the entry's raw resource configuration and returns its Bicep sources.
@@ -20,5 +23,5 @@ func GenerateFromConfig(ctx context.Context, request GenerateRequest) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	return Generate(request.Name, config)
+	return generate(request.Name, config, request.PreserveExistingResourceGroup)
 }

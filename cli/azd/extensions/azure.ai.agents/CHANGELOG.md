@@ -2,6 +2,26 @@
 
 <!-- cspell:ignore Deeksharma JerryYangKai kseager vebudumu yiliuTo Yimin -->
 
+## 1.3.0 (2026-12-03)
+
+### Features Added
+
+- [[#11025]](https://github.com/Azure/azure-dev/pull/11025) Add `azd ai agent tasks list` and `azd ai agent tasks show` to inspect hosted-agent Tasks with filtering, cursor pagination, and JSON or summary table output.
+- [[#11066]](https://github.com/Azure/azure-dev/pull/11066) Make long-running agent invocation (`azd ai agent invoke --long-running`, `--no-wait`, and `azd ai agent invocations`) available without the preview flag.
+- [[#11054]](https://github.com/Azure/azure-dev/pull/11054) Add `--goal` and `--target-model` to `azd ai agent optimize` for cost optimization, align requests and `Cost/task` output with the GA v1 API, and target the local agent project for `--config` runs. Thanks @Zyysurely for the contribution!
+
+### Bugs Fixed
+
+- [[#11000]](https://github.com/Azure/azure-dev/pull/11000) Fix non-HTTP deploy and agent errors to show actionable hints, validate and normalize `FOUNDRY_PROJECT_ENDPOINT` upfront, and scrub URL credentials and raw error bodies from errors and `--debug` logs.
+- [[#10999]](https://github.com/Azure/azure-dev/pull/10999) Fix prompt-agent skill resolution to use only explicit `skills:` entries backed by sibling `azure.ai.skill` services, removing automatic `skills/` directory scanning.
+- [[#10986]](https://github.com/Azure/azure-dev/pull/10986) Fix hosted-agent code packaging to always exclude `.env`, `.env.*`, `.azure/`, and `.git/` even when a custom `.agentignore` is present, warning during predeploy if explicit negation patterns re-include them.
+- [[#10977]](https://github.com/Azure/azure-dev/pull/10977) Fix `azd deploy` allowing prompt agents to deploy before required Foundry projects or model deployments are provisioned, and show `azd up` or `azd deploy` in `azd ai agent init` next steps based on provisioning state.
+- [[#10744]](https://github.com/Azure/azure-dev/pull/10744) Fix prompt-agent memory store creation to resolve `${VAR}` references and `AI_PROJECT_DEPLOYMENT_BINDINGS` for `memory.chatModel` and `memory.embeddingModel`, stopping before creation when a bound deployment is skipped.
+
+### Other Changes
+
+- [[#11027]](https://github.com/Azure/azure-dev/pull/11027) Improve `azd ai agent init` model selection across hosted and prompt agents to share a single `gpt-5.4-mini` default menu with catalog auto-picking and reject `--model-deployment` without an existing project upfront.
+
 ## 1.2.0 (2026-11-17)
 
 ### Features Added

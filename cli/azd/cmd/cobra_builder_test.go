@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/cmd/actions"
@@ -73,6 +74,36 @@ func Test_BuildAndRunSimpleAction(t *testing.T) {
 	err = cmd.ExecuteContext(t.Context())
 
 	require.NoError(t, err)
+}
+
+// Workflows rebuild the command tree on the same container for every step, so each step has to get
+// a fresh flags instance bound to its own command rather than the cached one from the previous step.
+func Test_RebuildingCommandOnSameContainer_UsesFreshFlags(t *testing.T) {
+	t.Parallel()
+	container := ioc.NewNestedContainer(nil)
+	setup(container)
+
+	runStep := func(args []string) error {
+		root := actions.NewActionDescriptor("root", &actions.ActionDescriptorOptions{
+			ActionResolver: newTestAction,
+			FlagsResolver:  newTestFlags,
+		})
+
+		cmd, err := NewCobraBuilder(container).BuildCommand(root)
+		require.NoError(t, err)
+
+		cmd.SetArgs(args)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		return cmd.ExecuteContext(t.Context())
+	}
+
+	require.NoError(t, runStep([]string{"-r"}))
+
+	// testAction fails when -r isn't set, so this fails if the previous step's flags leaked through.
+	require.ErrorContains(t, runStep([]string{}), "flag was not set")
+
+	require.NoError(t, runStep([]string{"-r"}))
 }
 
 func Test_BuildAndRunSimpleActionWithMiddleware(t *testing.T) {

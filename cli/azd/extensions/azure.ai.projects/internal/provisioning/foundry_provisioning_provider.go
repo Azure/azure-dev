@@ -1510,8 +1510,12 @@ func (p *FoundryProvisioningProvider) Deploy(
 	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.String("provision.network_mode", networkMode))
 
-	src, err := p.resolveTemplate(ctx, progress)
+	src, err := p.resolveTemplateSource(ctx, progress)
 	if err != nil {
+		return nil, err
+	}
+	p.reportAgentHosting(ctx, src)
+	if err := p.validateTemplate(src); err != nil {
 		return nil, err
 	}
 	if err := p.validateExistingProjectTemplateIdentity(ctx, src); err != nil {
@@ -1756,13 +1760,17 @@ func (p *FoundryProvisioningProvider) resolveTemplate(
 	if err != nil {
 		return nil, err
 	}
-	if err := p.validateBYOHostingTemplate(src); err != nil {
-		return nil, err
-	}
-	if err := p.validateACRTemplate(src); err != nil {
+	if err := p.validateTemplate(src); err != nil {
 		return nil, err
 	}
 	return src, nil
+}
+
+func (p *FoundryProvisioningProvider) validateTemplate(source *templateSource) error {
+	if err := p.validateBYOHostingTemplate(source); err != nil {
+		return err
+	}
+	return p.validateACRTemplate(source)
 }
 
 func (p *FoundryProvisioningProvider) resolveTemplateSource(

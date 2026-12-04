@@ -6,12 +6,16 @@ namespace: resources
 usage: azd resources <command> [options]
 language: go
 version: 0.1.0-beta.1
-requiredAzdVersion: ">=1.38.0"
+requiredAzdVersion: ">=1.41.0"
 capabilities:
     - custom-commands
     - metadata
     - provisioning-provider
+    - infra-generation-provider
 providers:
     - name: resources
       type: provisioning-provider
       description: Generate and provision Azure resources using Bicep.
+    - name: resources
+      type: infra-generation-provider
+      description: Export resource declarations to Bicep and replace the infrastructure entry.

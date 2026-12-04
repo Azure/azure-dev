@@ -19,9 +19,10 @@ import (
 
 // ParameterResolver supplies resource-specific deployment parameter values.
 type ParameterResolver struct {
-	client       *azdext.AzdClient
-	locationKey  string
-	requirements []*azdext.QuotaRequirement
+	client            *azdext.AzdClient
+	locationKey       string
+	locationParameter string
+	requirements      []*azdext.QuotaRequirement
 }
 
 // NewParameterResolver creates a resolver using the host's prompts and environment storage.
@@ -46,6 +47,7 @@ func (r *ParameterResolver) Configure(options *azdext.ProvisioningOptions) error
 		}
 	}
 	r.locationKey = scaffold.EntryEnvKey(options.Name, "AZURE_AI_DEPLOYMENTS_LOCATION")
+	r.locationParameter = scaffold.AILocationParameterName(options.Name)
 	r.requirements = requirements
 	return nil
 }
@@ -56,7 +58,7 @@ func (r *ParameterResolver) Configure(options *azdext.ProvisioningOptions) error
 func (r *ParameterResolver) ResolveParameter(
 	ctx context.Context, azureContext *azdext.AzureContext, name string, values map[string]string, mapping *[]string,
 ) (any, bool, error) {
-	if name != "aiDeploymentsLocation" || r.requirements == nil {
+	if name != r.locationParameter || r.requirements == nil {
 		return nil, false, nil
 	}
 

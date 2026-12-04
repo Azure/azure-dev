@@ -4,6 +4,7 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,9 +52,10 @@ type storageWebsiteClient interface {
 	GetStaticWebsite(ctx context.Context) (*storage.StaticWebsiteProperties, error)
 	EnableStaticWebsite(ctx context.Context, indexDocument string, errorDocument404Path string) error
 	EnsureWebContainer(ctx context.Context) error
-	ListBlobs(ctx context.Context) ([]string, error)
+	ListBlobs(ctx context.Context) (*storage.BlobListing, error)
 	UploadFile(ctx context.Context, blobName string, filePath string, contentType string) error
 	DeleteBlob(ctx context.Context, blobName string) error
+	DeleteDirectory(ctx context.Context, directoryName string) error
 }
 
 // storageAccountInfo is the subset of the storage account ARM resource used by the storage target.
@@ -150,7 +152,7 @@ func (st *storageTarget) Package(
 			Message: "The packages built for this language contain server binaries or archives rather than " +
 				"static website content.",
 			Suggestion: "Use 'js', 'ts', 'python' or 'dotnet' with 'dist' pointing to the static output, or omit " +
-				"'language' and build the site with a 'prepackage' hook.",
+				"'language', build the site with a 'prepackage' hook and set 'dist' to the folder it produces.",
 		}
 	}
 
@@ -186,6 +188,11 @@ func (st *storageTarget) Package(
 		}
 	}
 
+	// Validate the content now, so `azd package` fails before exporting a folder that deploy would reject.
+	if _, err := collectStaticFiles(packagePath); err != nil {
+		return nil, err
+	}
+
 	return &ServicePackageResult{
 		Artifacts: ArtifactCollection{
 			{
@@ -197,30 +204,41 @@ func (st *storageTarget) Package(
 	}, nil
 }
 
-// ensureDistNarrowsPackage rejects a `dist` that selects the whole framework package (for example `dist: .`) or a
-// folder containing the service sources, including through `..` segments or symbolic links. Frameworks apply `dist`
-// relative to their build or publish output, so such values would publish server binaries, `appsettings*.json`,
-// sources or `.env` files.
+// ensureDistNarrowsPackage rejects a `dist` that selects the whole framework package (for example `dist: .`), escapes
+// it (for example `dist: ..`, which for .NET selects the parent of the temporary publish folder), or selects a folder
+// containing the service sources, including through `..` segments or symbolic links. Frameworks apply `dist` relative
+// to their build or publish output, so such values would publish server binaries, `appsettings*.json`, sources,
+// `.env` files or unrelated files.
 func ensureDistNarrowsPackage(serviceConfig *ServiceConfig, contentPath string) error {
-	selectsRoot := filepath.Clean(strings.TrimSpace(serviceConfig.OutputPath)) == "."
-	if !selectsRoot {
-		servicePath, err := filepath.EvalSymlinks(serviceConfig.Path())
-		if err == nil {
-			selectsRoot = isSubPath(servicePath, contentPath)
-		}
+	dist := filepath.Clean(strings.TrimSpace(serviceConfig.OutputPath))
+	if dist == "." || !filepath.IsLocal(dist) {
+		return distSelectsPackageError(serviceConfig)
 	}
-	if !selectsRoot {
+
+	return ensureContentExcludesSources(serviceConfig, contentPath)
+}
+
+// ensureContentExcludesSources rejects a content folder that is, or contains, the service source folder. It applies to
+// build languages, whose sources are never static output, including content imported with `--from-package`.
+func ensureContentExcludesSources(serviceConfig *ServiceConfig, contentPath string) error {
+	servicePath, err := filepath.EvalSymlinks(serviceConfig.Path())
+	if err != nil || !isSubPath(servicePath, contentPath) {
 		return nil
 	}
 
+	return distSelectsPackageError(serviceConfig)
+}
+
+func distSelectsPackageError(serviceConfig *ServiceConfig) error {
 	return &internal.ErrorWithSuggestion{
 		Err: fmt.Errorf(
-			"'dist' for service '%s' selects the whole package or source folder instead of the static output",
+			"the static content for service '%s' selects the whole package, the source folder or a folder outside "+
+				"the build output instead of the static output",
 			serviceConfig.Name),
-		Message: "Publishing the full package or source folder can expose server binaries, configuration files, " +
-			"sources or secrets such as '.env' files on a publicly readable website.",
-		Suggestion: "Set 'dist' in azure.yaml to the subfolder containing only the built static files, " +
-			"for example 'dist: build' for JavaScript or 'dist: wwwroot' for .NET.",
+		Message: "Publishing the full package, the source folder or unrelated folders can expose server binaries, " +
+			"configuration files, sources or secrets such as '.env' files on a publicly readable website.",
+		Suggestion: "Set 'dist' in azure.yaml to a subfolder of the build output containing only the built static " +
+			"files, for example 'dist: build' for JavaScript or 'dist: wwwroot' for .NET.",
 		Links: []errorhandler.ErrorLink{{
 			URL:   "https://learn.microsoft.com/azure/developer/azure-developer-cli/azd-schema",
 			Title: "azure.yaml schema reference",
@@ -277,6 +295,12 @@ func (st *storageTarget) Deploy(
 		return nil, err
 	}
 
+	if serviceConfig.Language != ServiceLanguageNone && serviceConfig.Language != ServiceLanguageCustom {
+		if err := ensureContentExcludesSources(serviceConfig, contentPath); err != nil {
+			return nil, err
+		}
+	}
+
 	files, err := collectStaticFiles(contentPath)
 	if err != nil {
 		return nil, err
@@ -321,7 +345,12 @@ func (st *storageTarget) Deploy(
 		return nil, storageDataPlaneError(targetResource, err)
 	}
 
-	existing, err := st.prepareWebContainer(ctx, client, progress)
+	listing, err := st.prepareWebContainer(ctx, client, progress)
+	if err != nil {
+		return nil, storageDataPlaneError(targetResource, err)
+	}
+
+	existing, err := removeConflictingEntries(ctx, client, files, listing)
 	if err != nil {
 		return nil, storageDataPlaneError(targetResource, err)
 	}
@@ -457,13 +486,13 @@ func (st *storageTarget) prepareWebContainer(
 	ctx context.Context,
 	client storageWebsiteClient,
 	progress *async.Progress[ServiceProgress],
-) ([]string, error) {
+) (*storage.BlobListing, error) {
 	for attempt := 1; ; attempt++ {
-		existing, err := ensureAndListWebContainer(ctx, client)
+		listing, err := ensureAndListWebContainer(ctx, client)
 		if err == nil ||
 			attempt >= storagePermissionRetryAttempts ||
 			!bloberror.HasCode(err, bloberror.AuthorizationPermissionMismatch) {
-			return existing, err
+			return listing, err
 		}
 
 		progress.SetProgress(NewServiceProgress("Waiting for storage data access permissions"))
@@ -477,12 +506,84 @@ func (st *storageTarget) prepareWebContainer(
 	}
 }
 
-func ensureAndListWebContainer(ctx context.Context, client storageWebsiteClient) ([]string, error) {
+func ensureAndListWebContainer(ctx context.Context, client storageWebsiteClient) (*storage.BlobListing, error) {
 	if err := client.EnsureWebContainer(ctx); err != nil {
 		return nil, err
 	}
 
 	return client.ListBlobs(ctx)
+}
+
+// removeConflictingEntries deletes, before uploading, the stale entries that would block uploads on accounts with a
+// hierarchical namespace: a file whose path is now a folder (`docs` becoming `docs/index.html`), and a folder, with
+// its stale files and nested folders, whose path is now a file. Other stale files are removed only after the upload. It
+// returns the existing files that remain.
+func removeConflictingEntries(
+	ctx context.Context,
+	client storageWebsiteClient,
+	files map[string]string,
+	listing *storage.BlobListing,
+) ([]string, error) {
+	parents := map[string]bool{}
+	for name := range files {
+		for i, r := range name {
+			if r == '/' {
+				parents[name[:i]] = true
+			}
+		}
+	}
+
+	var conflictRoots []string
+	for _, dir := range listing.Directories {
+		if _, isFile := files[dir]; isFile {
+			conflictRoots = append(conflictRoots, dir)
+		}
+	}
+	underConflictRoot := func(name string) bool {
+		return slices.ContainsFunc(conflictRoots, func(root string) bool {
+			return name == root || strings.HasPrefix(name, root+"/")
+		})
+	}
+
+	var conflictFiles, remaining []string
+	for _, name := range listing.Files {
+		_, isFile := files[name]
+		if !isFile && (parents[name] || underConflictRoot(name)) {
+			conflictFiles = append(conflictFiles, name)
+		} else {
+			remaining = append(remaining, name)
+		}
+	}
+
+	conflictDirs := slices.DeleteFunc(slices.Clone(listing.Directories), func(dir string) bool {
+		return !underConflictRoot(dir)
+	})
+	if len(conflictFiles) == 0 && len(conflictDirs) == 0 {
+		return remaining, nil
+	}
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(storageUploadConcurrency)
+	for _, name := range conflictFiles {
+		group.Go(func() error {
+			return client.DeleteBlob(groupCtx, name)
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+
+	// Hierarchical namespaces only delete empty directories, so delete the deepest ones first.
+	slices.SortFunc(conflictDirs, func(a, b string) int {
+		return cmp.Or(strings.Count(b, "/")-strings.Count(a, "/"), strings.Compare(a, b))
+	})
+	for _, dir := range conflictDirs {
+		if err := client.DeleteDirectory(ctx, dir); err != nil {
+			return nil, err
+		}
+	}
+
+	return remaining, nil
 }
 
 func storageDataPlaneError(targetResource *environment.TargetResource, err error) error {

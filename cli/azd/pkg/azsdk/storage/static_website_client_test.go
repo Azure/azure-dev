@@ -130,7 +130,7 @@ func Test_StaticWebsiteClient_UploadFile_SetsContentType(t *testing.T) {
 	require.Equal(t, "<html></html>", (*requests)[0].body)
 }
 
-func Test_StaticWebsiteClient_ListBlobs_SkipsDirectories(t *testing.T) {
+func Test_StaticWebsiteClient_ListBlobs_SeparatesDirectories(t *testing.T) {
 	t.Parallel()
 
 	client, requests := newStaticWebsiteTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -143,9 +143,10 @@ func Test_StaticWebsiteClient_ListBlobs_SkipsDirectories(t *testing.T) {
 </Blobs><NextMarker /></EnumerationResults>`))
 	})
 
-	names, err := client.ListBlobs(t.Context())
+	listing, err := client.ListBlobs(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, []string{"assets/app.js", "index.html"}, names)
+	require.Equal(t, []string{"assets/app.js", "index.html"}, listing.Files)
+	require.Equal(t, []string{"assets"}, listing.Directories)
 	require.Contains(t, (*requests)[0].query, "include=metadata")
 }
 
@@ -158,6 +159,18 @@ func Test_StaticWebsiteClient_DeleteBlob_IncludesSnapshots(t *testing.T) {
 
 	require.NoError(t, client.DeleteBlob(t.Context(), "old.html"))
 	require.Equal(t, "include", (*requests)[0].header.Get("x-ms-delete-snapshots"))
+}
+
+func Test_StaticWebsiteClient_DeleteDirectory_OmitsSnapshots(t *testing.T) {
+	t.Parallel()
+
+	client, requests := newStaticWebsiteTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	})
+
+	require.NoError(t, client.DeleteDirectory(t.Context(), "docs"))
+	require.Equal(t, http.MethodDelete, (*requests)[0].method)
+	require.Empty(t, (*requests)[0].header.Get("x-ms-delete-snapshots"))
 }
 
 func Test_StaticWebsiteClient_DeleteBlob_IgnoresNotFound(t *testing.T) {

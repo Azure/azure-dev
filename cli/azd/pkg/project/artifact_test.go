@@ -645,3 +645,61 @@ func Test_staticWebAppTarget_Package(t *testing.T) {
 		assert.Equal(t, "dist", result.Artifacts[0].Location)
 	})
 }
+
+func Test_ServiceManager_Package_OutputPath_DirectoryArtifact(t *testing.T) {
+	packageWithDirectory := func(t *testing.T, location string, outDir string) *ServicePackageResult {
+		env := environment.NewWithValues("test", map[string]string{})
+		target := &fakeServiceTargetStub{
+			packageResult: &ServicePackageResult{
+				Artifacts: ArtifactCollection{
+					&Artifact{Kind: ArtifactKindDirectory, LocationKind: LocationKindLocal, Location: location},
+				},
+			},
+		}
+		locator := &fakeServiceLocator{framework: NewNoOpProject(env), target: target}
+		resMgr := &fakeResourceManager{
+			targetResource: environment.NewTargetResource("sub", "rg", "res", "type"),
+		}
+
+		sm := makeServiceManager(env, locator, resMgr)
+		svcConfig := makeSvcConfigWithDispatcher("web", ServiceLanguageNone, StorageTarget, t.TempDir())
+		progress := newDrainedProgress()
+		defer progress.Done()
+
+		result, err := sm.Package(t.Context(), svcConfig, nil, progress, &PackageOptions{OutputPath: outDir})
+		require.NoError(t, err)
+		return result
+	}
+
+	t.Run("AbsoluteDirectoryIsCopiedToServiceFolder", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		content := filepath.Join(tmpDir, "dist")
+		require.NoError(t, os.MkdirAll(content, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(content, "index.html"), []byte("hi"), 0600))
+
+		outDir := filepath.Join(tmpDir, "out")
+		result := packageWithDirectory(t, content, outDir)
+
+		artifact, found := result.Artifacts.FindLast(WithKind(ArtifactKindDirectory))
+		require.True(t, found)
+		require.Equal(t, filepath.Join(outDir, "web"), artifact.Location)
+		require.FileExists(t, filepath.Join(outDir, "web", "index.html"))
+		require.FileExists(t, filepath.Join(content, "index.html"), "the source folder must be kept")
+	})
+
+	t.Run("RelativeDirectoryIsNotExportedOrMoved", func(t *testing.T) {
+		workDir := t.TempDir()
+		t.Chdir(workDir)
+		// A same-named file in the working directory must not be treated as the package.
+		require.NoError(t, os.WriteFile(filepath.Join(workDir, "dist"), []byte("keep"), 0600))
+
+		outDir := filepath.Join(workDir, "out")
+		result := packageWithDirectory(t, "dist", outDir)
+
+		artifact, found := result.Artifacts.FindLast(WithKind(ArtifactKindDirectory))
+		require.True(t, found)
+		require.Equal(t, "dist", artifact.Location)
+		require.FileExists(t, filepath.Join(workDir, "dist"))
+		require.NoDirExists(t, outDir)
+	})
+}

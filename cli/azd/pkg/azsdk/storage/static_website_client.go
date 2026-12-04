@@ -110,10 +110,18 @@ func (c *StaticWebsiteClient) EnsureWebContainer(ctx context.Context) error {
 	return nil
 }
 
-// ListBlobs returns the names of every blob in the $web container. Directory entries of accounts with a hierarchical
-// namespace are skipped: they are not content, and Azure rejects deleting non-empty directories.
-func (c *StaticWebsiteClient) ListBlobs(ctx context.Context) ([]string, error) {
-	names := []string{}
+// BlobListing holds the entries of the $web container.
+type BlobListing struct {
+	// Files are the content blobs.
+	Files []string
+	// Directories are the directory entries of accounts with a hierarchical namespace. Flat accounts have none.
+	Directories []string
+}
+
+// ListBlobs lists the entries of the $web container, separating the directory entries of accounts with a hierarchical
+// namespace from content blobs: directories are not content, and Azure rejects deleting non-empty directories.
+func (c *StaticWebsiteClient) ListBlobs(ctx context.Context) (*BlobListing, error) {
+	listing := &BlobListing{Files: []string{}, Directories: []string{}}
 	pager := c.client.NewListBlobsFlatPager(StaticWebsiteContainerName, &azblob.ListBlobsFlatOptions{
 		Include: container.ListBlobsInclude{Metadata: true},
 	})
@@ -124,13 +132,17 @@ func (c *StaticWebsiteClient) ListBlobs(ctx context.Context) ([]string, error) {
 		}
 
 		for _, item := range page.Segment.BlobItems {
-			if item.Name != nil && !isDirectoryBlob(item.Metadata) {
-				names = append(names, *item.Name)
+			switch {
+			case item.Name == nil:
+			case isDirectoryBlob(item.Metadata):
+				listing.Directories = append(listing.Directories, *item.Name)
+			default:
+				listing.Files = append(listing.Files, *item.Name)
 			}
 		}
 	}
 
-	return names, nil
+	return listing, nil
 }
 
 // isDirectoryBlob reports whether blob metadata marks a hierarchical namespace directory (hdi_isfolder=true).
@@ -177,6 +189,17 @@ func (c *StaticWebsiteClient) DeleteBlob(ctx context.Context, blobName string) e
 	})
 	if err != nil && !bloberror.HasCode(err, bloberror.BlobNotFound) {
 		return fmt.Errorf("deleting '%s': %w", blobName, err)
+	}
+
+	return nil
+}
+
+// DeleteDirectory deletes an empty directory entry of an account with a hierarchical namespace from the $web
+// container. Deleting a directory that no longer exists is not an error.
+func (c *StaticWebsiteClient) DeleteDirectory(ctx context.Context, directoryName string) error {
+	_, err := c.client.DeleteBlob(ctx, StaticWebsiteContainerName, directoryName, nil)
+	if err != nil && !bloberror.HasCode(err, bloberror.BlobNotFound) {
+		return fmt.Errorf("deleting directory '%s': %w", directoryName, err)
 	}
 
 	return nil

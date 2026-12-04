@@ -30,9 +30,12 @@ type fakeStorageWebsiteClient struct {
 	website  storage.StaticWebsiteProperties
 	enabled  []string
 	existing []string
-	uploaded map[string]string
-	deleted  []string
-	getErr   error
+	// existingDirs are hierarchical namespace directory entries returned by ListBlobs.
+	existingDirs []string
+	deletedDirs  []string
+	uploaded     map[string]string
+	deleted      []string
+	getErr       error
 	// uploadErr fails every upload when set.
 	uploadErr error
 	// calls records the order of mutating operations.
@@ -74,14 +77,22 @@ func (f *fakeStorageWebsiteClient) EnsureWebContainer(context.Context) error {
 	return nil
 }
 
-func (f *fakeStorageWebsiteClient) ListBlobs(context.Context) ([]string, error) {
+func (f *fakeStorageWebsiteClient) ListBlobs(context.Context) (*storage.BlobListing, error) {
 	f.listCalls++
 	if len(f.listErrs) > 0 {
 		err := f.listErrs[0]
 		f.listErrs = f.listErrs[1:]
 		return nil, err
 	}
-	return slices.Clone(f.existing), nil
+	return &storage.BlobListing{Files: slices.Clone(f.existing), Directories: slices.Clone(f.existingDirs)}, nil
+}
+
+func (f *fakeStorageWebsiteClient) DeleteDirectory(_ context.Context, name string) error {
+	f.record("delete-dir")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletedDirs = append(f.deletedDirs, name)
+	return nil
 }
 
 func (f *fakeStorageWebsiteClient) UploadFile(_ context.Context, name string, _ string, contentType string) error {
@@ -235,6 +246,38 @@ func TestStorageTargetPackage(t *testing.T) {
 				require.True(t, ok, "expected ErrorWithSuggestion, got %v", err)
 			})
 		}
+	})
+
+	t.Run("RejectsDistEscapingDotNetPublishOutput", func(t *testing.T) {
+		root := resolvedTempDir(t)
+		writeStaticSite(t, filepath.Join(root, "web"), "web.csproj")
+		// .NET joins `dist` onto a temporary publish folder, so `dist: ..` selects that folder's parent.
+		publishParent := resolvedTempDir(t)
+		writeStaticSite(t, publishParent, "publish/web.dll", "unrelated.txt")
+
+		serviceConfig := createTestServiceConfig("web", StorageTarget, ServiceLanguageDotNet)
+		serviceConfig.Project.Path = root
+		serviceConfig.OutputPath = ".."
+
+		_, err := (&storageTarget{}).Package(
+			t.Context(), serviceConfig, storageDeployContext(t, publishParent), newTestProgress(t))
+		_, isSuggestion := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+		require.True(t, isSuggestion, "expected ErrorWithSuggestion, got %v", err)
+	})
+
+	t.Run("RejectsSymbolicLinksBeforeExport", func(t *testing.T) {
+		content := resolvedTempDir(t)
+		writeStaticSite(t, content, "index.html")
+		if err := os.Symlink(filepath.Join(content, "index.html"), filepath.Join(content, "link.html")); err != nil {
+			t.Skipf("symbolic links are not supported: %v", err)
+		}
+
+		serviceConfig := createTestServiceConfig("web", StorageTarget, ServiceLanguageNone)
+		serviceConfig.OutputPath = content
+
+		_, err := (&storageTarget{}).Package(
+			t.Context(), serviceConfig, storageDeployContext(t, content), newTestProgress(t))
+		require.ErrorContains(t, err, "symbolic link")
 	})
 
 	t.Run("RejectsProjectRoot", func(t *testing.T) {
@@ -441,6 +484,52 @@ func TestStorageTargetDeploy(t *testing.T) {
 			t.Context(), serviceConfig, storageDeployContext(t, root), storageTargetResource(), newTestProgress(t))
 		require.ErrorContains(t, err, "cannot be the project root or contain it")
 		require.Empty(t, client.uploaded)
+	})
+
+	t.Run("RejectsSourceFolderFromPackageForBuildLanguages", func(t *testing.T) {
+		root := t.TempDir()
+		serviceConfig := createTestServiceConfig("web", StorageTarget, ServiceLanguageJavaScript)
+		serviceConfig.Project.Path = root
+		writeStaticSite(t, serviceConfig.Path(), "index.html", ".env")
+
+		client := &fakeStorageWebsiteClient{uploaded: map[string]string{}}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			serviceConfig,
+			storageDeployContext(t, serviceConfig.Path()),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		_, isSuggestion := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+		require.True(t, isSuggestion, "expected ErrorWithSuggestion, got %v", err)
+		require.Empty(t, client.uploaded)
+	})
+
+	t.Run("RemovesConflictingEntriesBeforeUpload", func(t *testing.T) {
+		content := t.TempDir()
+		// `docs` changes from a file to a folder, and `guide` from a folder to a file.
+		writeStaticSite(t, content, "index.html", "docs/index.html", "guide")
+
+		client := &fakeStorageWebsiteClient{
+			existing:     []string{"index.html", "docs", "guide/index.html", "guide/a/page.html", "old.js"},
+			existingDirs: []string{"assets", "guide", "guide/a"},
+			uploaded:     map[string]string{},
+		}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		require.NoError(t, err)
+
+		require.Equal(t, []string{"delete", "delete", "delete", "delete-dir", "delete-dir"}, client.calls[:5])
+		require.Equal(t, []string{"guide/a", "guide"}, client.deletedDirs)
+		require.Equal(t, "delete", client.calls[len(client.calls)-2], "unrelated stale files are removed last")
+		slices.Sort(client.deleted)
+		require.Equal(t, []string{"docs", "guide/a/page.html", "guide/index.html", "old.js"}, client.deleted)
+		require.Len(t, client.uploaded, 3)
 	})
 
 	t.Run("RejectsSymbolicLinks", func(t *testing.T) {

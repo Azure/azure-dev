@@ -297,7 +297,8 @@ func Test_CLI_Deploy_StorageStaticWebsite(t *testing.T) {
 
 	cli := azdcli.NewCLI(t, azdcli.WithSession(session))
 	cli.WorkingDirectory = dir
-	cli.Env = append(cli.Env, os.Environ()...)
+	// The parent environment comes first so the values injected for the recording take precedence.
+	cli.Env = append(os.Environ(), cli.Env...)
 	cli.Env = append(cli.Env, "AZURE_LOCATION=eastus2")
 
 	defer cleanupDeployments(ctx, t, cli, session, envName)

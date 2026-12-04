@@ -286,6 +286,12 @@ attributes; declared span attributes are unchanged.
 
 These variables are read by `azd` to detect and integrate with CI/CD systems.
 
+### Pipeline Configuration
+
+| Variable | Description |
+| --- | --- |
+| `AZURE_PIPELINE_AUTH_TYPE` | The saved service-principal authentication method for `azd pipeline config`: `federated` or `client-credentials`. Read only from the selected environment's `.env` file (shell and CI process environment variables are ignored). `--auth-type` takes precedence over this value; other non-empty values fail on rerun until overridden with `--auth-type`. Cleared when configuring a managed identity. |
+
 ### Azure Pipelines
 
 | Variable | Description |

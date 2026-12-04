@@ -545,6 +545,23 @@ func TestStorageTargetDeploy(t *testing.T) {
 		require.Len(t, client.uploaded, 3)
 	})
 
+	t.Run("RemovesFolderMarkedBlobsOnFlatNamespace", func(t *testing.T) {
+		content := t.TempDir()
+		writeStaticSite(t, content, "index.html")
+
+		client := &fakeStorageWebsiteClient{existingDirs: []string{"private"}, uploaded: map[string]string{}}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		require.NoError(t, err)
+		require.Equal(t, []string{"private"}, client.deleted)
+		require.Empty(t, client.deletedDirs)
+	})
+
 	t.Run("KeepsConflictingFilesLiveUntilUploadOnFlatNamespace", func(t *testing.T) {
 		content := t.TempDir()
 		writeStaticSite(t, content, "docs/index.html")

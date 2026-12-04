@@ -352,8 +352,9 @@ func (st *storageTarget) Deploy(
 	}
 
 	// Flat namespaces let `docs` and `docs/index.html` coexist, so only hierarchical namespaces need conflicting
-	// entries removed before the upload. Elsewhere, stale content stays live until the upload succeeds.
-	existing := listing.Files
+	// entries removed before the upload. Elsewhere, stale content stays live until the upload succeeds, and
+	// folder metadata is ordinary metadata, so those blobs are content that the sync must also clean up.
+	existing := slices.Concat(listing.Files, listing.Directories)
 	if storageAccount.Properties.IsHnsEnabled {
 		existing, err = removeConflictingEntries(ctx, client, files, listing)
 		if err != nil {

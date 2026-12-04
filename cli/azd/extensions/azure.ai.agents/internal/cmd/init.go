@@ -153,12 +153,8 @@ type modelSelector struct {
 	flags        *initFlags
 
 	modelCatalog         map[string]*azdext.AiModel
+	locationFixed        bool
 	locationWarningShown bool
-
-	// allDeployments holds existing deployments in the selected Foundry project.
-	// Populated by getModelDeploymentDetails so getModelDetails can offer
-	// "Use an existing deployment" alongside "Choose a different model".
-	allDeployments []FoundryDeploymentInfo
 }
 
 // GitHubUrlInfo holds parsed information from a GitHub URL
@@ -1326,7 +1322,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 		"Existing ACR ARM resource ID for source builds in a new Foundry project (same subscription only)",
 	)
 	previewFlag(cmd, "acr-resource-id", featureflags.FoundryACRReuse)
-	previewHelp(cmd, featureflags.FoundryACRReuse, []string{initACRHelp}, nil)
+	previewHelp(cmd, featureflags.FoundryACRReuse, []string{initACRHelp})
 	acrConnectionUsage := "Foundry Azure Container Registry connection name to use for an existing project; " +
 		"incompatible with code deploy"
 	cmd.Flags().StringVar(&flags.acrConnection, "acr-connection", "",
@@ -1410,7 +1406,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 		agent_api.ManagedAgentHarnessMicrosoftCopilot, agent_api.ManagedAgentHarnessGitHubCopilot)
 	previewFlagUsage(cmd, "instructions", featureflags.ManagedHarness,
 		"System instructions for a prompt agent. Written to azure.yaml; not supported for hosted agents.")
-	previewHelp(cmd, featureflags.A2A, []string{initA2AHelp}, nil)
+	previewHelp(cmd, featureflags.A2A, []string{initA2AHelp})
 	cmd.Flags().StringVar(&flags.infra, "infra", "",
 		"Eject infrastructure-as-code from azure.yaml. Existing infrastructure is preserved and "+
 			"Foundry files are generated as a separate infra/foundry layer. "+
@@ -2788,9 +2784,10 @@ func verifyRegistryConnectionOnProject(
 		connectionRef,
 		listFoundryProjectConnections,
 	); err != nil {
-		return exterrors.Dependency(
+		return exterrors.DependencyFromError(
+			err,
 			exterrors.CodeFoundryDependencyNotReady,
-			fmt.Sprintf("failed to verify registry connection %q: %s", connectionRef, err),
+			fmt.Sprintf("failed to verify registry connection %q", connectionRef),
 			"Create the connection on the selected Foundry project or pass the name or ID of an existing connection",
 		)
 	}

@@ -145,6 +145,22 @@ func TestSkillOptimizeConfigRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSkillOptimizeAcceptsAdminConnectedModelAndSplitRatio(t *testing.T) {
+	t.Parallel()
+	request := skillOptimizeRequest(t)
+	request.OptimizationModelConfiguration.Model = "gateway/gpt-5"
+	request.OptimizationConfiguration.TrainingSplitRatio = new(0.8)
+	data, err := json.Marshal(request)
+	require.NoError(t, err)
+	cfg, err := LoadOptimizeConfig(writeTestFile(t, t.TempDir(), "skill.json", string(data)))
+	require.NoError(t, err)
+	require.NoError(t, cfg.Validate())
+	submitted, _, err := cfg.ToRequest()
+	require.NoError(t, err)
+	assert.Equal(t, "gateway/gpt-5", submitted.OptimizationModelConfiguration.Model)
+	assert.Equal(t, new(0.8), submitted.OptimizationConfiguration.TrainingSplitRatio)
+}
+
 func TestSkillOptimizeEvaluatorArrayPresenceOnSubmission(t *testing.T) {
 	t.Setenv("AZD_SERVER", "")
 	for _, tc := range []struct {
@@ -221,7 +237,7 @@ func TestSkillOptimizeInvalidConfigs(t *testing.T) {
 			r.TargetConfiguration.Version = "latest"
 		}, "optional exact version"},
 		{"invalid model", func(r *optimize_api.OptimizeRequest) {
-			r.OptimizationModelConfiguration.Model = "models/optimizer"
+			r.OptimizationModelConfiguration.Model = "optimizer?api-version=1"
 		}, "optimization_model"},
 		{"skill training set", func(r *optimize_api.OptimizeRequest) {
 			r.OptimizationConfiguration.EvaluationConfiguration = &optimize_api.EvaluationConfiguration{
@@ -399,8 +415,8 @@ func TestSkillOptimizeAgentlessResolveAndFlagConflict(t *testing.T) {
 func TestSkillOptimizeResolvedAgentIdentity(t *testing.T) {
 	t.Setenv("AGENT_DEFINITION_PATH", "")
 	for _, tc := range []struct {
-		name, agent, deployedName, deployedVersion, wantName, wantVersion string
-		project, invalid                                                  bool
+		name, agent, deployedName, deployedVersion, wantName, wantVersion, warning string
+		project, invalid, skills                                                   bool
 	}{
 		{name: "standalone override", agent: "other-agent", wantName: "other-agent"},
 		{name: "padded standalone override", agent: " demo-agent ", invalid: true},
@@ -413,13 +429,24 @@ func TestSkillOptimizeResolvedAgentIdentity(t *testing.T) {
 		{name: "default deployed version", agent: "assistant", project: true,
 			deployedName: "deployed-agent", deployedVersion: "default", invalid: true},
 		{name: "authored pin without override", project: true,
-			deployedName: "deployed-agent", deployedVersion: "8", wantName: "demo-agent", wantVersion: "4"},
+			deployedName: "deployed-agent", deployedVersion: "8", wantName: "demo-agent", wantVersion: "4",
+			warning: `is deployed as "deployed-agent"; using "demo-agent" from the request file`},
+		{name: "authored version differs from local", project: true,
+			deployedName: "demo-agent", deployedVersion: "8", wantName: "demo-agent", wantVersion: "4",
+			warning: `deployed as version "8"; using version "4" from the request file`},
+		{name: "local skills are not optimized", agent: "assistant", project: true, skills: true,
+			deployedName: "deployed-agent", deployedVersion: "8", wantName: "deployed-agent", wantVersion: "8",
+			warning: "are not uploaded or updated"},
 		{name: "ignore unselected deployed alias", project: true,
-			deployedName: "deployed-agent", deployedVersion: "latest", wantName: "demo-agent", wantVersion: "4"},
+			deployedName: "deployed-agent", deployedVersion: "latest", wantName: "demo-agent", wantVersion: "4",
+			warning: "Use --agent assistant to target the local agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
+			if tc.skills {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "skills"), 0o750))
+			}
 			projectServer := &recordingProjectServer{nilProject: !tc.project, projectPath: root}
 			if tc.project {
 				projectServer.existing = map[string]*azdext.ServiceConfig{
@@ -456,8 +483,15 @@ func TestSkillOptimizeResolvedAgentIdentity(t *testing.T) {
 				},
 				envName: "dev", noPrompt: true, client: newTestOptimizeClient(server.URL),
 			}
+			var notices bytes.Buffer
+			action.noticeWriter = &notices
 			cfg, _, project, err := action.resolveConfig(t.Context())
 			require.NoError(t, err)
+			if tc.warning != "" {
+				assert.Contains(t, notices.String(), tc.warning)
+			} else {
+				assert.NotContains(t, notices.String(), "WARNING")
+			}
 			err = action.applyOverrides(t.Context(), cfg, project)
 			if tc.invalid {
 				require.ErrorContains(t, err, "target_configuration")

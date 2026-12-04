@@ -19,10 +19,12 @@ import (
 
 	"azure.ai.projects/internal/exterrors"
 	"azure.ai.projects/internal/onboarding"
+	projectTelemetry "azure.ai.projects/internal/telemetry"
 	"azure.ai.projects/synthesis"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
 	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
 	"github.com/google/uuid"
 )
@@ -32,6 +34,22 @@ type byoHostingParameters struct {
 	ClusterResourceID                   json.RawMessage `json:"clusterResourceId"`
 	HostingManagementIdentityResourceID json.RawMessage `json:"hostingManagementIdentityResourceId"`
 	WorkloadIdentityResourceID          json.RawMessage `json:"workloadIdentityResourceId"`
+}
+
+func (p *FoundryProvisioningProvider) reportAgentHosting(
+	ctx context.Context, source *templateSource,
+) {
+	if p.azdClient == nil {
+		return
+	}
+	if hosting, err := byoHostingParameter(source); err == nil && hosting.Enabled {
+		foundryTelemetry.NewReporter(p.azdClient.Telemetry(), nil).Report(
+			context.WithoutCancel(ctx),
+			projectTelemetry.AgentHostingSelected(
+				projectTelemetry.AgentHostingModeBYOAKS,
+			),
+		)
+	}
 }
 
 func (p *FoundryProvisioningProvider) prepareBYO(
@@ -59,24 +77,7 @@ func (p *FoundryProvisioningProvider) prepareBYO(
 	if _, err := onboarding.ParseID(clusterID, "Microsoft.ContainerService/managedClusters"); err != nil {
 		return err
 	}
-	hostBindings := map[string]any{
-		"federatedIdentityRoleDefinitionId": nil,
-		"hostingPrincipalId":                nil,
-		"workloadPrincipalId":               nil,
-		"byoAksExistingRoleAssignmentKeys":  nil,
-	}
-	if includeAcr, _ := byoParameterValue(source, "includeAcr").(bool); includeAcr {
-		hostBindings["kubeletObjectId"] = nil
-	}
-	hostBindings = parametersDeclaredByTemplate(hostBindings, source.armTemplate)
-	for name := range hostBindings {
-		for supplied := range source.parameters {
-			if strings.EqualFold(name, supplied) {
-				delete(hostBindings, name)
-				break
-			}
-		}
-	}
+	hostBindings := automaticBYOBindings(source)
 	_, resolveFederationRole := hostBindings["federatedIdentityRoleDefinitionId"]
 	identities := []struct {
 		field, binding, id string
@@ -151,11 +152,11 @@ func (p *FoundryProvisioningProvider) prepareBYO(
 	if err != nil {
 		return err
 	}
-	// Explicit selectors still need bindings when their effective identities are also ARM deployment targets.
+	// Automatic bindings follow the compiled plan's effective selection and binding usage.
 	for i, resource := range []*onboarding.Resource{&plan.Hosting, &plan.Workload} {
 		identity := &identities[i]
 		_, automatic := hostBindings[identity.binding]
-		resource.PrincipalRequired = automatic && (resource.Supplied || identity.id != "")
+		resource.PrincipalRequired = automatic && resource.PrincipalRequired
 		if !resource.PrincipalRequired {
 			delete(hostBindings, identity.binding)
 		}
@@ -390,6 +391,24 @@ func byoHostingParameter(source *templateSource) (byoHostingParameters, error) {
 	return hosting, nil
 }
 
+func (p *FoundryProvisioningProvider) validateBYOHostingTemplate(source *templateSource) error {
+	if source.mode == templateModeEmbedded || p.brownfieldEndpoint != "" ||
+		p.synthResult == nil || p.synthResult.Hosting == nil ||
+		templateDeclaresParameter(source, "agentHosting") {
+		return nil
+	}
+	label := "on-disk Bicep template"
+	if strings.TrimSpace(source.sourcePath) != "" {
+		label = fmt.Sprintf("on-disk Bicep template %s", source.sourcePath)
+	}
+	return exterrors.Validation(
+		exterrors.CodeInvalidServiceConfig,
+		fmt.Sprintf("%s does not declare agentHosting for the AKS hosting configuration in azure.yaml", label),
+		"regenerate or update the exported Foundry Bicep templates with AKS hosting support, "+
+			"preserving any custom edits",
+	)
+}
+
 func byoParameterValue(source *templateSource, key string) any {
 	// Malformed explicit envelopes must not enable template-default bindings before ARM validation.
 	for name, parameter := range source.parameters {
@@ -399,4 +418,40 @@ func byoParameterValue(source *templateSource, key string) any {
 		}
 	}
 	return parameterValue(source, key)
+}
+
+func automaticBYOBindings(source *templateSource) map[string]any {
+	candidates := map[string]any{
+		"federatedIdentityRoleDefinitionId": planUnknown{
+			reason:   "automatic deployment binding federatedIdentityRoleDefinitionId",
+			nonEmpty: true,
+		},
+		"hostingPrincipalId": planUnknown{
+			reason:   "automatic deployment binding hostingPrincipalId",
+			bindings: planBindingHostingPrincipal,
+		},
+		"workloadPrincipalId": planUnknown{
+			reason:   "automatic deployment binding workloadPrincipalId",
+			bindings: planBindingWorkloadPrincipal,
+		},
+		"byoAksExistingRoleAssignmentKeys": planUnknown{
+			reason: "automatic deployment binding byoAksExistingRoleAssignmentKeys",
+		},
+	}
+	if includeAcr, _ := byoParameterValue(source, "includeAcr").(bool); includeAcr {
+		candidates["kubeletObjectId"] = planUnknown{
+			reason:   "automatic deployment binding kubeletObjectId",
+			nonEmpty: true,
+		}
+	}
+	bindings := parametersDeclaredByTemplate(candidates, source.armTemplate)
+	for name := range bindings {
+		for supplied := range source.parameters {
+			if strings.EqualFold(name, supplied) {
+				delete(bindings, name)
+				break
+			}
+		}
+	}
+	return bindings
 }

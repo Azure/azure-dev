@@ -27,6 +27,7 @@ type destroyConfirmStubPromptServer struct {
 	confirmErr   error
 	confirmN     int
 	lastMessage  string
+	lastDefault  *bool
 }
 
 func (s *destroyConfirmStubPromptServer) Confirm(
@@ -35,6 +36,7 @@ func (s *destroyConfirmStubPromptServer) Confirm(
 	s.confirmN++
 	if req.GetOptions() != nil {
 		s.lastMessage = req.GetOptions().GetMessage()
+		s.lastDefault = req.GetOptions().DefaultValue
 	}
 	if s.confirmErr != nil {
 		return nil, s.confirmErr
@@ -54,6 +56,7 @@ func newDestroyConfirmTestClient(
 
 	srv := grpc.NewServer()
 	azdext.RegisterPromptServiceServer(srv, promptSrv)
+	azdext.RegisterEnvironmentServiceServer(srv, &resolveEnvStubEnvServer{})
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

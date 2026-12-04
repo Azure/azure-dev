@@ -17,12 +17,11 @@ requirements, and Bicep/Terraform ejection and cleanup semantics.
 
 ## Preview feature switches
 
-All seven preview capabilities are off by default. Each switch is controlled independently.
+All six preview capabilities are off by default. Each switch is controlled independently.
 
 | Feature ID | Scope | Environment variable |
 | --- | --- | --- |
 | `agents.managed_harness` | Prompt agents using `microsoft_copilot_preview` or legacy `github_copilot_preview` harnesses | `AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS` |
-| `agents.long_running` | Starting background Responses invocations with `--long-running` / `--no-wait` | `AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` |
 | `agents.a2a` | A2A init selection, explicit wire versions, and the 1.0 message default; existing A2A 0.3 invocation remains available without opt-in | `AZD_ALPHA_ENABLE_AGENTS_A2A` |
 | `agents.memory_snapshot` | Hosted agent memory snapshot opt-in | `AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT` |
 | `agents.byo_aks` | [Existing AKS project initialization, adoption, provisioning, and provisioning preview](../azure.ai.projects/README.md#existing-aks-hosting) | `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS` |
@@ -33,7 +32,6 @@ Override a switch in your shell or CI before running azd:
 
 ```bash
 export AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS=true
-export AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING=true
 export AZD_ALPHA_ENABLE_AGENTS_A2A=true
 export AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT=true
 export AZD_ALPHA_ENABLE_AGENTS_BYO_AKS=true
@@ -64,8 +62,7 @@ Root help always lists the canonical switches and their scopes. While a
 feature is off, its command-specific flags and help sections are hidden.
 Enabling a feature preserves the existing help without adding new text or
 revealing flags that were already hidden, including `--harness`.
-This covers `invoke --long-running`, `invoke --no-wait`, and the
-`invocations` group. Hidden commands still run. Using a disabled preview fails with a
+Hidden commands still run. Using a disabled preview fails with a
 `feature_not_enabled` error that names the preview feature ID and suggests
 setting its canonical variable to `true` in the shell or CI.
 
@@ -98,15 +95,16 @@ in final output and JSON `messages`.
 
 - An explicit HTTP `--agent-endpoint` stays unclassified. The extension does
   not query its remote definition, so the managed harness check does not cover
-  that route. The long-running check still applies. Text invoke does not
+  that route. Text invoke does not
   accept voice WebSocket endpoints.
-- Agent read and cleanup commands stay available with agent-kind previews off. This includes
+- Existing agent read and cleanup commands stay available with agent-kind previews off. This includes
   show, endpoint show, invocations show, follow, and cancel, delete, and down.
   BYO AKS infrastructure state queries, Bicep eject, and teardown do not require its switch to be enabled.
   BYO AKS infrastructure uses the standard Foundry `azd down`
   path, which deletes the target resource group and all resources inside it.
   External ACR reuse is stricter: preview, down, recovery, and eject require
   `AZD_ALPHA_ENABLE_FOUNDRY_ACR_REUSE=true`, including for a BYO AKS project.
+  Tasks inspection is also available without a CLI preview opt-in.
 - These checks do not govern requests from the evaluations or routines
   extensions.
 
@@ -357,6 +355,7 @@ for extensions installed from the official registry.
 Init also records [business-step elapsed times](docs/init-telemetry.md), including
 loading and interaction together. The other events are documented under
 [Agent context telemetry](#agent-context-telemetry),
+[Snapshot deployment telemetry](#snapshot-deployment-telemetry),
 [Operation classification markers](#operation-classification-markers),
 [Remote invoke adoption telemetry](#remote-invoke-adoption-telemetry), and
 [Local client route telemetry](#local-client-route-telemetry).
@@ -387,6 +386,14 @@ both azd-created and existing ACR destinations. Ambiguous legacy or invalid
 hosted configurations, and those with an `AGENT_DEFINITION_PATH` override,
 are reported as `unknown`. The event never includes agent names, service keys,
 registry connections, image references, paths, URLs, prompts, or other customer content.
+
+### Snapshot deployment telemetry
+
+Hosted provider Deploy reuses `agent.phase.completed`, adding
+`ext.agent.memory.snapshot=true` only after resolving a hosted definition with
+snapshots explicitly enabled. Use `ext.agent.phase.outcome` on the same record
+to count observed deployment results, not snapshot capture or restore outcomes.
+See [phase telemetry](docs/phase-telemetry.md) for scope and reporting limits.
 
 ### Remote invoke adoption telemetry
 
@@ -1023,6 +1030,27 @@ Use `--output raw` to inspect the complete HTTP response and JSON-RPC envelope.
 
 A2A hosted-agent session affinity is service-controlled, even with a session or
 context ID. In-memory task stores may return `TaskNotFound` on later requests.
+
+## Long-running invocations
+
+Long-running agent invocation is generally available without a preview opt-in.
+`invoke --long-running`, `invoke --no-wait`, and the `invocations` command group
+are always discoverable in help. This graduation applies to the CLI capability;
+service, protocol, subscription, and regional availability requirements remain unchanged.
+
+```bash
+azd ai agent invoke "Hello" --long-running --no-wait
+azd ai agent invocations show
+azd ai agent invocations follow
+azd ai agent invocations cancel
+```
+
+`--long-running` continues service-side execution after disconnection and remains
+remote Responses-only. `--no-wait` requires `--long-running` and returns after
+receiving the Response ID. Explicit `--timeout` and `--output raw` remain
+unsupported with `--long-running`. Lifecycle protocol support, authentication,
+ID selection, persistence, replay, and cancellation behavior are unchanged; see
+[long-running invocation primitives](docs/specs/long-running-agent-invoke.md).
 
 ## Invoke latency diagnostics
 
@@ -2122,6 +2150,133 @@ Snapshots reuse version initialization; they are not conversation or session-sta
 backups. Snapshot capture, restore, and persistence guarantees belong to the hosting
 SDK and service.
 
+## Tasks inspection
+
+Inspect existing hosted-agent Tasks with `azd ai agent tasks list` and
+`azd ai agent tasks show <task-id>`. Both are generally available without a CLI
+preview opt-in:
+
+```bash
+azd ai agent tasks list --agent-name support-agent --output table
+azd ai agent tasks show 'task-id-from-list' --output table
+```
+
+Tasks discovery and list/show operations remain available regardless of the legacy
+`AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` value, with no preview notice. Pure argument
+validation runs before target resolution, authentication, or service calls inside
+the extension. This is not a host-wide no-authentication guarantee: before launching
+direct extension commands, azd loads the selected environment and can resolve its
+Key Vault references, including references unrelated to Tasks. CLI availability does
+not grant service-side access or project permissions.
+
+### Target selection
+
+By default, commands read the selected azd environment (`--environment/-e`
+overrides the current one), not workspace defaults or shell endpoint variables.
+List resolves a deployed agent service from that environment; `--agent-name/-n`
+can name a local service or a deployed agent. A single deployed service is selected
+automatically. Multiple candidates prompt for an agent service; use an explicit
+name with `--no-prompt` for automation. No Task picker or implicit Task selection
+is performed.
+
+`--project-endpoint/-p` overrides the environment project. Use an HTTPS Foundry
+project URL ending in `/api/projects/<project>` with no credentials, query, or
+fragment, not an agent endpoint. For list with an explicit project, only local
+services deployed to that same project are candidates; a remote deployed agent
+name can be supplied directly. Show is project-scoped: an explicit project
+endpoint and exact Task ID need no local service or agent name. With an explicit
+endpoint, show does not look up or validate a local environment for targeting;
+the global `--environment` can still affect host-injected settings such as the
+preview switch, but does not redirect that project-scoped read. Outside a
+checkout, supply both endpoint and deployed agent name for list, or endpoint and
+Task ID for show:
+
+```bash
+azd ai agent tasks list \
+  --project-endpoint https://my-account.services.ai.azure.com/api/projects/my-project \
+  --agent-name support-agent --no-prompt --output table
+azd ai agent tasks show 'task-id-from-list' \
+  --project-endpoint https://my-account.services.ai.azure.com/api/projects/my-project \
+  --output table
+```
+
+### List filters and pagination
+
+| List flag | Behavior |
+| --- | --- |
+| `--limit` | Page size, 1–100; default 20 |
+| `--order` | Service-defined `asc` or `desc`; default `desc` |
+| `--after` | Opaque `last_id` from the preceding JSON response |
+| `--session-id` | Exact session ID filter |
+| `--status` | `pending`, `in_progress`, `suspended`, or `completed` |
+| `--source-type` | Source type filter, passed to the service |
+| `--lease-owner` | Lease owner filter |
+| `--has-error` | Explicit `true` or `false` error-presence filter |
+| `--lease-expired` | Explicit `true` or `false` expired-lease filter |
+| `--tag` | Repeatable `key:value` equality filter; split at the first colon, with nonempty key and value |
+| `--omit-attachment-values` | Omit attachment values in list JSON when `true`; table always omits them |
+
+Omitted boolean filters are not sent; `--has-error=false` and
+`--lease-expired=false` are different from leaving them out. For example:
+
+```bash
+azd ai agent tasks list --agent-name support-agent --environment dev \
+  --limit 10 --order desc --status in_progress --session-id 'session-id' \
+  --source-type 'source-type-from-service' --lease-owner 'worker-id' \
+  --has-error=false --lease-expired=false \
+  --tag 'team:support' --tag 'route:queue:priority' \
+  --omit-attachment-values --output json
+```
+
+Each invocation returns **one page**, never an automatically aggregated inventory.
+If `has_more` is true, copy JSON `last_id` unchanged into `--after` on the next
+call, keeping the same project, agent, filters, order, and limit. Do not construct
+a cursor from a Task ID, decode it, or URL-encode it yourself. Table output
+provides a continuation hint, not a cursor. For example, after a JSON list with
+`--limit 10 --order desc --omit-attachment-values`:
+
+```bash
+azd ai agent tasks list --agent-name support-agent --limit 10 --order desc \
+  --omit-attachment-values --after 'opaque-last_id-from-previous-response' --output json
+```
+
+### Output, privacy, and live semantics
+
+`--output/-o json` is the default for both commands. For scripts, specify
+`--output json` explicitly: older azd hosts can append extension-update notices
+to stdout when the output flag is omitted, independently of the extension's JSON
+default. JSON preserves the service object, including unknown fields, page metadata, and attachment values unless
+list explicitly requests their omission. Treat JSON as potentially sensitive:
+it can contain customer content, attachment values, error details, and identifiers.
+`--omit-attachment-values` is list-only and is not general redaction. Avoid copying
+raw JSON into shared logs or issues; `show` has no attachment-omission switch.
+
+`--output table` uses only summary metadata: ID, status, agent, session, and
+updated time, plus created/started/completed times, lease owner/expiry, and error presence
+for show. It excludes attachment values, tags, error bodies, and arbitrary extra
+fields. List table requests attachment omission even if
+`--omit-attachment-values=false` was supplied. Displayed service text is escaped
+and bounded for terminal safety. Identifiers and lease metadata may still be
+sensitive; table output does not hide identities. Tasks HTTP diagnostics avoid raw
+response/error bodies, Task IDs, filters, and opaque cursors in SDK request logs;
+this does not protect output you explicitly capture or shell history. Reads are
+bounded by a local 32 MiB response safety cap (not a service contract limit).
+If a page exceeds it, request fewer records or omit attachment values.
+
+These are read-only, live service reads, not a local cache or workflow engine.
+List uses the selected agent as a server-side filter; show fetches the exact
+project-scoped ID without an agent filter. They do not create, update, cancel,
+resume, lease, or run Tasks, invoke agents, or persist a selected Task. They do
+not provide polling, watch, delete, `--all`, protocol/version selectors, or
+invocation lifecycle aliases. Status/order/filter meaning and availability are
+controlled by the hosted-agent Tasks service; CLI availability alone does not establish
+support for every agent or protocol. Reads can change between calls, so pages
+are not promised to be a stable snapshot. A 403 can indicate missing preview
+access or permissions; `hosted_agent_required` specifically means the target
+requires a hosted agent rather than a prompt agent. A 404 can indicate a missing
+Task or an unavailable route/API version. Check the project and service availability rather than
+assuming every 404 proves the Task does not exist.
+
 ## State Stores
 
 Use `azd ai agent state-stores` to inspect existing Foundry State Stores and read,
@@ -2271,6 +2426,67 @@ Foundry project services can be provisioned as network-secured, VNet-bound accou
 
 For an existing AKS cluster, set `agentHosting.clusterResourceId` on that project service. [Existing AKS hosting](../azure.ai.projects/README.md#existing-aks-hosting) describes default or independently supplied Storage and hosting/workload identities, read-only preflight, required grants, and lifecycle limitations. A native registry is created only when an Agent requires building a container image and the Foundry account uses public networking. Foundry networking is optional through `network:`. Private account networking rejects automatic registry creation, including with AKS hosting; select an external registry for source builds, or use prebuilt images with `docker.imagePassthrough: true` or code/ZIP deployments without automatic registry creation. Customers must ensure build and AKS access to an external registry. Terraform eject is not supported for this mode.
 
+## Cost optimization
+
+Without `--config`, pass `--goal reduce_cost` to search for cheaper models that
+preserve quality, and list the candidate deployments with `--target-model`
+(repeatable or comma-separated). Interactive runs ask for the goal when `--goal`
+is omitted; choosing **Reduce cost** asks you to select at least one target model
+other than the current model. The other confirmed baseline parts (instructions,
+skills, tools) are still optimized, so you still choose an optimization model.
+With `--no-prompt`, `--goal reduce_cost` requires `--target-model`. `--target-model`
+also works with the default quality goal to include model search.
+
+```bash
+azd ai agent optimize --goal reduce_cost --target-model gpt-4.1-mini --target-model gpt-4.1-nano
+```
+
+`--goal` and `--target-model` cannot be combined with `--config`. In a request
+file, set `optimization_configuration.goal: reduce_cost` in an agent or prompt
+optimization `--config` file instead.
+List the alternative models in `agent_optimization_space.model_search_space`; the
+service validates the search space against the goal. Results show a `Cost/task` column
+whenever candidates report a measured cost.
+
+```yaml
+optimization_configuration:
+  type: agent_optimization
+  goal: reduce_cost
+  agent_optimization_space:
+    target_attributes: [model]
+    model_search_space: [gpt-4.1-mini, gpt-4.1-nano]
+```
+
+## Optimization request files and the local agent
+
+In an azd project, an agent or prompt optimization `--config` request targets the
+local agent service: the one selected with `--agent`, the one whose deployed name
+matches the request, or the only agent service. Its deployed name and version
+replace the request's `target_configuration`, with a warning when they differ.
+When the deployed name differs from the request's agent and `--agent` is not
+set, azd asks you to confirm the local agent; with `--no-prompt`, it continues
+after the warning.
+For hosted agents, the local baseline (`.agent_configs/baseline`, then `skills/`)
+replaces authored `baseline_agent_configuration` values, including with
+`--no-prompt`; authored values fill only parts the local project lacks, and
+`AZURE_AI_MODEL_DEPLOYMENT_NAME` is used only when neither names a model.
+Outside an azd project, the request is sent as authored. Skill optimization
+requests keep their authored target unless `--agent` selects a service.
+
+When `--project-endpoint` targets a different Foundry project than the azd
+environment's `FOUNDRY_PROJECT_ENDPOINT`, a `--config` request is sent as authored
+and the job is not recorded in the local environment or baseline. The output shows
+`optimize status` and `optimize deploy` commands that include `--project-endpoint`
+instead of local evaluation links or `optimize apply`. Combining that
+endpoint with `--agent`, or omitting `--config`, is rejected because the local agent
+and baseline belong to the environment's project. When azd cannot list model
+deployments for the target project, pass `--target-model` instead of using the
+picker.
+
+Optimization runs your agent, so its tools and permissions may be used during
+optimization. See
+[Optimize agent instructions, skills, tools, and models](https://learn.microsoft.com/azure/foundry/agents/how-to/optimize-agent-targets).
+
 ## Skill optimization from traces
 
 Use the existing optimization job API to learn reusable skills from recorded agent
@@ -2301,17 +2517,25 @@ azd ai agent optimize status <job-id> --watch --project-endpoint <project-endpoi
 
 In an initialized azd project, the project endpoint can be resolved from the
 environment instead. Explicit identities and version pins in the request remain
-authoritative unless you supply an agent override.
+authoritative unless you supply an agent override; a warning names the local agent
+when they differ. Skill optimization reads the Foundry skills referenced in the
+request, so it warns when the local agent project has a `skills/` directory, whose
+files are neither uploaded nor updated.
 
 The service owns trace selection, conversation context, and attribution of existing
 human annotations and automated/rubric assessments. These recorded assessments do
 not require `--eval`, a new evaluation run, or a dataset supplied by azd.
 Skill requests reject the agent-search flags `--dataset`, `--eval-model`,
 `--evaluator`, and `--max-candidates`. To explicitly request fresh assessment,
-author `evaluation_configuration` with an `evaluation_model` and either existing
-`evaluators` or `evaluator_generation_configuration` (`type: agent_traces`,
-optional `prompt`). This requires a registered target agent; `training_set` is
+author `evaluation_configuration` with an `evaluation_model` and exactly one
+evaluator: either one existing entry in `evaluators` or
+`evaluator_generation_configuration` (`type: agent_traces`, optional `prompt` and
+`trace_window`). This requires a registered target agent; `training_set` is
 not accepted. The CLI never injects evaluation into skill requests.
+Optionally set `optimization_configuration.training_split_ratio` (greater than 0
+and less than 1; service default 0.7) to control how selected traces are split
+between learning and validation. `optimization_model_configuration.model` accepts
+a deployment name or an admin-connected `connection/deployment` reference.
 
 ### Other trace and baseline inputs
 

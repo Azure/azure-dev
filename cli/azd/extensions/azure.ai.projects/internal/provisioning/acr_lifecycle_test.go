@@ -2972,13 +2972,14 @@ func TestACRDestroyRetirementFailurePreservesRecovery(t *testing.T) {
 	assert.NotNil(t, p.acrBinding)
 	assert.JSONEq(t, string(data), string(env.config[synthesis.ACRBindingConfigKey]))
 	fail = false
-	env.configErr = errors.New("cannot clear local recovery state")
+	env.configUnsetErr = errors.New("cannot clear local recovery state")
 	result, err = p.Destroy(t.Context(), &azdext.ProvisioningDestroyOptions{Force: true}, func(string) {})
 	require.ErrorContains(t, err, "cannot clear local recovery state")
 	require.Nil(t, result)
+	assert.Equal(t, 1, env.configUnsetN, "must attempt to clear ACR recovery state")
 	assert.NotNil(t, p.acrBinding)
 	assert.JSONEq(t, string(data), string(env.config[synthesis.ACRBindingConfigKey]))
-	env.configErr = nil
+	env.configUnsetErr = nil
 	result, err = p.Destroy(t.Context(), &azdext.ProvisioningDestroyOptions{Force: true}, func(string) {})
 	require.NoError(t, err)
 	require.NotNil(t, result)

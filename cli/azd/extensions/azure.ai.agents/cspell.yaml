@@ -106,6 +106,8 @@ words:
   - mcpservertoolneverrequireapprovalmode
   - mcpservertoolspecifyapprovalmode
   - purgeable
+  - proxyconnect
+  - userinfo
   - mypy
   - myregistry
   - normalises

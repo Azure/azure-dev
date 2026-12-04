@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,113 +76,6 @@ func Test_ConfigOptions_SecretsAndVars(t *testing.T) {
 	}
 	assert.Equal(t, expectedVariables, variables)
 	assert.Equal(t, expectedSecrets, secrets)
-}
-
-// Test_ConfigOptions_EscapedValues tests that JSON-escaped string values are preserved
-// when merging project variables and secrets.
-// This addresses the issue where values like `["api://..."]` need to be escaped
-// to `[\"api://...\"]` when sent to remote pipelines to prevent them from being
-// interpreted as JSON arrays instead of strings.
-func Test_ConfigOptions_EscapedValues(t *testing.T) {
-	projectVariables := []string{"AzureAd_TokenValidationParameters_ValidAudiences"}
-	projectSecrets := []string{}
-
-	initialVariables := map[string]string{}
-	initialSecrets := map[string]string{}
-
-	// This simulates a value that is read from config.json.
-	// After JSON unmarshaling, the value `"[\"api://...\"]"` becomes `["api://..."]` (backslashes consumed)
-	// We need to re-escape it before sending to the pipeline so it's treated as a string, not an array
-	//nolint:gosec // G101: test data, not actual credentials
-	env := map[string]string{
-		"AzureAd_TokenValidationParameters_ValidAudiences": "[\"api://e935a748-8b59-4c26-a59c-9bcc83f5ab57\"]",
-	}
-
-	variables, secrets, err := mergeProjectVariablesAndSecrets(
-		projectVariables, projectSecrets, initialVariables, initialSecrets, nil, env)
-	require.NoError(t, err)
-
-	// After escaping, the value should have backslashes to prevent JSON parsing in the pipeline
-	// The value becomes: [\"api://e935a748-8b59-4c26-a59c-9bcc83f5ab57\"]
-	//nolint:gosec // G101: test data, not actual credentials
-	expectedVariables := map[string]string{
-		"AzureAd_TokenValidationParameters_ValidAudiences": "[\\\"api://e935a748-8b59-4c26-a59c-9bcc83f5ab57\\\"]",
-	}
-	expectedSecrets := map[string]string{}
-
-	assert.Equal(t, expectedVariables, variables)
-	assert.Equal(t, expectedSecrets, secrets)
-}
-
-// Test_ConfigOptions_SimpleValues tests that simple string values are properly escaped
-func Test_ConfigOptions_SimpleValues(t *testing.T) {
-	projectVariables := []string{"SIMPLE_VAR", "VAR_WITH_QUOTES"}
-	projectSecrets := []string{}
-
-	initialVariables := map[string]string{}
-	initialSecrets := map[string]string{}
-
-	env := map[string]string{
-		"SIMPLE_VAR":      "simple-value",
-		"VAR_WITH_QUOTES": "value with \"quotes\"",
-	}
-
-	variables, secrets, err := mergeProjectVariablesAndSecrets(
-		projectVariables, projectSecrets, initialVariables, initialSecrets, nil, env)
-	require.NoError(t, err)
-
-	// Simple values remain mostly the same, quotes get escaped
-	expectedVariables := map[string]string{
-		"SIMPLE_VAR":      "simple-value",
-		"VAR_WITH_QUOTES": "value with \\\"quotes\\\"",
-	}
-	expectedSecrets := map[string]string{}
-
-	assert.Equal(t, expectedVariables, variables)
-	assert.Equal(t, expectedSecrets, secrets)
-}
-
-// Test_escapeValuesForPipeline tests the escape function directly
-func Test_escapeValuesForPipeline(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "JSON array string",
-			input:    "[\"api://guid\"]",
-			expected: "[\\\"api://guid\\\"]",
-		},
-		{
-			name:     "Simple string",
-			input:    "simple",
-			expected: "simple",
-		},
-		{
-			name:     "String with quotes",
-			input:    "value with \"quotes\"",
-			expected: "value with \\\"quotes\\\"",
-		},
-		{
-			name:     "String with backslashes",
-			input:    "path\\to\\file",
-			expected: "path\\\\to\\\\file",
-		},
-		{
-			name:     "Empty string",
-			input:    "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			values := map[string]string{"test": tt.input}
-			escapeValuesForPipeline(values)
-			assert.Equal(t, tt.expected, values["test"])
-		})
-	}
 }
 
 func Test_ConfigOptions_ProviderParameterWithNilValueUsesMappedEnvVar(t *testing.T) {
@@ -933,7 +827,7 @@ func Test_PipelineManager_checkAndPromptForProviderFiles(t *testing.T) {
 		console := mockinput.NewMockConsole()
 		// Confirm creation
 		console.WhenConfirm(func(options input.ConsoleOptions) bool {
-			return strings.Contains(options.Message, "Would you like to add it now")
+			return strings.Contains(options.Message, "Add the default azure-dev.yml file")
 		}).Respond(true)
 
 		pm := &PipelineManager{
@@ -1381,7 +1275,7 @@ func Test_GitHubScmProvider_configureGitRemote(t *testing.T) {
 
 		console := mockinput.NewMockConsole()
 		console.WhenSelect(func(options input.ConsoleOptions) bool {
-			return strings.Contains(options.Message, "configure your git remote")
+			return strings.Contains(options.Message, "Select how to configure the GitHub remote")
 		}).RespondFn(func(options input.ConsoleOptions) (any, error) {
 			return 0, errors.New("user cancelled")
 		})
@@ -1466,99 +1360,45 @@ func setupGithubCliMocksForCov3(mockContext *mocks.MockContext) {
 	})
 }
 
-// =====================================================================
-// escapeValuesForPipeline - edge cases
-// =====================================================================
-
-func Test_escapeValuesForPipeline_jsonSpecialChars(t *testing.T) {
+// Values are stored in the CI system exactly as they are in the azd environment. Nothing between azd and the
+// provisioning providers decodes them, so they must not be escaped on the way out.
+func Test_mergeProjectVariablesAndSecrets_valuesAreNotEscaped(t *testing.T) {
 	t.Parallel()
 
-	t.Run("escapes json brackets", func(t *testing.T) {
+	values := map[string]string{
+		"QUOTED":    `say "hello"`,
+		"BACKSLASH": `C:\path\to\file`,
+		"ARRAY":     `["api://guid","b"]`,
+		"NEWLINE":   "line1\nline2",
+		"MIXED":     `{"k":"a\"b","list":[1,"two"]}`,
+		"PLAIN":     "simple-value",
+	}
+	names := slices.Sorted(maps.Keys(values))
+
+	t.Run("variables", func(t *testing.T) {
 		t.Parallel()
 
-		values := map[string]string{
-			"KEY": `["api://guid"]`,
-		}
-		escapeValuesForPipeline(values)
-		assert.Equal(t, `[\"api://guid\"]`, values["KEY"])
+		vars, secrets, err := mergeProjectVariablesAndSecrets(
+			names, nil, map[string]string{}, map[string]string{}, nil, maps.Clone(values))
+		require.NoError(t, err)
+		assert.Equal(t, values, vars)
+		assert.Empty(t, secrets)
 	})
 
-	t.Run("escapes backslash", func(t *testing.T) {
+	t.Run("secrets", func(t *testing.T) {
 		t.Parallel()
 
-		values := map[string]string{
-			"KEY": `path\to\file`,
-		}
-		escapeValuesForPipeline(values)
-		assert.Equal(t, `path\\to\\file`, values["KEY"])
-	})
-
-	t.Run("escapes embedded quotes", func(t *testing.T) {
-		t.Parallel()
-
-		values := map[string]string{
-			"KEY": `say "hello"`,
-		}
-		escapeValuesForPipeline(values)
-		assert.Equal(t, `say \"hello\"`, values["KEY"])
-	})
-
-	t.Run("empty map does not panic", func(t *testing.T) {
-		t.Parallel()
-
-		values := map[string]string{}
-		assert.NotPanics(t, func() {
-			escapeValuesForPipeline(values)
-		})
-	})
-
-	t.Run("plain value is unchanged", func(t *testing.T) {
-		t.Parallel()
-
-		values := map[string]string{
-			"SIMPLE": "simple-value",
-		}
-		escapeValuesForPipeline(values)
-		assert.Equal(t, "simple-value", values["SIMPLE"])
+		vars, secrets, err := mergeProjectVariablesAndSecrets(
+			nil, names, map[string]string{}, map[string]string{}, nil, maps.Clone(values))
+		require.NoError(t, err)
+		assert.Empty(t, vars)
+		assert.Equal(t, values, secrets)
 	})
 }
 
 // =====================================================================
 // mergeProjectVariablesAndSecrets - additional edge cases
 // =====================================================================
-
-func Test_mergeProjectVariablesAndSecrets_escapeApplied(t *testing.T) {
-	t.Parallel()
-
-	t.Run("values are escaped for pipeline", func(t *testing.T) {
-		t.Parallel()
-
-		env := map[string]string{
-			"MY_VAR": `["api://guid"]`,
-		}
-		vars, _, err := mergeProjectVariablesAndSecrets(
-			[]string{"MY_VAR"}, nil,
-			map[string]string{}, map[string]string{},
-			nil, env)
-		require.NoError(t, err)
-		// The value should be escaped (brackets with escaped quotes)
-		assert.Equal(t, `[\"api://guid\"]`, vars["MY_VAR"])
-	})
-
-	t.Run("secrets are escaped for pipeline", func(t *testing.T) {
-		t.Parallel()
-
-		env := map[string]string{
-			"MY_SEC": `value with "quotes"`,
-		}
-		_, secrets, err := mergeProjectVariablesAndSecrets(
-			nil, []string{"MY_SEC"},
-			map[string]string{}, map[string]string{},
-			nil, env)
-		require.NoError(t, err)
-		assert.Equal(t, `value with \"quotes\"`, secrets["MY_SEC"])
-	})
-}
 
 // =====================================================================
 // mergeProjectVariablesAndSecrets - provider params with nil Value
@@ -1680,7 +1520,7 @@ func Test_generatePipelineDefinition_azdoTemplates(t *testing.T) {
 				"release",
 				"AZURE_LOCATION",
 				"AZURE_ENV_NAME",
-				"AZURE_CLIENT_SECRET",
+				"ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)",
 			},
 		},
 		{
@@ -2124,7 +1964,7 @@ func Test_azdoPipeline_url_construction(t *testing.T) {
 	}
 
 	assert.Equal(t, "build-pipeline", p.name())
-	assert.Equal(t, "https://dev.azure.com/myorg/myproject/_build?definitionId=99", p.url())
+	assert.Equal(t, "https://dev.azure.com/myorg/myproject/_build?definitionId=99", p.url(t.Context()))
 }
 
 // =====================================================================
@@ -3364,6 +3204,70 @@ func Test_pushGitRepo_cov3(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "adding files")
 	})
+
+	t.Run("failure after the push is not retried", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		azdCtx := azdcontext.NewAzdContextWithDirectory(t.TempDir())
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return strings.Contains(command, "add") || strings.Contains(command, "commit")
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		calls := 0
+		queueErr := errors.New("could not queue")
+		scm := &mockScmProvider{
+			gitPushFn: func(
+				ctx context.Context, repoDetails *gitRepositoryDetails, remoteName string, branchName string,
+			) error {
+				calls++
+				return &noRetryError{err: queueErr}
+			},
+		}
+		pm := &PipelineManager{
+			azdCtx:      azdCtx,
+			gitCli:      git.NewCli(mockContext.CommandRunner),
+			scmProvider: scm,
+			args:        &PipelineManagerArgs{PipelineRemoteName: "origin"},
+		}
+
+		err := pm.pushGitRepo(*mockContext.Context, &gitRepositoryDetails{}, "main")
+
+		require.ErrorIs(t, err, queueErr)
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("failed push is still retried", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		azdCtx := azdcontext.NewAzdContextWithDirectory(t.TempDir())
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return strings.Contains(command, "add") || strings.Contains(command, "commit")
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		calls := 0
+		scm := &mockScmProvider{
+			gitPushFn: func(
+				ctx context.Context, repoDetails *gitRepositoryDetails, remoteName string, branchName string,
+			) error {
+				calls++
+				if calls == 1 {
+					return errors.New("credentials rotated")
+				}
+				return nil
+			},
+		}
+		pm := &PipelineManager{
+			azdCtx:      azdCtx,
+			gitCli:      git.NewCli(mockContext.CommandRunner),
+			scmProvider: scm,
+			args:        &PipelineManagerArgs{PipelineRemoteName: "origin"},
+		}
+
+		require.NoError(t, pm.pushGitRepo(*mockContext.Context, &gitRepositoryDetails{}, "main"))
+		assert.Equal(t, 2, calls)
+	})
 }
 
 // =====================================================================
@@ -4025,9 +3929,9 @@ func Test_GitHubScmProvider_configureGitRemote_selectExisting_cov3(t *testing.T)
 	t.Parallel()
 	mockContext := mocks.NewMockContext(t.Context())
 
-	// User selects "Select an existing GitHub project" (index 0)
+	// User selects "Select an existing GitHub repository" (index 0)
 	mockContext.Console.WhenSelect(func(options input.ConsoleOptions) bool {
-		return strings.Contains(options.Message, "How would you like to configure")
+		return strings.Contains(options.Message, "Select how to configure the GitHub remote")
 	}).Respond(0)
 
 	// Mock ListRepositories
@@ -4071,7 +3975,7 @@ func Test_GitHubScmProvider_configureGitRemote_createNew_cov3(t *testing.T) {
 
 	// User selects "Create a new private GitHub repository" (index 1)
 	mockContext.Console.WhenSelect(func(options input.ConsoleOptions) bool {
-		return strings.Contains(options.Message, "How would you like to configure")
+		return strings.Contains(options.Message, "Select how to configure the GitHub remote")
 	}).Respond(1)
 
 	// Prompt for repo name
@@ -4120,7 +4024,7 @@ func Test_GitHubScmProvider_configureGitRemote_enterUrl_cov3(t *testing.T) {
 
 	// User selects "Enter a remote URL directly" (index 2)
 	mockContext.Console.WhenSelect(func(options input.ConsoleOptions) bool {
-		return strings.Contains(options.Message, "How would you like to configure")
+		return strings.Contains(options.Message, "Select how to configure the GitHub remote")
 	}).Respond(2)
 
 	// Prompt for URL
@@ -4745,7 +4649,7 @@ func Test_pipeline_nameAndUrl_cov3(t *testing.T) {
 	*p.repoDetails.buildDefinition.Name = "my-pipeline"
 
 	assert.Equal(t, "my-pipeline", p.name())
-	assert.Contains(t, p.url(), "_build?definitionId=42")
+	assert.Contains(t, p.url(t.Context()), "_build?definitionId=42")
 }
 
 // =====================================================================
@@ -4784,6 +4688,75 @@ func Test_GitHubCiProvider_configurePipeline_noVarsNoSecrets_cov3(t *testing.T) 
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, "actions", result.name())
+}
+
+func Test_GitHubCiProvider_configurePipeline_settingsLink(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		options *configurePipelineOptions
+		want    string
+		notWant string
+	}{
+		{
+			name: "variables only",
+			options: &configurePipelineOptions{
+				variables: map[string]string{"VAR1": "var-value"},
+			},
+			want:    "settings/variables/actions",
+			notWant: "settings/secrets/actions",
+		},
+		{
+			name: "project secrets",
+			options: &configurePipelineOptions{
+				secrets:   map[string]string{"SEC1": "secret-value"},
+				variables: map[string]string{"VAR1": "var-value"},
+			},
+			want:    "settings/secrets/actions",
+			notWant: "settings/variables/actions",
+		},
+		{
+			name: "client credentials",
+			options: &configurePipelineOptions{
+				clientCredentials: true,
+				variables:         map[string]string{"VAR1": "var-value"},
+			},
+			want:    "settings/secrets/actions",
+			notWant: "settings/variables/actions",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			mockContext := mocks.NewMockContext(t.Context())
+			mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+				return strings.Contains(command, "secret") || strings.Contains(command, "variable")
+			}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				return exec.NewRunResult(0, "", ""), nil
+			})
+
+			provider := &GitHubCiProvider{
+				env:     environment.NewWithValues("test-env", map[string]string{}),
+				ghCli:   github.NewGitHubCli(mockContext.Console, mockContext.CommandRunner),
+				gitCli:  git.NewCli(mockContext.CommandRunner),
+				console: mockContext.Console,
+			}
+
+			_, err := provider.configurePipeline(
+				*mockContext.Context,
+				&gitRepositoryDetails{owner: "test-owner", repoName: "test-repo"},
+				tt.options,
+			)
+			require.NoError(t, err)
+
+			output := strings.Join(mockContext.Console.Output(), "\n")
+			assert.Contains(t, output, "GitHub Actions secrets and variables are now configured")
+			assert.Contains(t, output, "github.com/test-owner/test-repo/"+tt.want)
+			assert.NotContains(t, output, tt.notWant)
+		})
+	}
 }
 
 func Test_GitHubCiProvider_configurePipeline_withSecretsAndVars_cov3(t *testing.T) {
@@ -4847,7 +4820,7 @@ func Test_GitHubCiProvider_configurePipeline_withSecretsAndVars_cov3(t *testing.
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, "actions", result.name())
-	assert.Contains(t, result.url(), "test-owner/test-repo")
+	assert.Contains(t, result.url(t.Context()), "test-owner/test-repo")
 }
 
 func Test_GitHubCiProvider_configurePipeline_listSecretsError_cov3(t *testing.T) {
@@ -5197,7 +5170,7 @@ func Test_workflow_nameAndUrl_cov3(t *testing.T) {
 	}
 
 	assert.Equal(t, "actions", w.name())
-	assert.Contains(t, w.url(), "test-owner/test-repo")
+	assert.Contains(t, w.url(t.Context()), "test-owner/test-repo")
 }
 
 // =====================================================================
@@ -5751,7 +5724,7 @@ func Test_generatePipelineDefinition(t *testing.T) {
 			},
 		},
 		{
-			name: "github terraform client-credentials adds AZURE_CLIENT_SECRET",
+			name: "github terraform client-credentials maps the ARM client secret",
 			props: projectProperties{
 				CiProvider:  ciProviderGitHubActions,
 				IsTerraform: true,
@@ -5759,7 +5732,7 @@ func Test_generatePipelineDefinition(t *testing.T) {
 				AuthType:    AuthTypeClientCredentials,
 			},
 			wantSubstr: []string{
-				"AZURE_CLIENT_SECRET",
+				"ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}",
 				"AZURE_LOCATION",
 				"AZURE_ENV_NAME",
 			},
@@ -6034,79 +6007,6 @@ func Test_gitHubActionsEnablingChoice_String_panicOnInvalid(t *testing.T) {
 	assert.Panics(t, func() {
 		_ = gitHubActionsEnablingChoice(99).String()
 	})
-}
-
-// ---------------------------------------------------------------------------
-// escapeValuesForPipeline — additional edge cases
-// ---------------------------------------------------------------------------
-
-func Test_escapeValuesForPipeline_additionalEdgeCases(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		input    map[string]string
-		expected map[string]string
-	}{
-		{
-			"empty map",
-			map[string]string{},
-			map[string]string{},
-		},
-		{
-			"plain values unchanged",
-			map[string]string{"key": "value"},
-			map[string]string{"key": "value"},
-		},
-		{
-			"JSON array escaping",
-			map[string]string{"key": `["api://guid"]`},
-			map[string]string{"key": `[\"api://guid\"]`},
-		},
-		{
-			"backslash escaping",
-			map[string]string{"key": `path\to\file`},
-			map[string]string{"key": `path\\to\\file`},
-		},
-		{
-			"double quotes escaped",
-			map[string]string{"key": `say "hello"`},
-			map[string]string{"key": `say \"hello\"`},
-		},
-		{
-			"newline in value",
-			map[string]string{"key": "line1\nline2"},
-			map[string]string{"key": `line1\nline2`},
-		},
-		{
-			"tab in value",
-			map[string]string{"key": "col1\tcol2"},
-			map[string]string{"key": `col1\tcol2`},
-		},
-		{
-			"unicode is preserved",
-			map[string]string{"key": "日本語"},
-			map[string]string{"key": "日本語"},
-		},
-		{
-			"multiple keys",
-			map[string]string{"a": `"x"`, "b": "plain"},
-			map[string]string{"a": `\"x\"`, "b": "plain"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			// Clone input to avoid test pollution
-			m := make(map[string]string, len(tt.input))
-			maps.Copy(m, tt.input)
-
-			escapeValuesForPipeline(m)
-			assert.Equal(t, tt.expected, m)
-		})
-	}
 }
 
 // ---------------------------------------------------------------------------

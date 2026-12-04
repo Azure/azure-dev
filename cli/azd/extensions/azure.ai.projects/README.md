@@ -24,6 +24,9 @@ reporter.Report(ctx, telemetry.Event{
 The example is illustrative. Project/deployment add commands and the Foundry
 Provision provider report [operation and internal step timings](../azure.ai.agents/docs/phase-telemetry.md)
 through the existing reporter, including authoring delegated by agent Init.
+When Foundry provisioning resolves effective BYO AKS hosting
+(`agentHosting.enabled=true`), `Deploy` also reports `agent.hosting.selected`
+with `ext.agent.hosting.mode="byo_aks"`, without resource IDs or cluster metadata.
 Existing provisioning span attributes remain unchanged. Add an event only after its product question, bounded
 values, documentation, and privacy review are agreed. Before emitting, declare each
 `ext.*` attribute in `cli/azd/extensions/telemetry/fields.go` — reuse an existing
@@ -370,7 +373,7 @@ Omit any supporting-resource field to retain its default creation/update path. E
 
 Agents using pre-built images retain their standard registry-connection and authentication requirements; azd does not automatically grant the AKS cluster access to an external registry.
 
-For missing principal bindings declared by the template, the provider uses metadata matching the identities selected by the actual compiled Foundry hosting configuration, not the original selector parameters. An identity whose principal is required by an automatic binding is read even when the template also creates or updates it; this metadata read does not change its lifecycle. Default identities that use ARM resource references for their principals retain that path without an existence GET. The kubelet binding uses preflight's AKS metadata. Required bindings fail if matching preflight evidence is unavailable or the principal ID is not a GUID. A missing federation-role binding is resolved in the actual workload identity's subscription when the compiled plan identifies that scope, including when its name is unresolved. Otherwise, it uses the effective supplied workload identity's subscription, or the deployment subscription when that identity is omitted. Explicit bindings take precedence; applicable preflight evidence reads still run.
+For missing principal bindings declared by the template, the provider uses metadata matching the identities selected by the actual compiled Foundry hosting configuration, not the original selector parameters. An identity whose principal is required by an automatic binding is read even when the template also creates or updates it; this metadata read does not change its lifecycle. Default identities that use ARM resource references for their principals retain that path without an existence GET. For identities created or updated by the template, automatic binding usage is inferred from the locally resolved compiled plan: custom templates using constructs outside local static evaluation (such as `copy` comprehensions, user-defined functions, nested child-resource conditions, or late-bound branches) can conservatively trigger a preflight identity read or omit an automatic binding. For an existing identity, provide `hostingPrincipalId` or `workloadPrincipalId` explicitly in deployment parameters when needed; for a newly created identity, reference that identity's `properties.principalId` directly in Bicep or ARM (passing it to role-assignment modules as needed) rather than relying on pre-deployment lookup. The kubelet binding uses preflight's AKS metadata. Required bindings fail if matching preflight evidence is unavailable or the principal ID is not a GUID. A missing federation-role binding is resolved in the actual workload identity's subscription when the compiled plan identifies that scope, including when its name is unresolved. Otherwise, it uses the effective supplied workload identity's subscription, or the deployment subscription when that identity is omitted. Explicit bindings take precedence; applicable preflight evidence reads still run.
 
 After local validation, preview opt-in, and credential initialization, preflight collects resource
 and authorization evidence. Required bindings must resolve successfully before they are merged
@@ -383,11 +386,29 @@ The federation-role binding resolves the built-in role name on demand in the tar
 
 `azd down` uses the standard Foundry teardown path, including its confirmation and `--force` behavior. It deletes model deployments and the target resource group with all resources inside it, including pre-existing resources; cleanup is not limited to resources created by the ARM deployment. An existing AKS cluster, network, supplied Storage, or supplied identity in the target resource group is deleted along with the group. Resources in other resource groups are outside this group-deletion scope. Infrastructure layers retain the standard Foundry resource-group ownership checks.
 
+When a deployed BYO AKS account's hosting-management identity is in the same subscription and target resource group, teardown deletes its model deployments, then explicitly deletes and waits for all its Projects and the account before deleting the group. The hosting identity remains available until Foundry cleanup finishes and is removed with the group, not by a separate identity deletion. This ordering uses the deployed account's hosting configuration and identity resource IDs, including custom names; current YAML or the preview switch does not select it. Other accounts and existing-project reuse retain their standard teardown behavior.
+
+This ordered cleanup requires `Microsoft.CognitiveServices/accounts/projects/read`, `Microsoft.CognitiveServices/accounts/projects/delete`, and `Microsoft.CognitiveServices/accounts/delete` in addition to the existing teardown permissions. Resource-group Owner and Contributor normally include these operations; a custom role allowing only resource-group deletion may not. If a Project or account deletion fails, times out, or is canceled, teardown stops without deleting the group or hosting identity.
+
+Before the first ordered Project or account deletion, the extension saves the target group's complete account purge scope (resource IDs, names, and locations) and any verified create-mode registry binding in `extensions.ai-projects.accountPurge`, bound to the environment, infrastructure layer, subscription, and resource group. A save failure prevents that deletion. A later `azd down --purge` merges still-live accounts with this saved scope and purges both previously deleted and remaining accounts after group deletion, including when the group is already absent. When the original registry binding is unavailable, the saved binding supports teardown retry without reading the deleted Project's identity. If the group still exists, retry also verifies registry creation through the original deployment history rather than relying on the saved binding alone. Failures, cancellation, timeouts, and partial purge retain the recovery record. Recovery reads the group's existence and, when a repeated purge returns not found, reads the exact soft-deleted account; only a `ResourceNotFound` response from that lookup confirms absence. The caller needs permission for these reads.
+
+Running `azd down` without `--purge` does not permanently purge soft-deleted Cognitive Services accounts. When teardown completes successfully, it clears the recovery record and invalidates the Foundry outputs and resource-group ownership keys, so a later `azd down --purge` cannot use the saved scope. If permanent cleanup is required, include `--purge` in the invocation that completes teardown, or purge the soft-deleted accounts manually afterward. If cleanup fails after a recovery record is saved, the record is retained, but a retry still depends on initialization inputs and recovery steps being available. Ordinary Foundry teardown without an ordered-cleanup recovery record does not require these state writes or additional soft-deleted-account lookups.
+
+Before changing cloud resources, Foundry provisioning checks for a retained
+`extensions.ai-projects.accountPurge` record and asks whether to continue, with No
+as the default. Declining or canceling stops provisioning; `--no-prompt` fails
+with recovery guidance instead of accepting the risk. Confirming preserves the
+record without loading its registry binding into provisioning state or reconciling
+it with new resources. Complete the previous `azd down` (with `--purge` if needed),
+or, only if recovery is no longer needed, remove the record with
+`azd env config unset extensions.ai-projects.accountPurge --environment "<environment>"`.
+Removing the record does not clean up cloud resources and discards its recovery information.
+
 Embedded provisioning and Bicep eject are supported through `microsoft.foundry`; Terraform eject is rejected before changing files. On-disk Bicep templates and explicit parameters control resource naming, creation and authorization for both default and supplied supporting resources. Bicep compilation, ARM JSON parsing and Foundry Connection compatibility checks apply to on-disk infrastructure. ARM validates the resulting deployment; custom templates are responsible for the resources and grants they declare.
 
 Bicep eject includes AKS parameters, preview account resources and `byo-*` modules only when `agentHosting` is configured; enabling the preview switch alone does not include them. Projects without AKS retain the standard networking, monitoring and registry modules. The shared `synthesis/templates/main.bicep.tmpl`, `modules/resources.bicep.tmpl` and `modules/acr.bicep.tmpl` sources render both modes. After editing them, run `go generate` from `synthesis/` with Bicep on PATH to regenerate the full embedded provisioning graph.
 
-For a non-AKS Bicep export, adding `agentHosting` to `azure.yaml` later does not enable AKS: the on-disk template does not declare that parameter, so the provider drops the synthesized value. Regenerate or update the exported Foundry Bicep graph with AKS support first, preserving any custom edits. Hosting overrides in on-disk parameter files likewise require a template that declares `agentHosting`.
+For a non-AKS Bicep export, adding `agentHosting` to `azure.yaml` later is rejected unless the on-disk template declares `agentHosting`. Regenerate or update the exported Foundry Bicep graph with AKS support first, preserving any custom edits. Hosting overrides in on-disk parameter files likewise require a template that declares `agentHosting`.
 
 BYO AKS uses the standard Foundry resource-group creation/update behavior. The deployment applies the configured location and tags; an existing target resource group's location must match the deployment location.
 
@@ -556,7 +577,10 @@ from source. Without opt-in, fresh create returns normal outputs without a
 binding-only project identity lookup, canonical binding config write, or new
 mode write. Saved create bindings retain immutable identity validation and
 maintenance. Recovered create ownership remains available for safe operations
-without newly persisting or unsetting a transient binding while off.
+without newly persisting or unsetting a transient binding while off. Ordered
+BYO AKS cleanup retains verified create-mode registry evidence in its scoped
+`extensions.ai-projects.accountPurge` record for teardown retries; provisioning
+does not read that record as a canonical registry binding.
 
 Legacy existing-project `reuse-connect` environments without canonical reuse
 bindings or pending operations remain supported without the switch. Canonical

@@ -850,14 +850,12 @@ func (i *initAction) initializeEnv(
 		return nil, fmt.Errorf("saving default environment: %w", err)
 	}
 
-	// When reusing an environment, only fill in values that are absent so changes the
-	// user made between runs aren't clobbered. On a fresh create, apply unconditionally.
+	// Only fill absent keys so existing values, seeded root .env
+	// values, and explicit flags are not clobbered.
 	existingDotenv := env.Dotenv()
 	setEnvValue := func(key, value string) {
-		if outcome.reused {
-			if _, ok := existingDotenv[key]; ok {
-				return
-			}
+		if _, ok := existingDotenv[key]; ok {
+			return
 		}
 		env.DotenvSet(key, value)
 	}
@@ -876,14 +874,6 @@ func (i *initAction) initializeEnv(
 		if err := env.Config.Set(key, value); err != nil {
 			return nil, fmt.Errorf("setting environment config: %w", err)
 		}
-	}
-
-	initialValuesFromEnv, err := repository.InitEnvFileValues()
-	if err != nil {
-		return nil, fmt.Errorf("loading initial env file values: %w", err)
-	}
-	for key, value := range initialValuesFromEnv {
-		setEnvValue(key, value)
 	}
 
 	// Explicit flags represent direct user intent, so they always win — even on reuse —

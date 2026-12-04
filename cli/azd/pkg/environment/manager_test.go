@@ -1129,3 +1129,378 @@ func Test_CleanName_EdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func Test_EnvManager_SeedFromProjectDotEnv(t *testing.T) {
+	newRealManager := func(
+		t *testing.T,
+		projectDir string,
+		console input.Console,
+	) (*azdcontext.AzdContext, Manager) {
+		t.Helper()
+		azdCtx := azdcontext.NewAzdContextWithDirectory(projectDir)
+		localStore := NewLocalFileDataStore(
+			azdCtx,
+			config.NewFileConfigManager(config.NewManager()),
+		)
+		return azdCtx, newManagerForTest(azdCtx, console, localStore, nil)
+	}
+
+	t.Run("CreateSeedsFirstEnvAndPreservesRootDotEnv", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		rootContent := strings.Join([]string{
+			"FOO=from-root",
+			"BAR=\"quoted value\"",
+			"AZURE_LOCATION=westus2",
+			"AZURE_SUBSCRIPTION_ID=sub-from-root",
+			"AZURE_ENV_NAME=ignored-name",
+			"AZD_ALLOW_NON_EMPTY_FOLDER=true",
+		}, "\n") + "\n"
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte(rootContent), 0600))
+
+		azdCtx, envMgr := newRealManager(t, projectDir, mockContext.Console)
+
+		env, err := envMgr.Create(*mockContext.Context, Spec{
+			Name:         "dev",
+			Subscription: "sub-from-flag",
+			Location:     "eastus2",
+		})
+		require.NoError(t, err)
+
+		require.Equal(t, "dev", env.Name())
+		require.Equal(t, "dev", env.Getenv(EnvNameEnvVarName))
+		require.Equal(t, "from-root", env.Getenv("FOO"))
+		require.Equal(t, "quoted value", env.Getenv("BAR"))
+		require.Equal(t, "sub-from-flag", env.GetSubscriptionId())
+		require.Equal(t, "eastus2", env.GetLocation())
+		_, hasAllow := env.LookupDotenv(allowNonEmptyEnvVar)
+		require.False(t, hasAllow)
+
+		// Verify seeded values were persisted to .azure/dev/.env.
+		_, reloadMgr := newRealManager(t, projectDir, mockContext.Console)
+		reloaded, err := reloadMgr.Get(*mockContext.Context, "dev")
+		require.NoError(t, err)
+		require.Equal(t, "from-root", reloaded.Getenv("FOO"))
+		require.Equal(t, "quoted value", reloaded.Getenv("BAR"))
+		require.Equal(t, "sub-from-flag", reloaded.GetSubscriptionId())
+		require.Equal(t, "eastus2", reloaded.GetLocation())
+		require.Equal(t, "dev", reloaded.Getenv(EnvNameEnvVarName))
+		_, hasAllow = reloaded.LookupDotenv(allowNonEmptyEnvVar)
+		require.False(t, hasAllow)
+
+		// Root .env must remain untouched.
+		gotRoot, err := os.ReadFile(rootDotEnv)
+		require.NoError(t, err)
+		require.Equal(t, rootContent, string(gotRoot))
+
+		// Verify notice output and that project dir matches context.
+		require.Equal(t, projectDir, azdCtx.ProjectDirectory())
+		out := strings.Join(mockContext.Console.Output(), "\n")
+		require.Contains(
+			t,
+			out,
+			"Loaded initial environment values from '.env' into environment 'dev'.",
+		)
+	})
+
+	t.Run("CreateDoesNotSeedWhenEnvAlreadyExists", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		_, envMgr := newRealManager(t, projectDir, mockContext.Console)
+
+		_, err := envMgr.Create(*mockContext.Context, Spec{Name: "first"})
+		require.NoError(t, err)
+
+		// Add a root .env after the first environment exists.
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte("FOO=should-not-load\n"), 0600))
+
+		second, err := envMgr.Create(*mockContext.Context, Spec{Name: "second"})
+		require.NoError(t, err)
+		_, hasFoo := second.LookupDotenv("FOO")
+		require.False(t, hasFoo)
+
+		out := strings.Join(mockContext.Console.Output(), "\n")
+		require.NotContains(t, out, "Loaded initial environment values")
+	})
+
+	t.Run("CreateDoesNotSeedWhenRemoteEnvExists", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte("FOO=from-root\n"), 0600))
+
+		azdCtx := azdcontext.NewAzdContextWithDirectory(projectDir)
+		localStore := NewLocalFileDataStore(
+			azdCtx,
+			config.NewFileConfigManager(config.NewManager()),
+		)
+		remoteStore := &MockDataStore{}
+		remoteStore.On("Get", *mockContext.Context, "local-new").Return(nil, ErrNotFound).Once()
+		remoteStore.On("List", *mockContext.Context).Return(
+			[]*contracts.EnvListEnvironment{{Name: "remote-existing"}},
+			nil,
+		).Once()
+		remoteStore.On("Save", *mockContext.Context, mock.Anything, mock.Anything).Return(nil).Once()
+
+		envMgr := newManagerForTest(azdCtx, mockContext.Console, localStore, remoteStore)
+		env, err := envMgr.Create(*mockContext.Context, Spec{Name: "local-new"})
+		require.NoError(t, err)
+		_, hasFoo := env.LookupDotenv("FOO")
+		require.False(t, hasFoo)
+		remoteStore.AssertExpectations(t)
+	})
+
+	t.Run("LoadOrInitInteractiveEmptyNameSeedsFirstEnv", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte("API_KEY=secret\n"), 0600))
+
+		mockContext.Console.WhenPrompt(func(options input.ConsoleOptions) bool {
+			return strings.Contains(options.Message, "environment name")
+		}).Respond("dev")
+
+		azdCtx := azdcontext.NewAzdContextWithDirectory(projectDir)
+		localStore := NewLocalFileDataStore(
+			azdCtx,
+			config.NewFileConfigManager(config.NewManager()),
+		)
+		remoteStore := &MockDataStore{}
+		// One List before save (inside loadOrInitEnvironment) and one
+		// after save (for default-env selection); no redundant check.
+		remoteStore.On("List", *mockContext.Context).Return(emptyEnvList, nil).Once()
+		remoteStore.On("Save", *mockContext.Context, mock.Anything, mock.Anything).Return(nil).Once()
+		remoteStore.On("List", *mockContext.Context).Return(
+			[]*contracts.EnvListEnvironment{{Name: "dev"}},
+			nil,
+		).Once()
+
+		envMgr := newManagerForTest(azdCtx, mockContext.Console, localStore, remoteStore)
+		env, err := envMgr.LoadOrInitInteractive(*mockContext.Context, "")
+		require.NoError(t, err)
+		require.Equal(t, "dev", env.Name())
+		require.Equal(t, "secret", env.Getenv("API_KEY"))
+
+		out := strings.Join(mockContext.Console.Output(), "\n")
+		createdIdx := strings.Index(out, "New environment 'dev' created and set as default")
+		seededIdx := strings.Index(
+			out,
+			"Loaded initial environment values from '.env' into environment 'dev'.",
+		)
+		require.GreaterOrEqual(t, createdIdx, 0)
+		require.Greater(t, seededIdx, createdIdx)
+		remoteStore.AssertExpectations(t)
+	})
+
+	t.Run("LoadOrInitInteractiveExplicitNameSeedsFirstEnv", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte("SERVICE_URL=https://example\n"), 0600))
+
+		mockContext.Console.WhenConfirm(func(options input.ConsoleOptions) bool {
+			return strings.Contains(options.Message, "would you like to create it?")
+		}).Respond(true)
+
+		_, envMgr := newRealManager(t, projectDir, mockContext.Console)
+		env, err := envMgr.LoadOrInitInteractive(*mockContext.Context, "dev")
+		require.NoError(t, err)
+		require.Equal(t, "https://example", env.Getenv("SERVICE_URL"))
+
+		out := strings.Join(mockContext.Console.Output(), "\n")
+		require.Contains(
+			t,
+			out,
+			"Loaded initial environment values from '.env' into environment 'dev'.",
+		)
+	})
+
+	t.Run("LoadOrInitInteractiveDoesNotSeedWhenEnvExists", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		_, envMgr := newRealManager(t, projectDir, mockContext.Console)
+
+		_, err := envMgr.Create(*mockContext.Context, Spec{Name: "first"})
+		require.NoError(t, err)
+
+		// Malformed .env must not be read when a 2nd env is created.
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte("BROKEN=\"unterminated\n"), 0600))
+
+		mockContext.Console.WhenConfirm(func(options input.ConsoleOptions) bool {
+			return strings.Contains(options.Message, "would you like to create it?")
+		}).Respond(true)
+		mockContext.Console.WhenConfirm(func(options input.ConsoleOptions) bool {
+			return strings.Contains(options.Message, "as default environment?")
+		}).Respond(false)
+
+		second, err := envMgr.LoadOrInitInteractive(*mockContext.Context, "second")
+		require.NoError(t, err)
+		require.Equal(t, "second", second.Name())
+		out := strings.Join(mockContext.Console.Output(), "\n")
+		require.NotContains(t, out, "Loaded initial environment values")
+	})
+
+	t.Run("LoadOrInitInteractiveDeclineDoesNotReadDotEnv", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte("BROKEN=\"unterminated\n"), 0600))
+
+		mockContext.Console.WhenConfirm(func(options input.ConsoleOptions) bool {
+			return strings.Contains(options.Message, "would you like to create it?")
+		}).Respond(false)
+
+		_, envMgr := newRealManager(t, projectDir, mockContext.Console)
+		env, err := envMgr.LoadOrInitInteractive(*mockContext.Context, "dev")
+		require.Error(t, err)
+		require.Nil(t, env)
+		require.ErrorContains(t, err, "environment dev does not exist")
+	})
+
+	t.Run("StaleConfigWithZeroEnvsStillSeeds", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte("STALE_TEST=yes\n"), 0600))
+
+		azdCtx, envMgr := newRealManager(t, projectDir, mockContext.Console)
+		require.NoError(t, azdCtx.SetProjectState(azdcontext.ProjectState{
+			DefaultEnvironment: "ghost",
+		}))
+
+		env, err := envMgr.Create(*mockContext.Context, Spec{Name: "dev"})
+		require.NoError(t, err)
+		require.Equal(t, "yes", env.Getenv("STALE_TEST"))
+	})
+
+	t.Run("EmptyCommentOrFilteredOnlyDotEnvPrintsNoNotice", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			content string
+		}{
+			{"Empty", ""},
+			{"CommentOnly", "# just a comment\n\n"},
+			{
+				"FilteredOnly",
+				"AZURE_ENV_NAME=ignored\nAZD_ALLOW_NON_EMPTY_FOLDER=1\n",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				mockContext := mocks.NewMockContext(t.Context())
+				projectDir := t.TempDir()
+				rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+				require.NoError(t, os.WriteFile(rootDotEnv, []byte(tc.content), 0600))
+
+				_, envMgr := newRealManager(t, projectDir, mockContext.Console)
+				env, err := envMgr.Create(*mockContext.Context, Spec{Name: "dev"})
+				require.NoError(t, err)
+				require.Equal(t, "dev", env.Getenv(EnvNameEnvVarName))
+				_, hasAllow := env.LookupDotenv(allowNonEmptyEnvVar)
+				require.False(t, hasAllow)
+
+				out := strings.Join(mockContext.Console.Output(), "\n")
+				require.NotContains(t, out, "Loaded initial environment values")
+			})
+		}
+	})
+
+	t.Run("UTF8BOMParsesCleanly", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		rootDotEnv := filepath.Join(projectDir, DotEnvFileName)
+		bomContent := append([]byte{0xEF, 0xBB, 0xBF}, []byte("FIRST_KEY=hello\n")...)
+		require.NoError(t, os.WriteFile(rootDotEnv, bomContent, 0600))
+
+		_, envMgr := newRealManager(t, projectDir, mockContext.Console)
+		env, err := envMgr.Create(*mockContext.Context, Spec{Name: "dev"})
+		require.NoError(t, err)
+		require.Equal(t, "hello", env.Getenv("FIRST_KEY"))
+	})
+
+	t.Run("MalformedOrSymlinkDotEnvFailsWithoutPersisting", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			prepare func(t *testing.T, projectDir string)
+			errIs   error
+		}{
+			{
+				name: "Malformed",
+				prepare: func(t *testing.T, projectDir string) {
+					require.NoError(t, os.WriteFile(
+						filepath.Join(projectDir, DotEnvFileName),
+						[]byte("BROKEN=\"unterminated\n"),
+						0600,
+					))
+				},
+			},
+			{
+				name: "Symlink",
+				prepare: func(t *testing.T, projectDir string) {
+					target := filepath.Join(t.TempDir(), "outside.env")
+					require.NoError(t, os.WriteFile(target, []byte("SECRET=1\n"), 0600))
+					ostest.Symlink(t, target, filepath.Join(projectDir, DotEnvFileName))
+				},
+				errIs: azdcontext.ErrUnsafeEnvironmentPath,
+			},
+		} {
+			for _, method := range []string{"Create", "LoadOrInitInteractive"} {
+				t.Run(tc.name+"/"+method, func(t *testing.T) {
+					mockContext := mocks.NewMockContext(t.Context())
+					projectDir := t.TempDir()
+					tc.prepare(t, projectDir)
+
+					azdCtx, envMgr := newRealManager(t, projectDir, mockContext.Console)
+
+					var err error
+					if method == "Create" {
+						_, err = envMgr.Create(*mockContext.Context, Spec{Name: "dev"})
+					} else {
+						mockContext.Console.WhenConfirm(func(options input.ConsoleOptions) bool {
+							return strings.Contains(options.Message, "would you like to create it?")
+						}).Respond(true)
+						_, err = envMgr.LoadOrInitInteractive(*mockContext.Context, "dev")
+					}
+
+					require.Error(t, err)
+					if tc.errIs != nil {
+						require.ErrorIs(t, err, tc.errIs)
+					}
+
+					// No partial .azure/dev directory may be created.
+					require.NoDirExists(t, filepath.Join(azdCtx.EnvironmentDirectory(), "dev"))
+					require.NoFileExists(t, filepath.Join(azdCtx.EnvironmentDirectory(), ConfigFileName))
+				})
+			}
+		}
+	})
+
+	t.Run("SubdirectoryCWDStillResolvesProjectRootDotEnv", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		projectDir := t.TempDir()
+		subDir := filepath.Join(projectDir, "services", "api")
+		require.NoError(t, os.MkdirAll(subDir, 0700))
+
+		require.NoError(t, os.WriteFile(
+			filepath.Join(projectDir, DotEnvFileName),
+			[]byte("ORIGIN=root\n"),
+			0600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(subDir, DotEnvFileName),
+			[]byte("ORIGIN=subdir\nSUBDIR_ONLY=1\n"),
+			0600,
+		))
+
+		t.Chdir(subDir)
+
+		_, envMgr := newRealManager(t, projectDir, mockContext.Console)
+		env, err := envMgr.Create(*mockContext.Context, Spec{Name: "dev"})
+		require.NoError(t, err)
+		require.Equal(t, "root", env.Getenv("ORIGIN"))
+		_, hasSubdir := env.LookupDotenv("SUBDIR_ONLY")
+		require.False(t, hasSubdir)
+	})
+}

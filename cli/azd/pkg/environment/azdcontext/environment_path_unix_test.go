@@ -22,6 +22,7 @@ import (
 func TestEnvironmentPaths_RejectSpecialFiles(t *testing.T) {
 	for _, kind := range []string{"fifo", "socket"} {
 		for _, entry := range []string{
+			".env",
 			".azure", ".azure/prod", ".azure/prod/wd",
 			".azure/prod/.env", ".azure/prod/config.json", ".azure/prod/.env.lock",
 			".azure/prod/.state.json", ".azure/config.json", ".azure/.state-change", ".azure/.gitignore",
@@ -45,6 +46,8 @@ func TestEnvironmentPaths_RejectSpecialFiles(t *testing.T) {
 				ctx := azdcontext.NewAzdContextWithDirectory(dir)
 				var resolved string
 				switch entry {
+				case ".env":
+					resolved, err = ctx.ProjectDotEnvPath()
 				case ".azure":
 					resolved, err = ctx.EnvironmentDirectoryPath()
 				case ".azure/prod":

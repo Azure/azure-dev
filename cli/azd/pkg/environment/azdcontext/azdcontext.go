@@ -77,6 +77,19 @@ func (c *AzdContext) EnvironmentDirectoryPath() (string, error) {
 	return resolveEnvironmentChild(projectRoot, EnvironmentDirectoryName, true)
 }
 
+// ProjectDotEnvPath returns the canonical path to the project-root
+// .env file, rejecting filesystem links and non-regular files.
+func (c *AzdContext) ProjectDotEnvPath() (string, error) {
+	if c == nil || c.ProjectDirectory() == "" {
+		return "", fmt.Errorf("resolving project directory: %w", ErrNoProject)
+	}
+	projectRoot, err := resolveExistingPath(c.ProjectDirectory())
+	if err != nil {
+		return "", fmt.Errorf("resolving project directory: %w", err)
+	}
+	return resolveEnvironmentChild(projectRoot, DotEnvFileName, false)
+}
+
 // EnvironmentFilePath returns a contained path to a file in an environment, rejecting filesystem links.
 func (c *AzdContext) EnvironmentFilePath(name, fileName string) (string, error) {
 	root, err := c.EnvironmentRoot(name)

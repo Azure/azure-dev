@@ -28,6 +28,7 @@ func TestEnvironmentPaths_RejectWrongEntryType(t *testing.T) {
 		{".azure/config.json", false, func(c *AzdContext) (string, error) {
 			return c.ProjectStateFilePath("config.json")
 		}},
+		{".env", false, (*AzdContext).ProjectDotEnvPath},
 	} {
 		t.Run(entry.name, func(t *testing.T) {
 			ctx := NewAzdContextWithDirectory(t.TempDir())
@@ -225,4 +226,76 @@ func TestSessionState_LinkedProject(t *testing.T) {
 	name, err := ctx.GetDefaultEnvironmentName()
 	require.NoError(t, err)
 	require.Equal(t, "dev", name)
+}
+
+func TestProjectDotEnvPath(t *testing.T) {
+	t.Run("RegularFile", func(t *testing.T) {
+		dir := t.TempDir()
+		canonical, err := filepath.EvalSymlinks(dir)
+		require.NoError(t, err)
+
+		dotEnv := filepath.Join(dir, DotEnvFileName)
+		require.NoError(t, os.WriteFile(dotEnv, []byte("FOO=bar\n"), 0600))
+
+		ctx := NewAzdContextWithDirectory(dir)
+		resolved, err := ctx.ProjectDotEnvPath()
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(canonical, DotEnvFileName), resolved)
+	})
+
+	t.Run("MissingFile", func(t *testing.T) {
+		dir := t.TempDir()
+		canonical, err := filepath.EvalSymlinks(dir)
+		require.NoError(t, err)
+
+		ctx := NewAzdContextWithDirectory(dir)
+		resolved, err := ctx.ProjectDotEnvPath()
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(canonical, DotEnvFileName), resolved)
+		require.NoFileExists(t, resolved)
+	})
+
+	t.Run("EmptyProjectDirectory", func(t *testing.T) {
+		var nilCtx *AzdContext
+		resolved, err := nilCtx.ProjectDotEnvPath()
+		require.ErrorIs(t, err, ErrNoProject)
+		require.Empty(t, resolved)
+
+		emptyCtx := NewAzdContextWithDirectory("")
+		resolved, err = emptyCtx.ProjectDotEnvPath()
+		require.ErrorIs(t, err, ErrNoProject)
+		require.Empty(t, resolved)
+	})
+
+	for _, kind := range []string{"target", "dangling"} {
+		t.Run("RejectsSymlink/"+kind, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(t.TempDir(), "secret.env")
+			if kind == "target" {
+				require.NoError(t, os.WriteFile(target, []byte("SECRET=1\n"), 0600))
+			}
+
+			ostest.Symlink(t, target, filepath.Join(dir, DotEnvFileName))
+
+			ctx := NewAzdContextWithDirectory(dir)
+			resolved, err := ctx.ProjectDotEnvPath()
+			require.ErrorIs(t, err, ErrUnsafeEnvironmentPath)
+			require.Empty(t, resolved)
+		})
+	}
+
+	t.Run("LinkedProjectAncestor", func(t *testing.T) {
+		target := t.TempDir()
+		canonical, err := filepath.EvalSymlinks(target)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(target, DotEnvFileName), []byte("FOO=bar\n"), 0600))
+
+		link := filepath.Join(t.TempDir(), "linked-project")
+		ostest.DirectoryLink(t, target, link)
+
+		ctx := NewAzdContextWithDirectory(link)
+		resolved, err := ctx.ProjectDotEnvPath()
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(canonical, DotEnvFileName), resolved)
+	})
 }

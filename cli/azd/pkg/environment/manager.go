@@ -191,7 +191,20 @@ func (m *manager) Create(ctx context.Context, spec Spec) (*Environment, error) {
 		return nil, fmt.Errorf("%w: '%s'", ErrExists, spec.Name)
 	}
 
+	hasExisting, err := m.hasExistingEnvironments(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("checking existing environments: %w", err)
+	}
+
 	env := New(spec.Name)
+
+	seeded := false
+	if !hasExisting {
+		seeded, err = m.seedFromProjectDotEnv(ctx, env)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	if spec.Subscription != "" {
 		env.SetSubscriptionId(spec.Subscription)
@@ -205,11 +218,15 @@ func (m *manager) Create(ctx context.Context, spec Spec) (*Environment, error) {
 		return nil, err
 	}
 
+	if seeded {
+		m.notifyDotEnvSeeded(ctx, env.Name())
+	}
+
 	return env, nil
 }
 
 func (m *manager) LoadOrInitInteractive(ctx context.Context, environmentName string) (*Environment, error) {
-	env, isNew, err := m.loadOrInitEnvironment(ctx, environmentName)
+	res, err := m.loadOrInitEnvironment(ctx, environmentName)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil, fmt.Errorf("environment %s does not exist", environmentName)
@@ -217,8 +234,17 @@ func (m *manager) LoadOrInitInteractive(ctx context.Context, environmentName str
 		return nil, err
 	}
 
-	if isNew {
-		if err := m.SaveWithOptions(ctx, env, &SaveOptions{IsNew: isNew}); err != nil {
+	env := res.env
+	if res.isNew {
+		seeded := false
+		if !res.hasExisting {
+			seeded, err = m.seedFromProjectDotEnv(ctx, env)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		if err := m.SaveWithOptions(ctx, env, &SaveOptions{IsNew: res.isNew}); err != nil {
 			return nil, err
 		}
 
@@ -263,18 +289,31 @@ func (m *manager) LoadOrInitInteractive(ctx context.Context, environmentName str
 				)
 			}
 		}
+
+		if seeded {
+			m.notifyDotEnvSeeded(ctx, env.Name())
+		}
 	}
 
 	return env, nil
 }
 
-func (m *manager) loadOrInitEnvironment(ctx context.Context, environmentName string) (*Environment, bool, error) {
+type loadOrInitResult struct {
+	env         *Environment
+	isNew       bool
+	hasExisting bool
+}
+
+func (m *manager) loadOrInitEnvironment(
+	ctx context.Context,
+	environmentName string,
+) (loadOrInitResult, error) {
 	// If there's a default environment, use that
 	if environmentName == "" {
 		var err error
 		environmentName, err = m.azdContext.GetDefaultEnvironmentName()
 		if err != nil {
-			return nil, false, fmt.Errorf("getting default environment: %w", err)
+			return loadOrInitResult{}, fmt.Errorf("getting default environment: %w", err)
 		}
 	}
 
@@ -288,15 +327,15 @@ func (m *manager) loadOrInitEnvironment(ctx context.Context, environmentName str
 				DefaultValue: true,
 			})
 			if promptErr != nil {
-				return nil, false, fmt.Errorf("prompting to create environment '%s': %w", environmentName, promptErr)
+				return loadOrInitResult{}, fmt.Errorf("prompting to create environment '%s': %w", environmentName, promptErr)
 			}
 			if !shouldCreate {
-				return nil, false, fmt.Errorf("environment '%s' not found: %w", environmentName, err)
+				return loadOrInitResult{}, fmt.Errorf("environment '%s' not found: %w", environmentName, err)
 			}
 		case err != nil:
-			return nil, false, fmt.Errorf("loading environment '%s': %w", environmentName, err)
+			return loadOrInitResult{}, fmt.Errorf("loading environment '%s': %w", environmentName, err)
 		default:
-			return env, false, nil
+			return loadOrInitResult{env: env}, nil
 		}
 	}
 
@@ -306,11 +345,15 @@ func (m *manager) loadOrInitEnvironment(ctx context.Context, environmentName str
 	//   like us to create it.
 	// No environment name, no default environment set.
 	// Ask the user if they want to create a new environment or select an existing one
+	checkedExisting := false
+	hasExisting := false
 	if environmentName == "" {
 		envs, err := m.List(ctx)
 		if err != nil {
-			return nil, false, err
+			return loadOrInitResult{}, err
 		}
+		checkedExisting = true
+		hasExisting = len(envs) > 0
 
 		// Selection, 0 is the option to create a new environment
 		selection := 0
@@ -326,7 +369,7 @@ func (m *manager) loadOrInitEnvironment(ctx context.Context, environmentName str
 				Options: choices,
 			})
 			if err != nil {
-				return nil, false, err
+				return loadOrInitResult{}, err
 			}
 		}
 
@@ -334,13 +377,13 @@ func (m *manager) loadOrInitEnvironment(ctx context.Context, environmentName str
 			// Return an existing environment
 			env, err := m.Get(ctx, choices[selection])
 			if err != nil {
-				return nil, false, err
+				return loadOrInitResult{}, err
 			}
 			if err := m.azdContext.SetProjectState(azdcontext.ProjectState{DefaultEnvironment: env.Name()}); err != nil {
-				return nil, false, fmt.Errorf("saving default environment: %w", err)
+				return loadOrInitResult{}, fmt.Errorf("saving default environment: %w", err)
 			}
 
-			return env, false, nil
+			return loadOrInitResult{env: env}, nil
 		}
 	}
 
@@ -350,10 +393,66 @@ func (m *manager) loadOrInitEnvironment(ctx context.Context, environmentName str
 	}
 
 	if err := m.ensureValidEnvironmentName(ctx, spec); err != nil {
-		return nil, false, err
+		return loadOrInitResult{}, err
 	}
 
-	return New(spec.Name), true, nil
+	if !checkedExisting {
+		var err error
+		hasExisting, err = m.hasExistingEnvironments(ctx)
+		if err != nil {
+			return loadOrInitResult{}, fmt.Errorf("checking existing environments: %w", err)
+		}
+	}
+
+	return loadOrInitResult{
+		env:         New(spec.Name),
+		isNew:       true,
+		hasExisting: hasExisting,
+	}, nil
+}
+
+func (m *manager) hasExistingEnvironments(ctx context.Context) (bool, error) {
+	if m.azdContext == nil {
+		return false, nil
+	}
+
+	envs, err := m.List(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	return len(envs) > 0, nil
+}
+
+func (m *manager) seedFromProjectDotEnv(
+	ctx context.Context,
+	env *Environment,
+) (bool, error) {
+	values, found, err := loadProjectDotEnv(m.azdContext)
+	if err != nil || !found || len(values) == 0 {
+		return false, err
+	}
+
+	for key, value := range values {
+		env.DotenvSet(key, value)
+	}
+
+	return true, nil
+}
+
+func (m *manager) notifyDotEnvSeeded(ctx context.Context, envName string) {
+	if m.console == nil {
+		return
+	}
+
+	m.console.Message(
+		ctx,
+		fmt.Sprintf(
+			"Loaded initial environment values from '%s' into environment '%s'.",
+			DotEnvFileName,
+			envName,
+		),
+	)
 }
 
 // ConfigPath returns the path to the environment config file

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,10 +21,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupInitializeEnvTest wires an initAction with a real environment.Manager backed by
-// an isolated temp project directory so initializeEnv can be exercised end-to-end without
-// network access. The working directory is changed to the project directory so that
-// repository.InitEnvFileValues (which reads .env from the CWD) is deterministic.
+// setupInitializeEnvTest wires an initAction with a real
+// environment.Manager backed by an isolated temp project directory
+// so initializeEnv can be exercised end-to-end without network
+// access.
 func setupInitializeEnvTest(
 	t *testing.T,
 	mockContext *mocks.MockContext,
@@ -488,6 +489,96 @@ func TestInitializeEnv(t *testing.T) {
 		// Template metadata, by contrast, remains set-if-absent and must not clobber user edits.
 		require.Equal(t, "original", dotenv["USER_KEY"], "user-edited metadata must not be clobbered")
 		require.Equal(t, "templateValue", dotenv["TEMPLATE_KEY"], "absent template metadata should be added")
+	})
+
+	t.Run("FirstCreatePrecedenceFlagsOverRootDotEnvOverTemplate", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		flags := &initFlags{}
+		flags.EnvironmentName = "fresh-dev"
+		flags.location = "eastus2"
+		flags.subscription = "sub-from-flag"
+
+		action, azdCtx, _ := setupInitializeEnvTest(t, mockContext, flags)
+
+		rootDotEnv := filepath.Join(azdCtx.ProjectDirectory(), environment.DotEnvFileName)
+		rootContent := strings.Join([]string{
+			"SHARED_KEY=from-root-dotenv",
+			"DOTENV_ONLY=dotenv-val",
+			"AZURE_LOCATION=westus2",
+			"AZURE_SUBSCRIPTION_ID=sub-from-dotenv",
+			"AZURE_ENV_NAME=ignored-name",
+			"AZD_ALLOW_NON_EMPTY_FOLDER=1",
+		}, "\n") + "\n"
+		require.NoError(t, os.WriteFile(rootDotEnv, []byte(rootContent), 0600))
+
+		metadata := templates.Metadata{
+			Variables: map[string]string{
+				"SHARED_KEY":                         "from-template",
+				"TEMPLATE_ONLY":                      "template-val",
+				environment.LocationEnvVarName:       "centralus",
+				environment.SubscriptionIdEnvVarName: "sub-from-template",
+			},
+		}
+
+		env, err := action.initializeEnv(*mockContext.Context, azdCtx, metadata)
+		require.NoError(t, err)
+
+		dotenv := env.Dotenv()
+		require.Equal(t, "fresh-dev", dotenv[environment.EnvNameEnvVarName])
+		require.Equal(t, "eastus2", dotenv[environment.LocationEnvVarName])
+		require.Equal(t, "sub-from-flag", dotenv[environment.SubscriptionIdEnvVarName])
+		require.Equal(t, "from-root-dotenv", dotenv["SHARED_KEY"])
+		require.Equal(t, "dotenv-val", dotenv["DOTENV_ONLY"])
+		require.Equal(t, "template-val", dotenv["TEMPLATE_ONLY"])
+		_, hasAllow := dotenv["AZD_ALLOW_NON_EMPTY_FOLDER"]
+		require.False(t, hasAllow)
+
+		// Verify persisted state on disk.
+		reloadManager := freshEnvManager(t, mockContext, azdCtx)
+		reloaded, err := reloadManager.Get(*mockContext.Context, "fresh-dev")
+		require.NoError(t, err)
+		require.Equal(t, "from-root-dotenv", reloaded.Dotenv()["SHARED_KEY"])
+		require.Equal(t, "template-val", reloaded.Dotenv()["TEMPLATE_ONLY"])
+		require.Equal(t, "eastus2", reloaded.Dotenv()[environment.LocationEnvVarName])
+		require.Equal(t, "sub-from-flag", reloaded.Dotenv()[environment.SubscriptionIdEnvVarName])
+
+		// Original root .env must remain intact.
+		gotRoot, err := os.ReadFile(rootDotEnv)
+		require.NoError(t, err)
+		require.Equal(t, rootContent, string(gotRoot))
+
+		out := strings.Join(mockContext.Console.Output(), "\n")
+		require.Contains(
+			t,
+			out,
+			"Loaded initial environment values from '.env' into environment 'fresh-dev'.",
+		)
+	})
+
+	t.Run("FirstCreateFromSubdirUsesProjectRootDotEnv", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		flags := &initFlags{}
+		flags.EnvironmentName = "fresh-dev"
+
+		action, azdCtx, _ := setupInitializeEnvTest(t, mockContext, flags)
+
+		subDir := filepath.Join(azdCtx.ProjectDirectory(), "src", "api")
+		require.NoError(t, os.MkdirAll(subDir, 0700))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(azdCtx.ProjectDirectory(), environment.DotEnvFileName),
+			[]byte("ORIGIN=root\n"),
+			0600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(subDir, environment.DotEnvFileName),
+			[]byte("ORIGIN=subdir\n"),
+			0600,
+		))
+		t.Chdir(subDir)
+
+		env, err := action.initializeEnv(*mockContext.Context, azdCtx, templates.Metadata{})
+		require.NoError(t, err)
+		require.Equal(t, "root", env.Dotenv()["ORIGIN"])
 	})
 }
 

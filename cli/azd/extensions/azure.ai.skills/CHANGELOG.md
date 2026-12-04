@@ -1,5 +1,11 @@
 # Release History
 
+## 1.0.1 (2026-12-03)
+
+### Other Changes
+
+- [[#10846]](https://github.com/Azure/azure-dev/pull/10846) Update Foundry project access preparation and RBAC error remediation to use the shared Foundry access module.
+
 ## 1.0.0 (2026-11-05)
 
 ### Other Changes

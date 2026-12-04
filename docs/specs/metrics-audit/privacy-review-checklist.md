@@ -95,6 +95,51 @@ Existing global command metadata and telemetry opt-out behavior are unchanged.
 Help and flag-parser failures do not execute the action; action-level validation failures record `failed` with zero counts.
 A maintainer must assess approval coverage before rollout. This records the proposed scope, not completed approval.
 
+## Recorded scope for hosted-agent memory snapshots
+
+Field registration alone does not enable collection. Runtime emission requires
+an Agents extension version that implements this contract.
+
+The existing `agent.phase.completed` includes the fixed marker
+`ext.agent.memory.snapshot=true` only for resolved hosted provider Deploy attempts
+with snapshots explicitly enabled. It is classified `SystemMetadata` /
+`FeatureInsight`, endpoint `N/A`, not hashed and not a measurement. Disabled,
+unspecified, unresolved or non-hosted definitions, context events, other phases
+and steps omit the marker. No `false`, `unset` or `unknown` value is collected.
+Result, duration and invocation-local attempt ID remain the existing phase fields
+on that same event. No extra result event, RPC, queue, exporter, client or lifecycle
+hook is added. No new error-code field is collected.
+
+No agent names, versions, service names, request IDs, paths, URLs, credentials,
+or configuration contents are introduced. Outcomes belong to individual deployment
+attempts, not unique users or the whole command. Snapshot capture or restore is
+not measured, and missing markers do not mean disabled. Timeout/cancellation leave the backend outcome
+unknown. Request termination state/cause is used for errored hosted returns
+without replacing the original error. Existing phase reporting boundaries,
+one-second budget and best-effort loss remain applicable; missing events do not
+prove non-execution or define a complete deployment-success denominator.
+
+The official-source gate, opt-out and shared event budget remain unchanged.
+No core shutdown protocol is added. A maintainer must assess approval coverage;
+this records the proposed scope, not completed approval. Destination/query
+validation remains pending before rollout.
+
+## Recorded scope for BYO AKS provisioning
+
+Field registration alone does not emit; runtime collection requires an `azure.ai.projects` release implementing this contract.
+`azure.ai.projects` emits one dedicated `ext.usage` adoption event (`extension.event=agent.hosting.selected`) with one bounded enum attribute:
+
+| Field | Classification / purpose | Proposed handling |
+|-------|--------------------------|-------------------|
+| `ext.agent.hosting.mode` | SystemMetadata / FeatureInsight | Bounded string enum (`byo_aks`), endpoint `N/A`, not hashed, not a measurement |
+
+Emitted once per Foundry provision `Deploy` after template-source resolution when effective `agentHosting.enabled=true` is resolved from `azure.yaml`, `$ref` service definitions, or on-disk deployment parameters, before `Deploy`-time validation (ACR checks, the `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS` preview gate, on-disk resource-ID checks), preflight checks, and ARM deployment.
+Failures before `Deploy` template-source resolution (including `Initialize`/synthesis validation for invalid `azure.yaml`/`$ref` hosting IDs, brownfield `endpoint` + `agentHosting`, or embedded ACR/network conflicts, pre-provision checks, and template resolution failures) do not emit `agent.hosting.selected`.
+Also excluded on `Preview` (`azd provision --preview`), non-BYO projects, outdated on-disk templates missing `agentHosting`, `enabled=false` parameter overrides, and malformed `agentHosting` inputs.
+Correlate outcomes on `operation_Id` with `cmd.provision`, `cmd.up`, or `agent.phase.completed` (plus host `machine.id`), and container packaging with `agent.context.resolved` (`ext.agent.container.mode`).
+No cluster IDs, managed identity IDs, storage account IDs, ACR names, endpoints, file paths, error text, outcomes, or PII are emitted.
+A maintainer must assess approval coverage before rollout. This records the proposed scope, not completed approval.
+
 ## Related references
 
 | Need | Reference |

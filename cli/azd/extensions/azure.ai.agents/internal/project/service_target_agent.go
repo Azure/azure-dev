@@ -46,7 +46,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v2"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v3"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/fatih/color"
@@ -1685,6 +1685,7 @@ func (p *AgentServiceTargetProvider) Deploy(
 				"use a supported kind: 'hosted'",
 			)
 		}
+		timing.MemorySnapshot(agentDef.EnableMemorySnapshot)
 		if err := validateEnvironmentVariableNames(
 			serviceConfig.GetEnvironment(),
 			agentDef.EnvironmentVariables,
@@ -1720,6 +1721,14 @@ func (p *AgentServiceTargetProvider) Deploy(
 	azdEnv := make(map[string]string, len(resp.KeyValues))
 	for _, kval := range resp.KeyValues {
 		azdEnv[kval.Key] = kval.Value
+	}
+	if rawEndpoint, ok := azdEnv["FOUNDRY_PROJECT_ENDPOINT"]; ok {
+		trimmed := strings.TrimSpace(rawEndpoint)
+		if normalized, err := validateDeployProjectEndpoint(trimmed); err == nil {
+			azdEnv["FOUNDRY_PROJECT_ENDPOINT"] = normalized
+		} else {
+			azdEnv["FOUNDRY_PROJECT_ENDPOINT"] = trimmed
+		}
 	}
 	p.dependencyEnv = azdEnv
 	endConfiguration()
@@ -2048,13 +2057,17 @@ func (p *AgentServiceTargetProvider) provisionMemoryStores(
 		return err
 	}
 
-	if projectEndpoint == "" {
+	if strings.TrimSpace(projectEndpoint) == "" {
 		return exterrors.Dependency(
 			exterrors.CodeMissingAiProjectEndpoint,
 			"cannot provision memory stores: the Foundry project endpoint is not set",
 			"run 'azd provision' or connect to an existing project via "+
 				"'azd ai agent init --project-id <resource-id>'",
 		)
+	}
+	projectEndpoint, err := validateDeployProjectEndpoint(projectEndpoint)
+	if err != nil {
+		return err
 	}
 
 	client := azure.NewFoundryMemoryStoreClient(projectEndpoint, p.credential)
@@ -2289,6 +2302,7 @@ func (p *AgentServiceTargetProvider) shouldSkipACRForEnvironment(ctx context.Con
 // deployPrepResult holds the common outputs from prepareDeploy, used by both
 // container and code deploy paths.
 type deployPrepResult struct {
+	projectEndpoint string
 	resolvedEnvVars map[string]string
 	request         *agent_api.CreateAgentRequest
 	protocols       []agent_yaml.ProtocolVersionRecord
@@ -2316,6 +2330,27 @@ func writeExistingAgentVersionWarningIfPresent(
 	return false
 }
 
+// validateDeployProjectEndpoint checks FOUNDRY_PROJECT_ENDPOINT is
+// https:// with a host and strips userinfo, query, fragment, and /.
+func validateDeployProjectEndpoint(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Opaque != "" ||
+		!strings.EqualFold(parsed.Scheme, "https") ||
+		parsed.Hostname() == "" {
+		return "", exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL",
+			"check FOUNDRY_PROJECT_ENDPOINT and ensure it starts with https://",
+		)
+	}
+	normalized := &url.URL{
+		Scheme: strings.ToLower(parsed.Scheme),
+		Host:   strings.ToLower(parsed.Host),
+	}
+	return normalized.String() + strings.TrimRight(parsed.EscapedPath(), "/"), nil
+}
+
 // prepareDeploy handles the common pre-deploy logic shared by container and code
 // deploy: endpoint validation, environment variable resolution, service config
 // parsing, and API request building. The caller provides extra build options
@@ -2326,18 +2361,23 @@ func (p *AgentServiceTargetProvider) prepareDeploy(
 	azdEnv map[string]string,
 	extraOptions []agent_yaml.AgentBuildOption,
 ) (*deployPrepResult, error) {
-	if azdEnv["FOUNDRY_PROJECT_ENDPOINT"] == "" {
+	projectEndpoint := azdEnv["FOUNDRY_PROJECT_ENDPOINT"]
+	if strings.TrimSpace(projectEndpoint) == "" {
 		return nil, exterrors.Dependency(
 			exterrors.CodeMissingAiProjectEndpoint,
 			"FOUNDRY_PROJECT_ENDPOINT is required: environment variable was not found in the current azd environment",
 			"run 'azd provision' or connect to an existing project via 'azd ai agent init --project-id <resource-id>'",
 		)
 	}
+	projectEndpoint, err := validateDeployProjectEndpoint(projectEndpoint)
+	if err != nil {
+		return nil, err
+	}
 
 	if p.agentDefinitionPath != "" {
 		_, _ = fmt.Fprintf(os.Stderr, "Loaded configuration from: %s\n", p.agentDefinitionPath)
 	}
-	_, _ = fmt.Fprintf(os.Stderr, "Using endpoint: %s\n", azdEnv["FOUNDRY_PROJECT_ENDPOINT"])
+	_, _ = fmt.Fprintf(os.Stderr, "Using endpoint: %s\n", exterrors.RedactURL(projectEndpoint))
 	_, _ = fmt.Fprintf(os.Stderr, "Agent Name: %s\n", agentDef.Name)
 
 	// Seed core-expanded values before resolving legacy variables.
@@ -2361,7 +2401,12 @@ func (p *AgentServiceTargetProvider) prepareDeploy(
 
 	warnDeprecatedScaleSettings(ServiceConfigProps(serviceConfig))
 	WarnOrphanedConfigEnv(serviceConfig)
-	return prepareDeployRequest(serviceConfig, agentDef, resolvedEnvVars, extraOptions)
+	prep, err := prepareDeployRequest(serviceConfig, agentDef, resolvedEnvVars, extraOptions)
+	if err != nil {
+		return nil, err
+	}
+	prep.projectEndpoint = projectEndpoint
+	return prep, nil
 }
 
 // prepareDeployRequest normalizes the request without output, I/O, or state changes.
@@ -2481,8 +2526,12 @@ func (p *AgentServiceTargetProvider) patchAgentEndpointFields(
 		return nil
 	}
 
+	projectEndpoint, err := validateDeployProjectEndpoint(azdEnv["FOUNDRY_PROJECT_ENDPOINT"])
+	if err != nil {
+		return err
+	}
 	agentClient := agent_api.NewAgentClient(
-		azdEnv["FOUNDRY_PROJECT_ENDPOINT"],
+		projectEndpoint,
 		p.credential,
 	)
 
@@ -2491,7 +2540,7 @@ func (p *AgentServiceTargetProvider) patchAgentEndpointFields(
 		AgentCard:     agentCard,
 	}
 
-	_, err := agentClient.PatchAgent(ctx, agentName, patchRequest, agent_api.AgentEndpointAPIVersion)
+	_, err = agentClient.PatchAgent(ctx, agentName, patchRequest, agent_api.AgentEndpointAPIVersion)
 	if err != nil {
 		return exterrors.ServiceFromAzure(err, exterrors.OpUpdateAgent)
 	}
@@ -2737,13 +2786,17 @@ func (p *AgentServiceTargetProvider) deployVoiceAgent(
 	}
 
 	projectEndpoint := azdEnv["FOUNDRY_PROJECT_ENDPOINT"]
-	if projectEndpoint == "" {
+	if strings.TrimSpace(projectEndpoint) == "" {
 		return nil, exterrors.Dependency(
 			exterrors.CodeMissingAiProjectEndpoint,
 			"cannot deploy voice agent: the Foundry project endpoint is not set",
 			"run 'azd provision' or connect to an existing project via "+
 				"'azd ai agent init --project-id <resource-id>'",
 		)
+	}
+	projectEndpoint, err = validateDeployProjectEndpoint(projectEndpoint)
+	if err != nil {
+		return nil, err
 	}
 
 	agentClient := agent_api.NewAgentClient(projectEndpoint, p.credential)
@@ -3884,18 +3937,13 @@ func (p *AgentServiceTargetProvider) packageCodeDeploy(ctx context.Context, serv
 	// Check runtime and dependency resolution for dotnet bundled mode
 	if agentDef, isHosted, err := p.loadContainerAgentDefinition(); err == nil && isHosted &&
 		agentDef.CodeConfiguration != nil {
-		isDotnet := strings.HasPrefix(agentDef.CodeConfiguration.Runtime, "dotnet_")
-		isBundled := false // default is remote_build (matches promptCodeConfig and deployHostedCodeAgent defaults)
-		if agentDef.CodeConfiguration.DependencyResolution != nil {
-			isBundled = *agentDef.CodeConfiguration.DependencyResolution == "bundled"
-		}
-		if isDotnet && isBundled {
+		if isDotnetBundled(agentDef.CodeConfiguration) {
 			return p.packageDotnetBundled(srcDir)
 		}
 
 		// Python bundled: validate that dependencies are installed in srcDir
 		isPython := strings.HasPrefix(agentDef.CodeConfiguration.Runtime, "python_")
-		if isPython && isBundled {
+		if isPython && isBundled(agentDef.CodeConfiguration) {
 			if err := validatePythonBundledDeps(srcDir); err != nil {
 				return "", "", err
 			}
@@ -3903,6 +3951,18 @@ func (p *AgentServiceTargetProvider) packageCodeDeploy(ctx context.Context, serv
 	}
 
 	return zipSourceDir(ctx, srcDir)
+}
+
+// isBundled reports whether code deploy ships dependencies installed locally. The
+// default is remote_build (matches promptCodeConfig and deployHostedCodeAgent defaults).
+func isBundled(codeConfig *agent_yaml.CodeConfiguration) bool {
+	return codeConfig.DependencyResolution != nil && *codeConfig.DependencyResolution == "bundled"
+}
+
+// isDotnetBundled reports whether code deploy packages `dotnet publish` output instead
+// of the service directory, in which case .agentignore does not apply.
+func isDotnetBundled(codeConfig *agent_yaml.CodeConfiguration) bool {
+	return strings.HasPrefix(codeConfig.Runtime, "dotnet_") && isBundled(codeConfig)
 }
 
 // zipSourceDir creates a ZIP archive of srcDir honoring .agentignore, writes it to a
@@ -3939,48 +3999,7 @@ func zipSourceDir(ctx context.Context, srcDir string) (string, string, error) {
 	multiWriter := io.MultiWriter(tmpFile, hasher)
 	zipWriter := zip.NewWriter(multiWriter)
 
-	err = filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Get relative path
-		relPath, err := filepath.Rel(srcDir, path)
-		if err != nil {
-			return err
-		}
-
-		// Skip root
-		if relPath == "." {
-			return nil
-		}
-
-		// Normalize to forward slashes for ZIP
-		relPath = filepath.ToSlash(relPath)
-
-		// Skip symlinked directories to avoid traversing outside the project root
-		if d.IsDir() && d.Type()&fs.ModeSymlink != 0 {
-			return filepath.SkipDir
-		}
-
-		// Check directory exclusions
-		if d.IsDir() {
-			if ignoreMatcher.ShouldExclude(relPath, true) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		// Skip symlinks to avoid including files outside the agent directory
-		if d.Type()&fs.ModeSymlink != 0 {
-			return nil
-		}
-
-		// Check file exclusions
-		if ignoreMatcher.ShouldExclude(relPath, false) {
-			return nil
-		}
-
+	err = walkCodePackageFiles(srcDir, ignoreMatcher, func(path, relPath string) error {
 		// Add file to ZIP
 		fileData, err := os.ReadFile(path) //nolint:gosec // path is constructed from filepath.WalkDir within the service directory
 		if err != nil {
@@ -4310,7 +4329,7 @@ func (p *AgentServiceTargetProvider) deployHostedCodeAgent(
 
 	// Create agent client
 	agentClient := agent_api.NewAgentClient(
-		azdEnv["FOUNDRY_PROJECT_ENDPOINT"],
+		prep.projectEndpoint,
 		p.credential,
 	)
 
@@ -4331,7 +4350,7 @@ func (p *AgentServiceTargetProvider) deployHostedCodeAgent(
 	if getErr != nil {
 		// Only fall back to create on 404; classify every other service response.
 		if respErr, ok := errors.AsType[*azcore.ResponseError](getErr); !ok || respErr.StatusCode != http.StatusNotFound {
-			return nil, exterrors.ServiceFromAzure(getErr, exterrors.OpCreateAgent)
+			return nil, exterrors.ServiceFromAzure(getErr, exterrors.OpGetAgent)
 		}
 		// Agent doesn't exist — create
 		progress("Creating new agent from code package")
@@ -4545,8 +4564,7 @@ func augmentDeployNote(state *nextstep.State, artifacts []*azdext.Artifact, proj
 // final endpoint artifact only; scanning from the end keeps this in
 // sync should the convention shift to multi-note artifacts in future.
 func lastNoteArtifact(artifacts []*azdext.Artifact) *azdext.Artifact {
-	for i := len(artifacts) - 1; i >= 0; i-- {
-		a := artifacts[i]
+	for _, a := range slices.Backward(artifacts) {
 		if a == nil || a.Metadata == nil {
 			continue
 		}
@@ -4964,8 +4982,12 @@ func (p *AgentServiceTargetProvider) createAgent(
 	defer phasetelemetry.Start(ctx, phasetelemetry.AgentCreateOrUpdate)()
 
 	// Create agent client
+	projectEndpoint, err := validateDeployProjectEndpoint(azdEnv["FOUNDRY_PROJECT_ENDPOINT"])
+	if err != nil {
+		return nil, err
+	}
 	agentClient := agent_api.NewAgentClient(
-		azdEnv["FOUNDRY_PROJECT_ENDPOINT"],
+		projectEndpoint,
 		p.credential,
 	)
 
@@ -5014,7 +5036,7 @@ func reconcileCreateRequestWithDeployedDigitalWorkerType(
 	if getErr != nil {
 		if respErr, ok := errors.AsType[*azcore.ResponseError](getErr); !ok ||
 			respErr.StatusCode != http.StatusNotFound {
-			return false, exterrors.ServiceFromAzure(getErr, exterrors.OpCreateAgent)
+			return false, exterrors.ServiceFromAzure(getErr, exterrors.OpGetAgent)
 		}
 		return false, nil
 	}

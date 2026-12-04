@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -15,18 +16,22 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"azureaiagent/internal/cmd/nextstep"
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/featureflags"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/botservice"
 	"azureaiagent/internal/pkg/envkey"
+	"azureaiagent/internal/pkg/recordproxy"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/braydonk/yaml"
 	"github.com/stretchr/testify/require"
@@ -3228,6 +3233,9 @@ func newEnvTestClient(
 	azdext.RegisterEnvironmentServiceServer(srv, envSrv)
 	if len(projectSrvs) > 0 && projectSrvs[0] != nil {
 		azdext.RegisterProjectServiceServer(srv, projectSrvs[0])
+		if telemetrySrv, ok := projectSrvs[0].(azdext.TelemetryServiceServer); ok {
+			azdext.RegisterTelemetryServiceServer(srv, telemetrySrv)
+		}
 	}
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -3246,6 +3254,157 @@ func newEnvTestClient(
 	t.Cleanup(func() { client.Close() })
 
 	return client
+}
+
+type snapshotPhaseProjectServer struct {
+	stubProjectServer
+	azdext.UnimplementedTelemetryServiceServer
+	mu       sync.Mutex
+	requests []*azdext.ReportUsageRequest
+}
+
+func (server *snapshotPhaseProjectServer) ReportUsage(
+	_ context.Context, request *azdext.ReportUsageRequest,
+) (*azdext.ReportUsageResponse, error) {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	server.requests = append(server.requests, request)
+	return &azdext.ReportUsageResponse{Accepted: false}, nil
+}
+
+type snapshotPhaseEnvironmentServer struct {
+	stubEnvServer
+}
+
+func (server *snapshotPhaseEnvironmentServer) GetCurrent(
+	context.Context, *azdext.EmptyRequest,
+) (*azdext.EnvironmentResponse, error) {
+	return &azdext.EnvironmentResponse{Environment: &azdext.Environment{Name: "test"}}, nil
+}
+
+func (server *snapshotPhaseEnvironmentServer) GetConfig(
+	context.Context, *azdext.GetConfigRequest,
+) (*azdext.GetConfigResponse, error) {
+	return &azdext.GetConfigResponse{}, nil
+}
+
+func (server *snapshotPhaseEnvironmentServer) GetValues(
+	context.Context, *azdext.GetEnvironmentRequest,
+) (*azdext.KeyValueListResponse, error) {
+	values := make([]*azdext.KeyValue, 0, len(server.values))
+	for key, value := range server.values {
+		values = append(values, &azdext.KeyValue{Key: key, Value: value})
+	}
+	return &azdext.KeyValueListResponse{KeyValues: values}, nil
+}
+
+func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
+	t.Setenv(featureflags.MemorySnapshot.EnvVar, "true")
+	t.Setenv("AGENT_DEFINITION_PATH", "")
+	resourceID, err := arm.ParseResourceID("/subscriptions/sub/resourceGroups/rg/providers/" +
+		"Microsoft.CognitiveServices/accounts/account/projects/project")
+	require.NoError(t, err)
+	transport := recordproxy.Transport
+	t.Cleanup(func() { recordproxy.Transport = transport })
+	recordproxy.Transport = hostedResourceErrorTransport(func(request *http.Request) (*http.Response, error) {
+		code, body := http.StatusOK, `{"name":"worker","version":"1","status":"active"}`
+		if request.Method == http.MethodGet && !strings.Contains(request.URL.Path, "/versions/") {
+			code, body = http.StatusNotFound, `{"error":{"code":"not_found"}}`
+		}
+		return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+	})
+	for _, test := range []struct {
+		name       string
+		properties map[string]any
+		definition string
+		previewOff bool
+		invalidEnv bool
+		prompt     bool
+		wantMarker bool
+		wantError  string
+	}{
+		{name: "unspecified"},
+		{name: "disabled", properties: map[string]any{"enableMemorySnapshot": false}},
+		{name: "enabled", properties: map[string]any{"enableMemorySnapshot": true}, wantMarker: true},
+		{name: "failure after resolution", properties: map[string]any{"enableMemorySnapshot": true},
+			invalidEnv: true, wantMarker: true, wantError: "INVALID-NAME"},
+		{name: "preview disabled", properties: map[string]any{"enableMemorySnapshot": true},
+			previewOff: true, wantError: featureflags.MemorySnapshot.ID},
+		{name: "unresolved definition", properties: map[string]any{"$ref": "./missing.yaml"}, wantError: "missing.yaml"},
+		{name: "prompt deployment", prompt: true, wantError: "FOUNDRY_PROJECT_ENDPOINT"},
+		{name: "reference overridden to disabled",
+			properties: map[string]any{"$ref": "./definition.yaml", "enableMemorySnapshot": false},
+			definition: "kind: hosted\nname: worker\nenableMemorySnapshot: true\n" +
+				"protocols:\n  - protocol: responses\n    version: '1.0.0'\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.previewOff {
+				t.Setenv(featureflags.MemorySnapshot.EnvVar, "false")
+			}
+			root := t.TempDir()
+			if test.definition != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "definition.yaml"), []byte(test.definition), 0o600))
+			}
+			recorder := &snapshotPhaseProjectServer{stubProjectServer: stubProjectServer{
+				project: &azdext.ProjectConfig{Path: root},
+			}}
+			env := &snapshotPhaseEnvironmentServer{stubEnvServer: stubEnvServer{values: map[string]string{
+				"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_AI_PROJECT_ID": resourceID.String(),
+				"AZURE_LOCATION": "eastus",
+			}}}
+			if test.prompt {
+				env.values["FOUNDRY_PROJECT_ENDPOINT"] = "not-a-url"
+			}
+			client := newEnvTestClient(t, env, recorder)
+			provider := &AgentServiceTargetProvider{azdClient: client, projectPath: root, deployContextReady: true,
+				credential: hostedResourceErrorCredential{}, foundryProject: resourceID, env: &azdext.Environment{Name: "test"}}
+			definition := map[string]any{"kind": "hosted", "name": "worker",
+				"protocols": []any{map[string]any{"protocol": "responses", "version": "1.0.0"}}}
+			if test.prompt {
+				definition = map[string]any{"kind": "prompt", "name": "worker", "model": "model", "instructions": "Help."}
+			} else if _, fromRef := test.properties["$ref"]; fromRef {
+				definition = map[string]any{}
+			}
+			maps.Copy(definition, test.properties)
+			service := &azdext.ServiceConfig{Name: "agent", Host: "azure.ai.agent",
+				AdditionalProperties: mustStruct(t, definition)}
+			if test.invalidEnv {
+				service.Environment = map[string]string{"INVALID-NAME": "value"}
+			}
+			result, deploymentErr := provider.Deploy(t.Context(), service,
+				&azdext.ServiceContext{Publish: []*azdext.Artifact{{Kind: azdext.ArtifactKind_ARTIFACT_KIND_CONTAINER,
+					LocationKind: azdext.LocationKind_LOCATION_KIND_REMOTE, Location: "registry.example/agent:latest"}}},
+				nil, func(string) {})
+			want := "success"
+			if test.wantError != "" {
+				want = "error"
+				require.ErrorContains(t, deploymentErr, test.wantError)
+			} else {
+				require.NoError(t, deploymentErr)
+				require.NotNil(t, result)
+			}
+			recorder.mu.Lock()
+			defer recorder.mu.Unlock()
+			completed := 0
+			for _, request := range recorder.requests {
+				if request.EventName != "agent.phase.completed" {
+					require.NotContains(t, request.Attributes, "agent.memory.snapshot")
+					continue
+				}
+				completed++
+				if test.wantMarker {
+					require.Equal(t, "true", request.Attributes["agent.memory.snapshot"])
+				} else {
+					require.NotContains(t, request.Attributes, "agent.memory.snapshot")
+				}
+				require.Equal(t, want, request.Attributes["agent.phase.outcome"])
+				require.NotEmpty(t, request.Attributes["agent.phase.attempt_id"])
+				require.Contains(t, request.Attributes, "agent.phase.duration_ms")
+			}
+			require.Equal(t, 1, completed)
+		})
+	}
 }
 
 func TestRegisterAgentEnvironmentVariables(t *testing.T) {
@@ -6208,42 +6367,85 @@ func TestEndpoints_GPTLiveUsesPersistedLiveEndpoint(t *testing.T) {
 func TestEndpoints_PromptRootRef_ValidatesConventionsBesideDefinition(t *testing.T) {
 	t.Parallel()
 
-	projectRoot := t.TempDir()
-	serviceDir := filepath.Join(projectRoot, "src", "prompt")
-	definitionDir := filepath.Join(projectRoot, "definitions")
-	skillDir := filepath.Join(definitionDir, "skills", "invalid-skill")
-	require.NoError(t, os.MkdirAll(serviceDir, 0o750))
-	require.NoError(t, os.MkdirAll(skillDir, 0o750))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(definitionDir, "agent.yaml"),
-		[]byte("kind: prompt\nname: my-prompt\ninstructions: Help the user.\n"),
-		0o600,
-	))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(skillDir, "SKILL.md"),
-		[]byte("---\nname: invalid-skill\n---\nMissing a description.\n"),
-		0o600,
-	))
+	t.Run("conflicting skill versions are rejected", func(t *testing.T) {
+		t.Parallel()
 
-	client := newEndpointsTestClient(t, projectRoot, map[string]string{
-		"FOUNDRY_PROJECT_ENDPOINT": "https://proj.services.ai.azure.com",
-		"AGENT_PROMPT_NAME":        "my-prompt",
-		"AGENT_PROMPT_VERSION":     "1",
+		projectRoot := t.TempDir()
+		serviceDir := filepath.Join(projectRoot, "src", "prompt")
+		definitionDir := filepath.Join(projectRoot, "definitions")
+		require.NoError(t, os.MkdirAll(serviceDir, 0o750))
+		require.NoError(t, os.MkdirAll(definitionDir, 0o750))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(definitionDir, "agent.yaml"),
+			[]byte(
+				"kind: prompt\nname: my-prompt\nmodel: gpt-4.1-mini\ninstructions: Help the user.\n"+
+					"skills:\n  - name: invalid-skill\n    version: \"1\"\n  - name: invalid-skill\n    version: \"2\"\n",
+			),
+			0o600,
+		))
+
+		client := newEndpointsTestClient(t, projectRoot, map[string]string{
+			"FOUNDRY_PROJECT_ENDPOINT": "https://proj.services.ai.azure.com",
+			"AGENT_PROMPT_NAME":        "my-prompt",
+			"AGENT_PROMPT_VERSION":     "1",
+		})
+		provider := &AgentServiceTargetProvider{azdClient: client}
+		service := &azdext.ServiceConfig{
+			Name: "prompt", Host: foundryAgentHost, RelativePath: "src/prompt",
+			AdditionalProperties: mustStruct(t, map[string]any{"$ref": "definitions/agent.yaml"}),
+		}
+
+		require.NoError(t, provider.Initialize(t.Context(), service))
+		require.False(t, serviceConfigHasRef(service))
+
+		_, err := provider.Endpoints(t.Context(), service, nil)
+		localErr, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok)
+		require.Equal(t, exterrors.CodeInvalidAgentManifest, localErr.Code)
+		require.ErrorContains(t, err, `conflicting authored versions "1" and "2"`)
 	})
-	provider := &AgentServiceTargetProvider{azdClient: client}
-	service := &azdext.ServiceConfig{
-		Name: "prompt", Host: foundryAgentHost, RelativePath: "src/prompt",
-		AdditionalProperties: mustStruct(t, map[string]any{"$ref": "definitions/agent.yaml"}),
-	}
 
-	require.NoError(t, provider.Initialize(t.Context(), service))
-	require.False(t, serviceConfigHasRef(service))
+	t.Run("local skills folder is ignored", func(t *testing.T) {
+		t.Parallel()
 
-	_, err := provider.Endpoints(t.Context(), service, nil)
-	localErr, ok := errors.AsType[*azdext.LocalError](err)
-	require.True(t, ok)
-	require.Equal(t, exterrors.CodeInvalidAgentManifest, localErr.Code)
-	require.ErrorContains(t, err, "description")
+		projectRoot := t.TempDir()
+		serviceDir := filepath.Join(projectRoot, "src", "prompt")
+		definitionDir := filepath.Join(projectRoot, "definitions")
+		skillDir := filepath.Join(definitionDir, "skills", "invalid-skill")
+		require.NoError(t, os.MkdirAll(serviceDir, 0o750))
+		require.NoError(t, os.MkdirAll(skillDir, 0o750))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(definitionDir, "agent.yaml"),
+			[]byte("kind: prompt\nname: my-prompt\nmodel: gpt-4.1-mini\ninstructions: Help the user.\nskills:\n  - invalid-skill\n"),
+			0o600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(skillDir, "SKILL.md"),
+			[]byte("---\nname: invalid-skill\n---\nMissing a description.\n"),
+			0o600,
+		))
+
+		const projectEndpoint = "https://proj.services.ai.azure.com/api/projects/project"
+		const endpoint = projectEndpoint + "/agents/my-prompt/endpoint/protocols/openai/responses?api-version=v1"
+		client := newEndpointsTestClient(t, projectRoot, map[string]string{
+			"FOUNDRY_PROJECT_ENDPOINT":             projectEndpoint,
+			"AGENT_PROMPT_NAME":                    "my-prompt",
+			"AGENT_PROMPT_VERSION":                 "1",
+			"AGENT_PROMPT_ENDPOINT":                endpoint,
+			"AGENT_PROMPT_PROJECT_ENDPOINT":        projectEndpoint,
+			"AGENT_PROMPT_PROMPT_ENDPOINT_VERSION": promptEndpointSnapshotVersion,
+		})
+		provider := &AgentServiceTargetProvider{azdClient: client}
+		service := &azdext.ServiceConfig{
+			Name: "prompt", Host: foundryAgentHost, RelativePath: "src/prompt",
+			AdditionalProperties: mustStruct(t, map[string]any{"$ref": "definitions/agent.yaml"}),
+		}
+
+		require.NoError(t, provider.Initialize(t.Context(), service))
+		got, err := provider.Endpoints(t.Context(), service, nil)
+		require.NoError(t, err)
+		require.Equal(t, []string{endpoint}, got)
+	})
 }
 
 func TestEndpoints_RootRefPreservesSiblingKindOverride(t *testing.T) {

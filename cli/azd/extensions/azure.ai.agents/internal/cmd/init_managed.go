@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,7 +148,7 @@ func runInitManaged(
 		model = deployment.Name
 	}
 	if strings.TrimSpace(model) == "" {
-		model, err = promptManagedAgentModel(ctx, azdClient, flags)
+		model, err = resolveDeferredManagedAgentModel(flags)
 		if err != nil {
 			return err
 		}
@@ -181,13 +182,13 @@ func runInitManaged(
 		return err
 	}
 
-	// Connections and skills live on sibling services, while project
+	// Connections, skills, and toolboxes live on sibling services, while project
 	// authoring is delegated to the projects extension.
 	var deployments []project.Deployment
 	if deployment != nil && provisionDeployment {
 		deployments = []project.Deployment{*deployment}
 	}
-	resources, err := promptResourceServices(ctx, azdClient, &promptAgent, serviceSourceDir, serviceRelPath)
+	resources, err := promptResourceServices(ctx, azdClient, &promptAgent)
 	if err != nil {
 		return err
 	}
@@ -221,6 +222,11 @@ func runInitManaged(
 	); err != nil {
 		return err
 	}
+	if err := updatePendingModelDeploymentSignal(
+		ctx, azdClient, env.Name, deployment != nil, provisionDeployment,
+	); err != nil {
+		log.Printf("warning: failed to update model deployment provision signal: %v", err)
+	}
 	if _, err := emitResourceServices(
 		ctx, azdClient, agentName,
 		resources,
@@ -238,7 +244,10 @@ func runInitManaged(
 
 	warnInitPromptPolicyIfBlocked(ctx, credential, foundryProject, &promptAgent, deployment)
 
-	printManagedInitSummary(agentName, model, harness, serviceRelPath, projectTargetDir, existingProject, &settings)
+	needsProvision := foundryProject == nil || provisionDeployment
+	printManagedInitSummary(
+		agentName, model, harness, serviceRelPath, projectTargetDir, existingProject, &settings, needsProvision,
+	)
 	return nil
 }
 
@@ -456,97 +465,20 @@ func promptManagedAgentDescription(
 	return strings.TrimSpace(resp.Value), nil
 }
 
-// promptManagedAgentModelChoices is the curated list of common Foundry chat
-// models offered in the guided model prompt. The first entry is the default
-// selection. A final "custom" option lets the user enter any deployment name.
-var promptManagedAgentModelChoices = []string{
-	"gpt-4.1-mini",
-	"gpt-4.1",
-	"gpt-4.1-nano",
-	"gpt-4o",
-	"gpt-4o-mini",
-	"o4-mini",
-}
-
-// promptManagedAgentModel asks which model deployment the agent should call.
-// Unlike a bare text field, it offers a curated list of common models plus a
-// "custom" escape hatch — a guided experience closer to the hosted model
-// selection. --model-deployment, --model, a manifest model, or --no-prompt all
-// bypass the prompt.
-//
-// This is only reached when the guided Foundry resolution did not produce a
-// deployment (for example when the target project could not be resolved), so it
-// records the model name without provisioning anything.
-func promptManagedAgentModel(
-	ctx context.Context,
-	azdClient *azdext.AzdClient,
-	flags *initFlags,
-) (string, error) {
-	if strings.TrimSpace(flags.modelDeployment) != "" {
-		return strings.TrimSpace(flags.modelDeployment), nil
+// resolveDeferredManagedAgentModel resolves the model name from CLI flags when
+// guided Foundry resolution deferred Azure setup under --no-prompt.
+func resolveDeferredManagedAgentModel(flags *initFlags) (string, error) {
+	if deploymentName := strings.TrimSpace(flags.modelDeployment); deploymentName != "" {
+		return deploymentName, nil
 	}
-	if strings.TrimSpace(flags.model) != "" {
-		return strings.TrimSpace(flags.model), nil
+	if modelName := strings.TrimSpace(flags.model); modelName != "" {
+		return modelName, nil
 	}
-	if flags.noPrompt {
-		return "", exterrors.Validation(
-			exterrors.CodeInvalidParameter,
-			"--model or --model-deployment is required in non-interactive mode for prompt agents",
-			"pass --model <model-name> or --model-deployment <deployment-name> on the command line",
-		)
-	}
-
-	const customLabel = "Enter a custom model deployment name"
-	choices := make([]*azdext.SelectChoice, 0, len(promptManagedAgentModelChoices)+1)
-	for _, m := range promptManagedAgentModelChoices {
-		choices = append(choices, &azdext.SelectChoice{Label: m, Value: m})
-	}
-	choices = append(choices, &azdext.SelectChoice{Label: customLabel, Value: customLabel})
-
-	defaultIndex := int32(0)
-	selectResp, err := azdClient.Prompt().Select(ctx, &azdext.SelectRequest{
-		Options: &azdext.SelectOptions{
-			Message:       "Select the model deployment your agent will call",
-			Choices:       choices,
-			SelectedIndex: &defaultIndex,
-			HelpMessage: "The name of a model deployment in your Foundry project. " +
-				"Provision it with `azd up`, or pick an existing deployment name.",
-		},
-	})
-	if err != nil {
-		if exterrors.IsCancellation(err) {
-			return "", exterrors.Cancelled("model selection was cancelled")
-		}
-		return "", fmt.Errorf("prompting for model: %w", err)
-	}
-
-	selected := choices[*selectResp.Value].Value
-	if selected != customLabel {
-		return selected, nil
-	}
-
-	// Custom path: free-text deployment name.
-	resp, err := azdClient.Prompt().Prompt(ctx, &azdext.PromptRequest{
-		Options: &azdext.PromptOptions{
-			Message:      "Enter the model deployment name",
-			DefaultValue: "gpt-4.1-mini",
-		},
-	})
-	if err != nil {
-		if exterrors.IsCancellation(err) {
-			return "", exterrors.Cancelled("model selection was cancelled")
-		}
-		return "", fmt.Errorf("prompting for model: %w", err)
-	}
-	model := strings.TrimSpace(resp.Value)
-	if model == "" {
-		return "", exterrors.Validation(
-			exterrors.CodeInvalidParameter,
-			"model must not be empty",
-			"provide a non-empty model deployment name",
-		)
-	}
-	return model, nil
+	return "", exterrors.Validation(
+		exterrors.CodeInvalidParameter,
+		"--model or --model-deployment is required in non-interactive mode for prompt agents",
+		"pass --model <model-name> or --model-deployment <deployment-name> on the command line",
+	)
 }
 
 // promptManagedAgentInstructions asks for the agent's system instructions.
@@ -614,6 +546,7 @@ func printManagedInitSummary(
 	agentName, model, harness, serviceRelPath, projectTargetDir string,
 	existingProject bool,
 	settings *project.PromptAgentSettings,
+	needsProvision bool,
 ) {
 	color.Green("\nInitialized prompt agent %q.", agentName)
 
@@ -633,7 +566,7 @@ func printManagedInitSummary(
 	fmt.Println()
 	fmt.Println("Authoring:")
 	fmt.Printf("  %-16s the agent's definition and instructions\n", "azure.yaml")
-	printPromptInitNextSteps(promptInitFolderDisplay(projectTargetDir, existingProject))
+	printPromptInitNextSteps(promptInitFolderDisplay(projectTargetDir, existingProject), needsProvision)
 }
 
 func promptInitFolderDisplay(projectTargetDir string, existingProject bool) string {
@@ -644,7 +577,7 @@ func promptInitFolderDisplay(projectTargetDir string, existingProject bool) stri
 }
 
 // printPromptInitNextSteps prints the shared prompt/managed post-init guidance.
-func printPromptInitNextSteps(folderDisplay string) {
+func printPromptInitNextSteps(folderDisplay string, needsProvision bool) {
 	fmt.Println()
 	fmt.Println("Next steps:")
 	if folderDisplay != "" {
@@ -653,10 +586,13 @@ func printPromptInitNextSteps(folderDisplay string) {
 			fmt.Printf("  # %s\n", suggestion.Description)
 		}
 	}
-	fmt.Println("  # Provision infrastructure and deploy the agent")
-	fmt.Println("  azd up")
-	fmt.Println("  # Or, once provisioned, just (re)deploy the agent")
-	fmt.Println("  azd deploy")
+	if needsProvision {
+		fmt.Println("  # Provision infrastructure and deploy the agent")
+		fmt.Println("  azd up")
+	} else {
+		fmt.Println("  # Deploy the agent")
+		fmt.Println("  azd deploy")
+	}
 	fmt.Println("  # Invoke it")
 	fmt.Println("  azd ai agent invoke \"hello\"")
 }

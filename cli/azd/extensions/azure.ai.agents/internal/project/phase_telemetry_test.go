@@ -111,14 +111,25 @@ func (r *phaseEventReporter) Report(_ context.Context, event foundryTelemetry.Ev
 	r.events = append(r.events, event)
 }
 
+type nonRetriableNetTimeoutError struct{}
+
+func (nonRetriableNetTimeoutError) Error() string { return "i/o timeout" }
+func (nonRetriableNetTimeoutError) Timeout() bool { return true }
+func (nonRetriableNetTimeoutError) Temporary() bool {
+	return true
+}
+func (nonRetriableNetTimeoutError) NonRetriable() {}
+
 func TestCodeArtifactUploadTimingRequiresUploadCall(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		lookupCode int
-		uploadCode int
-		activity   bool
-		wantUpload bool
-		wantError  bool
+		name        string
+		lookupCode  int
+		lookupErr   error
+		uploadCode  int
+		activity    bool
+		wantUpload  bool
+		wantError   bool
+		wantOutcome string
 	}{
 		{name: "create", lookupCode: http.StatusNotFound, uploadCode: http.StatusOK, wantUpload: true},
 		{name: "update", lookupCode: http.StatusOK, uploadCode: http.StatusOK, wantUpload: true},
@@ -131,6 +142,18 @@ func TestCodeArtifactUploadTimingRequiresUploadCall(t *testing.T) {
 			wantUpload: true, wantError: true,
 		},
 		{name: "lookup failure", lookupCode: http.StatusForbidden, wantError: true},
+		{
+			name:        "lookup deadline",
+			lookupErr:   &nonRetriableReadError{err: context.DeadlineExceeded},
+			wantError:   true,
+			wantOutcome: "timeout",
+		},
+		{
+			name:        "lookup network timeout",
+			lookupErr:   nonRetriableNetTimeoutError{},
+			wantError:   true,
+			wantOutcome: "timeout",
+		},
 		{name: "activity profile mismatch", lookupCode: http.StatusOK, activity: true, wantError: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -146,6 +169,9 @@ func TestCodeArtifactUploadTimingRequiresUploadCall(t *testing.T) {
 				switch req.Method {
 				case http.MethodGet:
 					lookups++
+					if test.lookupErr != nil {
+						return nil, test.lookupErr
+					}
 					code = test.lookupCode
 					if test.activity {
 						body = `{"name":"private-agent","digital_worker_type":"future-worker",` +
@@ -189,10 +215,15 @@ func TestCodeArtifactUploadTimingRequiresUploadCall(t *testing.T) {
 					Location: zipPath, Metadata: map[string]string{"type": "code-zip", "sha256": "test-sha"},
 				}}}, func(string) {}, definition, env)
 			timing.End(ctx, err)
-			outcome := "success"
+			outcome := test.wantOutcome
+			if outcome == "" {
+				outcome = "success"
+				if test.wantError {
+					outcome = "error"
+				}
+			}
 			if test.wantError {
 				require.Error(t, err)
-				outcome = "error"
 			} else {
 				require.NoError(t, err)
 				require.NotNil(t, result.agentVersion)

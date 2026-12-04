@@ -1,5 +1,11 @@
 # Release History
 
+## 1.0.2 (2026-12-03)
+
+### Other Changes
+
+- [[#10895]](https://github.com/Azure/azure-dev/pull/10895) Update `armcognitiveservices` to v3.0.0.
+
 ## 1.0.1 (2026-11-17)
 
 ### Bugs Fixed

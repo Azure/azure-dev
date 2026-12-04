@@ -25,6 +25,53 @@ import (
 	"go.uber.org/atomic"
 )
 
+func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
+	const entryPrompt = "Enter the option name (or hit enter to use the default Alpha): "
+	const detailedPrompt = "Choose:\n  Alpha\n    First choice\n\n  Bravo\n    Second choice\n" + entryPrompt
+	for _, tt := range []struct {
+		name     string
+		stdin    string
+		noPrompt bool
+		want     int
+		details  []string
+		output   string
+	}{
+		{name: "Explicit", stdin: "Bravo\n", want: 1, output: detailedPrompt},
+		{name: "Default", stdin: "\n", output: detailedPrompt},
+		{
+			name: "FirstChoiceWithoutHint", stdin: "Bravo\n", want: 1,
+			details: []string{"", "Second choice"},
+			output:  "Choose:\n  Alpha\n  Bravo\n    Second choice\n" + entryPrompt,
+		},
+		{name: "NoPrompt", noPrompt: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writer := &bytes.Buffer{}
+			console := NewConsole(tt.noPrompt, false, Writers{Output: writer},
+				ConsoleHandles{Stdin: strings.NewReader(tt.stdin), Stdout: writer}, &output.NoneFormatter{}, nil)
+
+			details := tt.details
+			if details == nil {
+				details = []string{"First choice", "Second choice"}
+			}
+			selected, err := console.Select(t.Context(), ConsoleOptions{
+				Message:                "Choose:",
+				Options:                []string{"Alpha", "Bravo"},
+				OptionDetails:          details,
+				ShowOptionDetailsBelow: true,
+				DefaultValue:           "Alpha",
+			})
+			require.NoError(t, err)
+			require.Equal(t, tt.want, selected)
+			if tt.noPrompt {
+				require.Empty(t, writer.String())
+			} else {
+				require.Contains(t, writer.String(), tt.output)
+			}
+		})
+	}
+}
+
 func TestAskerConsole_Confirm_RequireInput(t *testing.T) {
 	tests := []struct {
 		name         string

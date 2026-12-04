@@ -172,6 +172,9 @@ ioc.RegisterSingleton(container, func() *MyService {
 })
 ```
 
+> **Warning**: A resolver must never register a new dependency into the container. Finish registering
+> before you resolve. See [the IoC container contract](docs/concurrency-model.md#pkgiocnestedcontainer).
+
 ### Action-Based Commands
 
 Commands implement the `actions.Action` interface, not traditional Cobra handlers:
@@ -277,6 +280,10 @@ variable `azd` reads. When adding or modifying an `os.Getenv` / `os.LookupEnv` c
 1. Add the variable to the appropriate section in `environment-variables.md`.
 2. Include a one-line description that explains what it controls and its default if non-obvious.
 3. Place debug/internal variables under **Debug Variables** with the unsupported warning.
+
+Use the `AZD_` prefix for new azd-owned controls. Keep names required by external platforms, tools, and
+established project or integration contracts. See the
+[azd style guide](docs/style-guidelines/azd-style-guide.md#environment-variable-naming).
 
 #### Adding or Changing Telemetry (Events & Fields)
 

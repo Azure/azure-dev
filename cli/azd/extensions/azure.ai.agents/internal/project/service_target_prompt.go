@@ -356,6 +356,13 @@ func (p *AgentServiceTargetProvider) deployPromptAgent(
 	if err != nil {
 		return nil, fmt.Errorf("reading the azd environment: %w", err)
 	}
+	if rawEndpoint := env[promptProjectEndpointEnvKey]; strings.TrimSpace(rawEndpoint) != "" {
+		normalizedEndpoint, err := validateDeployProjectEndpoint(rawEndpoint)
+		if err != nil {
+			return nil, err
+		}
+		env[promptProjectEndpointEnvKey] = normalizedEndpoint
+	}
 	toolEnv := promptToolEnvironment(env, serviceConfig.GetEnvironment())
 
 	settings, err := p.promptAgentSettings(env)
@@ -393,7 +400,7 @@ func (p *AgentServiceTargetProvider) deployPromptAgent(
 	}
 	if strings.TrimSpace(settings.ProjectEndpoint) == "" {
 		return nil, exterrors.Dependency(
-			exterrors.CodeInvalidServiceConfig,
+			exterrors.CodeMissingAiProjectEndpoint,
 			"a Foundry project endpoint is required to deploy a prompt agent",
 			"run `azd provision` to create the Foundry project",
 		)

@@ -216,7 +216,7 @@ Raw output includes the returned headers without a formatted latency summary.` +
 
   # Invoke a specific agent locally (useful in multi-agent projects)
   azd ai agent invoke my-agent --local "Hello!"
-` + invokeLongRunningExamples[0] + invokeLongRunningExamples[1] + `
+` + invokeLongRunningExamples + `
   # Start a new session (discard conversation history)
   azd ai agent invoke --new-session "Hello!"
 
@@ -362,11 +362,8 @@ Raw output includes the returned headers without a formatted latency summary.` +
 		return validateInvokeArgs(cmd, &resolved, a2aPreview)
 	})
 	previewFlag(cmd, "a2a-version", featureflags.A2A)
-	previewHelp(cmd, featureflags.A2A, []string{invokeA2AVersionHelp}, nil)
+	previewHelp(cmd, featureflags.A2A, []string{invokeA2AVersionHelp})
 	previewHelpText(cmd, featureflags.A2A, invokeA2APreviewExamples, invokeA2ALegacyExamples)
-	previewFlag(cmd, "long-running", featureflags.LongRunning)
-	previewFlag(cmd, "no-wait", featureflags.LongRunning)
-	previewHelp(cmd, featureflags.LongRunning, []string{invokeLongRunningHelp}, invokeLongRunningExamples)
 
 	return cmd
 }
@@ -427,13 +424,13 @@ the service if this command disconnects. The command remains attached until the 
 finishes. Add --no-wait to return after azd receives the Response ID.
 This option does not provide crash recovery or automatic reconnection.`
 
-var invokeLongRunningExamples = []string{`
+const invokeLongRunningExamples = `
   # Start background work and remain attached until it finishes
   azd ai agent invoke --long-running "Run the long task"
-`, `
+
   # Start background work and return after its Response ID is received
   azd ai agent invoke --long-running --no-wait "Run the long task"
-`}
+`
 
 func resolveInvokeArgs(flags invokeFlags, args []string, outputFormat string) invokeFlags {
 	flags.outputFmt = outputFormat

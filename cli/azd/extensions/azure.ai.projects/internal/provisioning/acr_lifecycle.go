@@ -26,7 +26,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
+	armresources "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeployments"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/google/uuid"
 )
@@ -1387,6 +1387,17 @@ func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, rec
 	project := outputs["AZURE_AI_PROJECT_ID"]
 	if project == nil || project.Value == "" {
 		return errors.New("previous deployed registry has no recorded Foundry project resource ID")
+	}
+	// Scoped teardown evidence replaces the deleted Project identity, not registry creation proof.
+	if p.accountPurge != nil && p.accountPurge.ACRBinding != nil {
+		binding := p.accountPurge.ACRBinding
+		if binding.Mode != mode || !strings.EqualFold(binding.RegistryResourceID, registry.Value) ||
+			!strings.EqualFold(binding.ProjectResourceID, project.Value) {
+			return errors.New("account purge recovery registry binding does not match the previous deployment")
+		}
+		p.acrBinding = binding
+		p.acrBindingRecovered = true
+		return nil
 	}
 	var actual acrResource
 	if err := p.acrARM(ctx, http.MethodGet, project.Value, "2025-10-01-preview", &actual); err != nil {

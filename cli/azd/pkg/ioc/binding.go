@@ -3,7 +3,7 @@
 
 package ioc
 
-// binding represents the metadata used for an IoC registration consisting of a optional name and resolver.
+// binding records a scoped registration to replay with a fresh cache in child scopes.
 type binding struct {
 	name     string
 	resolver any

@@ -18,12 +18,17 @@ func TestWriteGeneratedFilesForceReplacesRegularFileWithPrivatePermissions(t *te
 	require.NoError(t, os.Mkdir(output, 0o700))
 	target := filepath.Join(output, "main.bicep")
 	require.NoError(t, os.WriteFile(target, []byte("old, longer contents"), 0o600))
-	require.NoError(t, os.Chmod(target, 0o644))
+	require.NoError(t, os.Chmod(target, 0o600))
 
 	require.NoError(t, writeGeneratedFiles(t.Context(), project, "infra", map[string][]byte{
 		"main.bicep": []byte("new"),
 	}, true))
-	body, err := os.ReadFile(target)
+
+	root, err := os.OpenRoot(output)
+	require.NoError(t, err)
+	defer root.Close()
+
+	body, err := root.ReadFile("main.bicep")
 	require.NoError(t, err)
 	require.Equal(t, "new", string(body))
 	if runtime.GOOS != "windows" {

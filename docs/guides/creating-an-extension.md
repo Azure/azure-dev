@@ -83,18 +83,18 @@ Go extensions can return structured messages from service
 [contract versioning](../../cli/azd/docs/extensions/contract-versioning.md)
 for compatibility and the deprecated beta route.
 
-### 4. Build
-
 For infrastructure generation, declare `infra-generation-provider` in both
 `capabilities` and the corresponding `providers[].type`, and register an
 `azdext.BetaInfraGenerationProvider` with `ExtensionHost.WithBetaInfraGenerationProvider`.
-Write source files inside `Generate`, honoring `InfraGenerateOptions.force`,
-and return the replacement provider entry after all writes succeed. Leave
+Core includes `InfraGenerateOptions` in generation requests. Write source files
+inside `Generate`, honoring `InfraGenerateOptions.force`, and return the
+replacement provider entry after all writes succeed. Leave
 project configuration unchanged: core validates and saves the returned provider,
 path, module, and configuration while preserving hooks and dependency edges.
-Always pass an explicit `InfraGenerateOptions` message. There is no completion
-callback. See the [SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta)
+See the [SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta)
 for the beta contract and host/version requirements.
+
+### 4. Build
 
 ```bash
 # Using the developer extension

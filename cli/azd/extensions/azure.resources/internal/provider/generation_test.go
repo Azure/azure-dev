@@ -87,36 +87,49 @@ func TestGenerationExportsAIProjectLocationMapping(t *testing.T) {
 		entryName    string
 		resourceType string
 		existing     bool
+		parameter    string
 		want         string
 	}{
 		{
 			name:         "unnamed",
 			entryName:    "",
 			resourceType: "ai.project",
+			parameter:    "aiDeploymentsLocation_",
 			want:         "${AZURE_RESOURCES___AI_DEPLOYMENTS_LOCATION}",
 		},
 		{
 			name:         "named",
 			entryName:    "models",
 			resourceType: "ai.project",
+			parameter:    "aiDeploymentsLocation_models",
 			want:         "${AZURE_RESOURCES_MODELS__AI_DEPLOYMENTS_LOCATION}",
 		},
 		{
 			name:         "hyphens",
 			entryName:    "ai--west-",
 			resourceType: "ai.project",
+			parameter:    "aiDeploymentsLocation_ai__west_",
 			want:         "${AZURE_RESOURCES_AI__WEST___AI_DEPLOYMENTS_LOCATION}",
+		},
+		{
+			name:         "distinct hyphens",
+			entryName:    "ai-west",
+			resourceType: "ai.project",
+			parameter:    "aiDeploymentsLocation_ai_west",
+			want:         "${AZURE_RESOURCES_AI_WEST__AI_DEPLOYMENTS_LOCATION}",
 		},
 		{
 			name:         "existing project",
 			entryName:    "models",
 			resourceType: "ai.project",
 			existing:     true,
+			parameter:    "aiDeploymentsLocation_models",
 		},
 		{
 			name:         "no project",
 			entryName:    "models",
 			resourceType: "storage",
+			parameter:    "aiDeploymentsLocation_models",
 		},
 	}
 	for _, tt := range tests {
@@ -146,12 +159,18 @@ func TestGenerationExportsAIProjectLocationMapping(t *testing.T) {
 				} `json:"parameters"`
 			}
 			require.NoError(t, json.Unmarshal(data, &file))
+			require.NotContains(t, file.Parameters, "aiDeploymentsLocation")
+
+			main, err := os.ReadFile(filepath.Join(request.ProjectPath, request.OutputPath, "main.bicep"))
+			require.NoError(t, err)
 
 			if tt.want == "" {
-				require.NotContains(t, file.Parameters, "aiDeploymentsLocation")
+				require.NotContains(t, file.Parameters, tt.parameter)
+				require.NotContains(t, string(main), "param "+tt.parameter+" string")
 			} else {
-				require.Contains(t, file.Parameters, "aiDeploymentsLocation")
-				require.Equal(t, tt.want, file.Parameters["aiDeploymentsLocation"].Value)
+				require.Equal(t, tt.want, file.Parameters[tt.parameter].Value)
+				require.Contains(t, string(main), "param "+tt.parameter+" string")
+				require.Contains(t, string(main), "location: "+tt.parameter+"\n")
 			}
 		})
 	}

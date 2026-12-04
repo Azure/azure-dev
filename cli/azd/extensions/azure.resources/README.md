@@ -132,7 +132,10 @@ instead of regenerating them from resource declarations.
 For a managed Foundry project, the exported parameter file references the
 entry-scoped AI deployment location saved by the resources provider. If no
 location has been saved, Bicep provisioning prompts for the parameter rather
-than using the resources provider's quota-aware location selection.
+than using the resources provider's quota-aware location selection. The exported
+parameter name is also scoped to the entry so azd does not reuse another entry's
+cached answer. To avoid prompts, set the variable shown in `main.parameters.json`
+with `azd env set` before provisioning.
 
 If generated files already exist, this extension refuses to overwrite them.
 Use `azd infra generate --force` to allow overwriting.

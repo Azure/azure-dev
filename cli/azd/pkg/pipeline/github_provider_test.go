@@ -183,10 +183,11 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 			require.NoError(t, err)
 			generated := normalizeEOL(content)
 
-			reminder, err := gitHubWorkflowAuthReminder(tc.authType, false)
+			reminder, err := gitHubWorkflowAuthReminder(tc.authType, false, false)
 			require.NoError(t, err)
 			require.NotContains(t, reminder, "\r")
 			require.NotContains(t, reminder, "\n\n      - name:")
+			require.NotContains(t, reminder, "couldn't tell which method it uses")
 
 			for _, snip := range tc.wantSnips {
 				require.Contains(t, generated, snip)
@@ -194,6 +195,13 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 			}
 			for _, unwanted := range tc.wantNot {
 				require.NotContains(t, reminder, unwanted)
+			}
+
+			unknownReminder, err := gitHubWorkflowAuthReminder(tc.authType, false, true)
+			require.NoError(t, err)
+			require.Contains(t, unknownReminder, "couldn't tell which method it uses")
+			for _, snip := range tc.wantSnips {
+				require.Contains(t, unknownReminder, snip)
 			}
 		})
 	}
@@ -220,7 +228,7 @@ func Test_gitHubWorkflowAuthReminder_matchesTerraformTemplate(t *testing.T) {
 				wantCount = 2 // provision and deploy steps
 			}
 			require.Equal(t, wantCount, strings.Count(normalizeEOL(content), envLine))
-			reminder, err := gitHubWorkflowAuthReminder(authType, true)
+			reminder, err := gitHubWorkflowAuthReminder(authType, true, false)
 			require.NoError(t, err)
 			require.Contains(t, reminder, envLine)
 		})

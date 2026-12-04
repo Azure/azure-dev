@@ -475,8 +475,9 @@ func renderGitHubWorkflowBlock(tmpl *template.Template, name string) (string, er
 }
 
 // gitHubWorkflowAuthReminder tells the user how to update an existing azd-generated workflow after the pipeline
-// switches to authType, since azd doesn't rewrite existing workflows.
-func gitHubWorkflowAuthReminder(authType PipelineAuthType, isTerraform bool) (string, error) {
+// switches to authType, since azd doesn't rewrite existing workflows. When previousUnknown is true, the lead-in
+// notes that azd couldn't tell which method the workflow already uses.
+func gitHubWorkflowAuthReminder(authType PipelineAuthType, isTerraform bool, previousUnknown bool) (string, error) {
 	tmpl, err := template.
 		New("azure-dev.yml").
 		Option("missingkey=error").
@@ -485,9 +486,15 @@ func gitHubWorkflowAuthReminder(authType PipelineAuthType, isTerraform bool) (st
 		return "", fmt.Errorf("parsing GitHub workflow template: %w", err)
 	}
 
+	lead := "azd didn't change your existing workflow. " +
+		"If azd generated it, replace its Azure login step with:"
+	if previousUnknown {
+		lead = "azd didn't change your existing workflow, and couldn't tell which method it uses. " +
+			"If azd generated it and it doesn't already match, replace its Azure login step with:"
+	}
+
 	lines := []string{
-		output.WithWarningFormat("azd didn't change your existing workflow. " +
-			"If azd generated it, replace its Azure login step with:"),
+		output.WithWarningFormat(lead),
 	}
 	if authType == AuthTypeClientCredentials {
 		loginStep, err := renderGitHubWorkflowBlock(tmpl, gitHubClientCredentialsLoginTemplate)

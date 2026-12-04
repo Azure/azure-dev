@@ -1303,8 +1303,12 @@ func mockExistingPipelineApp(mc *mocks.MockContext, newSecret string) string {
 
 func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 	t.Setenv("AZD_GH_TOOL_PATH", "gh")
-	const reminder = "azd didn't change your existing workflow"
+	const (
+		reminder    = "azd didn't change your existing workflow"
+		unknownHint = "couldn't tell which method it uses"
+	)
 	msiEnv := map[string]string{AzurePipelineMsiResourceId: "msi-id"}
+	legacyEnv := map[string]string{AzurePipelineClientIdEnvVarName: "app-id"}
 	for _, tc := range []struct {
 		name, flag       string
 		env              map[string]string
@@ -1313,14 +1317,36 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 		existingWorkflow bool
 		failUpload       bool
 		wantReminder     bool
+		wantUnknownHint  bool
 	}{
 		{name: "interactive", prompt: true},
 		{name: "explicit flag", flag: string(AuthTypeClientCredentials)},
+		{
+			name:             "new env explicit flag with existing workflow",
+			flag:             string(AuthTypeClientCredentials),
+			existingWorkflow: true,
+		},
 		{
 			name:             "rerun keeps saved method",
 			env:              map[string]string{AzurePipelineAuthTypeEnvVarName: string(AuthTypeClientCredentials)},
 			existingSp:       true,
 			existingWorkflow: true,
+		},
+		{
+			name:             "legacy env prompt with existing workflow",
+			env:              legacyEnv,
+			prompt:           true,
+			existingSp:       true,
+			existingWorkflow: true,
+		},
+		{
+			name:             "legacy env explicit switch with existing workflow",
+			flag:             string(AuthTypeClientCredentials),
+			env:              legacyEnv,
+			existingSp:       true,
+			existingWorkflow: true,
+			wantReminder:     true,
+			wantUnknownHint:  true,
 		},
 		{name: "switch from managed identity", flag: string(AuthTypeClientCredentials), env: msiEnv},
 		{
@@ -1380,10 +1406,12 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 				}
 				return exec.NewRunResult(0, "", ""), nil
 			})
+			prompted := false
 			if tc.prompt {
 				mc.Console.WhenSelect(func(o input.ConsoleOptions) bool {
 					return slices.Contains(o.Options, "Client Credentials (SP + Secret)")
 				}).RespondFn(func(o input.ConsoleOptions) (any, error) {
+					prompted = true
 					return slices.Index(o.Options, "Client Credentials (SP + Secret)"), nil
 				})
 			}
@@ -1432,9 +1460,11 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 			require.ElementsMatch(t, []string{"AZURE_CREDENTIALS", "ARM_CLIENT_SECRET"}, secrets)
 			assert.Equal(t, string(AuthTypeClientCredentials), env.Getenv(AzurePipelineAuthTypeEnvVarName))
 			assert.Empty(t, env.Getenv(AzurePipelineMsiResourceId))
+			assert.Equal(t, tc.prompt, prompted)
 			out := strings.Join(mc.Console.Output(), "\n")
 			assert.Contains(t, out, "https://github.com/test-owner/test-repo/settings/secrets/actions")
 			assert.Equal(t, tc.wantReminder, strings.Contains(out, reminder))
+			assert.Equal(t, tc.wantUnknownHint, strings.Contains(out, unknownHint))
 			if tc.existingWorkflow {
 				return
 			}
@@ -1820,6 +1850,40 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
+			},
+		},
+		{
+			name:                 "legacy GitHub service principal with explicit client-credentials marks previous unknown",
+			savedClientId:        "app-id",
+			authTypeArg:          string(AuthTypeClientCredentials),
+			ciProvider:           ciProviderGitHubActions,
+			usingAppRegistration: true,
+			want: pipelineAuthSelection{
+				usingAppRegistration: true,
+				authType:             AuthTypeClientCredentials,
+				previousAuthUnknown:  true,
+			},
+		},
+		{
+			name:                 "legacy GitHub service principal with explicit federated marks previous unknown",
+			savedClientId:        "app-id",
+			authTypeArg:          string(AuthTypeFederated),
+			ciProvider:           ciProviderGitHubActions,
+			usingAppRegistration: true,
+			want: pipelineAuthSelection{
+				usingAppRegistration: true,
+				authType:             AuthTypeFederated,
+				previousAuthUnknown:  true,
+			},
+		},
+		{
+			name:                 "existing service principal with explicit flag and no saved client ID is not unknown",
+			authTypeArg:          string(AuthTypeClientCredentials),
+			ciProvider:           ciProviderGitHubActions,
+			usingAppRegistration: true,
+			want: pipelineAuthSelection{
+				usingAppRegistration: true,
+				authType:             AuthTypeClientCredentials,
 			},
 		},
 		{

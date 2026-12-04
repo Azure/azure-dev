@@ -29,7 +29,7 @@ On Windows, use `.\bin\emulators.exe`. `build.sh` and `build.ps1` produce the st
 
 ## Add emulators to a project
 
-After installing the extension, run `azd add` and choose an item in the **Emulators** category. This edits `azure.yaml` without starting Docker. Subsequent selections go into the same `emulators` infrastructure entry:
+After installing the extension, run `azd config set alpha.add.provider on`, then run `azd add` and choose an item in the **Emulators** category. This edits `azure.yaml` without starting Docker. Subsequent selections go into the same `emulators` infrastructure entry:
 
 ```yaml
 infra:

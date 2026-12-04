@@ -3314,9 +3314,38 @@ func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
 		return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}},
 			Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
 	})
-	for _, setting := range []*bool{nil, new(false), new(true)} {
-		for _, fail := range []bool{false, true} {
+	for _, test := range []struct {
+		name       string
+		properties map[string]any
+		definition string
+		previewOff bool
+		invalidEnv bool
+		prompt     bool
+		wantMarker bool
+		wantError  string
+	}{
+		{name: "unspecified"},
+		{name: "disabled", properties: map[string]any{"enableMemorySnapshot": false}},
+		{name: "enabled", properties: map[string]any{"enableMemorySnapshot": true}, wantMarker: true},
+		{name: "failure after resolution", properties: map[string]any{"enableMemorySnapshot": true},
+			invalidEnv: true, wantMarker: true, wantError: "INVALID-NAME"},
+		{name: "preview disabled", properties: map[string]any{"enableMemorySnapshot": true},
+			previewOff: true, wantError: featureflags.MemorySnapshot.ID},
+		{name: "unresolved definition", properties: map[string]any{"$ref": "./missing.yaml"}, wantError: "missing.yaml"},
+		{name: "prompt deployment", prompt: true, wantError: "FOUNDRY_PROJECT_ENDPOINT"},
+		{name: "reference overridden to disabled",
+			properties: map[string]any{"$ref": "./definition.yaml", "enableMemorySnapshot": false},
+			definition: "kind: hosted\nname: worker\nenableMemorySnapshot: true\n" +
+				"protocols:\n  - protocol: responses\n    version: '1.0.0'\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.previewOff {
+				t.Setenv(featureflags.MemorySnapshot.EnvVar, "false")
+			}
 			root := t.TempDir()
+			if test.definition != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "definition.yaml"), []byte(test.definition), 0o600))
+			}
 			recorder := &snapshotPhaseProjectServer{stubProjectServer: stubProjectServer{
 				project: &azdext.ProjectConfig{Path: root},
 			}}
@@ -3324,17 +3353,23 @@ func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
 				"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_AI_PROJECT_ID": resourceID.String(),
 				"AZURE_LOCATION": "eastus",
 			}}}
+			if test.prompt {
+				env.values["FOUNDRY_PROJECT_ENDPOINT"] = "not-a-url"
+			}
 			client := newEnvTestClient(t, env, recorder)
 			provider := &AgentServiceTargetProvider{azdClient: client, projectPath: root, deployContextReady: true,
 				credential: hostedResourceErrorCredential{}, foundryProject: resourceID, env: &azdext.Environment{Name: "test"}}
 			definition := map[string]any{"kind": "hosted", "name": "worker",
 				"protocols": []any{map[string]any{"protocol": "responses", "version": "1.0.0"}}}
-			if setting != nil {
-				definition["enableMemorySnapshot"] = *setting
+			if test.prompt {
+				definition = map[string]any{"kind": "prompt", "name": "worker", "model": "model", "instructions": "Help."}
+			} else if _, fromRef := test.properties["$ref"]; fromRef {
+				definition = map[string]any{}
 			}
+			maps.Copy(definition, test.properties)
 			service := &azdext.ServiceConfig{Name: "agent", Host: "azure.ai.agent",
 				AdditionalProperties: mustStruct(t, definition)}
-			if fail {
+			if test.invalidEnv {
 				service.Environment = map[string]string{"INVALID-NAME": "value"}
 			}
 			result, deploymentErr := provider.Deploy(t.Context(), service,
@@ -3342,14 +3377,15 @@ func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
 					LocationKind: azdext.LocationKind_LOCATION_KIND_REMOTE, Location: "registry.example/agent:latest"}}},
 				nil, func(string) {})
 			want := "success"
-			if fail {
+			if test.wantError != "" {
 				want = "error"
-				require.ErrorContains(t, deploymentErr, "INVALID-NAME")
+				require.ErrorContains(t, deploymentErr, test.wantError)
 			} else {
 				require.NoError(t, deploymentErr)
 				require.NotNil(t, result)
 			}
 			recorder.mu.Lock()
+			defer recorder.mu.Unlock()
 			completed := 0
 			for _, request := range recorder.requests {
 				if request.EventName != "agent.phase.completed" {
@@ -3357,7 +3393,7 @@ func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
 					continue
 				}
 				completed++
-				if setting != nil && *setting {
+				if test.wantMarker {
 					require.Equal(t, "true", request.Attributes["agent.memory.snapshot"])
 				} else {
 					require.NotContains(t, request.Attributes, "agent.memory.snapshot")
@@ -3366,9 +3402,8 @@ func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
 				require.NotEmpty(t, request.Attributes["agent.phase.attempt_id"])
 				require.Contains(t, request.Attributes, "agent.phase.duration_ms")
 			}
-			recorder.mu.Unlock()
 			require.Equal(t, 1, completed)
-		}
+		})
 	}
 }
 

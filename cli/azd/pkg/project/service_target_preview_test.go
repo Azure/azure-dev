@@ -23,6 +23,7 @@ func TestBuiltInServiceTargetsImplementResourcePreview(t *testing.T) {
 		StaticWebAppTarget:  &staticWebAppTarget{},
 		AksTarget:           &aksTarget{},
 		AiEndpointTarget:    &aiEndpointTarget{},
+		StorageTarget:       &storageTarget{},
 	}
 
 	for _, kind := range BuiltInServiceTargetKinds() {
@@ -120,6 +121,21 @@ func TestBuiltInServiceTargetPreviews(t *testing.T) {
 			wantDetailKey:   "environment",
 			wantDetailValue: "production",
 			wantTargetType:  azapi.AzureResourceTypeStaticWebSite,
+		},
+		{
+			name: "StorageStaticWebsite",
+			serviceConfig: &ServiceConfig{
+				Project: projectConfig, Name: "site", Host: StorageTarget,
+			},
+			targetResource: targetResource("sitestorage", azapi.AzureResourceTypeStorageAccount),
+			previewer:      &storageTarget{},
+			wantMessage: []string{
+				"Service site", "enabling static website hosting if it is disabled", "static website", "sitestorage",
+			},
+			wantOperation:   "upload static content, remove stale files, and enable static website hosting if disabled",
+			wantDetailKey:   "container",
+			wantDetailValue: "$web",
+			wantTargetType:  azapi.AzureResourceTypeStorageAccount,
 		},
 		{
 			name: "AksManifests",

@@ -35,6 +35,7 @@ jobs:
       # `main` remain strict, so CodeQL and artifact generation are unaffected.
       # Tracking issue: https://github.com/Azure/azure-dev/issues/9286
       ${{ insert }}: ${{ parameters.Variables }}
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
 
     steps:
       - checkout: self

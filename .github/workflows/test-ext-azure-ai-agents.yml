@@ -24,6 +24,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
       TIER_0_TEST_PATTERN: '^Test_AIAgent_(Version|Help|Init_NoPrompt_MissingFlags|Doctor_Help)$'
       TIER_1_TEST_PATTERN: '^Test_AIAgent_(Init_(NoPrompt_(Defer|WithProject)|NegativeControl_BadCassette)|SampleList_(Recorded|JSON_Recorded))$'
     steps:

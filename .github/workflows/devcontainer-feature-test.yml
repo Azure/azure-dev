@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  AZURE_DEV_COLLECT_TELEMETRY: "no"
+
 jobs:
   test:
     runs-on: ubuntu-latest

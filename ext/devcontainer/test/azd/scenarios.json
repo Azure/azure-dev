@@ -1,6 +1,8 @@
 {
 	"with_extensions": {
-		"image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+		"build": {
+			"dockerfile": "Dockerfile"
+		},
 		"features": {
 			"azd": {
 				"extensions": "azure.coding-agent,microsoft.azd.demo"

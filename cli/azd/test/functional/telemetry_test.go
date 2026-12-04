@@ -84,6 +84,23 @@ type Attribute struct {
 
 var Sha256Regex = regexp.MustCompile("^[A-Fa-f0-9]{64}$")
 
+func Test_CLI_Telemetry_DisabledByDefault(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := newTestContext(t)
+	defer cancel()
+
+	dir := tempDirWithDiagnostics(t)
+	tracePath := filepath.Join(dir, "trace.json")
+	cli := azdcli.NewCLI(t)
+	cli.WorkingDirectory = dir
+	cli.Env = append(os.Environ(), "AZD_CONFIG_DIR="+filepath.Join(dir, "config"), "AZURE_DEV_COLLECT_TELEMETRY=yes")
+
+	_, err := cli.RunCommand(ctx, "config", "list", "--trace-log-file", tracePath)
+	require.NoError(t, err)
+	_, err = os.Stat(tracePath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func Test_CLI_Telemetry_AgencyAttribution(t *testing.T) {
 	const sessionID = "synthetic-agency-session-must-not-be-exported"
 	tests := []struct {
@@ -174,11 +191,10 @@ func Test_CLI_Telemetry_UsageData_Simple_Command(t *testing.T) {
 	t.Logf("DIR: %s", dir)
 
 	cli := azdcli.NewCLI(t)
-	// Always set telemetry opt-inn setting to avoid influence from user settings
-	// and seed unsupported resource attributes to verify they do not reach the trace file.
+	cli.EnableTelemetry = true
+	// Seed unsupported resource attributes to verify they do not reach the trace file.
 	cli.Env = append(
 		os.Environ(),
-		"AZURE_DEV_COLLECT_TELEMETRY=yes",
 		"OTEL_RESOURCE_ATTRIBUTES=user.email=customer@example.com,custom.resource=customer-value,"+
 			"service.instance.id=customer-instance",
 		"OTEL_SERVICE_NAME=customer-service",
@@ -244,8 +260,7 @@ func Test_CLI_Telemetry_UsageData_EnvProjectLoad(t *testing.T) {
 	t.Logf("DIR: %s", dir)
 
 	cli := azdcli.NewCLI(t)
-	// Always set telemetry opt-inn setting to avoid influence from user settings
-	cli.Env = append(os.Environ(), "AZURE_DEV_COLLECT_TELEMETRY=yes")
+	cli.Env = os.Environ()
 	cli.WorkingDirectory = dir
 
 	envName := randomEnvName()
@@ -261,6 +276,7 @@ func Test_CLI_Telemetry_UsageData_EnvProjectLoad(t *testing.T) {
 	_, err = cli.RunCommand(ctx, "env", "set", "AZURE_SUBSCRIPTION_ID", cfg.SubscriptionID)
 	require.NoError(t, err)
 
+	cli.EnableTelemetry = true
 	_, err = cli.RunCommand(ctx, "restore", "csharpapptest", "--trace-log-file", traceFilePath)
 	require.NoError(t, err)
 
@@ -338,8 +354,7 @@ func Test_CLI_Telemetry_NestedCommands(t *testing.T) {
 	traceFilePath := filepath.Join(dir, "trace.json")
 
 	cli := azdcli.NewCLI(t)
-	// Always set telemetry opt-inn setting to avoid influence from user settings
-	cli.Env = append(os.Environ(), "AZURE_DEV_COLLECT_TELEMETRY=yes")
+	cli.Env = os.Environ()
 
 	// set environment modifiers
 	cli.Env = append(
@@ -373,6 +388,7 @@ func Test_CLI_Telemetry_NestedCommands(t *testing.T) {
 	require.NoError(t, err)
 	defer file.Close()
 
+	cli.EnableTelemetry = true
 	_, err = cli.RunCommandWithStdIn(ctx,
 		stdinForInit(envName)+stdinForProvision(),
 		"up", "--trace-log-file", traceFilePath)

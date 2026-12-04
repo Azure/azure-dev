@@ -16,6 +16,7 @@ try {
         }
 
         docker run `
+            --env AZURE_DEV_COLLECT_TELEMETRY=no `
             -v "$($currentPath):/work" `
             -t test-linux-package
 

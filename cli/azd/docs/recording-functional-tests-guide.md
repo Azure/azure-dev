@@ -501,6 +501,11 @@ In CI environments (detected via `CI` environment variable), the framework:
    to record this test, re-run the test with AZURE_RECORD_MODE='record'
    ```
 
+The `azdcli` harness disables telemetry for each command, including commands run
+with an isolated recording environment. Tests that need to inspect telemetry
+must explicitly set `cli.EnableTelemetry = true` for those commands. Enabling
+telemetry uses the binary's normal exporter and may upload test events.
+
 ### CI Build Process
 
 The `ci-build.ps1` script has a `-BuildRecordMode` flag:

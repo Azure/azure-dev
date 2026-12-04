@@ -26,6 +26,7 @@ jobs:
     variables:
       NodeVersion: 22.x
       ${{ insert }}: ${{ parameters.Variables }}
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
 
     steps:
       - checkout: self

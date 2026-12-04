@@ -232,7 +232,7 @@ stages:
           os: windows
 
         variables:
-          AZURE_DEV_COLLECT_TELEMETRY: no
+          AZURE_DEV_COLLECT_TELEMETRY: "no"
         strategy:
           matrix:
             PerUser:
@@ -272,6 +272,8 @@ stages:
 
       - job: Verify_Mac_InstallOver
         dependsOn: Compress_For_Hosting
+        variables:
+          AZURE_DEV_COLLECT_TELEMETRY: "no"
         pool:
           name: Azure Pipelines
           vmImage: $(MACVMIMAGE)
@@ -306,6 +308,7 @@ stages:
 
           variables: 
             ${{ insert }}: ${{ build.value.Variables }}
+            AZURE_DEV_COLLECT_TELEMETRY: "no"
 
           steps:
             - checkout: self

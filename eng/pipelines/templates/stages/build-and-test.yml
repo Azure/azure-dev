@@ -137,6 +137,8 @@ stages:
             dependsOn:
               - ${{ each build in parameters.CrossBuildMatrix }}:
                 - CrossBuildCLI_${{ build.key }}
+            variables:
+              AZURE_DEV_COLLECT_TELEMETRY: "no"
             pool:
               name: ${{ validationBuild.value.ValidateVm.PoolName }}
               image: ${{ validationBuild.value.ValidateVm.ImageName }}

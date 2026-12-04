@@ -47,10 +47,9 @@ func Test_CLI_Experiment_AssignmentContextInTelemetry(t *testing.T) {
 	defer server.Close()
 
 	cli := azdcli.NewCLI(t)
-	// Always set telemetry opt-inn setting to avoid influence from user settings
+	cli.EnableTelemetry = true
 	cli.Env = append(
 		os.Environ(),
-		"AZURE_DEV_COLLECT_TELEMETRY=yes",
 		"AZD_CONFIG_DIR="+configRoot,
 		"AZD_DEBUG_EXPERIMENTATION_TAS_ENDPOINT="+fmt.Sprintf("%s/api/v1/tas", server.URL))
 	cli.WorkingDirectory = dir

@@ -64,6 +64,8 @@ type CLI struct {
 	T                *testing.T
 	WorkingDirectory string
 	Env              []string
+	// EnableTelemetry opts in when a test needs to inspect telemetry.
+	EnableTelemetry bool
 	// Path to the azd binary
 	AzdPath string
 }
@@ -179,6 +181,13 @@ func (cli *CLI) runCommand(ctx context.Context, stdin io.Reader, args ...string)
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, agentdetect.DisableAgentDetectEnvVar+"=1")
+
+	// Override inherited or recording-session opt-ins.
+	telemetry := "no"
+	if cli.EnableTelemetry {
+		telemetry = "yes"
+	}
+	cmd.Env = append(cmd.Env, "AZURE_DEV_COLLECT_TELEMETRY="+telemetry)
 
 	// Also opt out of CI-based auto no-prompt detection. The functional test suite itself often
 	// runs inside a CI environment (GITHUB_ACTIONS/TF_BUILD/CI/...), which would otherwise make

@@ -27,6 +27,9 @@ permissions:
   contents: read
   pull-requests: write
 
+env:
+  AZURE_DEV_COLLECT_TELEMETRY: "no"
+
 jobs:
   azd-lint:
     uses: ./.github/workflows/lint-go.yml

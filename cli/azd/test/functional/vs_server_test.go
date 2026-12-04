@@ -39,7 +39,7 @@ func Test_CLI_VsServerExternalAuth(t *testing.T) {
 	/* #nosec G204 - Subprocess launched with a potential tainted input or cmd arguments false positive */
 	cmd := exec.CommandContext(ctx, cli.AzdPath, "vs-server")
 	cmd.Env = append(cli.Env, os.Environ()...)
-	cmd.Env = append(cmd.Env, "AZD_DEBUG_SERVER_DEBUG_ENDPOINTS=true")
+	cmd.Env = append(cmd.Env, "AZD_DEBUG_SERVER_DEBUG_ENDPOINTS=true", "AZURE_DEV_COLLECT_TELEMETRY=no")
 	pathString := ostest.CombinedPaths(cmd.Env)
 	if len(pathString) > 0 {
 		cmd.Env = append(cmd.Env, pathString)
@@ -235,7 +235,7 @@ func Test_CLI_VsServer(t *testing.T) {
 			/* #nosec G204 - Subprocess launched with a potential tainted input or cmd arguments false positive */
 			cmd := exec.CommandContext(ctx, cli.AzdPath, "vs-server", "--use-tls")
 			cmd.Env = append(cli.Env, os.Environ()...)
-			cmd.Env = append(cmd.Env, "AZD_DEBUG_SERVER_DEBUG_ENDPOINTS=true")
+			cmd.Env = append(cmd.Env, "AZD_DEBUG_SERVER_DEBUG_ENDPOINTS=true", "AZURE_DEV_COLLECT_TELEMETRY=no")
 			pathString := ostest.CombinedPaths(cmd.Env)
 			if len(pathString) > 0 {
 				cmd.Env = append(cmd.Env, pathString)

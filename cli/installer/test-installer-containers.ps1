@@ -42,8 +42,8 @@ docker build  . ``
         continue
     }
 
-    Write-Host "docker run $AdditionalRunArgs -t azd-test"
-    & docker run $AdditionalRunArgs -t azd-test
+    Write-Host "docker run --env AZURE_DEV_COLLECT_TELEMETRY=no $AdditionalRunArgs -t azd-test"
+    & docker run --env AZURE_DEV_COLLECT_TELEMETRY=no $AdditionalRunArgs -t azd-test
 
     if ($LASTEXITCODE) {
         Write-Error "Validation run failed for $dockerfile"

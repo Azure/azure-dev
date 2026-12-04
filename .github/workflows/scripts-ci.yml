@@ -23,6 +23,8 @@ jobs:
   vitest:
     name: Run test suite for our GitHub action support scripts
     runs-on: ubuntu-latest
+    env:
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
     timeout-minutes: 10
     defaults:
       run:

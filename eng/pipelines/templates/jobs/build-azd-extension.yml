@@ -31,6 +31,7 @@ jobs:
 
     variables:
       ${{ insert }}: ${{ parameters.Variables }}
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
 
     pool:
       name: ${{ parameters.Pool }}

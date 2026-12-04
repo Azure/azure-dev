@@ -12,8 +12,10 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/stretchr/testify/require"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/async"
@@ -35,6 +37,9 @@ type fakeStorageWebsiteClient struct {
 	uploadErr error
 	// calls records the order of mutating operations.
 	calls []string
+	// containerErrs are returned by successive EnsureWebContainer calls; later calls succeed.
+	containerErrs  []error
+	containerCalls int
 }
 
 func (f *fakeStorageWebsiteClient) record(call string) {
@@ -56,7 +61,15 @@ func (f *fakeStorageWebsiteClient) EnableStaticWebsite(_ context.Context, index 
 	return nil
 }
 
-func (f *fakeStorageWebsiteClient) EnsureWebContainer(context.Context) error { return nil }
+func (f *fakeStorageWebsiteClient) EnsureWebContainer(context.Context) error {
+	f.containerCalls++
+	if len(f.containerErrs) > 0 {
+		err := f.containerErrs[0]
+		f.containerErrs = f.containerErrs[1:]
+		return err
+	}
+	return nil
+}
 
 func (f *fakeStorageWebsiteClient) ListBlobs(context.Context) ([]string, error) {
 	return slices.Clone(f.existing), nil
@@ -164,6 +177,22 @@ func TestStorageTargetPackage(t *testing.T) {
 			t.Context(), serviceConfig, storageDeployContext(t, serviceConfig.Path()), newTestProgress(t))
 		require.NoError(t, err)
 		require.Equal(t, filepath.Join(root, "web", "public"), result.Artifacts[0].Location)
+	})
+
+	t.Run("RejectsLanguagesThatIgnoreDist", func(t *testing.T) {
+		for _, language := range []ServiceLanguageKind{
+			ServiceLanguageGo, ServiceLanguageJava, ServiceLanguageDocker,
+		} {
+			serviceConfig := createTestServiceConfig("web", StorageTarget, language)
+			serviceConfig.Project.Path = t.TempDir()
+			serviceConfig.OutputPath = "dist"
+
+			_, err := (&storageTarget{}).Package(
+				t.Context(), serviceConfig, NewServiceContext(), newTestProgress(t))
+			suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+			require.True(t, ok, "language %s: expected ErrorWithSuggestion, got %v", language, err)
+			require.Contains(t, suggestion.Err.Error(), string(language))
+		}
 	})
 
 	t.Run("RejectsProjectRoot", func(t *testing.T) {
@@ -464,6 +493,90 @@ func TestStorageTargetDeploy(t *testing.T) {
 		suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 		require.True(t, ok, "expected ErrorWithSuggestion, got %v", err)
 		require.Contains(t, suggestion.Suggestion, "Storage Blob Data Contributor")
+	})
+
+	t.Run("RetriesWhileDataRolePropagates", func(t *testing.T) {
+		content := t.TempDir()
+		writeStaticSite(t, content, "index.html")
+
+		pending := &azcore.ResponseError{
+			StatusCode: http.StatusForbidden, ErrorCode: string(bloberror.AuthorizationPermissionMismatch),
+		}
+		client := &fakeStorageWebsiteClient{containerErrs: []error{pending, pending}, uploaded: map[string]string{}}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		require.NoError(t, err)
+		require.Equal(t, 3, client.containerCalls)
+		require.Contains(t, client.uploaded, "index.html")
+	})
+
+	t.Run("StopsRetryingAfterLimit", func(t *testing.T) {
+		content := t.TempDir()
+		writeStaticSite(t, content, "index.html")
+
+		pending := &azcore.ResponseError{
+			StatusCode: http.StatusForbidden, ErrorCode: string(bloberror.AuthorizationPermissionMismatch),
+		}
+		client := &fakeStorageWebsiteClient{
+			containerErrs: slices.Repeat([]error{pending}, storagePermissionRetryAttempts+1),
+		}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		_, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+		require.True(t, ok, "expected ErrorWithSuggestion, got %v", err)
+		require.Equal(t, storagePermissionRetryAttempts, client.containerCalls)
+	})
+
+	t.Run("DoesNotRetryNetworkDenial", func(t *testing.T) {
+		content := t.TempDir()
+		writeStaticSite(t, content, "index.html")
+
+		client := &fakeStorageWebsiteClient{containerErrs: []error{&azcore.ResponseError{
+			StatusCode: http.StatusForbidden, ErrorCode: string(bloberror.AuthorizationFailure),
+		}}}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		require.Error(t, err)
+		require.Equal(t, 1, client.containerCalls)
+	})
+
+	t.Run("RetryHonorsCancellation", func(t *testing.T) {
+		content := t.TempDir()
+		writeStaticSite(t, content, "index.html")
+
+		pending := &azcore.ResponseError{
+			StatusCode: http.StatusForbidden, ErrorCode: string(bloberror.AuthorizationPermissionMismatch),
+		}
+		client := &fakeStorageWebsiteClient{containerErrs: []error{pending}}
+		target := newTestStorageTarget(client, "StorageV2")
+		target.permissionRetryDelay = time.Hour
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err := target.Deploy(
+			ctx,
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, 1, client.containerCalls)
 	})
 
 	t.Run("WrongResourceType", func(t *testing.T) {

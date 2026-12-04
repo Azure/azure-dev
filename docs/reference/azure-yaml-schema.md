@@ -225,10 +225,17 @@ During `azd deploy`, azd:
    document when that file exists. This happens after the upload succeeds, so existing `$web` content is not exposed
    by a failed deployment. An existing static website configuration is left unchanged.
 
-`azd package <service> --output-path <path>` copies the content folder to `<path>/<service>` and records ownership
-with a `<path>/.<service>.azd-package` marker file. A later export replaces that folder only when azd created it (or
-it is empty); otherwise the command fails instead of deleting existing files. Deploy the folder later with
+Supported `language` values are `js`, `ts`, `python`, `dotnet` (including `csharp` and `fsharp`), or none. Go, Java,
+and Docker packages contain server binaries or archives, so those languages are rejected; build their static output
+with a `prepackage` hook and omit `language` instead.
+
+`azd package <service> --output-path <path>` copies the content folder to `<path>/<service>`. azd never deletes files
+for this export: `<path>/<service>` must not exist or must be an empty folder, otherwise the command fails. Remove an
+earlier export before packaging again. Deploy the folder later with
 `azd deploy <service> --from-package <path>/<service>`.
+
+If the first deployment is denied with `AuthorizationPermissionMismatch` (for example, right after provisioning a
+`Storage Blob Data Contributor` role assignment), azd retries for about two minutes while the role takes effect.
 
 Infrastructure requirements:
 

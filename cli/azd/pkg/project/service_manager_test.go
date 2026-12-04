@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/pkg/alpha"
 	"github.com/azure/azure-dev/cli/azd/pkg/async"
 	"github.com/azure/azure-dev/cli/azd/pkg/azapi"
@@ -1480,22 +1481,32 @@ func Test_copyPackageDirectory(t *testing.T) {
 		require.NoError(t, err)
 		require.FileExists(t, filepath.Join(location, "assets", "app.js"))
 		require.FileExists(t, filepath.Join(source, "index.html"))
-		require.NoFileExists(t, filepath.Join(location, ".web"+packageExportMarkerSuffix))
 	})
 
-	t.Run("ReplacesPreviousExport", func(t *testing.T) {
+	t.Run("AllowsExistingEmptyFolder", func(t *testing.T) {
+		source := filepath.Join(t.TempDir(), "dist")
+		writeStaticSite(t, source, "index.html")
+		output := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(output, "web"), 0o755))
+
+		location, err := copyPackageDirectory(source, output, "web")
+		require.NoError(t, err)
+		require.FileExists(t, filepath.Join(location, "index.html"))
+	})
+
+	t.Run("NeverReplacesPreviousExport", func(t *testing.T) {
 		source := filepath.Join(t.TempDir(), "dist")
 		writeStaticSite(t, source, "index.html")
 		output := t.TempDir()
 
 		_, err := copyPackageDirectory(source, output, "web")
 		require.NoError(t, err)
-		writeStaticSite(t, filepath.Join(output, "web"), "removed.js")
 
-		location, err := copyPackageDirectory(source, output, "web")
-		require.NoError(t, err)
-		require.FileExists(t, filepath.Join(location, "index.html"))
-		require.NoFileExists(t, filepath.Join(location, "removed.js"))
+		_, err = copyPackageDirectory(source, output, "web")
+		_, ok := errors.AsType[*internal.ErrorWithSuggestion](err)
+		require.True(t, ok, "expected ErrorWithSuggestion, got %v", err)
+		require.ErrorContains(t, err, "already exists and is not an empty folder")
+		require.FileExists(t, filepath.Join(output, "web", "index.html"))
 	})
 
 	t.Run("KeepsFolderNotCreatedByAzd", func(t *testing.T) {
@@ -1506,7 +1517,7 @@ func Test_copyPackageDirectory(t *testing.T) {
 		writeStaticSite(t, filepath.Join(output, "web"), "Program.cs")
 
 		_, err := copyPackageDirectory(source, output, "web")
-		require.ErrorContains(t, err, "was not created by azd package")
+		require.ErrorContains(t, err, "already exists and is not an empty folder")
 		require.FileExists(t, filepath.Join(output, "web", "Program.cs"))
 	})
 
@@ -1521,7 +1532,7 @@ func Test_copyPackageDirectory(t *testing.T) {
 		}
 
 		_, err := copyPackageDirectory(source, output, "web")
-		require.ErrorContains(t, err, "was not created by azd package")
+		require.ErrorContains(t, err, "already exists and is not an empty folder")
 		require.FileExists(t, filepath.Join(unrelated, "keep.txt"))
 	})
 

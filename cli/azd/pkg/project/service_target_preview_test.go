@@ -127,10 +127,12 @@ func TestBuiltInServiceTargetPreviews(t *testing.T) {
 			serviceConfig: &ServiceConfig{
 				Project: projectConfig, Name: "site", Host: StorageTarget,
 			},
-			targetResource:  targetResource("sitestorage", azapi.AzureResourceTypeStorageAccount),
-			previewer:       &storageTarget{},
-			wantMessage:     []string{"Service site", "static website", "sitestorage"},
-			wantOperation:   "upload static content and remove stale files",
+			targetResource: targetResource("sitestorage", azapi.AzureResourceTypeStorageAccount),
+			previewer:      &storageTarget{},
+			wantMessage: []string{
+				"Service site", "enabling static website hosting if it is disabled", "static website", "sitestorage",
+			},
+			wantOperation:   "upload static content, remove stale files, and enable static website hosting if disabled",
 			wantDetailKey:   "container",
 			wantDetailValue: "$web",
 			wantTargetType:  azapi.AzureResourceTypeStorageAccount,

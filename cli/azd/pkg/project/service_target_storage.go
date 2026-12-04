@@ -15,9 +15,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/azure/azure-dev/cli/azd/internal"
@@ -74,7 +76,16 @@ type storageTarget struct {
 	newWebsiteClient func(ctx context.Context, subscriptionId string, blobEndpoint string) (storageWebsiteClient, error)
 	// getAccount reads the storage account ARM resource. Overridable for tests.
 	getAccount func(ctx context.Context, targetResource *environment.TargetResource) (*storageAccountInfo, error)
+	// permissionRetryDelay is the wait between data-plane access checks while a new role assignment propagates.
+	permissionRetryDelay time.Duration
 }
+
+const (
+	// storagePermissionRetryDelay and storagePermissionRetryAttempts bound the wait for a newly assigned blob
+	// data role to take effect (about two minutes in total).
+	storagePermissionRetryDelay    = 15 * time.Second
+	storagePermissionRetryAttempts = 9
+)
 
 // NewStorageTarget creates a service target that deploys static content to the static website
 // ($web container) of an Azure Storage account.
@@ -84,9 +95,10 @@ func NewStorageTarget(
 	clientOptions *azcore.ClientOptions,
 ) ServiceTarget {
 	st := &storageTarget{
-		resourceService:    resourceService,
-		credentialProvider: credentialProvider,
-		clientOptions:      clientOptions,
+		resourceService:      resourceService,
+		credentialProvider:   credentialProvider,
+		clientOptions:        clientOptions,
+		permissionRetryDelay: storagePermissionRetryDelay,
 	}
 	st.newWebsiteClient = st.createWebsiteClient
 	st.getAccount = st.getStorageAccount
@@ -130,6 +142,18 @@ func (st *storageTarget) Package(
 	}
 	packagePath = filepath.Clean(packagePath)
 
+	if !isStorageHostLanguage(serviceConfig.Language) {
+		return nil, &internal.ErrorWithSuggestion{
+			Err: fmt.Errorf(
+				"language '%s' is not supported by the storage host (service '%s')",
+				serviceConfig.Language, serviceConfig.Name),
+			Message: "The packages built for this language contain server binaries or archives rather than " +
+				"static website content.",
+			Suggestion: "Use 'js', 'ts', 'python' or 'dotnet' with 'dist' pointing to the static output, or omit " +
+				"'language' and build the site with a 'prepackage' hook.",
+		}
+	}
+
 	// Framework packages for build languages (js, python, dotnet, ...) contain sources, dependencies, server binaries
 	// or configuration files unless `dist` narrows them to the static output, so require an explicit `dist`.
 	language := serviceConfig.Language
@@ -165,6 +189,18 @@ func (st *storageTarget) Package(
 			},
 		},
 	}, nil
+}
+
+// isStorageHostLanguage reports whether a language's framework package can be narrowed to static content with `dist`.
+// Go and Java packages stage server binaries, archives or function host files instead, and Docker builds images.
+func isStorageHostLanguage(language ServiceLanguageKind) bool {
+	switch language {
+	case ServiceLanguageNone, ServiceLanguageCustom, ServiceLanguageJavaScript, ServiceLanguageTypeScript,
+		ServiceLanguagePython, ServiceLanguageDotNet, ServiceLanguageCsharp, ServiceLanguageFsharp:
+		return true
+	default:
+		return false
+	}
 }
 
 // Publish is a no-op for the storage target.
@@ -248,7 +284,7 @@ func (st *storageTarget) Deploy(
 		return nil, storageDataPlaneError(targetResource, err)
 	}
 
-	if err := client.EnsureWebContainer(ctx); err != nil {
+	if err := st.ensureWebContainer(ctx, client, progress); err != nil {
 		return nil, storageDataPlaneError(targetResource, err)
 	}
 
@@ -379,6 +415,34 @@ func (st *storageTarget) createWebsiteClient(
 }
 
 // storageDataPlaneError adds remediation guidance to blob data-plane authorization failures.
+// ensureWebContainer creates the $web container, retrying while blob data access is denied with
+// AuthorizationPermissionMismatch. That code is returned while a newly created Storage Blob Data role assignment
+// propagates, which commonly happens on the first deployment right after provisioning. Other failures, such as
+// AuthorizationFailure from network rules, are returned immediately.
+func (st *storageTarget) ensureWebContainer(
+	ctx context.Context,
+	client storageWebsiteClient,
+	progress *async.Progress[ServiceProgress],
+) error {
+	for attempt := 1; ; attempt++ {
+		err := client.EnsureWebContainer(ctx)
+		if err == nil ||
+			attempt >= storagePermissionRetryAttempts ||
+			!bloberror.HasCode(err, bloberror.AuthorizationPermissionMismatch) {
+			return err
+		}
+
+		progress.SetProgress(NewServiceProgress("Waiting for storage data access permissions"))
+		timer := time.NewTimer(st.permissionRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
 func storageDataPlaneError(targetResource *environment.TargetResource, err error) error {
 	if !storage.IsAuthorizationError(err) {
 		return fmt.Errorf("deploying to storage account '%s': %w", targetResource.ResourceName(), err)

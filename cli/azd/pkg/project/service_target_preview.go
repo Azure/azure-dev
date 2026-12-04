@@ -128,8 +128,8 @@ func (st *storageTarget) PreviewWithTarget(
 	return newServiceTargetPreview(
 		serviceConfig,
 		targetResource,
-		"upload static content and remove stale files",
-		"",
+		"upload static content, remove stale files, and enable static website hosting if disabled",
+		"upload static content and remove stale files (enabling static website hosting if it is disabled)",
 		"static website ($web container) of Azure Storage account",
 		map[string]any{"container": storage.StaticWebsiteContainerName},
 	), nil

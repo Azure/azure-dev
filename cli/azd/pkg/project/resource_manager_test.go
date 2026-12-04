@@ -181,6 +181,8 @@ func Test_ResourceManager_GetServiceResource_DuplicateHostTags(t *testing.T) {
 		resources     []*armresources.GenericResourceExpanded
 		expectError   bool
 		errorContains string
+		wantName      string
+		wantType      string
 	}{
 		{
 			name: "SingleHostResource_Success",
@@ -270,6 +272,8 @@ func Test_ResourceManager_GetServiceResource_DuplicateHostTags(t *testing.T) {
 				},
 			},
 			expectError: false,
+			wantName:    "mystorageaccount",
+			wantType:    "Microsoft.Storage/storageAccounts",
 		},
 		{
 			name: "ContainerAppHostIgnoresTaggedStorageAccount_Success",
@@ -288,6 +292,8 @@ func Test_ResourceManager_GetServiceResource_DuplicateHostTags(t *testing.T) {
 				},
 			},
 			expectError: false,
+			wantName:    "my-container-app",
+			wantType:    "Microsoft.App/containerApps",
 		},
 		{
 			name: "StorageHostWithoutStorageAccount_Error",
@@ -345,6 +351,10 @@ func Test_ResourceManager_GetServiceResource_DuplicateHostTags(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				require.NotNil(t, resource)
+				if tt.wantName != "" {
+					require.Equal(t, tt.wantName, resource.Name)
+					require.Equal(t, tt.wantType, resource.Type)
+				}
 			}
 		})
 	}

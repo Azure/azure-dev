@@ -463,8 +463,11 @@ func (sm *serviceManager) Package(
 			isPackageDirectory = err == nil && info.IsDir()
 		}
 
-		packageInfo, err := os.Stat(packageArtifact.Location)
-		hasPackageFile := err == nil && !packageInfo.IsDir()
+		hasPackageFile := false
+		if packageArtifact.Kind != ArtifactKindDirectory {
+			packageInfo, err := os.Stat(packageArtifact.Location)
+			hasPackageFile = err == nil && !packageInfo.IsDir()
+		}
 
 		if isPackageDirectory && options.OutputPath != "" {
 			destDirectory, err := copyPackageDirectory(packageArtifact.Location, options.OutputPath, serviceConfig.Name)

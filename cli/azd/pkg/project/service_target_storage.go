@@ -180,6 +180,12 @@ func (st *storageTarget) Package(
 	}
 	packagePath = resolvedPath
 
+	if language != ServiceLanguageNone && language != ServiceLanguageCustom {
+		if err := ensureDistNarrowsPackage(serviceConfig, packagePath); err != nil {
+			return nil, err
+		}
+	}
+
 	return &ServicePackageResult{
 		Artifacts: ArtifactCollection{
 			{
@@ -189,6 +195,37 @@ func (st *storageTarget) Package(
 			},
 		},
 	}, nil
+}
+
+// ensureDistNarrowsPackage rejects a `dist` that selects the whole framework package (for example `dist: .`) or a
+// folder containing the service sources, including through `..` segments or symbolic links. Frameworks apply `dist`
+// relative to their build or publish output, so such values would publish server binaries, `appsettings*.json`,
+// sources or `.env` files.
+func ensureDistNarrowsPackage(serviceConfig *ServiceConfig, contentPath string) error {
+	selectsRoot := filepath.Clean(strings.TrimSpace(serviceConfig.OutputPath)) == "."
+	if !selectsRoot {
+		servicePath, err := filepath.EvalSymlinks(serviceConfig.Path())
+		if err == nil {
+			selectsRoot = isSubPath(servicePath, contentPath)
+		}
+	}
+	if !selectsRoot {
+		return nil
+	}
+
+	return &internal.ErrorWithSuggestion{
+		Err: fmt.Errorf(
+			"'dist' for service '%s' selects the whole package or source folder instead of the static output",
+			serviceConfig.Name),
+		Message: "Publishing the full package or source folder can expose server binaries, configuration files, " +
+			"sources or secrets such as '.env' files on a publicly readable website.",
+		Suggestion: "Set 'dist' in azure.yaml to the subfolder containing only the built static files, " +
+			"for example 'dist: build' for JavaScript or 'dist: wwwroot' for .NET.",
+		Links: []errorhandler.ErrorLink{{
+			URL:   "https://learn.microsoft.com/azure/developer/azure-developer-cli/azd-schema",
+			Title: "azure.yaml schema reference",
+		}},
+	}
 }
 
 // isStorageHostLanguage reports whether a language's framework package can be narrowed to static content with `dist`.
@@ -284,11 +321,7 @@ func (st *storageTarget) Deploy(
 		return nil, storageDataPlaneError(targetResource, err)
 	}
 
-	if err := st.ensureWebContainer(ctx, client, progress); err != nil {
-		return nil, storageDataPlaneError(targetResource, err)
-	}
-
-	existing, err := client.ListBlobs(ctx)
+	existing, err := st.prepareWebContainer(ctx, client, progress)
 	if err != nil {
 		return nil, storageDataPlaneError(targetResource, err)
 	}
@@ -415,21 +448,22 @@ func (st *storageTarget) createWebsiteClient(
 }
 
 // storageDataPlaneError adds remediation guidance to blob data-plane authorization failures.
-// ensureWebContainer creates the $web container, retrying while blob data access is denied with
+// prepareWebContainer creates the $web container and lists its blobs, retrying while blob data access is denied with
 // AuthorizationPermissionMismatch. That code is returned while a newly created Storage Blob Data role assignment
-// propagates, which commonly happens on the first deployment right after provisioning. Other failures, such as
-// AuthorizationFailure from network rules, are returned immediately.
-func (st *storageTarget) ensureWebContainer(
+// propagates, which commonly happens on the first deployment right after provisioning. Container creation can already
+// succeed through a management role while listing is still denied, so both calls are retried together. Other failures,
+// such as AuthorizationFailure from network rules, are returned immediately.
+func (st *storageTarget) prepareWebContainer(
 	ctx context.Context,
 	client storageWebsiteClient,
 	progress *async.Progress[ServiceProgress],
-) error {
+) ([]string, error) {
 	for attempt := 1; ; attempt++ {
-		err := client.EnsureWebContainer(ctx)
+		existing, err := ensureAndListWebContainer(ctx, client)
 		if err == nil ||
 			attempt >= storagePermissionRetryAttempts ||
 			!bloberror.HasCode(err, bloberror.AuthorizationPermissionMismatch) {
-			return err
+			return existing, err
 		}
 
 		progress.SetProgress(NewServiceProgress("Waiting for storage data access permissions"))
@@ -437,10 +471,18 @@ func (st *storageTarget) ensureWebContainer(
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errors.Join(err, ctx.Err())
+			return nil, errors.Join(err, ctx.Err())
 		case <-timer.C:
 		}
 	}
+}
+
+func ensureAndListWebContainer(ctx context.Context, client storageWebsiteClient) ([]string, error) {
+	if err := client.EnsureWebContainer(ctx); err != nil {
+		return nil, err
+	}
+
+	return client.ListBlobs(ctx)
 }
 
 func storageDataPlaneError(targetResource *environment.TargetResource, err error) error {

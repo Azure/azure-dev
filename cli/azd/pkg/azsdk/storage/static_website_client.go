@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/service"
 )
 
@@ -108,10 +110,13 @@ func (c *StaticWebsiteClient) EnsureWebContainer(ctx context.Context) error {
 	return nil
 }
 
-// ListBlobs returns the names of every blob in the $web container.
+// ListBlobs returns the names of every blob in the $web container. Directory entries of accounts with a hierarchical
+// namespace are skipped: they are not content, and Azure rejects deleting non-empty directories.
 func (c *StaticWebsiteClient) ListBlobs(ctx context.Context) ([]string, error) {
 	names := []string{}
-	pager := c.client.NewListBlobsFlatPager(StaticWebsiteContainerName, nil)
+	pager := c.client.NewListBlobsFlatPager(StaticWebsiteContainerName, &azblob.ListBlobsFlatOptions{
+		Include: container.ListBlobsInclude{Metadata: true},
+	})
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
@@ -119,13 +124,24 @@ func (c *StaticWebsiteClient) ListBlobs(ctx context.Context) ([]string, error) {
 		}
 
 		for _, item := range page.Segment.BlobItems {
-			if item.Name != nil {
+			if item.Name != nil && !isDirectoryBlob(item.Metadata) {
 				names = append(names, *item.Name)
 			}
 		}
 	}
 
 	return names, nil
+}
+
+// isDirectoryBlob reports whether blob metadata marks a hierarchical namespace directory (hdi_isfolder=true).
+func isDirectoryBlob(metadata map[string]*string) bool {
+	for key, value := range metadata {
+		if strings.EqualFold(key, "hdi_isfolder") && value != nil && strings.EqualFold(*value, "true") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // UploadFile uploads a local file into the $web container with the given content type.
@@ -153,9 +169,12 @@ func (c *StaticWebsiteClient) UploadFile(
 	return nil
 }
 
-// DeleteBlob deletes a blob from the $web container. Deleting a blob that no longer exists is not an error.
+// DeleteBlob deletes a blob and its snapshots from the $web container, which azd fully owns. Deleting a blob that no
+// longer exists is not an error.
 func (c *StaticWebsiteClient) DeleteBlob(ctx context.Context, blobName string) error {
-	_, err := c.client.DeleteBlob(ctx, StaticWebsiteContainerName, blobName, nil)
+	_, err := c.client.DeleteBlob(ctx, StaticWebsiteContainerName, blobName, &blob.DeleteOptions{
+		DeleteSnapshots: new(blob.DeleteSnapshotsOptionTypeInclude),
+	})
 	if err != nil && !bloberror.HasCode(err, bloberror.BlobNotFound) {
 		return fmt.Errorf("deleting '%s': %w", blobName, err)
 	}

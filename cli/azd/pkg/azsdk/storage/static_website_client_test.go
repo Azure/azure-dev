@@ -130,6 +130,36 @@ func Test_StaticWebsiteClient_UploadFile_SetsContentType(t *testing.T) {
 	require.Equal(t, "<html></html>", (*requests)[0].body)
 }
 
+func Test_StaticWebsiteClient_ListBlobs_SkipsDirectories(t *testing.T) {
+	t.Parallel()
+
+	client, requests := newStaticWebsiteTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>
+<EnumerationResults ContainerName="$web"><Blobs>
+<Blob><Name>assets</Name><Properties></Properties><Metadata><hdi_isfolder>true</hdi_isfolder></Metadata></Blob>
+<Blob><Name>assets/app.js</Name><Properties></Properties><Metadata></Metadata></Blob>
+<Blob><Name>index.html</Name><Properties></Properties></Blob>
+</Blobs><NextMarker /></EnumerationResults>`))
+	})
+
+	names, err := client.ListBlobs(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"assets/app.js", "index.html"}, names)
+	require.Contains(t, (*requests)[0].query, "include=metadata")
+}
+
+func Test_StaticWebsiteClient_DeleteBlob_IncludesSnapshots(t *testing.T) {
+	t.Parallel()
+
+	client, requests := newStaticWebsiteTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	})
+
+	require.NoError(t, client.DeleteBlob(t.Context(), "old.html"))
+	require.Equal(t, "include", (*requests)[0].header.Get("x-ms-delete-snapshots"))
+}
+
 func Test_StaticWebsiteClient_DeleteBlob_IgnoresNotFound(t *testing.T) {
 	t.Parallel()
 

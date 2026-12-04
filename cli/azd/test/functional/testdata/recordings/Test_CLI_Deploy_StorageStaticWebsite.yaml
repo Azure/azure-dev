@@ -21,7 +21,7 @@ interactions:
             User-Agent:
                 - azsdk-go-armsubscriptions/v2.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
         url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/locations?api-version=2022-12-01
         method: GET
       response:
@@ -38,7 +38,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:15:38 GMT
+                - Fri, 04 Dec 2026 07:55:23 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -50,20 +50,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 12bc2d89-644d-43ea-b4d1-7375e952e43b
+                - 816a5095-9310-49a3-b673-dccfd0770507
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071538Z:12bc2d89-644d-43ea-b4d1-7375e952e43b
+                - WESTUS2:20261204T075524Z:816a5095-9310-49a3-b673-dccfd0770507
             X-Msedge-Ref:
-                - 'Ref A: 8F005A86084D4C48AA5D50CAE843D7A2 Ref B: MWH011020807054 Ref C: 2026-12-04T07:15:37Z'
+                - 'Ref A: E57591AE21FA4EB6A08049B6DE270B15 Ref B: MWH011020807034 Ref C: 2026-12-04T07:55:23Z'
         status: 200 OK
         code: 200
-        duration: 1.026754443s
+        duration: 1.117763139s
     - id: 1
       request:
         proto: HTTP/1.1
@@ -84,24 +84,24 @@ interactions:
             User-Agent:
                 - azsdk-go-armdeployments/v1.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
         url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/?api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
-        content_length: 2207619
-        body: '{"nextLink":"https://management.azure.com/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/?api-version=2025-04-01\u0026%24skiptoken=1Y%2fNaoNAFEafxVlbcKyBkJ3J3NqmmTud6ygkuyA2OMoIrcGf4Lu3luYhsvs439mcGyta11Xueu6q1pm2Lt0329wYxKnJ0mW5cug%2bzl9dtQjv5cg2jHtrjyBPdABPzP8zqO3vHw%2fXHoLuUexBT6eEDDyjOK4UwCiD08sv2yrQA5k6IkufxFEd0qBXIotQxBxFEUnxFqC4TNIWE45cm2DYa94A5VtpeIOUrTJl80TaOMLpwqXVoTT1iBY4miNns89QkXndARqKD0uKuzaN%2fx8WPnDZPP8A","value":[]}'
+        content_length: 2204016
+        body: '{"nextLink":"https://management.azure.com/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/?api-version=2025-04-01\u0026%24skiptoken=1Y%2fLboJAFIafhVljwqAkjTvsnFKtc6ZzOJDozhjaoGRIWgwXw7sXmvYh3P3XxXcX59o1pbudmrJ2XF8L9y3WdwFxylk6K1d0zfvpqynnwVvRi7WQ3pNHkCc2gIXwfxdUt%2f%2bdXIYegm1R7cAOx4QYlqgOkQHodXB8mbKNAdsRX1d0oQ%2bSaPZp0BqVrVDFEtU5NCqe%2fCGafqFOpeWg21lZAeUbzbJCyqLMXPJE8%2beAwzZA1lIzdEbpXisb6GG7EKMv0BC%2fPgMyxfsZx92qyv%2bDCx%2bcbhx%2fAA%3d%3d","value":[]}'
         headers:
             Cache-Control:
                 - no-cache
             Content-Length:
-                - "2207619"
+                - "2204016"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:15:50 GMT
+                - Fri, 04 Dec 2026 07:55:35 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -113,20 +113,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 8d579d35-a182-4d05-9731-e21ff1b6c2af
+                - 84098cd7-a8a1-499e-8b65-a88b802a82e0
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071550Z:8d579d35-a182-4d05-9731-e21ff1b6c2af
+                - WESTUS2:20261204T075535Z:84098cd7-a8a1-499e-8b65-a88b802a82e0
             X-Msedge-Ref:
-                - 'Ref A: 0F9B02B76E0147E5A7D4EE1DD7938ADA Ref B: MWH011020807054 Ref C: 2026-12-04T07:15:38Z'
+                - 'Ref A: FEFA8F33ACA34403B8D56164FF9EB1EA Ref B: MWH011020807034 Ref C: 2026-12-04T07:55:24Z'
         status: 200 OK
         code: 200
-        duration: 11.818489574s
+        duration: 11.447978805s
     - id: 2
       request:
         proto: HTTP/1.1
@@ -136,7 +136,7 @@ interactions:
         host: management.azure.com
         form:
             $skiptoken:
-                - 1Y/NaoNAFEafxVlbcKyBkJ3J3NqmmTud6ygkuyA2OMoIrcGf4Lu3luYhsvs439mcGyta11Xueu6q1pm2Lt0329wYxKnJ0mW5cug+zl9dtQjv5cg2jHtrjyBPdABPzP8zqO3vHw/XHoLuUexBT6eEDDyjOK4UwCiD08sv2yrQA5k6IkufxFEd0qBXIotQxBxFEUnxFqC4TNIWE45cm2DYa94A5VtpeIOUrTJl80TaOMLpwqXVoTT1iBY4miNns89QkXndARqKD0uKuzaN/x8WPnDZPP8A
+                - 1Y/LboJAFIafhVljwqAkjTvsnFKtc6ZzOJDozhjaoGRIWgwXw7sXmvYh3P3XxXcX59o1pbudmrJ2XF8L9y3WdwFxylk6K1d0zfvpqynnwVvRi7WQ3pNHkCc2gIXwfxdUt/+dXIYegm1R7cAOx4QYlqgOkQHodXB8mbKNAdsRX1d0oQ+SaPZp0BqVrVDFEtU5NCqe/CGafqFOpeWg21lZAeUbzbJCyqLMXPJE8+eAwzZA1lIzdEbpXisb6GG7EKMv0BC/PgMyxfsZx92qyv+DCx+cbhx/AA==
             api-version:
                 - "2025-04-01"
         headers:
@@ -147,24 +147,24 @@ interactions:
             User-Agent:
                 - azsdk-go-armdeployments/v1.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/?%24skiptoken=1Y%2FNaoNAFEafxVlbcKyBkJ3J3NqmmTud6ygkuyA2OMoIrcGf4Lu3luYhsvs439mcGyta11Xueu6q1pm2Lt0329wYxKnJ0mW5cug%2Bzl9dtQjv5cg2jHtrjyBPdABPzP8zqO3vHw%2FXHoLuUexBT6eEDDyjOK4UwCiD08sv2yrQA5k6IkufxFEd0qBXIotQxBxFEUnxFqC4TNIWE45cm2DYa94A5VtpeIOUrTJl80TaOMLpwqXVoTT1iBY4miNns89QkXndARqKD0uKuzaN%2Fx8WPnDZPP8A&api-version=2025-04-01
+                - 059183b5-0977-90db-1b22-42371bcb756b
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/?%24skiptoken=1Y%2FLboJAFIafhVljwqAkjTvsnFKtc6ZzOJDozhjaoGRIWgwXw7sXmvYh3P3XxXcX59o1pbudmrJ2XF8L9y3WdwFxylk6K1d0zfvpqynnwVvRi7WQ3pNHkCc2gIXwfxdUt%2F%2BdXIYegm1R7cAOx4QYlqgOkQHodXB8mbKNAdsRX1d0oQ%2BSaPZp0BqVrVDFEtU5NCqe%2FCGafqFOpeWg21lZAeUbzbJCyqLMXPJE8%2BeAwzZA1lIzdEbpXisb6GG7EKMv0BC%2FPgMyxfsZx92qyv%2BDCx%2Bcbhx%2FAA%3D%3D&api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
-        content_length: 189786
+        content_length: 224251
         body: '{"value":[]}'
         headers:
             Cache-Control:
                 - no-cache
             Content-Length:
-                - "189786"
+                - "224251"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:15:52 GMT
+                - Fri, 04 Dec 2026 07:55:38 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -176,20 +176,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 1bf8cc7b-0dc3-444b-9e08-fad0249b0949
+                - d1a41b42-91a5-4b29-8a18-815135c2ddf1
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071552Z:1bf8cc7b-0dc3-444b-9e08-fad0249b0949
+                - WESTUS2:20261204T075538Z:d1a41b42-91a5-4b29-8a18-815135c2ddf1
             X-Msedge-Ref:
-                - 'Ref A: 72B56C424F95488EA8E90DBB4E4BD595 Ref B: MWH011020807054 Ref C: 2026-12-04T07:15:50Z'
+                - 'Ref A: DBC66DD8508C46EE8C045C8A4F57EB7E Ref B: MWH011020807034 Ref C: 2026-12-04T07:55:36Z'
         status: 200 OK
         code: 200
-        duration: 1.343912557s
+        duration: 2.549621612s
     - id: 3
       request:
         proto: HTTP/1.1
@@ -197,7 +197,7 @@ interactions:
         proto_minor: 1
         content_length: 4426
         host: management.azure.com
-        body: '{"location":"eastus2","properties":{"mode":"Incremental","parameters":{"environmentName":{"value":"azdtest-l98c27a"},"location":{"value":"eastus2"},"principalId":{"value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"3792206735336834583"}},"parameters":{"environmentName":{"type":"string","minLength":1,"maxLength":64,"metadata":{"description":"Name of the the environment which is used to generate a short unique hash used in all resources."}},"location":{"type":"string","metadata":{"description":"Primary location for all resources"}},"principalId":{"type":"string","metadata":{"description":"Id of the principal running azd, granted access to upload static website content."}},"deleteAfterTime":{"type":"string","defaultValue":"[dateTimeAdd(utcNow(''o''), ''PT1H'')]","metadata":{"description":"A time to mark on created resource groups, so they can be cleaned up via an automated process."}}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]","DeleteAfter":"[parameters(''deleteAfterTime'')]"}},"resources":[{"type":"Microsoft.Resources/resourceGroups","apiVersion":"2021-04-01","name":"[format(''rg-{0}'', parameters(''environmentName''))]","location":"[parameters(''location'')]","tags":"[variables(''tags'')]"},{"type":"Microsoft.Resources/deployments","apiVersion":"2025-04-01","name":"resources","resourceGroup":"[format(''rg-{0}'', parameters(''environmentName''))]","properties":{"expressionEvaluationOptions":{"scope":"inner"},"mode":"Incremental","parameters":{"environmentName":{"value":"[parameters(''environmentName'')]"},"location":{"value":"[parameters(''location'')]"},"principalId":{"value":"[parameters(''principalId'')]"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"16105797405595162413"}},"parameters":{"environmentName":{"type":"string"},"location":{"type":"string","defaultValue":"[resourceGroup().location]"},"principalId":{"type":"string"}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]"},"resourceToken":"[toLower(uniqueString(subscription().id, parameters(''environmentName''), parameters(''location'')))]","storageBlobDataContributorRole":"[subscriptionResourceId(''Microsoft.Authorization/roleDefinitions'', ''ba92f5b4-2d11-453d-a403-e96b0029c9fe'')]"},"resources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-05-01","name":"[format(''st{0}'', variables(''resourceToken''))]","location":"[parameters(''location'')]","tags":"[union(variables(''tags''), createObject(''azd-service-name'', ''web''))]","kind":"StorageV2","sku":{"name":"Standard_LRS"},"properties":{"allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"minimumTlsVersion":"TLS1_2"}},{"type":"Microsoft.Authorization/roleAssignments","apiVersion":"2022-04-01","scope":"[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]","name":"[guid(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), parameters(''principalId''), variables(''storageBlobDataContributorRole''))]","properties":{"principalId":"[parameters(''principalId'')]","roleDefinitionId":"[variables(''storageBlobDataContributorRole'')]"},"dependsOn":["[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), ''2023-05-01'').primaryEndpoints.web]"}}}},"dependsOn":["[subscriptionResourceId(''Microsoft.Resources/resourceGroups'', format(''rg-{0}'', parameters(''environmentName'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(extensionResourceId(format(''/subscriptions/{0}/resourceGroups/{1}'', subscription().subscriptionId, format(''rg-{0}'', parameters(''environmentName''))), ''Microsoft.Resources/deployments'', ''resources''), ''2025-04-01'').outputs.WEBSITE_URL.value]"}}}},"tags":{"azd-env-name":"azdtest-l98c27a","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"e204282234596968f1321d4912af4fd1d62341e62c637bdf185a4743ad88594f"}}'
+        body: '{"location":"eastus2","properties":{"mode":"Incremental","parameters":{"environmentName":{"value":"azdtest-l55535e"},"location":{"value":"eastus2"},"principalId":{"value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"3792206735336834583"}},"parameters":{"environmentName":{"type":"string","minLength":1,"maxLength":64,"metadata":{"description":"Name of the the environment which is used to generate a short unique hash used in all resources."}},"location":{"type":"string","metadata":{"description":"Primary location for all resources"}},"principalId":{"type":"string","metadata":{"description":"Id of the principal running azd, granted access to upload static website content."}},"deleteAfterTime":{"type":"string","defaultValue":"[dateTimeAdd(utcNow(''o''), ''PT1H'')]","metadata":{"description":"A time to mark on created resource groups, so they can be cleaned up via an automated process."}}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]","DeleteAfter":"[parameters(''deleteAfterTime'')]"}},"resources":[{"type":"Microsoft.Resources/resourceGroups","apiVersion":"2021-04-01","name":"[format(''rg-{0}'', parameters(''environmentName''))]","location":"[parameters(''location'')]","tags":"[variables(''tags'')]"},{"type":"Microsoft.Resources/deployments","apiVersion":"2025-04-01","name":"resources","resourceGroup":"[format(''rg-{0}'', parameters(''environmentName''))]","properties":{"expressionEvaluationOptions":{"scope":"inner"},"mode":"Incremental","parameters":{"environmentName":{"value":"[parameters(''environmentName'')]"},"location":{"value":"[parameters(''location'')]"},"principalId":{"value":"[parameters(''principalId'')]"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"16105797405595162413"}},"parameters":{"environmentName":{"type":"string"},"location":{"type":"string","defaultValue":"[resourceGroup().location]"},"principalId":{"type":"string"}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]"},"resourceToken":"[toLower(uniqueString(subscription().id, parameters(''environmentName''), parameters(''location'')))]","storageBlobDataContributorRole":"[subscriptionResourceId(''Microsoft.Authorization/roleDefinitions'', ''ba92f5b4-2d11-453d-a403-e96b0029c9fe'')]"},"resources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-05-01","name":"[format(''st{0}'', variables(''resourceToken''))]","location":"[parameters(''location'')]","tags":"[union(variables(''tags''), createObject(''azd-service-name'', ''web''))]","kind":"StorageV2","sku":{"name":"Standard_LRS"},"properties":{"allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"minimumTlsVersion":"TLS1_2"}},{"type":"Microsoft.Authorization/roleAssignments","apiVersion":"2022-04-01","scope":"[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]","name":"[guid(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), parameters(''principalId''), variables(''storageBlobDataContributorRole''))]","properties":{"principalId":"[parameters(''principalId'')]","roleDefinitionId":"[variables(''storageBlobDataContributorRole'')]"},"dependsOn":["[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), ''2023-05-01'').primaryEndpoints.web]"}}}},"dependsOn":["[subscriptionResourceId(''Microsoft.Resources/resourceGroups'', format(''rg-{0}'', parameters(''environmentName'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(extensionResourceId(format(''/subscriptions/{0}/resourceGroups/{1}'', subscription().subscriptionId, format(''rg-{0}'', parameters(''environmentName''))), ''Microsoft.Resources/deployments'', ''resources''), ''2025-04-01'').outputs.WEBSITE_URL.value]"}}}},"tags":{"azd-env-name":"azdtest-l55535e","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"1cf8a4d5e305357feebd676f55810aca45e0977b482edddf9d9fcdfccfa87f50"}}'
         form:
             api-version:
                 - "2025-04-01"
@@ -215,15 +215,15 @@ interactions:
             User-Agent:
                 - azsdk-go-armdeployments/v1.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533/validate?api-version=2025-04-01
+                - 059183b5-0977-90db-1b22-42371bcb756b
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913/validate?api-version=2025-04-01
         method: POST
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
         content_length: 2208
-        body: '{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533","name":"azdtest-l98c27a-1796368533","type":"Microsoft.Resources/deployments","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"e204282234596968f1321d4912af4fd1d62341e62c637bdf185a4743ad88594f"},"properties":{"templateHash":"3792206735336834583","parameters":{"environmentName":{"type":"String","value":"azdtest-l98c27a"},"location":{"type":"String","value":"eastus2"},"principalId":{"type":"String","value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"},"deleteAfterTime":{"type":"String","value":"2026-12-04T08:16:04Z"}},"extensions":[],"mode":"Incremental","provisioningState":"Succeeded","timestamp":"2026-12-04T07:16:06.1341831Z","duration":"PT0S","correlationId":"bbb24a9b-3334-054b-ca9a-801c5d8f33f8","providers":[{"namespace":"Microsoft.Resources","resourceTypes":[{"resourceType":"resourceGroups","locations":["eastus2"]},{"resourceType":"deployments","locations":[null]}]}],"dependencies":[{"dependsOn":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","resourceType":"Microsoft.Resources/resourceGroups","resourceName":"rg-azdtest-l98c27a"}],"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Resources/deployments/resources","resourceType":"Microsoft.Resources/deployments","resourceName":"resources"}],"validatedResources":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Resources/deployments/resources"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy/providers/Microsoft.Authorization/roleAssignments/8ef7c828-db55-5e33-a4c3-c857dfcdcd4c"}]}}'
+        body: '{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913","name":"azdtest-l55535e-1796370913","type":"Microsoft.Resources/deployments","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"1cf8a4d5e305357feebd676f55810aca45e0977b482edddf9d9fcdfccfa87f50"},"properties":{"templateHash":"3792206735336834583","parameters":{"environmentName":{"type":"String","value":"azdtest-l55535e"},"location":{"type":"String","value":"eastus2"},"principalId":{"type":"String","value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"},"deleteAfterTime":{"type":"String","value":"2026-12-04T08:55:50Z"}},"extensions":[],"mode":"Incremental","provisioningState":"Succeeded","timestamp":"2026-12-04T07:55:51.8012087Z","duration":"PT0S","correlationId":"059183b5-0977-90db-1b22-42371bcb756b","providers":[{"namespace":"Microsoft.Resources","resourceTypes":[{"resourceType":"resourceGroups","locations":["eastus2"]},{"resourceType":"deployments","locations":[null]}]}],"dependencies":[{"dependsOn":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","resourceType":"Microsoft.Resources/resourceGroups","resourceName":"rg-azdtest-l55535e"}],"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Resources/deployments/resources","resourceType":"Microsoft.Resources/deployments","resourceName":"resources"}],"validatedResources":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Resources/deployments/resources"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i/providers/Microsoft.Authorization/roleAssignments/7ac83d24-7631-55cd-b246-ba170919de23"}]}}'
         headers:
             Cache-Control:
                 - no-cache
@@ -232,7 +232,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:07 GMT
+                - Fri, 04 Dec 2026 07:55:52 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -244,20 +244,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Ratelimit-Remaining-Subscription-Global-Writes:
                 - "2999"
             X-Ms-Ratelimit-Remaining-Subscription-Writes:
                 - "199"
             X-Ms-Request-Id:
-                - 975613a6-1473-4415-92c7-f81d595c51af
+                - fff48c0a-a0e7-4451-90d3-dad59debf9bb
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071607Z:975613a6-1473-4415-92c7-f81d595c51af
+                - WESTUS2:20261204T075553Z:fff48c0a-a0e7-4451-90d3-dad59debf9bb
             X-Msedge-Ref:
-                - 'Ref A: D44361E07B3041BDB0BDBC1157541EE7 Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:04Z'
+                - 'Ref A: CA207AE3001846F5ACBA6B70DEBA16F8 Ref B: MWH011020807034 Ref C: 2026-12-04T07:55:50Z'
         status: 200 OK
         code: 200
-        duration: 3.579137715s
+        duration: 2.919255004s
     - id: 4
       request:
         proto: HTTP/1.1
@@ -265,7 +265,7 @@ interactions:
         proto_minor: 1
         content_length: 4426
         host: management.azure.com
-        body: '{"location":"eastus2","properties":{"mode":"Incremental","parameters":{"environmentName":{"value":"azdtest-l98c27a"},"location":{"value":"eastus2"},"principalId":{"value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"3792206735336834583"}},"parameters":{"environmentName":{"type":"string","minLength":1,"maxLength":64,"metadata":{"description":"Name of the the environment which is used to generate a short unique hash used in all resources."}},"location":{"type":"string","metadata":{"description":"Primary location for all resources"}},"principalId":{"type":"string","metadata":{"description":"Id of the principal running azd, granted access to upload static website content."}},"deleteAfterTime":{"type":"string","defaultValue":"[dateTimeAdd(utcNow(''o''), ''PT1H'')]","metadata":{"description":"A time to mark on created resource groups, so they can be cleaned up via an automated process."}}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]","DeleteAfter":"[parameters(''deleteAfterTime'')]"}},"resources":[{"type":"Microsoft.Resources/resourceGroups","apiVersion":"2021-04-01","name":"[format(''rg-{0}'', parameters(''environmentName''))]","location":"[parameters(''location'')]","tags":"[variables(''tags'')]"},{"type":"Microsoft.Resources/deployments","apiVersion":"2025-04-01","name":"resources","resourceGroup":"[format(''rg-{0}'', parameters(''environmentName''))]","properties":{"expressionEvaluationOptions":{"scope":"inner"},"mode":"Incremental","parameters":{"environmentName":{"value":"[parameters(''environmentName'')]"},"location":{"value":"[parameters(''location'')]"},"principalId":{"value":"[parameters(''principalId'')]"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"16105797405595162413"}},"parameters":{"environmentName":{"type":"string"},"location":{"type":"string","defaultValue":"[resourceGroup().location]"},"principalId":{"type":"string"}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]"},"resourceToken":"[toLower(uniqueString(subscription().id, parameters(''environmentName''), parameters(''location'')))]","storageBlobDataContributorRole":"[subscriptionResourceId(''Microsoft.Authorization/roleDefinitions'', ''ba92f5b4-2d11-453d-a403-e96b0029c9fe'')]"},"resources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-05-01","name":"[format(''st{0}'', variables(''resourceToken''))]","location":"[parameters(''location'')]","tags":"[union(variables(''tags''), createObject(''azd-service-name'', ''web''))]","kind":"StorageV2","sku":{"name":"Standard_LRS"},"properties":{"allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"minimumTlsVersion":"TLS1_2"}},{"type":"Microsoft.Authorization/roleAssignments","apiVersion":"2022-04-01","scope":"[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]","name":"[guid(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), parameters(''principalId''), variables(''storageBlobDataContributorRole''))]","properties":{"principalId":"[parameters(''principalId'')]","roleDefinitionId":"[variables(''storageBlobDataContributorRole'')]"},"dependsOn":["[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), ''2023-05-01'').primaryEndpoints.web]"}}}},"dependsOn":["[subscriptionResourceId(''Microsoft.Resources/resourceGroups'', format(''rg-{0}'', parameters(''environmentName'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(extensionResourceId(format(''/subscriptions/{0}/resourceGroups/{1}'', subscription().subscriptionId, format(''rg-{0}'', parameters(''environmentName''))), ''Microsoft.Resources/deployments'', ''resources''), ''2025-04-01'').outputs.WEBSITE_URL.value]"}}}},"tags":{"azd-env-name":"azdtest-l98c27a","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"e204282234596968f1321d4912af4fd1d62341e62c637bdf185a4743ad88594f"}}'
+        body: '{"location":"eastus2","properties":{"mode":"Incremental","parameters":{"environmentName":{"value":"azdtest-l55535e"},"location":{"value":"eastus2"},"principalId":{"value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"3792206735336834583"}},"parameters":{"environmentName":{"type":"string","minLength":1,"maxLength":64,"metadata":{"description":"Name of the the environment which is used to generate a short unique hash used in all resources."}},"location":{"type":"string","metadata":{"description":"Primary location for all resources"}},"principalId":{"type":"string","metadata":{"description":"Id of the principal running azd, granted access to upload static website content."}},"deleteAfterTime":{"type":"string","defaultValue":"[dateTimeAdd(utcNow(''o''), ''PT1H'')]","metadata":{"description":"A time to mark on created resource groups, so they can be cleaned up via an automated process."}}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]","DeleteAfter":"[parameters(''deleteAfterTime'')]"}},"resources":[{"type":"Microsoft.Resources/resourceGroups","apiVersion":"2021-04-01","name":"[format(''rg-{0}'', parameters(''environmentName''))]","location":"[parameters(''location'')]","tags":"[variables(''tags'')]"},{"type":"Microsoft.Resources/deployments","apiVersion":"2025-04-01","name":"resources","resourceGroup":"[format(''rg-{0}'', parameters(''environmentName''))]","properties":{"expressionEvaluationOptions":{"scope":"inner"},"mode":"Incremental","parameters":{"environmentName":{"value":"[parameters(''environmentName'')]"},"location":{"value":"[parameters(''location'')]"},"principalId":{"value":"[parameters(''principalId'')]"}},"template":{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#","contentVersion":"1.0.0.0","metadata":{"_generator":{"name":"bicep","version":"0.49.2.45890","templateHash":"16105797405595162413"}},"parameters":{"environmentName":{"type":"string"},"location":{"type":"string","defaultValue":"[resourceGroup().location]"},"principalId":{"type":"string"}},"variables":{"tags":{"azd-env-name":"[parameters(''environmentName'')]"},"resourceToken":"[toLower(uniqueString(subscription().id, parameters(''environmentName''), parameters(''location'')))]","storageBlobDataContributorRole":"[subscriptionResourceId(''Microsoft.Authorization/roleDefinitions'', ''ba92f5b4-2d11-453d-a403-e96b0029c9fe'')]"},"resources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-05-01","name":"[format(''st{0}'', variables(''resourceToken''))]","location":"[parameters(''location'')]","tags":"[union(variables(''tags''), createObject(''azd-service-name'', ''web''))]","kind":"StorageV2","sku":{"name":"Standard_LRS"},"properties":{"allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"minimumTlsVersion":"TLS1_2"}},{"type":"Microsoft.Authorization/roleAssignments","apiVersion":"2022-04-01","scope":"[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]","name":"[guid(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), parameters(''principalId''), variables(''storageBlobDataContributorRole''))]","properties":{"principalId":"[parameters(''principalId'')]","roleDefinitionId":"[variables(''storageBlobDataContributorRole'')]"},"dependsOn":["[resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(resourceId(''Microsoft.Storage/storageAccounts'', format(''st{0}'', variables(''resourceToken''))), ''2023-05-01'').primaryEndpoints.web]"}}}},"dependsOn":["[subscriptionResourceId(''Microsoft.Resources/resourceGroups'', format(''rg-{0}'', parameters(''environmentName'')))]"]}],"outputs":{"WEBSITE_URL":{"type":"string","value":"[reference(extensionResourceId(format(''/subscriptions/{0}/resourceGroups/{1}'', subscription().subscriptionId, format(''rg-{0}'', parameters(''environmentName''))), ''Microsoft.Resources/deployments'', ''resources''), ''2025-04-01'').outputs.WEBSITE_URL.value]"}}}},"tags":{"azd-env-name":"azdtest-l55535e","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"1cf8a4d5e305357feebd676f55810aca45e0977b482edddf9d9fcdfccfa87f50"}}'
         form:
             api-version:
                 - "2025-04-01"
@@ -283,26 +283,26 @@ interactions:
             User-Agent:
                 - azsdk-go-armdeployments/v1.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533?api-version=2025-04-01
+                - 059183b5-0977-90db-1b22-42371bcb756b
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913?api-version=2025-04-01
         method: PUT
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
-        content_length: 1536
-        body: '{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533","name":"azdtest-l98c27a-1796368533","type":"Microsoft.Resources/deployments","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"e204282234596968f1321d4912af4fd1d62341e62c637bdf185a4743ad88594f"},"properties":{"templateHash":"3792206735336834583","parameters":{"environmentName":{"type":"String","value":"azdtest-l98c27a"},"location":{"type":"String","value":"eastus2"},"principalId":{"type":"String","value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"},"deleteAfterTime":{"type":"String","value":"2026-12-04T08:16:08Z"}},"mode":"Incremental","provisioningState":"Accepted","timestamp":"2026-12-04T07:16:09.3801659Z","duration":"PT0.000718S","correlationId":"bbb24a9b-3334-054b-ca9a-801c5d8f33f8","providers":[{"namespace":"Microsoft.Resources","resourceTypes":[{"resourceType":"resourceGroups","locations":["eastus2"]},{"resourceType":"deployments","locations":[null]}]}],"dependencies":[{"dependsOn":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","resourceType":"Microsoft.Resources/resourceGroups","resourceName":"rg-azdtest-l98c27a"}],"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Resources/deployments/resources","resourceType":"Microsoft.Resources/deployments","resourceName":"resources"}]}}'
+        content_length: 1537
+        body: '{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913","name":"azdtest-l55535e-1796370913","type":"Microsoft.Resources/deployments","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"1cf8a4d5e305357feebd676f55810aca45e0977b482edddf9d9fcdfccfa87f50"},"properties":{"templateHash":"3792206735336834583","parameters":{"environmentName":{"type":"String","value":"azdtest-l55535e"},"location":{"type":"String","value":"eastus2"},"principalId":{"type":"String","value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"},"deleteAfterTime":{"type":"String","value":"2026-12-04T08:55:53Z"}},"mode":"Incremental","provisioningState":"Accepted","timestamp":"2026-12-04T07:55:54.9490321Z","duration":"PT0.0002044S","correlationId":"059183b5-0977-90db-1b22-42371bcb756b","providers":[{"namespace":"Microsoft.Resources","resourceTypes":[{"resourceType":"resourceGroups","locations":["eastus2"]},{"resourceType":"deployments","locations":[null]}]}],"dependencies":[{"dependsOn":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","resourceType":"Microsoft.Resources/resourceGroups","resourceName":"rg-azdtest-l55535e"}],"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Resources/deployments/resources","resourceType":"Microsoft.Resources/deployments","resourceName":"resources"}]}}'
         headers:
             Azure-Asyncoperation:
-                - https://management.azure.com/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533/operationStatuses/08584052383160972670?api-version=2025-04-01&t=639319653723332797&c=MIIIJzCCBw-gAwIBAgIRAKX75XrmIgSzvHkZO1LNLU0wDQYJKoZIhvcNAQELBQAwNjE0MDIGA1UEAxMrQ0NNRSBHMSBUTFMgUlNBIDIwNDggU0hBMjU2IDIwNDkgV0NVUyBDQSAwMTAeFw0yNjEwMzAyMDMzMzJaFw0yNzAxMjYwMjMzMzJaMEAxPjA8BgNVBAMTNWFzeW5jb3BlcmF0aW9uc2lnbmluZ2NlcnRpZmljYXRlLm1hbmFnZW1lbnQuYXp1cmUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwmZzd488HZ0-GC9ZEjIJnDv7eqlsceSxzsSMegycwT8l0ia-n3h7A2ufarkhE5QF03oec2YTHvg_KmdFyF23fMwGVvtiJY4S7rw1qvvvrZ3aObM7enULiaUoObVVWoqz261s2UW49Ek3f01JVtLJN6goZQ2MBtawVP3etYQckA41UAiazaDFG8-Vy8AzeB3pxl15ffQWX7Xczuk68J-nDHIRh1CMHyCdDCscf1xrz1uAd8BwqoQmPZrbNZHU-hGCnIbZa2KQKswSI85iiw8aeU9yKCl4Dl5e2zSWsUaDn21DNzFhdIZPm49_0VkPKV8WEeym4r5C6OKv2Me64oCr6QIDAQABo4IFJDCCBSAwgZ0GA1UdIASBlTCBkjAMBgorBgEEAYI3ewEBMGYGCisGAQQBgjd7AgIwWDBWBggrBgEFBQcCAjBKHkgAMwAzAGUAMAAxADkAMgAxAC0ANABkADYANAAtADQAZgA4AGMALQBhADAANQA1AC0ANQBiAGQAYQBmAGYAZAA1AGUAMwAzAGQwDAYKKwYBBAGCN3sDAjAMBgorBgEEAYI3ewQCMAwGA1UdEwEB_wQCMAAwHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA4GA1UdDwEB_wQEAwIFoDAdBgNVHQ4EFgQUkQFLuTaeU575QV1TXwEUr9Q4etgwHwYDVR0jBBgwFoAUFNI34PbWfX7djbq6ZasElCXglh0wggH7BgNVHR8EggHyMIIB7jB7oHmgd4Z1aHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMH2ge6B5hndodHRwOi8vc2Vjb25kYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC93ZXN0Y2VudHJhbHVzL2NybHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS8xMS9jdXJyZW50LmNybDBsoGqgaIZmaHR0cDovL2NybC5taWNyb3NvZnQuY29tL3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIGBoH-gfYZ7aHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIICAAYIKwYBBQUHAQEEggHyMIIB7jB-BggrBgEFBQcwAoZyaHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY2FjZXJ0cy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxL2NlcnQuY2VyMIGABggrBgEFBQcwAoZ0aHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvd2VzdGNlbnRyYWx1cy9jYWNlcnRzL2NjbWV3ZXN0Y2VudHJhbHVzcGtpL2NjbWV3ZXN0Y2VudHJhbHVzaWNhMDEvY2VydC5jZXIwbwYIKwYBBQUHMAKGY2h0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS93ZXN0Y2VudHJhbHVzL2NhY2VydHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS9jZXJ0LmNlcjB4BggrBgEFBQcwAoZsaHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQAzg-bbZgla1KOrmtKGzjVZJ58H49wdDyW7obqMYbgwxgMXiDZSQd0xZPEb94JP-ILK8fdJjIAfDwBkS2-OaPj8PdpSERBvIQZS2Mrbol9LRWSWeRUGERtWoxeUuCPtQbWF9kVrL3JtMgx47zgouiwvWBkzQVOPnvl_sAXbvbaxGF02OS_Cnxodi1CHIHa3uo8-FspE-31fm9V2q3l3x2TAB-12iSlGUM_k1KHPRJwF-JXF3ikk0EzCxVv3AvuAOVKQlX7iOb-jwqWpten_Eq-BNbCgar1OSg_yDqqeS_FZB7SHtUz1QyiBnMHl8u4PhkrSOG0tnoYAdtsMP9ddRT9n&s=ooLZTiNzHVV_jnQ29wWuFP0PHToEbTLT4fDKukXaGV9nXswyhLFt8pKGHtdINdPdN_tEv1dNONNzVsn8INd8lxzdVCPPzFfS8u8TkmYBkvES_l0Td681XxlIlT2Pkj66coJ0WBT1HGo9SHAeVA6FN1Ava45xf91Q9Rm-V3yI2c35vM_ywZ4LDE7TBJijn4gWbkP8nHeVcd7yCU7Q7yQz4GwuA__mYq16o2_9jk8us95hR5AAjBzRfi-h2pVhlmbGUeQKcGNdTjdEBYgW6i1OVyKPN5Xua1hME2uoHByRUXXoz6qBctxLAMhqEmpNI5c7Oz87uq9jRtVDiaHa8irRHQ&h=6W5B24N5EnNRobAn-DYHr24ammDk_T9kRfoxDzwnv_g
+                - https://management.azure.com/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913/operationStatuses/08584052359305227062?api-version=2025-04-01&t=639319677576521978&c=MIIIJzCCBw-gAwIBAgIRAKX75XrmIgSzvHkZO1LNLU0wDQYJKoZIhvcNAQELBQAwNjE0MDIGA1UEAxMrQ0NNRSBHMSBUTFMgUlNBIDIwNDggU0hBMjU2IDIwNDkgV0NVUyBDQSAwMTAeFw0yNjEwMzAyMDMzMzJaFw0yNzAxMjYwMjMzMzJaMEAxPjA8BgNVBAMTNWFzeW5jb3BlcmF0aW9uc2lnbmluZ2NlcnRpZmljYXRlLm1hbmFnZW1lbnQuYXp1cmUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwmZzd488HZ0-GC9ZEjIJnDv7eqlsceSxzsSMegycwT8l0ia-n3h7A2ufarkhE5QF03oec2YTHvg_KmdFyF23fMwGVvtiJY4S7rw1qvvvrZ3aObM7enULiaUoObVVWoqz261s2UW49Ek3f01JVtLJN6goZQ2MBtawVP3etYQckA41UAiazaDFG8-Vy8AzeB3pxl15ffQWX7Xczuk68J-nDHIRh1CMHyCdDCscf1xrz1uAd8BwqoQmPZrbNZHU-hGCnIbZa2KQKswSI85iiw8aeU9yKCl4Dl5e2zSWsUaDn21DNzFhdIZPm49_0VkPKV8WEeym4r5C6OKv2Me64oCr6QIDAQABo4IFJDCCBSAwgZ0GA1UdIASBlTCBkjAMBgorBgEEAYI3ewEBMGYGCisGAQQBgjd7AgIwWDBWBggrBgEFBQcCAjBKHkgAMwAzAGUAMAAxADkAMgAxAC0ANABkADYANAAtADQAZgA4AGMALQBhADAANQA1AC0ANQBiAGQAYQBmAGYAZAA1AGUAMwAzAGQwDAYKKwYBBAGCN3sDAjAMBgorBgEEAYI3ewQCMAwGA1UdEwEB_wQCMAAwHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA4GA1UdDwEB_wQEAwIFoDAdBgNVHQ4EFgQUkQFLuTaeU575QV1TXwEUr9Q4etgwHwYDVR0jBBgwFoAUFNI34PbWfX7djbq6ZasElCXglh0wggH7BgNVHR8EggHyMIIB7jB7oHmgd4Z1aHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMH2ge6B5hndodHRwOi8vc2Vjb25kYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC93ZXN0Y2VudHJhbHVzL2NybHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS8xMS9jdXJyZW50LmNybDBsoGqgaIZmaHR0cDovL2NybC5taWNyb3NvZnQuY29tL3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIGBoH-gfYZ7aHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIICAAYIKwYBBQUHAQEEggHyMIIB7jB-BggrBgEFBQcwAoZyaHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY2FjZXJ0cy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxL2NlcnQuY2VyMIGABggrBgEFBQcwAoZ0aHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvd2VzdGNlbnRyYWx1cy9jYWNlcnRzL2NjbWV3ZXN0Y2VudHJhbHVzcGtpL2NjbWV3ZXN0Y2VudHJhbHVzaWNhMDEvY2VydC5jZXIwbwYIKwYBBQUHMAKGY2h0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS93ZXN0Y2VudHJhbHVzL2NhY2VydHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS9jZXJ0LmNlcjB4BggrBgEFBQcwAoZsaHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQAzg-bbZgla1KOrmtKGzjVZJ58H49wdDyW7obqMYbgwxgMXiDZSQd0xZPEb94JP-ILK8fdJjIAfDwBkS2-OaPj8PdpSERBvIQZS2Mrbol9LRWSWeRUGERtWoxeUuCPtQbWF9kVrL3JtMgx47zgouiwvWBkzQVOPnvl_sAXbvbaxGF02OS_Cnxodi1CHIHa3uo8-FspE-31fm9V2q3l3x2TAB-12iSlGUM_k1KHPRJwF-JXF3ikk0EzCxVv3AvuAOVKQlX7iOb-jwqWpten_Eq-BNbCgar1OSg_yDqqeS_FZB7SHtUz1QyiBnMHl8u4PhkrSOG0tnoYAdtsMP9ddRT9n&s=L-8Libhq6-dVz6Hlin5BvwE-Hl7KfPNYJk0UJ7H-nxrv9romsVO7ijMvGUXsOtH_vsrzu-5lXUGDI6F4No9MaS_CP2CGfbZpU6o2qt-Cy4iJv2aZg6DaIrZMBWEHInJpSBrGKKLKg8e5q-F1JiFzPQLk7c6iaMWLB__HNBvAB_BpSS56BomOFVpGG_9SJvugzLI3DpIaPC5DkUOOyXplRmd-6dWsQKUNLki0ZEL6PljVGWfqtwrLabogemQJBmZVkz_o4KtpAvD8U6TPH1bP2O8jmU_W8sbL7ygEYMxs5WcG19bcDcGW4Tw4HVv6DY9x3evzOY4VNbTDHgqxp-9Ssw&h=SCoTfYyKsi2wykUposaCXCb0XmKKsNdjbVB_G59h9vs
             Cache-Control:
                 - no-cache
             Content-Length:
-                - "1536"
+                - "1537"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:12 GMT
+                - Fri, 04 Dec 2026 07:55:57 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -314,7 +314,7 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Deployment-Engine-Version:
                 - 1.822.1
             X-Ms-Ratelimit-Remaining-Subscription-Global-Writes:
@@ -322,14 +322,14 @@ interactions:
             X-Ms-Ratelimit-Remaining-Subscription-Writes:
                 - "199"
             X-Ms-Request-Id:
-                - 42f38582-2ef3-4c20-82f7-a619836e11c3
+                - 01ea63ad-65bd-4df4-9dbd-a95365bd1e3a
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071612Z:42f38582-2ef3-4c20-82f7-a619836e11c3
+                - WESTUS2:20261204T075557Z:01ea63ad-65bd-4df4-9dbd-a95365bd1e3a
             X-Msedge-Ref:
-                - 'Ref A: 6976BD8A17C74D11A8DDC75BB13A7699 Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:07Z'
+                - 'Ref A: CAC7908553A44320AAA2DDDD8B341CCC Ref B: MWH011020807034 Ref C: 2026-12-04T07:55:53Z'
         status: 201 Created
         code: 201
-        duration: 4.368497129s
+        duration: 4.354817758s
     - id: 5
       request:
         proto: HTTP/1.1
@@ -343,11 +343,11 @@ interactions:
             c:
                 - MIIIJzCCBw-gAwIBAgIRAKX75XrmIgSzvHkZO1LNLU0wDQYJKoZIhvcNAQELBQAwNjE0MDIGA1UEAxMrQ0NNRSBHMSBUTFMgUlNBIDIwNDggU0hBMjU2IDIwNDkgV0NVUyBDQSAwMTAeFw0yNjEwMzAyMDMzMzJaFw0yNzAxMjYwMjMzMzJaMEAxPjA8BgNVBAMTNWFzeW5jb3BlcmF0aW9uc2lnbmluZ2NlcnRpZmljYXRlLm1hbmFnZW1lbnQuYXp1cmUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwmZzd488HZ0-GC9ZEjIJnDv7eqlsceSxzsSMegycwT8l0ia-n3h7A2ufarkhE5QF03oec2YTHvg_KmdFyF23fMwGVvtiJY4S7rw1qvvvrZ3aObM7enULiaUoObVVWoqz261s2UW49Ek3f01JVtLJN6goZQ2MBtawVP3etYQckA41UAiazaDFG8-Vy8AzeB3pxl15ffQWX7Xczuk68J-nDHIRh1CMHyCdDCscf1xrz1uAd8BwqoQmPZrbNZHU-hGCnIbZa2KQKswSI85iiw8aeU9yKCl4Dl5e2zSWsUaDn21DNzFhdIZPm49_0VkPKV8WEeym4r5C6OKv2Me64oCr6QIDAQABo4IFJDCCBSAwgZ0GA1UdIASBlTCBkjAMBgorBgEEAYI3ewEBMGYGCisGAQQBgjd7AgIwWDBWBggrBgEFBQcCAjBKHkgAMwAzAGUAMAAxADkAMgAxAC0ANABkADYANAAtADQAZgA4AGMALQBhADAANQA1AC0ANQBiAGQAYQBmAGYAZAA1AGUAMwAzAGQwDAYKKwYBBAGCN3sDAjAMBgorBgEEAYI3ewQCMAwGA1UdEwEB_wQCMAAwHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA4GA1UdDwEB_wQEAwIFoDAdBgNVHQ4EFgQUkQFLuTaeU575QV1TXwEUr9Q4etgwHwYDVR0jBBgwFoAUFNI34PbWfX7djbq6ZasElCXglh0wggH7BgNVHR8EggHyMIIB7jB7oHmgd4Z1aHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMH2ge6B5hndodHRwOi8vc2Vjb25kYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC93ZXN0Y2VudHJhbHVzL2NybHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS8xMS9jdXJyZW50LmNybDBsoGqgaIZmaHR0cDovL2NybC5taWNyb3NvZnQuY29tL3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIGBoH-gfYZ7aHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIICAAYIKwYBBQUHAQEEggHyMIIB7jB-BggrBgEFBQcwAoZyaHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY2FjZXJ0cy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxL2NlcnQuY2VyMIGABggrBgEFBQcwAoZ0aHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvd2VzdGNlbnRyYWx1cy9jYWNlcnRzL2NjbWV3ZXN0Y2VudHJhbHVzcGtpL2NjbWV3ZXN0Y2VudHJhbHVzaWNhMDEvY2VydC5jZXIwbwYIKwYBBQUHMAKGY2h0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS93ZXN0Y2VudHJhbHVzL2NhY2VydHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS9jZXJ0LmNlcjB4BggrBgEFBQcwAoZsaHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQAzg-bbZgla1KOrmtKGzjVZJ58H49wdDyW7obqMYbgwxgMXiDZSQd0xZPEb94JP-ILK8fdJjIAfDwBkS2-OaPj8PdpSERBvIQZS2Mrbol9LRWSWeRUGERtWoxeUuCPtQbWF9kVrL3JtMgx47zgouiwvWBkzQVOPnvl_sAXbvbaxGF02OS_Cnxodi1CHIHa3uo8-FspE-31fm9V2q3l3x2TAB-12iSlGUM_k1KHPRJwF-JXF3ikk0EzCxVv3AvuAOVKQlX7iOb-jwqWpten_Eq-BNbCgar1OSg_yDqqeS_FZB7SHtUz1QyiBnMHl8u4PhkrSOG0tnoYAdtsMP9ddRT9n
             h:
-                - 6W5B24N5EnNRobAn-DYHr24ammDk_T9kRfoxDzwnv_g
+                - SCoTfYyKsi2wykUposaCXCb0XmKKsNdjbVB_G59h9vs
             s:
-                - ooLZTiNzHVV_jnQ29wWuFP0PHToEbTLT4fDKukXaGV9nXswyhLFt8pKGHtdINdPdN_tEv1dNONNzVsn8INd8lxzdVCPPzFfS8u8TkmYBkvES_l0Td681XxlIlT2Pkj66coJ0WBT1HGo9SHAeVA6FN1Ava45xf91Q9Rm-V3yI2c35vM_ywZ4LDE7TBJijn4gWbkP8nHeVcd7yCU7Q7yQz4GwuA__mYq16o2_9jk8us95hR5AAjBzRfi-h2pVhlmbGUeQKcGNdTjdEBYgW6i1OVyKPN5Xua1hME2uoHByRUXXoz6qBctxLAMhqEmpNI5c7Oz87uq9jRtVDiaHa8irRHQ
+                - L-8Libhq6-dVz6Hlin5BvwE-Hl7KfPNYJk0UJ7H-nxrv9romsVO7ijMvGUXsOtH_vsrzu-5lXUGDI6F4No9MaS_CP2CGfbZpU6o2qt-Cy4iJv2aZg6DaIrZMBWEHInJpSBrGKKLKg8e5q-F1JiFzPQLk7c6iaMWLB__HNBvAB_BpSS56BomOFVpGG_9SJvugzLI3DpIaPC5DkUOOyXplRmd-6dWsQKUNLki0ZEL6PljVGWfqtwrLabogemQJBmZVkz_o4KtpAvD8U6TPH1bP2O8jmU_W8sbL7ygEYMxs5WcG19bcDcGW4Tw4HVv6DY9x3evzOY4VNbTDHgqxp-9Ssw
             t:
-                - "639319653723332797"
+                - "639319677576521978"
         headers:
             Accept-Encoding:
                 - gzip
@@ -356,8 +356,8 @@ interactions:
             User-Agent:
                 - azsdk-go-armdeployments/v1.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533/operationStatuses/08584052383160972670?api-version=2025-04-01&t=639319653723332797&c=MIIIJzCCBw-gAwIBAgIRAKX75XrmIgSzvHkZO1LNLU0wDQYJKoZIhvcNAQELBQAwNjE0MDIGA1UEAxMrQ0NNRSBHMSBUTFMgUlNBIDIwNDggU0hBMjU2IDIwNDkgV0NVUyBDQSAwMTAeFw0yNjEwMzAyMDMzMzJaFw0yNzAxMjYwMjMzMzJaMEAxPjA8BgNVBAMTNWFzeW5jb3BlcmF0aW9uc2lnbmluZ2NlcnRpZmljYXRlLm1hbmFnZW1lbnQuYXp1cmUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwmZzd488HZ0-GC9ZEjIJnDv7eqlsceSxzsSMegycwT8l0ia-n3h7A2ufarkhE5QF03oec2YTHvg_KmdFyF23fMwGVvtiJY4S7rw1qvvvrZ3aObM7enULiaUoObVVWoqz261s2UW49Ek3f01JVtLJN6goZQ2MBtawVP3etYQckA41UAiazaDFG8-Vy8AzeB3pxl15ffQWX7Xczuk68J-nDHIRh1CMHyCdDCscf1xrz1uAd8BwqoQmPZrbNZHU-hGCnIbZa2KQKswSI85iiw8aeU9yKCl4Dl5e2zSWsUaDn21DNzFhdIZPm49_0VkPKV8WEeym4r5C6OKv2Me64oCr6QIDAQABo4IFJDCCBSAwgZ0GA1UdIASBlTCBkjAMBgorBgEEAYI3ewEBMGYGCisGAQQBgjd7AgIwWDBWBggrBgEFBQcCAjBKHkgAMwAzAGUAMAAxADkAMgAxAC0ANABkADYANAAtADQAZgA4AGMALQBhADAANQA1AC0ANQBiAGQAYQBmAGYAZAA1AGUAMwAzAGQwDAYKKwYBBAGCN3sDAjAMBgorBgEEAYI3ewQCMAwGA1UdEwEB_wQCMAAwHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA4GA1UdDwEB_wQEAwIFoDAdBgNVHQ4EFgQUkQFLuTaeU575QV1TXwEUr9Q4etgwHwYDVR0jBBgwFoAUFNI34PbWfX7djbq6ZasElCXglh0wggH7BgNVHR8EggHyMIIB7jB7oHmgd4Z1aHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMH2ge6B5hndodHRwOi8vc2Vjb25kYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC93ZXN0Y2VudHJhbHVzL2NybHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS8xMS9jdXJyZW50LmNybDBsoGqgaIZmaHR0cDovL2NybC5taWNyb3NvZnQuY29tL3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIGBoH-gfYZ7aHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIICAAYIKwYBBQUHAQEEggHyMIIB7jB-BggrBgEFBQcwAoZyaHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY2FjZXJ0cy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxL2NlcnQuY2VyMIGABggrBgEFBQcwAoZ0aHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvd2VzdGNlbnRyYWx1cy9jYWNlcnRzL2NjbWV3ZXN0Y2VudHJhbHVzcGtpL2NjbWV3ZXN0Y2VudHJhbHVzaWNhMDEvY2VydC5jZXIwbwYIKwYBBQUHMAKGY2h0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS93ZXN0Y2VudHJhbHVzL2NhY2VydHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS9jZXJ0LmNlcjB4BggrBgEFBQcwAoZsaHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQAzg-bbZgla1KOrmtKGzjVZJ58H49wdDyW7obqMYbgwxgMXiDZSQd0xZPEb94JP-ILK8fdJjIAfDwBkS2-OaPj8PdpSERBvIQZS2Mrbol9LRWSWeRUGERtWoxeUuCPtQbWF9kVrL3JtMgx47zgouiwvWBkzQVOPnvl_sAXbvbaxGF02OS_Cnxodi1CHIHa3uo8-FspE-31fm9V2q3l3x2TAB-12iSlGUM_k1KHPRJwF-JXF3ikk0EzCxVv3AvuAOVKQlX7iOb-jwqWpten_Eq-BNbCgar1OSg_yDqqeS_FZB7SHtUz1QyiBnMHl8u4PhkrSOG0tnoYAdtsMP9ddRT9n&s=ooLZTiNzHVV_jnQ29wWuFP0PHToEbTLT4fDKukXaGV9nXswyhLFt8pKGHtdINdPdN_tEv1dNONNzVsn8INd8lxzdVCPPzFfS8u8TkmYBkvES_l0Td681XxlIlT2Pkj66coJ0WBT1HGo9SHAeVA6FN1Ava45xf91Q9Rm-V3yI2c35vM_ywZ4LDE7TBJijn4gWbkP8nHeVcd7yCU7Q7yQz4GwuA__mYq16o2_9jk8us95hR5AAjBzRfi-h2pVhlmbGUeQKcGNdTjdEBYgW6i1OVyKPN5Xua1hME2uoHByRUXXoz6qBctxLAMhqEmpNI5c7Oz87uq9jRtVDiaHa8irRHQ&h=6W5B24N5EnNRobAn-DYHr24ammDk_T9kRfoxDzwnv_g
+                - 059183b5-0977-90db-1b22-42371bcb756b
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913/operationStatuses/08584052359305227062?api-version=2025-04-01&t=639319677576521978&c=MIIIJzCCBw-gAwIBAgIRAKX75XrmIgSzvHkZO1LNLU0wDQYJKoZIhvcNAQELBQAwNjE0MDIGA1UEAxMrQ0NNRSBHMSBUTFMgUlNBIDIwNDggU0hBMjU2IDIwNDkgV0NVUyBDQSAwMTAeFw0yNjEwMzAyMDMzMzJaFw0yNzAxMjYwMjMzMzJaMEAxPjA8BgNVBAMTNWFzeW5jb3BlcmF0aW9uc2lnbmluZ2NlcnRpZmljYXRlLm1hbmFnZW1lbnQuYXp1cmUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwmZzd488HZ0-GC9ZEjIJnDv7eqlsceSxzsSMegycwT8l0ia-n3h7A2ufarkhE5QF03oec2YTHvg_KmdFyF23fMwGVvtiJY4S7rw1qvvvrZ3aObM7enULiaUoObVVWoqz261s2UW49Ek3f01JVtLJN6goZQ2MBtawVP3etYQckA41UAiazaDFG8-Vy8AzeB3pxl15ffQWX7Xczuk68J-nDHIRh1CMHyCdDCscf1xrz1uAd8BwqoQmPZrbNZHU-hGCnIbZa2KQKswSI85iiw8aeU9yKCl4Dl5e2zSWsUaDn21DNzFhdIZPm49_0VkPKV8WEeym4r5C6OKv2Me64oCr6QIDAQABo4IFJDCCBSAwgZ0GA1UdIASBlTCBkjAMBgorBgEEAYI3ewEBMGYGCisGAQQBgjd7AgIwWDBWBggrBgEFBQcCAjBKHkgAMwAzAGUAMAAxADkAMgAxAC0ANABkADYANAAtADQAZgA4AGMALQBhADAANQA1AC0ANQBiAGQAYQBmAGYAZAA1AGUAMwAzAGQwDAYKKwYBBAGCN3sDAjAMBgorBgEEAYI3ewQCMAwGA1UdEwEB_wQCMAAwHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA4GA1UdDwEB_wQEAwIFoDAdBgNVHQ4EFgQUkQFLuTaeU575QV1TXwEUr9Q4etgwHwYDVR0jBBgwFoAUFNI34PbWfX7djbq6ZasElCXglh0wggH7BgNVHR8EggHyMIIB7jB7oHmgd4Z1aHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMH2ge6B5hndodHRwOi8vc2Vjb25kYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC93ZXN0Y2VudHJhbHVzL2NybHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS8xMS9jdXJyZW50LmNybDBsoGqgaIZmaHR0cDovL2NybC5taWNyb3NvZnQuY29tL3dlc3RjZW50cmFsdXMvY3Jscy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIGBoH-gfYZ7aHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxLzExL2N1cnJlbnQuY3JsMIICAAYIKwYBBQUHAQEEggHyMIIB7jB-BggrBgEFBQcwAoZyaHR0cDovL3ByaW1hcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L3dlc3RjZW50cmFsdXMvY2FjZXJ0cy9jY21ld2VzdGNlbnRyYWx1c3BraS9jY21ld2VzdGNlbnRyYWx1c2ljYTAxL2NlcnQuY2VyMIGABggrBgEFBQcwAoZ0aHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvd2VzdGNlbnRyYWx1cy9jYWNlcnRzL2NjbWV3ZXN0Y2VudHJhbHVzcGtpL2NjbWV3ZXN0Y2VudHJhbHVzaWNhMDEvY2VydC5jZXIwbwYIKwYBBQUHMAKGY2h0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS93ZXN0Y2VudHJhbHVzL2NhY2VydHMvY2NtZXdlc3RjZW50cmFsdXNwa2kvY2NtZXdlc3RjZW50cmFsdXNpY2EwMS9jZXJ0LmNlcjB4BggrBgEFBQcwAoZsaHR0cDovL2NjbWV3ZXN0Y2VudHJhbHVzcGtpLndlc3RjZW50cmFsdXMucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21ld2VzdGNlbnRyYWx1c2ljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQAzg-bbZgla1KOrmtKGzjVZJ58H49wdDyW7obqMYbgwxgMXiDZSQd0xZPEb94JP-ILK8fdJjIAfDwBkS2-OaPj8PdpSERBvIQZS2Mrbol9LRWSWeRUGERtWoxeUuCPtQbWF9kVrL3JtMgx47zgouiwvWBkzQVOPnvl_sAXbvbaxGF02OS_Cnxodi1CHIHa3uo8-FspE-31fm9V2q3l3x2TAB-12iSlGUM_k1KHPRJwF-JXF3ikk0EzCxVv3AvuAOVKQlX7iOb-jwqWpten_Eq-BNbCgar1OSg_yDqqeS_FZB7SHtUz1QyiBnMHl8u4PhkrSOG0tnoYAdtsMP9ddRT9n&s=L-8Libhq6-dVz6Hlin5BvwE-Hl7KfPNYJk0UJ7H-nxrv9romsVO7ijMvGUXsOtH_vsrzu-5lXUGDI6F4No9MaS_CP2CGfbZpU6o2qt-Cy4iJv2aZg6DaIrZMBWEHInJpSBrGKKLKg8e5q-F1JiFzPQLk7c6iaMWLB__HNBvAB_BpSS56BomOFVpGG_9SJvugzLI3DpIaPC5DkUOOyXplRmd-6dWsQKUNLki0ZEL6PljVGWfqtwrLabogemQJBmZVkz_o4KtpAvD8U6TPH1bP2O8jmU_W8sbL7ygEYMxs5WcG19bcDcGW4Tw4HVv6DY9x3evzOY4VNbTDHgqxp-9Ssw&h=SCoTfYyKsi2wykUposaCXCb0XmKKsNdjbVB_G59h9vs
         method: GET
       response:
         proto: HTTP/2.0
@@ -373,7 +373,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:50 GMT
+                - Fri, 04 Dec 2026 07:56:51 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -385,20 +385,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 4f9194d7-dbec-4c34-b436-667c96f00a05
+                - a50ee980-3687-4ebc-9df7-36b706f32e3c
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071650Z:4f9194d7-dbec-4c34-b436-667c96f00a05
+                - WESTUS2:20261204T075651Z:a50ee980-3687-4ebc-9df7-36b706f32e3c
             X-Msedge-Ref:
-                - 'Ref A: B9EB9CC56834466AB9643611921F3628 Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:50Z'
+                - 'Ref A: D664B00E46004D849D94CA3B0717BB72 Ref B: MWH011020807034 Ref C: 2026-12-04T07:56:51Z'
         status: 200 OK
         code: 200
-        duration: 325.857368ms
+        duration: 328.147969ms
     - id: 6
       request:
         proto: HTTP/1.1
@@ -417,15 +417,15 @@ interactions:
             User-Agent:
                 - azsdk-go-armdeployments/v1.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533?api-version=2025-04-01
+                - 059183b5-0977-90db-1b22-42371bcb756b
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913?api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
         content_length: 2331
-        body: '{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l98c27a-1796368533","name":"azdtest-l98c27a-1796368533","type":"Microsoft.Resources/deployments","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"e204282234596968f1321d4912af4fd1d62341e62c637bdf185a4743ad88594f"},"properties":{"templateHash":"3792206735336834583","parameters":{"environmentName":{"type":"String","value":"azdtest-l98c27a"},"location":{"type":"String","value":"eastus2"},"principalId":{"type":"String","value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"},"deleteAfterTime":{"type":"String","value":"2026-12-04T08:16:08Z"}},"extensions":[],"mode":"Incremental","provisioningState":"Succeeded","timestamp":"2026-12-04T07:16:45.4707342Z","duration":"PT36.0905683S","correlationId":"bbb24a9b-3334-054b-ca9a-801c5d8f33f8","providers":[{"namespace":"Microsoft.Resources","resourceTypes":[{"resourceType":"resourceGroups","locations":["eastus2"]},{"resourceType":"deployments","locations":[null]}]}],"dependencies":[{"dependsOn":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","resourceType":"Microsoft.Resources/resourceGroups","resourceName":"rg-azdtest-l98c27a"}],"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Resources/deployments/resources","resourceType":"Microsoft.Resources/deployments","resourceName":"resources"}],"outputs":{"websitE_URL":{"type":"String","value":"https://st5slfxqi3hw2fy.z20.web.core.windows.net/"}},"outputResources":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","resourceType":"Microsoft.Resources/resourceGroups"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy","resourceType":"Microsoft.Storage/storageAccounts"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy/providers/Microsoft.Authorization/roleAssignments/8ef7c828-db55-5e33-a4c3-c857dfcdcd4c","resourceType":"Microsoft.Authorization/roleAssignments"}]}}'
+        body: '{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/providers/Microsoft.Resources/deployments/azdtest-l55535e-1796370913","name":"azdtest-l55535e-1796370913","type":"Microsoft.Resources/deployments","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","azd-layer-name":"","azd-project-name":"storage-staticwebsite","azd-provision-param-hash":"1cf8a4d5e305357feebd676f55810aca45e0977b482edddf9d9fcdfccfa87f50"},"properties":{"templateHash":"3792206735336834583","parameters":{"environmentName":{"type":"String","value":"azdtest-l55535e"},"location":{"type":"String","value":"eastus2"},"principalId":{"type":"String","value":"4070b897-9ee6-4cec-ac9f-addac5f3c6e2"},"deleteAfterTime":{"type":"String","value":"2026-12-04T08:55:53Z"}},"extensions":[],"mode":"Incremental","provisioningState":"Succeeded","timestamp":"2026-12-04T07:56:50.1712773Z","duration":"PT55.2222452S","correlationId":"059183b5-0977-90db-1b22-42371bcb756b","providers":[{"namespace":"Microsoft.Resources","resourceTypes":[{"resourceType":"resourceGroups","locations":["eastus2"]},{"resourceType":"deployments","locations":[null]}]}],"dependencies":[{"dependsOn":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","resourceType":"Microsoft.Resources/resourceGroups","resourceName":"rg-azdtest-l55535e"}],"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Resources/deployments/resources","resourceType":"Microsoft.Resources/deployments","resourceName":"resources"}],"outputs":{"websitE_URL":{"type":"String","value":"https://stbfc2wlu3jqs2i.z20.web.core.windows.net/"}},"outputResources":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","resourceType":"Microsoft.Resources/resourceGroups"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i","resourceType":"Microsoft.Storage/storageAccounts"},{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i/providers/Microsoft.Authorization/roleAssignments/7ac83d24-7631-55cd-b246-ba170919de23","resourceType":"Microsoft.Authorization/roleAssignments"}]}}'
         headers:
             Cache-Control:
                 - no-cache
@@ -434,7 +434,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:50 GMT
+                - Fri, 04 Dec 2026 07:56:51 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -446,20 +446,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - efbbbeee-21fe-4d08-96d9-7fd7573222a4
+                - 5cd4753e-4db5-4415-98fd-1b5fa953f880
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071650Z:efbbbeee-21fe-4d08-96d9-7fd7573222a4
+                - WESTUS2:20261204T075652Z:5cd4753e-4db5-4415-98fd-1b5fa953f880
             X-Msedge-Ref:
-                - 'Ref A: 8C3D30B112F84F70812D1C6975972CBF Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:50Z'
+                - 'Ref A: 984868A7A87D4BD08720A9F93B915576 Ref B: MWH011020807034 Ref C: 2026-12-04T07:56:51Z'
         status: 200 OK
         code: 200
-        duration: 495.267003ms
+        duration: 491.986754ms
     - id: 7
       request:
         proto: HTTP/1.1
@@ -469,7 +469,7 @@ interactions:
         host: management.azure.com
         form:
             $filter:
-                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l98c27a'
+                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l55535e'
             api-version:
                 - "2025-04-01"
         headers:
@@ -482,15 +482,15 @@ interactions:
             User-Agent:
                 - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l98c27a%27&api-version=2025-04-01
+                - 059183b5-0977-90db-1b22-42371bcb756b
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l55535e%27&api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
         content_length: 325
-        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","name":"rg-azdtest-l98c27a","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","DeleteAfter":"2026-12-04T08:16:08Z"},"properties":{"provisioningState":"Succeeded"}}]}'
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","name":"rg-azdtest-l55535e","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","DeleteAfter":"2026-12-04T08:55:53Z"},"properties":{"provisioningState":"Succeeded"}}]}'
         headers:
             Cache-Control:
                 - no-cache
@@ -499,7 +499,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:51 GMT
+                - Fri, 04 Dec 2026 07:56:52 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -511,20 +511,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - bbb24a9b-3334-054b-ca9a-801c5d8f33f8
+                - 059183b5-0977-90db-1b22-42371bcb756b
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 71571a1e-2ed6-428d-8189-2504f965fbbb
+                - 2f7d0bcf-fe22-4588-8d46-3b5f49094b83
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071651Z:71571a1e-2ed6-428d-8189-2504f965fbbb
+                - WESTUS2:20261204T075653Z:2f7d0bcf-fe22-4588-8d46-3b5f49094b83
             X-Msedge-Ref:
-                - 'Ref A: CFA4BABA283C42068B1A5F3612A6870B Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:50Z'
+                - 'Ref A: 82B0CC7D705D4059830D58A40EDBB00A Ref B: MWH011020807034 Ref C: 2026-12-04T07:56:52Z'
         status: 200 OK
         code: 200
-        duration: 903.260825ms
+        duration: 896.34442ms
     - id: 8
       request:
         proto: HTTP/1.1
@@ -534,7 +534,7 @@ interactions:
         host: management.azure.com
         form:
             $filter:
-                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l98c27a'
+                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l55535e'
             api-version:
                 - "2025-04-01"
         headers:
@@ -547,15 +547,15 @@ interactions:
             User-Agent:
                 - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l98c27a%27&api-version=2025-04-01
+                - 79019e84-cad8-1b88-09ab-77db91ff23bf
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l55535e%27&api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
         content_length: 325
-        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","name":"rg-azdtest-l98c27a","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","DeleteAfter":"2026-12-04T08:16:08Z"},"properties":{"provisioningState":"Succeeded"}}]}'
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","name":"rg-azdtest-l55535e","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","DeleteAfter":"2026-12-04T08:55:53Z"},"properties":{"provisioningState":"Succeeded"}}]}'
         headers:
             Cache-Control:
                 - no-cache
@@ -564,7 +564,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:53 GMT
+                - Fri, 04 Dec 2026 07:56:54 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -576,20 +576,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
+                - 79019e84-cad8-1b88-09ab-77db91ff23bf
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - a0005f17-1e4f-47c5-a18e-9f32c63ce529
+                - bb0ff2ba-d850-46c1-9731-5250ded76398
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071653Z:a0005f17-1e4f-47c5-a18e-9f32c63ce529
+                - WESTUS2:20261204T075654Z:bb0ff2ba-d850-46c1-9731-5250ded76398
             X-Msedge-Ref:
-                - 'Ref A: 76BEABD6C5EE4001B8C29CD90E240FC9 Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:52Z'
+                - 'Ref A: F70D9FFF3B5C4BB6A8DE32C4F65F1ED0 Ref B: MWH011020807034 Ref C: 2026-12-04T07:56:53Z'
         status: 200 OK
         code: 200
-        duration: 904.965494ms
+        duration: 894.429828ms
     - id: 9
       request:
         proto: HTTP/1.1
@@ -612,24 +612,24 @@ interactions:
             User-Agent:
                 - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups/rg-azdtest-l98c27a/resources?%24filter=tagName%20eq%20%27azd-service-name%27%20and%20tagValue%20eq%20%27web%27&api-version=2025-04-01
+                - 79019e84-cad8-1b88-09ab-77db91ff23bf
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups/rg-azdtest-l55535e/resources?%24filter=tagName%20eq%20%27azd-service-name%27%20and%20tagValue%20eq%20%27web%27&api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
-        content_length: 404
-        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy","name":"st5slfxqi3hw2fy","type":"Microsoft.Storage/storageAccounts","sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","managedBy":"","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","azd-service-name":"web"}}]}'
+        content_length: 12
+        body: '{"value":[]}'
         headers:
             Cache-Control:
                 - no-cache
             Content-Length:
-                - "404"
+                - "12"
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:53 GMT
+                - Fri, 04 Dec 2026 07:56:54 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -641,20 +641,20 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
+                - 79019e84-cad8-1b88-09ab-77db91ff23bf
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
-                - "3748"
+                - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
-                - "248"
+                - "249"
             X-Ms-Request-Id:
-                - d6cbdea9-3ab6-449b-b356-41062ea84d1b
+                - 54468298-f35b-4945-9055-c7a4642b267d
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071653Z:d6cbdea9-3ab6-449b-b356-41062ea84d1b
+                - WESTUS2:20261204T075655Z:54468298-f35b-4945-9055-c7a4642b267d
             X-Msedge-Ref:
-                - 'Ref A: 8AB4F8B2167E40D29E06837C1A89B782 Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:53Z'
+                - 'Ref A: 609EA49E5AD045BE99E7C80F2163CF41 Ref B: MWH011020807034 Ref C: 2026-12-04T07:56:54Z'
         status: 200 OK
         code: 200
-        duration: 490.52897ms
+        duration: 505.429902ms
     - id: 10
       request:
         proto: HTTP/1.1
@@ -663,8 +663,10 @@ interactions:
         content_length: 0
         host: management.azure.com
         form:
+            $filter:
+                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l55535e'
             api-version:
-                - "2023-05-01"
+                - "2025-04-01"
         headers:
             Accept:
                 - application/json
@@ -675,24 +677,24 @@ interactions:
             User-Agent:
                 - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy?api-version=2023-05-01
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l55535e%27&api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
-        content_length: 1547
-        body: '{"sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy","name":"st5slfxqi3hw2fy","type":"Microsoft.Storage/storageAccounts","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","azd-service-name":"web"},"properties":{"keyCreationTime":{"key1":"2026-12-04T07:16:16.5235648Z","key2":"2026-12-04T07:16:16.5235648Z"},"allowCrossTenantReplication":false,"privateEndpointConnections":[],"minimumTlsVersion":"TLS1_2","allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"networkAcls":{"ipv6Rules":[],"bypass":"None","virtualNetworkRules":[],"ipRules":[],"defaultAction":"Allow"},"supportsHttpsTrafficOnly":true,"encryption":{"services":{"file":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:16:16.5337212Z"},"blob":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:16:16.5337212Z"}},"keySource":"Microsoft.Storage"},"accessTier":"Hot","provisioningState":"Succeeded","creationTime":"2026-12-04T07:16:16.1574034Z","primaryEndpoints":{"dfs":"https://st5slfxqi3hw2fy.dfs.core.windows.net/","web":"https://st5slfxqi3hw2fy.z20.web.core.windows.net/","blob":"https://st5slfxqi3hw2fy.blob.core.windows.net/","queue":"https://st5slfxqi3hw2fy.queue.core.windows.net/","table":"https://st5slfxqi3hw2fy.table.core.windows.net/","file":"https://st5slfxqi3hw2fy.file.core.windows.net/"},"primaryLocation":"eastus2","statusOfPrimary":"available"}}'
+        content_length: 325
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","name":"rg-azdtest-l55535e","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","DeleteAfter":"2026-12-04T08:55:53Z"},"properties":{"provisioningState":"Succeeded"}}]}'
         headers:
             Cache-Control:
                 - no-cache
             Content-Length:
-                - "1547"
+                - "325"
             Content-Type:
-                - application/json
+                - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:16:53 GMT
+                - Fri, 04 Dec 2026 07:57:10 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -704,747 +706,21 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 11562529-1f42-4d38-8e05-fa42c53f7c6d
+                - 962d1a1f-9de2-4fe4-89ed-b7abb90a443e
             X-Ms-Routing-Request-Id:
-                - EASTUS2:20261204T071653Z:1c9c1fa2-3b73-492c-89d0-b0435ad994d9
+                - WESTUS2:20261204T075711Z:962d1a1f-9de2-4fe4-89ed-b7abb90a443e
             X-Msedge-Ref:
-                - 'Ref A: ED41A40123684D169C78FA6C683F278D Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:53Z'
+                - 'Ref A: 087CD1404D6241A395247FDEE5E305AE Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:10Z'
         status: 200 OK
         code: 200
-        duration: 138.658799ms
+        duration: 416.876179ms
     - id: 11
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.blob.core.windows.net
-        form:
-            comp:
-                - properties
-            restype:
-                - service
-        headers:
-            Accept:
-                - application/xml
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Version:
-                - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/?comp=properties&restype=service
-        method: GET
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        transfer_encoding:
-            - chunked
-        content_length: -1
-        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x52\x65\x61\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x52\x65\x61\x64\x3E\x3C\x57\x72\x69\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x57\x72\x69\x74\x65\x3E\x3C\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x44\x65\x6C\x65\x74\x65\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x43\x6F\x72\x73\x20\x2F\x3E\x3C\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x3C\x2F\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x2F\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E"
-        headers:
-            Content-Type:
-                - application/xml
-            Date:
-                - Fri, 04 Dec 2026 07:16:55 GMT
-            Server:
-                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Request-Id:
-                - 3298aa91-701e-0054-6dbf-83810c000000
-            X-Ms-Version:
-                - "2026-12-06"
-        status: 200 OK
-        code: 200
-        duration: 1.254126994s
-    - id: 12
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.blob.core.windows.net
-        form:
-            restype:
-                - container
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            Content-Length:
-                - "0"
-            User-Agent:
-                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Version:
-                - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web?restype=container
-        method: PUT
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        body: ""
-        headers:
-            Content-Length:
-                - "0"
-            Date:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Etag:
-                - '"0x8DF51D6943E129D"'
-            Last-Modified:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Request-Id:
-                - 3298ae1e-701e-0054-43bf-83810c000000
-            X-Ms-Version:
-                - "2026-12-06"
-        status: 201 Created
-        code: 201
-        duration: 78.184015ms
-    - id: 13
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.blob.core.windows.net
-        form:
-            comp:
-                - list
-            restype:
-                - container
-        headers:
-            Accept:
-                - application/xml
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Version:
-                - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web?comp=list&restype=container
-        method: GET
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        transfer_encoding:
-            - chunked
-        content_length: -1
-        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x20\x53\x65\x72\x76\x69\x63\x65\x45\x6E\x64\x70\x6F\x69\x6E\x74\x3D\"\x68\x74\x74\x70\x73\x3A\x2F\x2F\x73\x74\x35\x73\x6C\x66\x78\x71\x69\x33\x68\x77\x32\x66\x79\x2E\x62\x6C\x6F\x62\x2E\x63\x6F\x72\x65\x2E\x77\x69\x6E\x64\x6F\x77\x73\x2E\x6E\x65\x74\x2F\"\x20\x43\x6F\x6E\x74\x61\x69\x6E\x65\x72\x4E\x61\x6D\x65\x3D\"\x24\x77\x65\x62\"\x3E\x3C\x42\x6C\x6F\x62\x73\x20\x2F\x3E\x3C\x4E\x65\x78\x74\x4D\x61\x72\x6B\x65\x72\x20\x2F\x3E\x3C\x2F\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x3E"
-        headers:
-            Content-Type:
-                - application/xml
-            Date:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Request-Id:
-                - 3298ae74-701e-0054-14bf-83810c000000
-            X-Ms-Version:
-                - "2026-12-06"
-        status: 200 OK
-        code: 200
-        duration: 73.022993ms
-    - id: 14
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 20
-        host: st5slfxqi3hw2fy.blob.core.windows.net
-        body: |
-            removed on redeploy
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            Content-Length:
-                - "20"
-            Content-Type:
-                - application/octet-stream
-            User-Agent:
-                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Blob-Content-Type:
-                - text/plain; charset=utf-8
-            X-Ms-Blob-Type:
-                - BlockBlob
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Version:
-                - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web/old.txt
-        method: PUT
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        body: ""
-        headers:
-            Content-Length:
-                - "0"
-            Content-Md5:
-                - VQ44X3T5qr78VAWvRypceg==
-            Date:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Etag:
-                - '"0x8DF51D69457307A"'
-            Last-Modified:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Content-Crc64:
-                - p/cCZkuSdpo=
-            X-Ms-Request-Id:
-                - 3298aeb7-701e-0054-52bf-83810c000000
-            X-Ms-Request-Server-Encrypted:
-                - "true"
-            X-Ms-Version:
-                - "2026-12-06"
-        status: 201 Created
-        code: 201
-        duration: 76.100547ms
-    - id: 15
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 61
-        host: st5slfxqi3hw2fy.blob.core.windows.net
-        body: |
-            <!DOCTYPE html>
-            <html><body><h1>Not found</h1></body></html>
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            Content-Length:
-                - "61"
-            Content-Type:
-                - application/octet-stream
-            User-Agent:
-                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Blob-Content-Type:
-                - text/html; charset=utf-8
-            X-Ms-Blob-Type:
-                - BlockBlob
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Version:
-                - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web/404.html
-        method: PUT
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        body: ""
-        headers:
-            Content-Length:
-                - "0"
-            Content-Md5:
-                - 4V4H9pucRZVT94uejM3nPw==
-            Date:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Etag:
-                - '"0x8DF51D694629475"'
-            Last-Modified:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Content-Crc64:
-                - gIpT3qLeuwM=
-            X-Ms-Request-Id:
-                - 3298af09-701e-0054-20bf-83810c000000
-            X-Ms-Request-Server-Encrypted:
-                - "true"
-            X-Ms-Version:
-                - "2026-12-06"
-        status: 201 Created
-        code: 201
-        duration: 152.279591ms
-    - id: 16
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 81
-        host: st5slfxqi3hw2fy.blob.core.windows.net
-        body: |
-            <!DOCTYPE html>
-            <html><body><h1>azd storage static website v1</h1></body></html>
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            Content-Length:
-                - "81"
-            Content-Type:
-                - application/octet-stream
-            User-Agent:
-                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Blob-Content-Type:
-                - text/html; charset=utf-8
-            X-Ms-Blob-Type:
-                - BlockBlob
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Version:
-                - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web/index.html
-        method: PUT
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        body: ""
-        headers:
-            Content-Length:
-                - "0"
-            Content-Md5:
-                - icm3tVKr0JShNU6VPCZ/tA==
-            Date:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Etag:
-                - '"0x8DF51D6946E36FD"'
-            Last-Modified:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Content-Crc64:
-                - CzrSNJtF51U=
-            X-Ms-Request-Id:
-                - 3298af46-701e-0054-5cbf-83810c000000
-            X-Ms-Request-Server-Encrypted:
-                - "true"
-            X-Ms-Version:
-                - "2026-12-06"
-        status: 201 Created
-        code: 201
-        duration: 226.176872ms
-    - id: 17
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 240
-        host: st5slfxqi3hw2fy.blob.core.windows.net
-        body: |-
-            <?xml version="1.0" encoding="UTF-8"?>
-            <StorageServiceProperties><StaticWebsite><Enabled>true</Enabled><ErrorDocument404Path>404.html</ErrorDocument404Path><IndexDocument>index.html</IndexDocument></StaticWebsite></StorageServiceProperties>
-        form:
-            comp:
-                - properties
-            restype:
-                - service
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            Content-Length:
-                - "240"
-            Content-Type:
-                - application/xml
-            User-Agent:
-                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Version:
-                - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/?comp=properties&restype=service
-        method: PUT
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        body: ""
-        headers:
-            Content-Length:
-                - "0"
-            Date:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Request-Id:
-                - 3298af97-701e-0054-26bf-83810c000000
-            X-Ms-Version:
-                - "2026-12-06"
-        status: 202 Accepted
-        code: 202
-        duration: 611.584229ms
-    - id: 18
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: management.azure.com
-        form:
-            $filter:
-                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l98c27a'
-            api-version:
-                - "2025-04-01"
-        headers:
-            Accept:
-                - application/json
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l98c27a%27&api-version=2025-04-01
-        method: GET
-      response:
-        proto: HTTP/2.0
-        proto_major: 2
-        proto_minor: 0
-        content_length: 325
-        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","name":"rg-azdtest-l98c27a","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","DeleteAfter":"2026-12-04T08:16:08Z"},"properties":{"provisioningState":"Succeeded"}}]}'
-        headers:
-            Cache-Control:
-                - no-cache
-            Content-Length:
-                - "325"
-            Content-Type:
-                - application/json; charset=utf-8
-            Date:
-                - Fri, 04 Dec 2026 07:16:57 GMT
-            Expires:
-                - "-1"
-            Pragma:
-                - no-cache
-            Strict-Transport-Security:
-                - max-age=31536000; includeSubDomains
-            X-Cache:
-                - CONFIG_NOCACHE
-            X-Content-Type-Options:
-                - nosniff
-            X-Ms-Correlation-Request-Id:
-                - 936b1672-372a-0a4f-1b03-4f056a744040
-            X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
-                - "3749"
-            X-Ms-Ratelimit-Remaining-Subscription-Reads:
-                - "249"
-            X-Ms-Request-Id:
-                - 4f2e15fd-1946-4aa2-ade6-307e971f9bfd
-            X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071657Z:4f2e15fd-1946-4aa2-ade6-307e971f9bfd
-            X-Msedge-Ref:
-                - 'Ref A: A7A99000455A4393BA29FBDC8C604986 Ref B: MWH011020807054 Ref C: 2026-12-04T07:16:57Z'
-        status: 200 OK
-        code: 200
-        duration: 421.800905ms
-    - id: 19
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.z20.web.core.windows.net
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - Go-http-client/1.1
-        url: https://st5slfxqi3hw2fy.z20.web.core.windows.net:443/
-        method: GET
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 318
-        body: '<!DOCTYPE html><html><head><title>WebsiteDisabled</title></head><body><h1>The requested website is not configured.</h1><p><ul><li>HttpStatusCode: 404</li><li>ErrorCode: WebsiteDisabled</li><li>RequestId : f53fdf7b-f01e-0028-1cbf-83aff3000000</li><li>TimeStamp : 2026-12-04T07:16:57.9507095Z</li></ul></p></body></html>'
-        headers:
-            Content-Length:
-                - "318"
-            Content-Type:
-                - text/html
-            Date:
-                - Fri, 04 Dec 2026 07:16:57 GMT
-            Server:
-                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Error-Code:
-                - WebsiteDisabled
-            X-Ms-Request-Id:
-                - f53fdf7b-f01e-0028-1cbf-83aff3000000
-            X-Ms-Version:
-                - "2018-03-28"
-        status: 404 The requested website is not configured.
-        code: 404
-        duration: 364.06558ms
-    - id: 20
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.z20.web.core.windows.net
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - Go-http-client/1.1
-        url: https://st5slfxqi3hw2fy.z20.web.core.windows.net:443/
-        method: GET
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 318
-        body: '<!DOCTYPE html><html><head><title>WebsiteDisabled</title></head><body><h1>The requested website is not configured.</h1><p><ul><li>HttpStatusCode: 404</li><li>ErrorCode: WebsiteDisabled</li><li>RequestId : f540031d-f01e-0028-18bf-83aff3000000</li><li>TimeStamp : 2026-12-04T07:17:08.0302373Z</li></ul></p></body></html>'
-        headers:
-            Content-Length:
-                - "318"
-            Content-Type:
-                - text/html
-            Date:
-                - Fri, 04 Dec 2026 07:17:07 GMT
-            Server:
-                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Error-Code:
-                - WebsiteDisabled
-            X-Ms-Request-Id:
-                - f540031d-f01e-0028-18bf-83aff3000000
-            X-Ms-Version:
-                - "2018-03-28"
-        status: 404 The requested website is not configured.
-        code: 404
-        duration: 70.940822ms
-    - id: 21
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.z20.web.core.windows.net
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - Go-http-client/1.1
-        url: https://st5slfxqi3hw2fy.z20.web.core.windows.net:443/
-        method: GET
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 318
-        body: '<!DOCTYPE html><html><head><title>WebsiteDisabled</title></head><body><h1>The requested website is not configured.</h1><p><ul><li>HttpStatusCode: 404</li><li>ErrorCode: WebsiteDisabled</li><li>RequestId : f5402d5b-f01e-0028-52bf-83aff3000000</li><li>TimeStamp : 2026-12-04T07:17:18.1143112Z</li></ul></p></body></html>'
-        headers:
-            Content-Length:
-                - "318"
-            Content-Type:
-                - text/html
-            Date:
-                - Fri, 04 Dec 2026 07:17:17 GMT
-            Server:
-                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Error-Code:
-                - WebsiteDisabled
-            X-Ms-Request-Id:
-                - f5402d5b-f01e-0028-52bf-83aff3000000
-            X-Ms-Version:
-                - "2018-03-28"
-        status: 404 The requested website is not configured.
-        code: 404
-        duration: 68.231061ms
-    - id: 22
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.z20.web.core.windows.net
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - Go-http-client/1.1
-        url: https://st5slfxqi3hw2fy.z20.web.core.windows.net:443/
-        method: GET
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 81
-        body: |
-            <!DOCTYPE html>
-            <html><body><h1>azd storage static website v1</h1></body></html>
-        headers:
-            Accept-Ranges:
-                - bytes
-            Content-Length:
-                - "81"
-            Content-Md5:
-                - icm3tVKr0JShNU6VPCZ/tA==
-            Content-Type:
-                - text/html; charset=utf-8
-            Date:
-                - Fri, 04 Dec 2026 07:17:27 GMT
-            Etag:
-                - '"0x8DF51D6946E36FD"'
-            Last-Modified:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Request-Id:
-                - f54052e3-f01e-0028-53bf-83aff3000000
-            X-Ms-Version:
-                - "2018-03-28"
-        status: 200 OK
-        code: 200
-        duration: 69.364141ms
-    - id: 23
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: st5slfxqi3hw2fy.z20.web.core.windows.net
-        headers:
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - Go-http-client/1.1
-        url: https://st5slfxqi3hw2fy.z20.web.core.windows.net:443/old.txt
-        method: GET
-      response:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 20
-        body: |
-            removed on redeploy
-        headers:
-            Accept-Ranges:
-                - bytes
-            Content-Length:
-                - "20"
-            Content-Md5:
-                - VQ44X3T5qr78VAWvRypceg==
-            Content-Type:
-                - text/plain; charset=utf-8
-            Date:
-                - Fri, 04 Dec 2026 07:17:27 GMT
-            Etag:
-                - '"0x8DF51D69457307A"'
-            Last-Modified:
-                - Fri, 04 Dec 2026 07:16:56 GMT
-            Server:
-                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Request-Id:
-                - f540532b-f01e-0028-19bf-83aff3000000
-            X-Ms-Version:
-                - "2018-03-28"
-        status: 200 OK
-        code: 200
-        duration: 69.179944ms
-    - id: 24
-      request:
-        proto: HTTP/1.1
-        proto_major: 1
-        proto_minor: 1
-        content_length: 0
-        host: management.azure.com
-        form:
-            $filter:
-                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l98c27a'
-            api-version:
-                - "2025-04-01"
-        headers:
-            Accept:
-                - application/json
-            Accept-Encoding:
-                - gzip
-            Authorization:
-                - SANITIZED
-            User-Agent:
-                - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
-            X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l98c27a%27&api-version=2025-04-01
-        method: GET
-      response:
-        proto: HTTP/2.0
-        proto_major: 2
-        proto_minor: 0
-        content_length: 325
-        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","name":"rg-azdtest-l98c27a","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","DeleteAfter":"2026-12-04T08:16:08Z"},"properties":{"provisioningState":"Succeeded"}}]}'
-        headers:
-            Cache-Control:
-                - no-cache
-            Content-Length:
-                - "325"
-            Content-Type:
-                - application/json; charset=utf-8
-            Date:
-                - Fri, 04 Dec 2026 07:17:28 GMT
-            Expires:
-                - "-1"
-            Pragma:
-                - no-cache
-            Strict-Transport-Security:
-                - max-age=31536000; includeSubDomains
-            X-Cache:
-                - CONFIG_NOCACHE
-            X-Content-Type-Options:
-                - nosniff
-            X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
-            X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
-                - "3749"
-            X-Ms-Ratelimit-Remaining-Subscription-Reads:
-                - "249"
-            X-Ms-Request-Id:
-                - 17383384-1584-4f41-b2e6-3d55d6295873
-            X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071729Z:17383384-1584-4f41-b2e6-3d55d6295873
-            X-Msedge-Ref:
-                - 'Ref A: 17A9E6DAFC9D4D6CB14FE15C2A20E5F2 Ref B: MWH011020807054 Ref C: 2026-12-04T07:17:28Z'
-        status: 200 OK
-        code: 200
-        duration: 433.903675ms
-    - id: 25
       request:
         proto: HTTP/1.1
         proto_major: 1
@@ -1466,15 +742,15 @@ interactions:
             User-Agent:
                 - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups/rg-azdtest-l98c27a/resources?%24filter=tagName%20eq%20%27azd-service-name%27%20and%20tagValue%20eq%20%27web%27&api-version=2025-04-01
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups/rg-azdtest-l55535e/resources?%24filter=tagName%20eq%20%27azd-service-name%27%20and%20tagValue%20eq%20%27web%27&api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
         content_length: 404
-        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy","name":"st5slfxqi3hw2fy","type":"Microsoft.Storage/storageAccounts","sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","managedBy":"","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","azd-service-name":"web"}}]}'
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i","name":"stbfc2wlu3jqs2i","type":"Microsoft.Storage/storageAccounts","sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","managedBy":"","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","azd-service-name":"web"}}]}'
         headers:
             Cache-Control:
                 - no-cache
@@ -1483,7 +759,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:17:29 GMT
+                - Fri, 04 Dec 2026 07:57:11 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -1495,21 +771,21 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - c000e7aa-a228-4680-a0f8-1ebb0d91eeab
+                - efc30d03-a9fe-430c-be48-5506f3d40d22
             X-Ms-Routing-Request-Id:
-                - EASTUS2:20261204T071729Z:c000e7aa-a228-4680-a0f8-1ebb0d91eeab
+                - EASTUS2:20261204T075711Z:efc30d03-a9fe-430c-be48-5506f3d40d22
             X-Msedge-Ref:
-                - 'Ref A: 79894C1CF6154C7BBD457FEE79C6DF80 Ref B: MWH011020807054 Ref C: 2026-12-04T07:17:29Z'
+                - 'Ref A: D8F954415804448C99666A8BAF003563 Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:11Z'
         status: 200 OK
         code: 200
-        duration: 324.13295ms
-    - id: 26
+        duration: 329.273008ms
+    - id: 12
       request:
         proto: HTTP/1.1
         proto_major: 1
@@ -1529,15 +805,15 @@ interactions:
             User-Agent:
                 - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy?api-version=2023-05-01
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i?api-version=2023-05-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
         content_length: 1547
-        body: '{"sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a/providers/Microsoft.Storage/storageAccounts/st5slfxqi3hw2fy","name":"st5slfxqi3hw2fy","type":"Microsoft.Storage/storageAccounts","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","azd-service-name":"web"},"properties":{"keyCreationTime":{"key1":"2026-12-04T07:16:16.5235648Z","key2":"2026-12-04T07:16:16.5235648Z"},"allowCrossTenantReplication":false,"privateEndpointConnections":[],"minimumTlsVersion":"TLS1_2","allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"networkAcls":{"ipv6Rules":[],"bypass":"None","virtualNetworkRules":[],"ipRules":[],"defaultAction":"Allow"},"supportsHttpsTrafficOnly":true,"encryption":{"services":{"file":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:16:16.5337212Z"},"blob":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:16:16.5337212Z"}},"keySource":"Microsoft.Storage"},"accessTier":"Hot","provisioningState":"Succeeded","creationTime":"2026-12-04T07:16:16.1574034Z","primaryEndpoints":{"dfs":"https://st5slfxqi3hw2fy.dfs.core.windows.net/","web":"https://st5slfxqi3hw2fy.z20.web.core.windows.net/","blob":"https://st5slfxqi3hw2fy.blob.core.windows.net/","queue":"https://st5slfxqi3hw2fy.queue.core.windows.net/","table":"https://st5slfxqi3hw2fy.table.core.windows.net/","file":"https://st5slfxqi3hw2fy.file.core.windows.net/"},"primaryLocation":"eastus2","statusOfPrimary":"available"}}'
+        body: '{"sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i","name":"stbfc2wlu3jqs2i","type":"Microsoft.Storage/storageAccounts","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","azd-service-name":"web"},"properties":{"keyCreationTime":{"key1":"2026-12-04T07:56:03.8842243Z","key2":"2026-12-04T07:56:03.8842243Z"},"allowCrossTenantReplication":false,"privateEndpointConnections":[],"minimumTlsVersion":"TLS1_2","allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"networkAcls":{"ipv6Rules":[],"bypass":"None","virtualNetworkRules":[],"ipRules":[],"defaultAction":"Allow"},"supportsHttpsTrafficOnly":true,"encryption":{"services":{"file":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:56:03.8943854Z"},"blob":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:56:03.8943854Z"}},"keySource":"Microsoft.Storage"},"accessTier":"Hot","provisioningState":"Succeeded","creationTime":"2026-12-04T07:56:03.5091362Z","primaryEndpoints":{"dfs":"https://stbfc2wlu3jqs2i.dfs.core.windows.net/","web":"https://stbfc2wlu3jqs2i.z20.web.core.windows.net/","blob":"https://stbfc2wlu3jqs2i.blob.core.windows.net/","queue":"https://stbfc2wlu3jqs2i.queue.core.windows.net/","table":"https://stbfc2wlu3jqs2i.table.core.windows.net/","file":"https://stbfc2wlu3jqs2i.file.core.windows.net/"},"primaryLocation":"eastus2","statusOfPrimary":"available"}}'
         headers:
             Cache-Control:
                 - no-cache
@@ -1546,7 +822,7 @@ interactions:
             Content-Type:
                 - application/json
             Date:
-                - Fri, 04 Dec 2026 07:17:29 GMT
+                - Fri, 04 Dec 2026 07:57:11 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -1558,27 +834,27 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 7f8d524e-2059-4a6f-9f92-75ebbf85fc97
+                - 1e232c78-755e-4dbc-b558-7bae7c60ba0b
             X-Ms-Routing-Request-Id:
-                - EASTUS2:20261204T071729Z:099b70fd-981e-43ed-a1e3-b476d2bd383c
+                - EASTUS2:20261204T075711Z:5fcf8c51-fa85-4928-8d1f-7b20ebd8516c
             X-Msedge-Ref:
-                - 'Ref A: BC5CBF0FAD6C4FD3BDEB6D8348C175D7 Ref B: MWH011020807054 Ref C: 2026-12-04T07:17:29Z'
+                - 'Ref A: AB15659A92F545BFB3750F0255E0D530 Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:11Z'
         status: 200 OK
         code: 200
-        duration: 296.211777ms
-    - id: 27
+        duration: 236.722289ms
+    - id: 13
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: st5slfxqi3hw2fy.blob.core.windows.net
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
         form:
             comp:
                 - properties
@@ -1594,10 +870,10 @@ interactions:
             User-Agent:
                 - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
             X-Ms-Version:
                 - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/?comp=properties&restype=service
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/?comp=properties&restype=service
         method: GET
       response:
         proto: HTTP/1.1
@@ -1606,28 +882,28 @@ interactions:
         transfer_encoding:
             - chunked
         content_length: -1
-        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x52\x65\x61\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x52\x65\x61\x64\x3E\x3C\x57\x72\x69\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x57\x72\x69\x74\x65\x3E\x3C\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x44\x65\x6C\x65\x74\x65\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x43\x6F\x72\x73\x20\x2F\x3E\x3C\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x3C\x2F\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x49\x6E\x64\x65\x78\x44\x6F\x63\x75\x6D\x65\x6E\x74\x3E\x69\x6E\x64\x65\x78\x2E\x68\x74\x6D\x6C\x3C\x2F\x49\x6E\x64\x65\x78\x44\x6F\x63\x75\x6D\x65\x6E\x74\x3E\x3C\x45\x72\x72\x6F\x72\x44\x6F\x63\x75\x6D\x65\x6E\x74\x34\x30\x34\x50\x61\x74\x68\x3E\x34\x30\x34\x2E\x68\x74\x6D\x6C\x3C\x2F\x45\x72\x72\x6F\x72\x44\x6F\x63\x75\x6D\x65\x6E\x74\x34\x30\x34\x50\x61\x74\x68\x3E\x3C\x2F\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x2F\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E"
+        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x52\x65\x61\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x52\x65\x61\x64\x3E\x3C\x57\x72\x69\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x57\x72\x69\x74\x65\x3E\x3C\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x44\x65\x6C\x65\x74\x65\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x43\x6F\x72\x73\x20\x2F\x3E\x3C\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x3C\x2F\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x2F\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E"
         headers:
             Content-Type:
                 - application/xml
             Date:
-                - Fri, 04 Dec 2026 07:17:30 GMT
+                - Fri, 04 Dec 2026 07:57:12 GMT
             Server:
                 - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
             X-Ms-Request-Id:
-                - 70f8e0c3-b01e-0016-22bf-83388c000000
+                - e269e843-c01e-004c-7dc5-837513000000
             X-Ms-Version:
                 - "2026-12-06"
         status: 200 OK
         code: 200
-        duration: 971.317065ms
-    - id: 28
+        duration: 1.236924472s
+    - id: 14
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: st5slfxqi3hw2fy.blob.core.windows.net
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
         form:
             restype:
                 - container
@@ -1641,45 +917,47 @@ interactions:
             User-Agent:
                 - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
             X-Ms-Version:
                 - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web?restype=container
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web?restype=container
         method: PUT
       response:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
-        content_length: 230
-        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x45\x72\x72\x6F\x72\x3E\x3C\x43\x6F\x64\x65\x3E\x43\x6F\x6E\x74\x61\x69\x6E\x65\x72\x41\x6C\x72\x65\x61\x64\x79\x45\x78\x69\x73\x74\x73\x3C\x2F\x43\x6F\x64\x65\x3E\x3C\x4D\x65\x73\x73\x61\x67\x65\x3E\x54\x68\x65\x20\x73\x70\x65\x63\x69\x66\x69\x65\x64\x20\x63\x6F\x6E\x74\x61\x69\x6E\x65\x72\x20\x61\x6C\x72\x65\x61\x64\x79\x20\x65\x78\x69\x73\x74\x73\x2E\n\x52\x65\x71\x75\x65\x73\x74\x49\x64\x3A\x37\x30\x66\x38\x65\x32\x61\x38\x2D\x62\x30\x31\x65\x2D\x30\x30\x31\x36\x2D\x36\x31\x62\x66\x2D\x38\x33\x33\x38\x38\x63\x30\x30\x30\x30\x30\x30\n\x54\x69\x6D\x65\x3A\x32\x30\x32\x36\x2D\x31\x32\x2D\x30\x34\x54\x30\x37\x3A\x31\x37\x3A\x33\x30\x2E\x37\x36\x38\x31\x39\x37\x36\x5A\x3C\x2F\x4D\x65\x73\x73\x61\x67\x65\x3E\x3C\x2F\x45\x72\x72\x6F\x72\x3E"
+        content_length: 0
+        body: ""
         headers:
             Content-Length:
-                - "230"
-            Content-Type:
-                - application/xml
+                - "0"
             Date:
-                - Fri, 04 Dec 2026 07:17:30 GMT
+                - Fri, 04 Dec 2026 07:57:12 GMT
+            Etag:
+                - '"0x8DF51DC34D6A49D"'
+            Last-Modified:
+                - Fri, 04 Dec 2026 07:57:13 GMT
             Server:
                 - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
-            X-Ms-Error-Code:
-                - ContainerAlreadyExists
             X-Ms-Request-Id:
-                - 70f8e2a8-b01e-0016-61bf-83388c000000
+                - e269e9cd-c01e-004c-49c5-837513000000
             X-Ms-Version:
                 - "2026-12-06"
-        status: 409 The specified container already exists.
-        code: 409
-        duration: 71.796904ms
-    - id: 29
+        status: 201 Created
+        code: 201
+        duration: 76.819884ms
+    - id: 15
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: st5slfxqi3hw2fy.blob.core.windows.net
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
         form:
             comp:
                 - list
+            include:
+                - metadata
             restype:
                 - container
         headers:
@@ -1692,10 +970,10 @@ interactions:
             User-Agent:
                 - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
             X-Ms-Version:
                 - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web?comp=list&restype=container
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web?comp=list&include=metadata&restype=container
         method: GET
       response:
         proto: HTTP/1.1
@@ -1704,28 +982,149 @@ interactions:
         transfer_encoding:
             - chunked
         content_length: -1
-        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x20\x53\x65\x72\x76\x69\x63\x65\x45\x6E\x64\x70\x6F\x69\x6E\x74\x3D\"\x68\x74\x74\x70\x73\x3A\x2F\x2F\x73\x74\x35\x73\x6C\x66\x78\x71\x69\x33\x68\x77\x32\x66\x79\x2E\x62\x6C\x6F\x62\x2E\x63\x6F\x72\x65\x2E\x77\x69\x6E\x64\x6F\x77\x73\x2E\x6E\x65\x74\x2F\"\x20\x43\x6F\x6E\x74\x61\x69\x6E\x65\x72\x4E\x61\x6D\x65\x3D\"\x24\x77\x65\x62\"\x3E\x3C\x42\x6C\x6F\x62\x73\x3E\x3C\x42\x6C\x6F\x62\x3E\x3C\x4E\x61\x6D\x65\x3E\x34\x30\x34\x2E\x68\x74\x6D\x6C\x3C\x2F\x4E\x61\x6D\x65\x3E\x3C\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x31\x36\x3A\x35\x36\x20\x47\x4D\x54\x3C\x2F\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x3C\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x31\x36\x3A\x35\x36\x20\x47\x4D\x54\x3C\x2F\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x3C\x45\x74\x61\x67\x3E\x30\x78\x38\x44\x46\x35\x31\x44\x36\x39\x34\x36\x32\x39\x34\x37\x35\x3C\x2F\x45\x74\x61\x67\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x36\x31\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x74\x65\x78\x74\x2F\x68\x74\x6D\x6C\x3B\x20\x63\x68\x61\x72\x73\x65\x74\x3D\x75\x74\x66\x2D\x38\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x45\x6E\x63\x6F\x64\x69\x6E\x67\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x61\x6E\x67\x75\x61\x67\x65\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x43\x52\x43\x36\x34\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x34\x56\x34\x48\x39\x70\x75\x63\x52\x5A\x56\x54\x39\x34\x75\x65\x6A\x4D\x33\x6E\x50\x77\x3D\x3D\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x3C\x43\x61\x63\x68\x65\x2D\x43\x6F\x6E\x74\x72\x6F\x6C\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x44\x69\x73\x70\x6F\x73\x69\x74\x69\x6F\x6E\x20\x2F\x3E\x3C\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x42\x6C\x6F\x63\x6B\x42\x6C\x6F\x62\x3C\x2F\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x48\x6F\x74\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x75\x6E\x6C\x6F\x63\x6B\x65\x64\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x61\x76\x61\x69\x6C\x61\x62\x6C\x65\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x3C\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x3C\x2F\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4F\x72\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x2F\x42\x6C\x6F\x62\x3E\x3C\x42\x6C\x6F\x62\x3E\x3C\x4E\x61\x6D\x65\x3E\x69\x6E\x64\x65\x78\x2E\x68\x74\x6D\x6C\x3C\x2F\x4E\x61\x6D\x65\x3E\x3C\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x31\x36\x3A\x35\x36\x20\x47\x4D\x54\x3C\x2F\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x3C\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x31\x36\x3A\x35\x36\x20\x47\x4D\x54\x3C\x2F\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x3C\x45\x74\x61\x67\x3E\x30\x78\x38\x44\x46\x35\x31\x44\x36\x39\x34\x36\x45\x33\x36\x46\x44\x3C\x2F\x45\x74\x61\x67\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x38\x31\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x74\x65\x78\x74\x2F\x68\x74\x6D\x6C\x3B\x20\x63\x68\x61\x72\x73\x65\x74\x3D\x75\x74\x66\x2D\x38\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x45\x6E\x63\x6F\x64\x69\x6E\x67\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x61\x6E\x67\x75\x61\x67\x65\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x43\x52\x43\x36\x34\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x69\x63\x6D\x33\x74\x56\x4B\x72\x30\x4A\x53\x68\x4E\x55\x36\x56\x50\x43\x5A\x2F\x74\x41\x3D\x3D\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x3C\x43\x61\x63\x68\x65\x2D\x43\x6F\x6E\x74\x72\x6F\x6C\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x44\x69\x73\x70\x6F\x73\x69\x74\x69\x6F\x6E\x20\x2F\x3E\x3C\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x42\x6C\x6F\x63\x6B\x42\x6C\x6F\x62\x3C\x2F\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x48\x6F\x74\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x75\x6E\x6C\x6F\x63\x6B\x65\x64\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x61\x76\x61\x69\x6C\x61\x62\x6C\x65\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x3C\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x3C\x2F\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4F\x72\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x2F\x42\x6C\x6F\x62\x3E\x3C\x42\x6C\x6F\x62\x3E\x3C\x4E\x61\x6D\x65\x3E\x6F\x6C\x64\x2E\x74\x78\x74\x3C\x2F\x4E\x61\x6D\x65\x3E\x3C\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x31\x36\x3A\x35\x36\x20\x47\x4D\x54\x3C\x2F\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x3C\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x31\x36\x3A\x35\x36\x20\x47\x4D\x54\x3C\x2F\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x3C\x45\x74\x61\x67\x3E\x30\x78\x38\x44\x46\x35\x31\x44\x36\x39\x34\x35\x37\x33\x30\x37\x41\x3C\x2F\x45\x74\x61\x67\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x32\x30\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x74\x65\x78\x74\x2F\x70\x6C\x61\x69\x6E\x3B\x20\x63\x68\x61\x72\x73\x65\x74\x3D\x75\x74\x66\x2D\x38\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x45\x6E\x63\x6F\x64\x69\x6E\x67\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x61\x6E\x67\x75\x61\x67\x65\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x43\x52\x43\x36\x34\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x56\x51\x34\x34\x58\x33\x54\x35\x71\x72\x37\x38\x56\x41\x57\x76\x52\x79\x70\x63\x65\x67\x3D\x3D\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x3C\x43\x61\x63\x68\x65\x2D\x43\x6F\x6E\x74\x72\x6F\x6C\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x44\x69\x73\x70\x6F\x73\x69\x74\x69\x6F\x6E\x20\x2F\x3E\x3C\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x42\x6C\x6F\x63\x6B\x42\x6C\x6F\x62\x3C\x2F\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x48\x6F\x74\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x75\x6E\x6C\x6F\x63\x6B\x65\x64\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x61\x76\x61\x69\x6C\x61\x62\x6C\x65\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x3C\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x3C\x2F\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4F\x72\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x2F\x42\x6C\x6F\x62\x3E\x3C\x2F\x42\x6C\x6F\x62\x73\x3E\x3C\x4E\x65\x78\x74\x4D\x61\x72\x6B\x65\x72\x20\x2F\x3E\x3C\x2F\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x3E"
+        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x20\x53\x65\x72\x76\x69\x63\x65\x45\x6E\x64\x70\x6F\x69\x6E\x74\x3D\"\x68\x74\x74\x70\x73\x3A\x2F\x2F\x73\x74\x62\x66\x63\x32\x77\x6C\x75\x33\x6A\x71\x73\x32\x69\x2E\x62\x6C\x6F\x62\x2E\x63\x6F\x72\x65\x2E\x77\x69\x6E\x64\x6F\x77\x73\x2E\x6E\x65\x74\x2F\"\x20\x43\x6F\x6E\x74\x61\x69\x6E\x65\x72\x4E\x61\x6D\x65\x3D\"\x24\x77\x65\x62\"\x3E\x3C\x42\x6C\x6F\x62\x73\x20\x2F\x3E\x3C\x4E\x65\x78\x74\x4D\x61\x72\x6B\x65\x72\x20\x2F\x3E\x3C\x2F\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x3E"
         headers:
             Content-Type:
                 - application/xml
             Date:
-                - Fri, 04 Dec 2026 07:17:30 GMT
+                - Fri, 04 Dec 2026 07:57:12 GMT
             Server:
                 - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
             X-Ms-Request-Id:
-                - 70f8e2cb-b01e-0016-01bf-83388c000000
+                - e269e9fd-c01e-004c-6fc5-837513000000
             X-Ms-Version:
                 - "2026-12-06"
         status: 200 OK
         code: 200
-        duration: 70.657621ms
-    - id: 30
+        duration: 74.447409ms
+    - id: 16
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 20
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
+        body: |
+            removed on redeploy
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            Content-Length:
+                - "20"
+            Content-Type:
+                - application/octet-stream
+            User-Agent:
+                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Blob-Content-Type:
+                - text/plain; charset=utf-8
+            X-Ms-Blob-Type:
+                - BlockBlob
+            X-Ms-Correlation-Request-Id:
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+            X-Ms-Version:
+                - "2026-12-06"
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web/old.txt
+        method: PUT
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        body: ""
+        headers:
+            Content-Length:
+                - "0"
+            Content-Md5:
+                - VQ44X3T5qr78VAWvRypceg==
+            Date:
+                - Fri, 04 Dec 2026 07:57:12 GMT
+            Etag:
+                - '"0x8DF51DC34F06DA4"'
+            Last-Modified:
+                - Fri, 04 Dec 2026 07:57:13 GMT
+            Server:
+                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Content-Crc64:
+                - p/cCZkuSdpo=
+            X-Ms-Request-Id:
+                - e269ea1b-c01e-004c-0bc5-837513000000
+            X-Ms-Request-Server-Encrypted:
+                - "true"
+            X-Ms-Version:
+                - "2026-12-06"
+        status: 201 Created
+        code: 201
+        duration: 76.916083ms
+    - id: 17
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 81
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
+        body: |
+            <!DOCTYPE html>
+            <html><body><h1>azd storage static website v1</h1></body></html>
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            Content-Length:
+                - "81"
+            Content-Type:
+                - application/octet-stream
+            User-Agent:
+                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Blob-Content-Type:
+                - text/html; charset=utf-8
+            X-Ms-Blob-Type:
+                - BlockBlob
+            X-Ms-Correlation-Request-Id:
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+            X-Ms-Version:
+                - "2026-12-06"
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web/index.html
+        method: PUT
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        body: ""
+        headers:
+            Content-Length:
+                - "0"
+            Content-Md5:
+                - icm3tVKr0JShNU6VPCZ/tA==
+            Date:
+                - Fri, 04 Dec 2026 07:57:12 GMT
+            Etag:
+                - '"0x8DF51DC34FBD285"'
+            Last-Modified:
+                - Fri, 04 Dec 2026 07:57:13 GMT
+            Server:
+                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Content-Crc64:
+                - CzrSNJtF51U=
+            X-Ms-Request-Id:
+                - e269ea2f-c01e-004c-1cc5-837513000000
+            X-Ms-Request-Server-Encrypted:
+                - "true"
+            X-Ms-Version:
+                - "2026-12-06"
+        status: 201 Created
+        code: 201
+        duration: 151.459391ms
+    - id: 18
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 61
-        host: st5slfxqi3hw2fy.blob.core.windows.net
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
         body: |
             <!DOCTYPE html>
             <html><body><h1>Not found</h1></body></html>
@@ -1745,10 +1144,10 @@ interactions:
             X-Ms-Blob-Type:
                 - BlockBlob
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
             X-Ms-Version:
                 - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web/404.html
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web/404.html
         method: PUT
       response:
         proto: HTTP/1.1
@@ -1762,31 +1161,766 @@ interactions:
             Content-Md5:
                 - 4V4H9pucRZVT94uejM3nPw==
             Date:
-                - Fri, 04 Dec 2026 07:17:30 GMT
+                - Fri, 04 Dec 2026 07:57:12 GMT
             Etag:
-                - '"0x8DF51D6A8FD4D10"'
+                - '"0x8DF51DC3507376D"'
             Last-Modified:
-                - Fri, 04 Dec 2026 07:17:30 GMT
+                - Fri, 04 Dec 2026 07:57:13 GMT
             Server:
                 - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
             X-Ms-Content-Crc64:
                 - gIpT3qLeuwM=
             X-Ms-Request-Id:
-                - 70f8e313-b01e-0016-41bf-83388c000000
+                - e269ea5d-c01e-004c-47c5-837513000000
             X-Ms-Request-Server-Encrypted:
                 - "true"
             X-Ms-Version:
                 - "2026-12-06"
         status: 201 Created
         code: 201
-        duration: 72.908787ms
+        duration: 225.499205ms
+    - id: 19
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 240
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
+        body: |-
+            <?xml version="1.0" encoding="UTF-8"?>
+            <StorageServiceProperties><StaticWebsite><Enabled>true</Enabled><ErrorDocument404Path>404.html</ErrorDocument404Path><IndexDocument>index.html</IndexDocument></StaticWebsite></StorageServiceProperties>
+        form:
+            comp:
+                - properties
+            restype:
+                - service
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            Content-Length:
+                - "240"
+            Content-Type:
+                - application/xml
+            User-Agent:
+                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+            X-Ms-Version:
+                - "2026-12-06"
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/?comp=properties&restype=service
+        method: PUT
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        body: ""
+        headers:
+            Content-Length:
+                - "0"
+            Date:
+                - Fri, 04 Dec 2026 07:57:12 GMT
+            Server:
+                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Request-Id:
+                - e269ea77-c01e-004c-5dc5-837513000000
+            X-Ms-Version:
+                - "2026-12-06"
+        status: 202 Accepted
+        code: 202
+        duration: 241.407435ms
+    - id: 20
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: management.azure.com
+        form:
+            $filter:
+                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l55535e'
+            api-version:
+                - "2025-04-01"
+        headers:
+            Accept:
+                - application/json
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l55535e%27&api-version=2025-04-01
+        method: GET
+      response:
+        proto: HTTP/2.0
+        proto_major: 2
+        proto_minor: 0
+        content_length: 325
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","name":"rg-azdtest-l55535e","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","DeleteAfter":"2026-12-04T08:55:53Z"},"properties":{"provisioningState":"Succeeded"}}]}'
+        headers:
+            Cache-Control:
+                - no-cache
+            Content-Length:
+                - "325"
+            Content-Type:
+                - application/json; charset=utf-8
+            Date:
+                - Fri, 04 Dec 2026 07:57:14 GMT
+            Expires:
+                - "-1"
+            Pragma:
+                - no-cache
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
+            X-Cache:
+                - CONFIG_NOCACHE
+            X-Content-Type-Options:
+                - nosniff
+            X-Ms-Correlation-Request-Id:
+                - ece9fb66-7b72-f285-e68b-a3cdcabbf835
+            X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
+                - "3749"
+            X-Ms-Ratelimit-Remaining-Subscription-Reads:
+                - "249"
+            X-Ms-Request-Id:
+                - 80d3578d-84bd-46ca-9166-d5d6d8ecf715
+            X-Ms-Routing-Request-Id:
+                - WESTUS2:20261204T075714Z:80d3578d-84bd-46ca-9166-d5d6d8ecf715
+            X-Msedge-Ref:
+                - 'Ref A: 5C49AF9C7CD34796B00AD848DD9C663B Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:13Z'
+        status: 200 OK
+        code: 200
+        duration: 925.166468ms
+    - id: 21
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.z20.web.core.windows.net
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - Go-http-client/1.1
+        url: https://stbfc2wlu3jqs2i.z20.web.core.windows.net:443/
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 318
+        body: '<!DOCTYPE html><html><head><title>WebsiteDisabled</title></head><body><h1>The requested website is not configured.</h1><p><ul><li>HttpStatusCode: 404</li><li>ErrorCode: WebsiteDisabled</li><li>RequestId : 21d2f0b5-601e-008e-3ac5-833395000000</li><li>TimeStamp : 2026-12-04T07:57:15.0072243Z</li></ul></p></body></html>'
+        headers:
+            Content-Length:
+                - "318"
+            Content-Type:
+                - text/html
+            Date:
+                - Fri, 04 Dec 2026 07:57:14 GMT
+            Server:
+                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Error-Code:
+                - WebsiteDisabled
+            X-Ms-Request-Id:
+                - 21d2f0b5-601e-008e-3ac5-833395000000
+            X-Ms-Version:
+                - "2018-03-28"
+        status: 404 The requested website is not configured.
+        code: 404
+        duration: 352.486753ms
+    - id: 22
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.z20.web.core.windows.net
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - Go-http-client/1.1
+        url: https://stbfc2wlu3jqs2i.z20.web.core.windows.net:443/
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 318
+        body: '<!DOCTYPE html><html><head><title>WebsiteDisabled</title></head><body><h1>The requested website is not configured.</h1><p><ul><li>HttpStatusCode: 404</li><li>ErrorCode: WebsiteDisabled</li><li>RequestId : 21d30620-601e-008e-7bc5-833395000000</li><li>TimeStamp : 2026-12-04T07:57:25.0865507Z</li></ul></p></body></html>'
+        headers:
+            Content-Length:
+                - "318"
+            Content-Type:
+                - text/html
+            Date:
+                - Fri, 04 Dec 2026 07:57:24 GMT
+            Server:
+                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Error-Code:
+                - WebsiteDisabled
+            X-Ms-Request-Id:
+                - 21d30620-601e-008e-7bc5-833395000000
+            X-Ms-Version:
+                - "2018-03-28"
+        status: 404 The requested website is not configured.
+        code: 404
+        duration: 67.359178ms
+    - id: 23
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.z20.web.core.windows.net
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - Go-http-client/1.1
+        url: https://stbfc2wlu3jqs2i.z20.web.core.windows.net:443/
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 318
+        body: '<!DOCTYPE html><html><head><title>WebsiteDisabled</title></head><body><h1>The requested website is not configured.</h1><p><ul><li>HttpStatusCode: 404</li><li>ErrorCode: WebsiteDisabled</li><li>RequestId : 21d31aef-601e-008e-2bc5-833395000000</li><li>TimeStamp : 2026-12-04T07:57:35.1666558Z</li></ul></p></body></html>'
+        headers:
+            Content-Length:
+                - "318"
+            Content-Type:
+                - text/html
+            Date:
+                - Fri, 04 Dec 2026 07:57:34 GMT
+            Server:
+                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Error-Code:
+                - WebsiteDisabled
+            X-Ms-Request-Id:
+                - 21d31aef-601e-008e-2bc5-833395000000
+            X-Ms-Version:
+                - "2018-03-28"
+        status: 404 The requested website is not configured.
+        code: 404
+        duration: 67.394173ms
+    - id: 24
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.z20.web.core.windows.net
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - Go-http-client/1.1
+        url: https://stbfc2wlu3jqs2i.z20.web.core.windows.net:443/
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 81
+        body: |
+            <!DOCTYPE html>
+            <html><body><h1>azd storage static website v1</h1></body></html>
+        headers:
+            Accept-Ranges:
+                - bytes
+            Content-Length:
+                - "81"
+            Content-Md5:
+                - icm3tVKr0JShNU6VPCZ/tA==
+            Content-Type:
+                - text/html; charset=utf-8
+            Date:
+                - Fri, 04 Dec 2026 07:57:44 GMT
+            Etag:
+                - '"0x8DF51DC34FBD285"'
+            Last-Modified:
+                - Fri, 04 Dec 2026 07:57:13 GMT
+            Server:
+                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Request-Id:
+                - 21d32fba-601e-008e-49c5-833395000000
+            X-Ms-Version:
+                - "2018-03-28"
+        status: 200 OK
+        code: 200
+        duration: 70.341737ms
+    - id: 25
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.z20.web.core.windows.net
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - Go-http-client/1.1
+        url: https://stbfc2wlu3jqs2i.z20.web.core.windows.net:443/old.txt
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 20
+        body: |
+            removed on redeploy
+        headers:
+            Accept-Ranges:
+                - bytes
+            Content-Length:
+                - "20"
+            Content-Md5:
+                - VQ44X3T5qr78VAWvRypceg==
+            Content-Type:
+                - text/plain; charset=utf-8
+            Date:
+                - Fri, 04 Dec 2026 07:57:44 GMT
+            Etag:
+                - '"0x8DF51DC34F06DA4"'
+            Last-Modified:
+                - Fri, 04 Dec 2026 07:57:13 GMT
+            Server:
+                - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Request-Id:
+                - 21d32ff8-601e-008e-7ec5-833395000000
+            X-Ms-Version:
+                - "2018-03-28"
+        status: 200 OK
+        code: 200
+        duration: 70.471935ms
+    - id: 26
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: management.azure.com
+        form:
+            $filter:
+                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l55535e'
+            api-version:
+                - "2025-04-01"
+        headers:
+            Accept:
+                - application/json
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l55535e%27&api-version=2025-04-01
+        method: GET
+      response:
+        proto: HTTP/2.0
+        proto_major: 2
+        proto_minor: 0
+        content_length: 325
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","name":"rg-azdtest-l55535e","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","DeleteAfter":"2026-12-04T08:55:53Z"},"properties":{"provisioningState":"Succeeded"}}]}'
+        headers:
+            Cache-Control:
+                - no-cache
+            Content-Length:
+                - "325"
+            Content-Type:
+                - application/json; charset=utf-8
+            Date:
+                - Fri, 04 Dec 2026 07:57:45 GMT
+            Expires:
+                - "-1"
+            Pragma:
+                - no-cache
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
+            X-Cache:
+                - CONFIG_NOCACHE
+            X-Content-Type-Options:
+                - nosniff
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
+                - "3749"
+            X-Ms-Ratelimit-Remaining-Subscription-Reads:
+                - "249"
+            X-Ms-Request-Id:
+                - b5beafe1-5ff1-4e17-820b-abfa758e45ea
+            X-Ms-Routing-Request-Id:
+                - WESTUS2:20261204T075746Z:b5beafe1-5ff1-4e17-820b-abfa758e45ea
+            X-Msedge-Ref:
+                - 'Ref A: 9CA1062988EA49CDA734B32B9F473E11 Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:45Z'
+        status: 200 OK
+        code: 200
+        duration: 615.970614ms
+    - id: 27
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: management.azure.com
+        form:
+            $filter:
+                - tagName eq 'azd-service-name' and tagValue eq 'web'
+            api-version:
+                - "2025-04-01"
+        headers:
+            Accept:
+                - application/json
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups/rg-azdtest-l55535e/resources?%24filter=tagName%20eq%20%27azd-service-name%27%20and%20tagValue%20eq%20%27web%27&api-version=2025-04-01
+        method: GET
+      response:
+        proto: HTTP/2.0
+        proto_major: 2
+        proto_minor: 0
+        content_length: 404
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i","name":"stbfc2wlu3jqs2i","type":"Microsoft.Storage/storageAccounts","sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","managedBy":"","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","azd-service-name":"web"}}]}'
+        headers:
+            Cache-Control:
+                - no-cache
+            Content-Length:
+                - "404"
+            Content-Type:
+                - application/json; charset=utf-8
+            Date:
+                - Fri, 04 Dec 2026 07:57:46 GMT
+            Expires:
+                - "-1"
+            Pragma:
+                - no-cache
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
+            X-Cache:
+                - CONFIG_NOCACHE
+            X-Content-Type-Options:
+                - nosniff
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
+                - "3749"
+            X-Ms-Ratelimit-Remaining-Subscription-Reads:
+                - "249"
+            X-Ms-Request-Id:
+                - c4833d45-d64b-4c8d-ae9c-a2f098b79a43
+            X-Ms-Routing-Request-Id:
+                - EASTUS2:20261204T075746Z:c4833d45-d64b-4c8d-ae9c-a2f098b79a43
+            X-Msedge-Ref:
+                - 'Ref A: 66C66486FC814B07A997D51F8D0A2AC0 Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:46Z'
+        status: 200 OK
+        code: 200
+        duration: 518.728667ms
+    - id: 28
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: management.azure.com
+        form:
+            api-version:
+                - "2023-05-01"
+        headers:
+            Accept:
+                - application/json
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i?api-version=2023-05-01
+        method: GET
+      response:
+        proto: HTTP/2.0
+        proto_major: 2
+        proto_minor: 0
+        content_length: 1547
+        body: '{"sku":{"name":"Standard_LRS","tier":"Standard"},"kind":"StorageV2","id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e/providers/Microsoft.Storage/storageAccounts/stbfc2wlu3jqs2i","name":"stbfc2wlu3jqs2i","type":"Microsoft.Storage/storageAccounts","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","azd-service-name":"web"},"properties":{"keyCreationTime":{"key1":"2026-12-04T07:56:03.8842243Z","key2":"2026-12-04T07:56:03.8842243Z"},"allowCrossTenantReplication":false,"privateEndpointConnections":[],"minimumTlsVersion":"TLS1_2","allowBlobPublicAccess":false,"allowSharedKeyAccess":false,"networkAcls":{"ipv6Rules":[],"bypass":"None","virtualNetworkRules":[],"ipRules":[],"defaultAction":"Allow"},"supportsHttpsTrafficOnly":true,"encryption":{"services":{"file":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:56:03.8943854Z"},"blob":{"keyType":"Account","enabled":true,"lastEnabledTime":"2026-12-04T07:56:03.8943854Z"}},"keySource":"Microsoft.Storage"},"accessTier":"Hot","provisioningState":"Succeeded","creationTime":"2026-12-04T07:56:03.5091362Z","primaryEndpoints":{"dfs":"https://stbfc2wlu3jqs2i.dfs.core.windows.net/","web":"https://stbfc2wlu3jqs2i.z20.web.core.windows.net/","blob":"https://stbfc2wlu3jqs2i.blob.core.windows.net/","queue":"https://stbfc2wlu3jqs2i.queue.core.windows.net/","table":"https://stbfc2wlu3jqs2i.table.core.windows.net/","file":"https://stbfc2wlu3jqs2i.file.core.windows.net/"},"primaryLocation":"eastus2","statusOfPrimary":"available"}}'
+        headers:
+            Cache-Control:
+                - no-cache
+            Content-Length:
+                - "1547"
+            Content-Type:
+                - application/json
+            Date:
+                - Fri, 04 Dec 2026 07:57:46 GMT
+            Expires:
+                - "-1"
+            Pragma:
+                - no-cache
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains
+            X-Cache:
+                - CONFIG_NOCACHE
+            X-Content-Type-Options:
+                - nosniff
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
+                - "3749"
+            X-Ms-Ratelimit-Remaining-Subscription-Reads:
+                - "249"
+            X-Ms-Request-Id:
+                - 8917dad8-6f21-4506-9b37-43750f4bc747
+            X-Ms-Routing-Request-Id:
+                - EASTUS2:20261204T075747Z:f87337cf-4f7b-4213-81f3-190b4dc393fe
+            X-Msedge-Ref:
+                - 'Ref A: 08E978F4C443430E953FE6E53FF35428 Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:46Z'
+        status: 200 OK
+        code: 200
+        duration: 310.985421ms
+    - id: 29
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
+        form:
+            comp:
+                - properties
+            restype:
+                - service
+        headers:
+            Accept:
+                - application/xml
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Version:
+                - "2026-12-06"
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/?comp=properties&restype=service
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        transfer_encoding:
+            - chunked
+        content_length: -1
+        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x52\x65\x61\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x52\x65\x61\x64\x3E\x3C\x57\x72\x69\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x57\x72\x69\x74\x65\x3E\x3C\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x44\x65\x6C\x65\x74\x65\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4C\x6F\x67\x67\x69\x6E\x67\x3E\x3C\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x48\x6F\x75\x72\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x56\x65\x72\x73\x69\x6F\x6E\x3E\x31\x2E\x30\x3C\x2F\x56\x65\x72\x73\x69\x6F\x6E\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x2F\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x2F\x4D\x69\x6E\x75\x74\x65\x4D\x65\x74\x72\x69\x63\x73\x3E\x3C\x43\x6F\x72\x73\x20\x2F\x3E\x3C\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x66\x61\x6C\x73\x65\x3C\x2F\x41\x6C\x6C\x6F\x77\x50\x65\x72\x6D\x61\x6E\x65\x6E\x74\x44\x65\x6C\x65\x74\x65\x3E\x3C\x2F\x44\x65\x6C\x65\x74\x65\x52\x65\x74\x65\x6E\x74\x69\x6F\x6E\x50\x6F\x6C\x69\x63\x79\x3E\x3C\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x45\x6E\x61\x62\x6C\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x45\x6E\x61\x62\x6C\x65\x64\x3E\x3C\x49\x6E\x64\x65\x78\x44\x6F\x63\x75\x6D\x65\x6E\x74\x3E\x69\x6E\x64\x65\x78\x2E\x68\x74\x6D\x6C\x3C\x2F\x49\x6E\x64\x65\x78\x44\x6F\x63\x75\x6D\x65\x6E\x74\x3E\x3C\x45\x72\x72\x6F\x72\x44\x6F\x63\x75\x6D\x65\x6E\x74\x34\x30\x34\x50\x61\x74\x68\x3E\x34\x30\x34\x2E\x68\x74\x6D\x6C\x3C\x2F\x45\x72\x72\x6F\x72\x44\x6F\x63\x75\x6D\x65\x6E\x74\x34\x30\x34\x50\x61\x74\x68\x3E\x3C\x2F\x53\x74\x61\x74\x69\x63\x57\x65\x62\x73\x69\x74\x65\x3E\x3C\x2F\x53\x74\x6F\x72\x61\x67\x65\x53\x65\x72\x76\x69\x63\x65\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E"
+        headers:
+            Content-Type:
+                - application/xml
+            Date:
+                - Fri, 04 Dec 2026 07:57:47 GMT
+            Server:
+                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Request-Id:
+                - 05f2c29e-f01e-009c-24c5-834845000000
+            X-Ms-Version:
+                - "2026-12-06"
+        status: 200 OK
+        code: 200
+        duration: 178.836757ms
+    - id: 30
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
+        form:
+            restype:
+                - container
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            Content-Length:
+                - "0"
+            User-Agent:
+                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Version:
+                - "2026-12-06"
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web?restype=container
+        method: PUT
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 230
+        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x45\x72\x72\x6F\x72\x3E\x3C\x43\x6F\x64\x65\x3E\x43\x6F\x6E\x74\x61\x69\x6E\x65\x72\x41\x6C\x72\x65\x61\x64\x79\x45\x78\x69\x73\x74\x73\x3C\x2F\x43\x6F\x64\x65\x3E\x3C\x4D\x65\x73\x73\x61\x67\x65\x3E\x54\x68\x65\x20\x73\x70\x65\x63\x69\x66\x69\x65\x64\x20\x63\x6F\x6E\x74\x61\x69\x6E\x65\x72\x20\x61\x6C\x72\x65\x61\x64\x79\x20\x65\x78\x69\x73\x74\x73\x2E\n\x52\x65\x71\x75\x65\x73\x74\x49\x64\x3A\x30\x35\x66\x32\x63\x32\x66\x30\x2D\x66\x30\x31\x65\x2D\x30\x30\x39\x63\x2D\x36\x66\x63\x35\x2D\x38\x33\x34\x38\x34\x35\x30\x30\x30\x30\x30\x30\n\x54\x69\x6D\x65\x3A\x32\x30\x32\x36\x2D\x31\x32\x2D\x30\x34\x54\x30\x37\x3A\x35\x37\x3A\x34\x37\x2E\x34\x39\x31\x34\x30\x35\x36\x5A\x3C\x2F\x4D\x65\x73\x73\x61\x67\x65\x3E\x3C\x2F\x45\x72\x72\x6F\x72\x3E"
+        headers:
+            Content-Length:
+                - "230"
+            Content-Type:
+                - application/xml
+            Date:
+                - Fri, 04 Dec 2026 07:57:47 GMT
+            Server:
+                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Error-Code:
+                - ContainerAlreadyExists
+            X-Ms-Request-Id:
+                - 05f2c2f0-f01e-009c-6fc5-834845000000
+            X-Ms-Version:
+                - "2026-12-06"
+        status: 409 The specified container already exists.
+        code: 409
+        duration: 73.956597ms
     - id: 31
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
+        content_length: 0
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
+        form:
+            comp:
+                - list
+            include:
+                - metadata
+            restype:
+                - container
+        headers:
+            Accept:
+                - application/xml
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            User-Agent:
+                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Version:
+                - "2026-12-06"
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web?comp=list&include=metadata&restype=container
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        transfer_encoding:
+            - chunked
+        content_length: -1
+        body: "\uFEFF\x3C\x3F\x78\x6D\x6C\x20\x76\x65\x72\x73\x69\x6F\x6E\x3D\"\x31\x2E\x30\"\x20\x65\x6E\x63\x6F\x64\x69\x6E\x67\x3D\"\x75\x74\x66\x2D\x38\"\x3F\x3E\x3C\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x20\x53\x65\x72\x76\x69\x63\x65\x45\x6E\x64\x70\x6F\x69\x6E\x74\x3D\"\x68\x74\x74\x70\x73\x3A\x2F\x2F\x73\x74\x62\x66\x63\x32\x77\x6C\x75\x33\x6A\x71\x73\x32\x69\x2E\x62\x6C\x6F\x62\x2E\x63\x6F\x72\x65\x2E\x77\x69\x6E\x64\x6F\x77\x73\x2E\x6E\x65\x74\x2F\"\x20\x43\x6F\x6E\x74\x61\x69\x6E\x65\x72\x4E\x61\x6D\x65\x3D\"\x24\x77\x65\x62\"\x3E\x3C\x42\x6C\x6F\x62\x73\x3E\x3C\x42\x6C\x6F\x62\x3E\x3C\x4E\x61\x6D\x65\x3E\x34\x30\x34\x2E\x68\x74\x6D\x6C\x3C\x2F\x4E\x61\x6D\x65\x3E\x3C\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x35\x37\x3A\x31\x33\x20\x47\x4D\x54\x3C\x2F\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x3C\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x35\x37\x3A\x31\x33\x20\x47\x4D\x54\x3C\x2F\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x3C\x45\x74\x61\x67\x3E\x30\x78\x38\x44\x46\x35\x31\x44\x43\x33\x35\x30\x37\x33\x37\x36\x44\x3C\x2F\x45\x74\x61\x67\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x36\x31\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x74\x65\x78\x74\x2F\x68\x74\x6D\x6C\x3B\x20\x63\x68\x61\x72\x73\x65\x74\x3D\x75\x74\x66\x2D\x38\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x45\x6E\x63\x6F\x64\x69\x6E\x67\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x61\x6E\x67\x75\x61\x67\x65\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x43\x52\x43\x36\x34\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x34\x56\x34\x48\x39\x70\x75\x63\x52\x5A\x56\x54\x39\x34\x75\x65\x6A\x4D\x33\x6E\x50\x77\x3D\x3D\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x3C\x43\x61\x63\x68\x65\x2D\x43\x6F\x6E\x74\x72\x6F\x6C\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x44\x69\x73\x70\x6F\x73\x69\x74\x69\x6F\x6E\x20\x2F\x3E\x3C\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x42\x6C\x6F\x63\x6B\x42\x6C\x6F\x62\x3C\x2F\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x48\x6F\x74\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x75\x6E\x6C\x6F\x63\x6B\x65\x64\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x61\x76\x61\x69\x6C\x61\x62\x6C\x65\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x3C\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x3C\x2F\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x4F\x72\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x2F\x42\x6C\x6F\x62\x3E\x3C\x42\x6C\x6F\x62\x3E\x3C\x4E\x61\x6D\x65\x3E\x69\x6E\x64\x65\x78\x2E\x68\x74\x6D\x6C\x3C\x2F\x4E\x61\x6D\x65\x3E\x3C\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x35\x37\x3A\x31\x33\x20\x47\x4D\x54\x3C\x2F\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x3C\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x35\x37\x3A\x31\x33\x20\x47\x4D\x54\x3C\x2F\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x3C\x45\x74\x61\x67\x3E\x30\x78\x38\x44\x46\x35\x31\x44\x43\x33\x34\x46\x42\x44\x32\x38\x35\x3C\x2F\x45\x74\x61\x67\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x38\x31\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x74\x65\x78\x74\x2F\x68\x74\x6D\x6C\x3B\x20\x63\x68\x61\x72\x73\x65\x74\x3D\x75\x74\x66\x2D\x38\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x45\x6E\x63\x6F\x64\x69\x6E\x67\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x61\x6E\x67\x75\x61\x67\x65\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x43\x52\x43\x36\x34\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x69\x63\x6D\x33\x74\x56\x4B\x72\x30\x4A\x53\x68\x4E\x55\x36\x56\x50\x43\x5A\x2F\x74\x41\x3D\x3D\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x3C\x43\x61\x63\x68\x65\x2D\x43\x6F\x6E\x74\x72\x6F\x6C\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x44\x69\x73\x70\x6F\x73\x69\x74\x69\x6F\x6E\x20\x2F\x3E\x3C\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x42\x6C\x6F\x63\x6B\x42\x6C\x6F\x62\x3C\x2F\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x48\x6F\x74\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x75\x6E\x6C\x6F\x63\x6B\x65\x64\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x61\x76\x61\x69\x6C\x61\x62\x6C\x65\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x3C\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x3C\x2F\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x4F\x72\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x2F\x42\x6C\x6F\x62\x3E\x3C\x42\x6C\x6F\x62\x3E\x3C\x4E\x61\x6D\x65\x3E\x6F\x6C\x64\x2E\x74\x78\x74\x3C\x2F\x4E\x61\x6D\x65\x3E\x3C\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x35\x37\x3A\x31\x33\x20\x47\x4D\x54\x3C\x2F\x43\x72\x65\x61\x74\x69\x6F\x6E\x2D\x54\x69\x6D\x65\x3E\x3C\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x46\x72\x69\x2C\x20\x30\x34\x20\x44\x65\x63\x20\x32\x30\x32\x36\x20\x30\x37\x3A\x35\x37\x3A\x31\x33\x20\x47\x4D\x54\x3C\x2F\x4C\x61\x73\x74\x2D\x4D\x6F\x64\x69\x66\x69\x65\x64\x3E\x3C\x45\x74\x61\x67\x3E\x30\x78\x38\x44\x46\x35\x31\x44\x43\x33\x34\x46\x30\x36\x44\x41\x34\x3C\x2F\x45\x74\x61\x67\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x32\x30\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x65\x6E\x67\x74\x68\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x74\x65\x78\x74\x2F\x70\x6C\x61\x69\x6E\x3B\x20\x63\x68\x61\x72\x73\x65\x74\x3D\x75\x74\x66\x2D\x38\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x54\x79\x70\x65\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x45\x6E\x63\x6F\x64\x69\x6E\x67\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4C\x61\x6E\x67\x75\x61\x67\x65\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x43\x52\x43\x36\x34\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x56\x51\x34\x34\x58\x33\x54\x35\x71\x72\x37\x38\x56\x41\x57\x76\x52\x79\x70\x63\x65\x67\x3D\x3D\x3C\x2F\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x4D\x44\x35\x3E\x3C\x43\x61\x63\x68\x65\x2D\x43\x6F\x6E\x74\x72\x6F\x6C\x20\x2F\x3E\x3C\x43\x6F\x6E\x74\x65\x6E\x74\x2D\x44\x69\x73\x70\x6F\x73\x69\x74\x69\x6F\x6E\x20\x2F\x3E\x3C\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x42\x6C\x6F\x63\x6B\x42\x6C\x6F\x62\x3C\x2F\x42\x6C\x6F\x62\x54\x79\x70\x65\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x48\x6F\x74\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x3E\x3C\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x41\x63\x63\x65\x73\x73\x54\x69\x65\x72\x49\x6E\x66\x65\x72\x72\x65\x64\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x75\x6E\x6C\x6F\x63\x6B\x65\x64\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x75\x73\x3E\x3C\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x61\x76\x61\x69\x6C\x61\x62\x6C\x65\x3C\x2F\x4C\x65\x61\x73\x65\x53\x74\x61\x74\x65\x3E\x3C\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x74\x72\x75\x65\x3C\x2F\x53\x65\x72\x76\x65\x72\x45\x6E\x63\x72\x79\x70\x74\x65\x64\x3E\x3C\x2F\x50\x72\x6F\x70\x65\x72\x74\x69\x65\x73\x3E\x3C\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x4F\x72\x4D\x65\x74\x61\x64\x61\x74\x61\x20\x2F\x3E\x3C\x2F\x42\x6C\x6F\x62\x3E\x3C\x2F\x42\x6C\x6F\x62\x73\x3E\x3C\x4E\x65\x78\x74\x4D\x61\x72\x6B\x65\x72\x20\x2F\x3E\x3C\x2F\x45\x6E\x75\x6D\x65\x72\x61\x74\x69\x6F\x6E\x52\x65\x73\x75\x6C\x74\x73\x3E"
+        headers:
+            Content-Type:
+                - application/xml
+            Date:
+                - Fri, 04 Dec 2026 07:57:47 GMT
+            Server:
+                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Request-Id:
+                - 05f2c316-f01e-009c-10c5-834845000000
+            X-Ms-Version:
+                - "2026-12-06"
+        status: 200 OK
+        code: 200
+        duration: 73.6727ms
+    - id: 32
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 61
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
+        body: |
+            <!DOCTYPE html>
+            <html><body><h1>Not found</h1></body></html>
+        headers:
+            Accept-Encoding:
+                - gzip
+            Authorization:
+                - SANITIZED
+            Content-Length:
+                - "61"
+            Content-Type:
+                - application/octet-stream
+            User-Agent:
+                - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
+            X-Ms-Blob-Content-Type:
+                - text/html; charset=utf-8
+            X-Ms-Blob-Type:
+                - BlockBlob
+            X-Ms-Correlation-Request-Id:
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Version:
+                - "2026-12-06"
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web/404.html
+        method: PUT
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        body: ""
+        headers:
+            Content-Length:
+                - "0"
+            Content-Md5:
+                - 4V4H9pucRZVT94uejM3nPw==
+            Date:
+                - Fri, 04 Dec 2026 07:57:47 GMT
+            Etag:
+                - '"0x8DF51DC4979B430"'
+            Last-Modified:
+                - Fri, 04 Dec 2026 07:57:47 GMT
+            Server:
+                - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
+            X-Ms-Content-Crc64:
+                - gIpT3qLeuwM=
+            X-Ms-Request-Id:
+                - 05f2c34e-f01e-009c-44c5-834845000000
+            X-Ms-Request-Server-Encrypted:
+                - "true"
+            X-Ms-Version:
+                - "2026-12-06"
+        status: 201 Created
+        code: 201
+        duration: 75.592978ms
+    - id: 33
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
         content_length: 81
-        host: st5slfxqi3hw2fy.blob.core.windows.net
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
         body: |
             <!DOCTYPE html>
             <html><body><h1>azd storage static website v2</h1></body></html>
@@ -1806,10 +1940,10 @@ interactions:
             X-Ms-Blob-Type:
                 - BlockBlob
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
             X-Ms-Version:
                 - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web/index.html
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web/index.html
         method: PUT
       response:
         proto: HTTP/1.1
@@ -1823,31 +1957,31 @@ interactions:
             Content-Md5:
                 - 0EE0J1QNuCDu6SM0Qj0VfQ==
             Date:
-                - Fri, 04 Dec 2026 07:17:30 GMT
+                - Fri, 04 Dec 2026 07:57:46 GMT
             Etag:
-                - '"0x8DF51D6A90BBBC6"'
+                - '"0x8DF51DC49878751"'
             Last-Modified:
-                - Fri, 04 Dec 2026 07:17:31 GMT
+                - Fri, 04 Dec 2026 07:57:47 GMT
             Server:
                 - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
             X-Ms-Content-Crc64:
                 - YrSJuDXIHj0=
             X-Ms-Request-Id:
-                - b9fb8603-501e-0053-3ebf-83ed6f000000
+                - 17f3dad2-501e-003c-77c5-83cce4000000
             X-Ms-Request-Server-Encrypted:
                 - "true"
             X-Ms-Version:
                 - "2026-12-06"
         status: 201 Created
         code: 201
-        duration: 167.974334ms
-    - id: 32
+        duration: 164.647311ms
+    - id: 34
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: st5slfxqi3hw2fy.blob.core.windows.net
+        host: stbfc2wlu3jqs2i.blob.core.windows.net
         headers:
             Accept-Encoding:
                 - gzip
@@ -1856,10 +1990,12 @@ interactions:
             User-Agent:
                 - azsdk-go-azblob/v1.8.2 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+            X-Ms-Delete-Snapshots:
+                - include
             X-Ms-Version:
                 - "2026-12-06"
-        url: https://st5slfxqi3hw2fy.blob.core.windows.net:443/$web/old.txt
+        url: https://stbfc2wlu3jqs2i.blob.core.windows.net:443/$web/old.txt
         method: DELETE
       response:
         proto: HTTP/1.1
@@ -1871,19 +2007,19 @@ interactions:
             Content-Length:
                 - "0"
             Date:
-                - Fri, 04 Dec 2026 07:17:30 GMT
+                - Fri, 04 Dec 2026 07:57:47 GMT
             Server:
                 - Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0
             X-Ms-Delete-Type-Permanent:
                 - "true"
             X-Ms-Request-Id:
-                - b9fb8694-501e-0053-41bf-83ed6f000000
+                - 17f3db3e-501e-003c-5dc5-83cce4000000
             X-Ms-Version:
                 - "2026-12-06"
         status: 202 Accepted
         code: 202
-        duration: 74.546662ms
-    - id: 33
+        duration: 75.161083ms
+    - id: 35
       request:
         proto: HTTP/1.1
         proto_major: 1
@@ -1892,7 +2028,7 @@ interactions:
         host: management.azure.com
         form:
             $filter:
-                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l98c27a'
+                - tagName eq 'azd-env-name' and tagValue eq 'azdtest-l55535e'
             api-version:
                 - "2025-04-01"
         headers:
@@ -1905,15 +2041,15 @@ interactions:
             User-Agent:
                 - azsdk-go-armresources/v4.0.0 (go1.26.4; linux),azdev/0.0.0-dev.0 (Go go1.26.4; linux/amd64)
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
-        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l98c27a%27&api-version=2025-04-01
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
+        url: https://management.azure.com:443/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourcegroups?%24filter=tagName%20eq%20%27azd-env-name%27%20and%20tagValue%20eq%20%27azdtest-l55535e%27&api-version=2025-04-01
         method: GET
       response:
         proto: HTTP/2.0
         proto_major: 2
         proto_minor: 0
         content_length: 325
-        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l98c27a","name":"rg-azdtest-l98c27a","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l98c27a","DeleteAfter":"2026-12-04T08:16:08Z"},"properties":{"provisioningState":"Succeeded"}}]}'
+        body: '{"value":[{"id":"/subscriptions/4d042dc6-fe17-4698-a23f-ec6a8d1e98f4/resourceGroups/rg-azdtest-l55535e","name":"rg-azdtest-l55535e","type":"Microsoft.Resources/resourceGroups","location":"eastus2","tags":{"azd-env-name":"azdtest-l55535e","DeleteAfter":"2026-12-04T08:55:53Z"},"properties":{"provisioningState":"Succeeded"}}]}'
         headers:
             Cache-Control:
                 - no-cache
@@ -1922,7 +2058,7 @@ interactions:
             Content-Type:
                 - application/json; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:17:31 GMT
+                - Fri, 04 Dec 2026 07:57:47 GMT
             Expires:
                 - "-1"
             Pragma:
@@ -1934,27 +2070,27 @@ interactions:
             X-Content-Type-Options:
                 - nosniff
             X-Ms-Correlation-Request-Id:
-                - 200e08a3-52ca-5217-9eb8-592399d9e254
+                - 0e4af9db-3fc7-3cda-e48f-b312a19086ef
             X-Ms-Ratelimit-Remaining-Subscription-Global-Reads:
                 - "3749"
             X-Ms-Ratelimit-Remaining-Subscription-Reads:
                 - "249"
             X-Ms-Request-Id:
-                - 25de7846-c545-4951-908c-bf9b5499bcb4
+                - 124130cd-791c-4112-a4f0-3140f091f875
             X-Ms-Routing-Request-Id:
-                - WESTUS2:20261204T071731Z:25de7846-c545-4951-908c-bf9b5499bcb4
+                - WESTUS2:20261204T075748Z:124130cd-791c-4112-a4f0-3140f091f875
             X-Msedge-Ref:
-                - 'Ref A: F2048F4C9E0440488875F59C2A535E6E Ref B: MWH011020807054 Ref C: 2026-12-04T07:17:31Z'
+                - 'Ref A: EB97110208174BFE98B27D309E5E20E2 Ref B: MWH011020807034 Ref C: 2026-12-04T07:57:47Z'
         status: 200 OK
         code: 200
-        duration: 519.020671ms
-    - id: 34
+        duration: 505.891ms
+    - id: 36
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: st5slfxqi3hw2fy.z20.web.core.windows.net
+        host: stbfc2wlu3jqs2i.z20.web.core.windows.net
         headers:
             Accept-Encoding:
                 - gzip
@@ -1962,7 +2098,7 @@ interactions:
                 - SANITIZED
             User-Agent:
                 - Go-http-client/1.1
-        url: https://st5slfxqi3hw2fy.z20.web.core.windows.net:443/
+        url: https://stbfc2wlu3jqs2i.z20.web.core.windows.net:443/
         method: GET
       response:
         proto: HTTP/1.1
@@ -1982,27 +2118,27 @@ interactions:
             Content-Type:
                 - text/html; charset=utf-8
             Date:
-                - Fri, 04 Dec 2026 07:17:31 GMT
+                - Fri, 04 Dec 2026 07:57:48 GMT
             Etag:
-                - '"0x8DF51D6A90BBBC6"'
+                - '"0x8DF51DC49878751"'
             Last-Modified:
-                - Fri, 04 Dec 2026 07:17:31 GMT
+                - Fri, 04 Dec 2026 07:57:47 GMT
             Server:
                 - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
             X-Ms-Request-Id:
-                - f540616c-f01e-0028-1bbf-83aff3000000
+                - 21d335fb-601e-008e-4ac5-833395000000
             X-Ms-Version:
                 - "2018-03-28"
         status: 200 OK
         code: 200
-        duration: 69.286242ms
-    - id: 35
+        duration: 70.501734ms
+    - id: 37
       request:
         proto: HTTP/1.1
         proto_major: 1
         proto_minor: 1
         content_length: 0
-        host: st5slfxqi3hw2fy.z20.web.core.windows.net
+        host: stbfc2wlu3jqs2i.z20.web.core.windows.net
         headers:
             Accept-Encoding:
                 - gzip
@@ -2010,7 +2146,7 @@ interactions:
                 - SANITIZED
             User-Agent:
                 - Go-http-client/1.1
-        url: https://st5slfxqi3hw2fy.z20.web.core.windows.net:443/old.txt
+        url: https://stbfc2wlu3jqs2i.z20.web.core.windows.net:443/old.txt
         method: GET
       response:
         proto: HTTP/1.1
@@ -2026,19 +2162,19 @@ interactions:
             Content-Type:
                 - text/html
             Date:
-                - Fri, 04 Dec 2026 07:17:31 GMT
+                - Fri, 04 Dec 2026 07:57:48 GMT
             Server:
                 - Windows-Azure-Web/1.0 Microsoft-HTTPAPI/2.0
             X-Ms-Error-Code:
                 - WebContentNotFound
             X-Ms-Request-Id:
-                - f54061cb-f01e-0028-75bf-83aff3000000
+                - 21d3361d-601e-008e-6cc5-833395000000
             X-Ms-Version:
                 - "2018-03-28"
         status: 404 The requested content does not exist.
         code: 404
-        duration: 73.29618ms
+        duration: 71.845319ms
 ---
-env_name: azdtest-l98c27a
+env_name: azdtest-l55535e
 subscription_id: 4d042dc6-fe17-4698-a23f-ec6a8d1e98f4
-time: "1796368533"
+time: "1796370913"

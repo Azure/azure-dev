@@ -40,6 +40,9 @@ type fakeStorageWebsiteClient struct {
 	// containerErrs are returned by successive EnsureWebContainer calls; later calls succeed.
 	containerErrs  []error
 	containerCalls int
+	// listErrs are returned by successive ListBlobs calls; later calls succeed.
+	listErrs  []error
+	listCalls int
 }
 
 func (f *fakeStorageWebsiteClient) record(call string) {
@@ -72,6 +75,12 @@ func (f *fakeStorageWebsiteClient) EnsureWebContainer(context.Context) error {
 }
 
 func (f *fakeStorageWebsiteClient) ListBlobs(context.Context) ([]string, error) {
+	f.listCalls++
+	if len(f.listErrs) > 0 {
+		err := f.listErrs[0]
+		f.listErrs = f.listErrs[1:]
+		return nil, err
+	}
 	return slices.Clone(f.existing), nil
 }
 
@@ -192,6 +201,39 @@ func TestStorageTargetPackage(t *testing.T) {
 			suggestion, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
 			require.True(t, ok, "language %s: expected ErrorWithSuggestion, got %v", language, err)
 			require.Contains(t, suggestion.Err.Error(), string(language))
+		}
+	})
+
+	t.Run("RejectsDistSelectingPackageOrSources", func(t *testing.T) {
+		root := resolvedTempDir(t)
+		service := filepath.Join(root, "web")
+		writeStaticSite(t, service, "index.html", ".env")
+		publish := filepath.Join(root, "publish")
+		writeStaticSite(t, publish, "appsettings.json")
+
+		tests := map[string]struct {
+			language ServiceLanguageKind
+			dist     string
+			artifact string
+		}{
+			"DotNetDot":     {ServiceLanguageDotNet, ".", publish},
+			"JsDot":         {ServiceLanguageJavaScript, "./", service},
+			"JsAlias":       {ServiceLanguageJavaScript, "../web", service},
+			"PythonParent":  {ServiceLanguagePython, "..", root},
+			"TsDotSegments": {ServiceLanguageTypeScript, "src/..", service},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				serviceConfig := createTestServiceConfig("web", StorageTarget, tt.language)
+				serviceConfig.Project.Path = root
+				serviceConfig.OutputPath = tt.dist
+
+				_, err := (&storageTarget{}).Package(
+					t.Context(), serviceConfig, storageDeployContext(t, tt.artifact), newTestProgress(t))
+				require.Error(t, err)
+				_, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)
+				require.True(t, ok, "expected ErrorWithSuggestion, got %v", err)
+			})
 		}
 	})
 
@@ -512,6 +554,26 @@ func TestStorageTargetDeploy(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Equal(t, 3, client.containerCalls)
+		require.Contains(t, client.uploaded, "index.html")
+	})
+
+	t.Run("RetriesListingWhileDataRolePropagates", func(t *testing.T) {
+		content := t.TempDir()
+		writeStaticSite(t, content, "index.html")
+
+		pending := &azcore.ResponseError{
+			StatusCode: http.StatusForbidden, ErrorCode: string(bloberror.AuthorizationPermissionMismatch),
+		}
+		client := &fakeStorageWebsiteClient{listErrs: []error{pending}, uploaded: map[string]string{}}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		require.NoError(t, err)
+		require.Equal(t, 2, client.listCalls)
 		require.Contains(t, client.uploaded, "index.html")
 	})
 

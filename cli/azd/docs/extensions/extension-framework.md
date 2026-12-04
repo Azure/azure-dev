@@ -1044,13 +1044,39 @@ for the SDK interface and host/version requirements.
 
 ##### Add Providers (`add-provider`, beta)
 
-Declare `add-provider` in `extension.yaml` to advertise add items through
-`AddProviderService.Stream` in the `v1beta` contract. No `providers` entry is
-required. The protocol is available in beta, but `azd add` does not route to
-extension providers yet.
+Run `azd config set alpha.add.provider on` to try extension-provided choices.
+The built-in resource wizard remains the default. Installed extensions declare
+`add-provider` in `capabilities` to contribute choices to `azd add`.
+No `providers` entry is needed. The beta-only
+`AddProviderService.Stream` registers each choice by ID and display name.
+Core prefixes each choice with the registration's category and sorts choices by
+category, then item name. Multiple extensions can contribute to the same category.
+Core sends the selected item ID back over
+the owning extension's stream. The extension handles prompts and project
+changes. Core forwards the selected listener's stdout and stderr to the
+corresponding CLI streams from invocation through listener shutdown. If some
+providers fail to start, `azd add` warns and keeps choices from those that
+started. If every installed add provider fails to start, the command returns an
+error. Disabled choices stay visible alongside enabled ones. If every choice is
+disabled, the command exits without prompting and lists the reasons. If a
+prompt returns a disabled choice, the command explains why and shows the menu again.
+If no provider contributes choices, `azd add` lists add-provider extensions
+available to install or update from configured sources. If no such action is
+available and the running azd version blocks one, the command explains the
+compatibility requirement instead. This fallback doesn't require a project,
+prompt for input, or install anything.
+It exits with a nonzero status because no component was added.
+Projects with top-level `resources` in `azure.yaml` use the built-in add flow instead.
+An `azd add` step in a custom `up` workflow starts its own provider listeners.
+Each listener reports readiness and startup errors independently. When the parent
+command already started the same extension for another capability, that listener's
+output is not forwarded to `azd add`, and the add listener's output is not shown
+in the parent command's lifecycle previews.
+If an add handler calls `Workflow.Run` to run `azd provision`, that step starts
+its regular listeners unless an ancestor command, such as `azd up`, already
+started them. The add-only listener does not register provisioning providers.
 
-See [Add providers](extension-sdk-reference.md#add-providers-beta) for Go
-registration examples.
+See [Add providers](extension-sdk-reference.md#add-providers-beta) for the Go SDK interface.
 
 ##### Model Context Protocol Server (`mcp-server`)
 
@@ -1209,7 +1235,7 @@ Extensions can declare the following capabilities in their manifest:
 - **`framework-service-provider`**: Provide custom language frameworks and build systems
 - **`provisioning-provider`**: Provide a custom infrastructure provisioning experience (alternative to Bicep / Terraform)
 - **`infra-generation-provider` (beta)**: Write infrastructure sources and return a replacement infrastructure entry for azd to validate and save
-- **`add-provider` (beta)**: Advertise extension-provided add items over the beta protocol
+- **`add-provider` (beta)**: Contribute menu items and handle the selection in `azd add`
 - **`validation-provider`**: Contribute validation checks to azd's provision validation and future validation pipelines
 - **`metadata`**: Provide comprehensive metadata about commands and configuration schemas
 

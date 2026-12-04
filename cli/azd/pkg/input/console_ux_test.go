@@ -15,6 +15,8 @@ import (
 	surveyterm "github.com/AlecAivazis/survey/v2/terminal"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	uxlib "github.com/azure/azure-dev/cli/azd/pkg/ux"
+	"github.com/azure/azure-dev/cli/azd/test/snapshot"
+	"github.com/mattn/go-colorable"
 	"github.com/stretchr/testify/require"
 )
 
@@ -282,6 +284,9 @@ func TestNewSelectOptions(t *testing.T) {
 		Options:         []string{"alpha", "beta", "gamma"},
 		DefaultValue:    "gamma",
 		EnableFiltering: new(false),
+	}, func() (int, int) {
+		t.Fatal("terminal size should not be read unless requested")
+		return 0, 0
 	})
 
 	require.Equal(t, buf, opts.Writer)
@@ -291,6 +296,94 @@ func TestNewSelectOptions(t *testing.T) {
 	require.Equal(t, 2, *opts.SelectedIndex)
 	require.NotNil(t, opts.EnableFiltering)
 	require.False(t, *opts.EnableFiltering)
+}
+
+func TestNewSelectOptionsFitsTerminal(t *testing.T) {
+	tests := []struct {
+		name string
+		rows int
+		want int
+	}{
+		{name: "all choices fit", rows: 21, want: 13},
+		{name: "room for both ellipses", rows: 16, want: 6},
+		{name: "shrinks below the default", rows: 12, want: 2},
+		{name: "tiny terminal keeps one choice visible", rows: 8, want: 1},
+		{name: "unknown height keeps the component default", want: 6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := terminalFitSelectOptions(80, tt.rows, 13)
+			frame := renderSelectFrame(t, uxlib.NewSelect(opts))
+			require.Equal(t, tt.want, strings.Count(frame, "Item ")-1, "exclude the prompt's selected value")
+			if tt.rows >= 12 {
+				assertSelectFrameFits(t, frame, 80, tt.rows, len(opts.Choices))
+			}
+		})
+	}
+}
+
+func TestSelectMenuFitsWithFinalCursorRow(t *testing.T) {
+	const columns, rows, choices = 80, 20, 13
+	opts := terminalFitSelectOptions(columns, rows, choices)
+	frame := renderSelectFrame(t, uxlib.NewSelect(opts))
+	header := assertSelectFrameFits(t, frame, columns, rows, choices)
+
+	snapshot.SnapshotT(t, header+"\n\n"+strings.TrimSuffix(frame, "\n"))
+}
+
+func TestSelectMenuFitsWrappedChoicesOnRedraw(t *testing.T) {
+	const rows, choices = 20, 13
+	columns := 120
+	opts := terminalFitSelectOptions(columns, rows, choices)
+	opts.FitToTerminal = func() (int, int) { return columns, rows }
+	opts.Choices[choices/2].DisabledReason = strings.Repeat("not available in this project ", 3)
+	picker := uxlib.NewSelect(opts)
+
+	wide := renderSelectFrame(t, picker)
+	assertSelectFrameFits(t, wide, columns, rows, choices)
+	columns = 40
+	require.Greater(t, uxlib.CountLineBreaks(wide, columns)+1, rows, "the original frame must wrap")
+
+	narrow := renderSelectFrame(t, picker)
+	assertSelectFrameFits(t, narrow, columns, rows, choices)
+	require.Less(t, strings.Count(narrow, "Item "), strings.Count(wide, "Item "))
+	require.Contains(t, narrow, "> Item 7 (Unavailable:")
+	require.Equal(t, 1, strings.Count(narrow, "Choose an item"))
+}
+
+func terminalFitSelectOptions(columns, rows, choices int) *uxlib.SelectOptions {
+	options := ConsoleOptions{Message: "Choose an item", Options: make([]string, choices), FitToTerminal: true}
+	for i := range options.Options {
+		options.Options[i] = fmt.Sprintf("Item %d", i+1)
+	}
+	// Select the middle item so a scrolled menu can show ellipses at both ends.
+	options.DefaultValue = options.Options[choices/2]
+	return newSelectOptions(io.Discard, options, func() (int, int) { return columns, rows })
+}
+
+func renderSelectFrame(t *testing.T, picker *uxlib.Select) string {
+	t.Helper()
+	var rendered bytes.Buffer
+	writer := colorable.NewNonColorable(&rendered)
+	require.NoError(t, picker.Render(uxlib.NewPrinter(writer)))
+	return strings.ReplaceAll(rendered.String(), "\r", "")
+}
+
+func assertSelectFrameFits(t *testing.T, frame string, columns, height, choices int) string {
+	t.Helper()
+	// Keep the empty segment after the final newline: the cursor needs that row,
+	// even if the renderer then moves it back up to the filter field.
+	rows := uxlib.CountLineBreaks(frame, columns) + 1
+	header := fmt.Sprintf("%d columns x %d rows; %d choices; %d rows used (including cursor)",
+		columns, height, choices, rows)
+	if rows > height {
+		var numbered strings.Builder
+		for i, row := range strings.Split(frame, "\n") {
+			fmt.Fprintf(&numbered, "%2d | %s\n", i+1, row)
+		}
+		t.Fatalf("menu exceeds terminal height: %s\n%s", header, numbered.String())
+	}
+	return header
 }
 
 func TestNewConfirmOptions(t *testing.T) {

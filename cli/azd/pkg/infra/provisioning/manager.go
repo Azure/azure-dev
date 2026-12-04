@@ -507,6 +507,13 @@ func NewManager(
 	}
 }
 
+type inheritedProviderLocatorKey struct{}
+
+// WithInheritedProviders lets workflow steps reuse provisioning providers registered by their parent command.
+func WithInheritedProviders(ctx context.Context, parent ioc.ServiceLocator) context.Context {
+	return context.WithValue(ctx, inheritedProviderLocatorKey{}, parent)
+}
+
 func (m *Manager) newProvider(ctx context.Context) (Provider, error) {
 	var err error
 	m.options.Provider, err = ParseProvider(m.options.Provider)
@@ -537,6 +544,11 @@ func (m *Manager) newProvider(ctx context.Context) (Provider, error) {
 
 	var provider Provider
 	err = m.serviceLocator.ResolveNamed(string(providerKey), &provider)
+	if errors.Is(err, ioc.ErrResolveInstance) {
+		if parent, ok := ctx.Value(inheritedProviderLocatorKey{}).(ioc.ServiceLocator); ok {
+			err = parent.ResolveNamed(string(providerKey), &provider)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed resolving IaC provider '%s': %w", providerKey, err)
 	}

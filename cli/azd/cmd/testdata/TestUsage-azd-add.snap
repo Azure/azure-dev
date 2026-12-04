@@ -1,6 +1,11 @@
 
 Add a component to your project.
 
+By default, azd add uses the built-in resource wizard.
+To try items supplied by installed extensions, run azd config set alpha.add.provider on.
+If no installed extension offers items, see available extensions to install or update.
+Projects with top-level resources in azure.yaml use the built-in add flow.
+
 Usage
   azd add [flags]
 

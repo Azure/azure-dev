@@ -373,7 +373,7 @@ func TestNewAddCmd_ReturnsCommand(t *testing.T) {
 	t.Parallel()
 	cmd := NewAddCmd()
 	require.NotNil(t, cmd)
-	assert.Equal(t, "add", cmd.Use)
+	assert.Equal(t, "add", cmd.Name())
 	assert.NotEmpty(t, cmd.Short)
 }
 

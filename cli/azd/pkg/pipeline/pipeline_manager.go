@@ -1560,8 +1560,8 @@ func (pm *PipelineManager) resolvePipelineAuth(
 		optionOidc,
 	}
 	optionDetails := []string{
-		"Creates or reuses a user-assigned managed identity. No client secret to store.",
-		"Uses a Microsoft Entra app registration. No client secret to store.",
+		"Creates or reuses a user-assigned managed identity.",
+		"Uses a Microsoft Entra app registration.",
 	}
 	if authType != AuthTypeFederated {
 		options = append(options, optionClientSec)

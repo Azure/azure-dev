@@ -128,6 +128,19 @@ func newTestStorageTarget(client *fakeStorageWebsiteClient, kind string) *storag
 	}
 }
 
+func newTestStorageTargetWithHns(client *fakeStorageWebsiteClient) *storageTarget {
+	target := newTestStorageTarget(client, "StorageV2")
+	getAccount := target.getAccount
+	target.getAccount = func(ctx context.Context, resource *environment.TargetResource) (*storageAccountInfo, error) {
+		info, err := getAccount(ctx, resource)
+		if err == nil {
+			info.Properties.IsHnsEnabled = true
+		}
+		return info, err
+	}
+	return target
+}
+
 func newTestProgress(t *testing.T) *async.Progress[ServiceProgress] {
 	progress := async.NewProgress[ServiceProgress]()
 	go func() {
@@ -505,7 +518,7 @@ func TestStorageTargetDeploy(t *testing.T) {
 		require.Empty(t, client.uploaded)
 	})
 
-	t.Run("RemovesConflictingEntriesBeforeUpload", func(t *testing.T) {
+	t.Run("RemovesConflictingEntriesBeforeUploadWithHns", func(t *testing.T) {
 		content := t.TempDir()
 		// `docs` changes from a file to a folder, and `guide` from a folder to a file.
 		writeStaticSite(t, content, "index.html", "docs/index.html", "guide")
@@ -515,7 +528,7 @@ func TestStorageTargetDeploy(t *testing.T) {
 			existingDirs: []string{"assets", "guide", "guide/a"},
 			uploaded:     map[string]string{},
 		}
-		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+		_, err := newTestStorageTargetWithHns(client).Deploy(
 			t.Context(),
 			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
 			storageDeployContext(t, content),
@@ -530,6 +543,26 @@ func TestStorageTargetDeploy(t *testing.T) {
 		slices.Sort(client.deleted)
 		require.Equal(t, []string{"docs", "guide/a/page.html", "guide/index.html", "old.js"}, client.deleted)
 		require.Len(t, client.uploaded, 3)
+	})
+
+	t.Run("KeepsConflictingFilesLiveUntilUploadOnFlatNamespace", func(t *testing.T) {
+		content := t.TempDir()
+		writeStaticSite(t, content, "docs/index.html")
+
+		client := &fakeStorageWebsiteClient{
+			existing:  []string{"docs"},
+			uploadErr: errors.New("upload failed"),
+			uploaded:  map[string]string{},
+		}
+		_, err := newTestStorageTarget(client, "StorageV2").Deploy(
+			t.Context(),
+			createTestServiceConfig("web", StorageTarget, ServiceLanguageNone),
+			storageDeployContext(t, content),
+			storageTargetResource(),
+			newTestProgress(t),
+		)
+		require.ErrorContains(t, err, "upload failed")
+		require.Empty(t, client.deleted)
 	})
 
 	t.Run("RejectsSymbolicLinks", func(t *testing.T) {

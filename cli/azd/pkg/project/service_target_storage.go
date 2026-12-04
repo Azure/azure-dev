@@ -66,6 +66,7 @@ type storageAccountInfo struct {
 			Blob string `json:"blob"`
 			Web  string `json:"web"`
 		} `json:"primaryEndpoints"`
+		IsHnsEnabled bool `json:"isHnsEnabled"`
 	} `json:"properties"`
 }
 
@@ -350,9 +351,14 @@ func (st *storageTarget) Deploy(
 		return nil, storageDataPlaneError(targetResource, err)
 	}
 
-	existing, err := removeConflictingEntries(ctx, client, files, listing)
-	if err != nil {
-		return nil, storageDataPlaneError(targetResource, err)
+	// Flat namespaces let `docs` and `docs/index.html` coexist, so only hierarchical namespaces need conflicting
+	// entries removed before the upload. Elsewhere, stale content stays live until the upload succeeds.
+	existing := listing.Files
+	if storageAccount.Properties.IsHnsEnabled {
+		existing, err = removeConflictingEntries(ctx, client, files, listing)
+		if err != nil {
+			return nil, storageDataPlaneError(targetResource, err)
+		}
 	}
 
 	progress.SetProgress(NewServiceProgress(fmt.Sprintf("Uploading %d file(s)", len(files))))
@@ -514,8 +520,8 @@ func ensureAndListWebContainer(ctx context.Context, client storageWebsiteClient)
 	return client.ListBlobs(ctx)
 }
 
-// removeConflictingEntries deletes, before uploading, the stale entries that would block uploads on accounts with a
-// hierarchical namespace: a file whose path is now a folder (`docs` becoming `docs/index.html`), and a folder, with
+// removeConflictingEntries deletes, before uploading to an account with a hierarchical namespace, the stale entries
+// that would block uploads: a file whose path is now a folder (`docs` becoming `docs/index.html`), and a folder, with
 // its stale files and nested folders, whose path is now a file. Other stale files are removed only after the upload. It
 // returns the existing files that remain.
 func removeConflictingEntries(

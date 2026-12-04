@@ -672,7 +672,7 @@ func Test_ServiceManager_Package_OutputPath_DirectoryArtifact(t *testing.T) {
 	}
 
 	t.Run("AbsoluteDirectoryIsCopiedToServiceFolder", func(t *testing.T) {
-		tmpDir := t.TempDir()
+		tmpDir := resolvedTempDir(t)
 		content := filepath.Join(tmpDir, "dist")
 		require.NoError(t, os.MkdirAll(content, 0700))
 		require.NoError(t, os.WriteFile(filepath.Join(content, "index.html"), []byte("hi"), 0600))

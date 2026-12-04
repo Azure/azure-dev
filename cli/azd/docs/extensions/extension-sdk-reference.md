@@ -698,6 +698,7 @@ down the connection.
 | `WithBetaServiceTargetPreview` | `(host string, factory ServiceTargetFactory) *ExtensionHost` | Deprecated beta preview registration; retained with the `preview.ServiceTargetPreviewProvider` interface. |
 | `WithFrameworkService` | `(language string, factory FrameworkServiceFactory) *ExtensionHost` | Register a custom language/framework build service. |
 | `WithBetaInfraGenerationProvider` | `(name string, provider BetaInfraGenerationProvider) *ExtensionHost` | Register a beta source generator that writes files and returns a replacement infrastructure entry. |
+| `WithBetaAddProvider` | `(category string, items []*v1beta.AddItem, handler func(context.Context, string) error) *ExtensionHost` | Register categorized choices and a selection handler for `azd add`. |
 | `WithProjectEventHandler` | `(eventName string, handler ProjectEventHandler) *ExtensionHost` | Register a project-level lifecycle event handler. |
 | `WithServiceEventHandler` | `(eventName string, handler ServiceEventHandler, options *ServiceEventOptions) *ExtensionHost` | Register a service-level lifecycle event handler (with optional filtering). |
 | `Run` | `(ctx context.Context) error` | Start the host and block until shutdown. |
@@ -761,32 +762,17 @@ the installed extension's capability and declared provider ownership.
 
 ## Add providers (beta)
 
-These excerpts use the beta SDK and protocol.
-
-**`extension.yaml`** — no `providers` entry is required.
-
-```yaml
-capabilities:
-  - add-provider
-```
-
-**`listen.go`** — register an interactive item with a handler of type `func(context.Context, string) error`.
+`AzdClient.AddProviderBeta()` exposes the beta-only `AddProviderService.Stream`
+RPC. To try it locally, run `azd config set alpha.add.provider on`. Without the
+opt-in, `azd add` uses the built-in resource wizard and does not start Add
+providers. Declare `add-provider` in `capabilities` in `extension.yaml`. No
+`providers` entry is required. In the extension listener, register the items
+and handler before calling `host.Run`:
 
 ```go
-import (
-    "context"
-
-    "github.com/azure/azure-dev/cli/azd/pkg/azdext"
-    "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
-)
-
-func listen(ctx context.Context, host *azdext.ExtensionHost) error {
-    items := []*v1beta.AddItem{
-        {Id: "storage", DisplayName: "Storage account"},
-    }
-    host.WithBetaAddProvider("Data", items, addStorage)
-    return host.Run(ctx)
-}
+host.WithBetaAddProvider("Resources", []*v1beta.AddItem{
+    {Id: "resource", DisplayName: "Azure resource"},
+}, addResource)
 ```
 
 `host.Run` first asks azd to register the Add provider. If azd accepts, the
@@ -822,6 +808,7 @@ gRPC client connecting to the azd framework. Auto-discovers the socket via
 | `CommandResult()` | `v1beta.CommandResultServiceClient` (preview) |
 | `Compose()` | `v1beta.ComposeServiceClient` (preview) |
 | `InfraGenerationBeta()` | `v1beta.InfraGenerationServiceClient` (preview) |
+| `AddProviderBeta()` | `v1beta.AddProviderServiceClient` (preview) |
 | `Workflow()` | `WorkflowServiceClient` |
 | `ServiceTarget()` | `ServiceTargetServiceClient` |
 | `BetaServiceTarget()` | `v1beta.ServiceTargetServiceClient` (deprecated for deployment preview; use `ServiceTarget()`) |

@@ -53,6 +53,36 @@ func (i AddProviderItem) DisabledReason() string {
 	return i.disabledReason
 }
 
+// AttachOutput forwards the owning listener's output and returns a function that detaches it.
+func (i AddProviderItem) AttachOutput(stdout, stderr io.Writer) func() {
+	if i.owner == nil || i.owner.invocation == nil {
+		return func() {}
+	}
+
+	listenerOut, listenerErr := i.owner.invocation.OutputWriters()
+	// The CLI can send both streams to the same writer.
+	mu := new(sync.Mutex)
+	out := &addOutputWriter{writer: stdout, mu: mu}
+	errOut := &addOutputWriter{writer: stderr, mu: mu}
+	listenerOut.AddWriter(out)
+	listenerErr.AddWriter(errOut)
+	return func() {
+		listenerOut.RemoveWriter(out)
+		listenerErr.RemoveWriter(errOut)
+	}
+}
+
+type addOutputWriter struct {
+	writer io.Writer
+	mu     *sync.Mutex // serializes writes from both listener streams
+}
+
+func (w *addOutputWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.writer.Write(p)
+}
+
 // Run invokes this item on the stream that advertised it and waits for completion.
 func (i AddProviderItem) Run(ctx context.Context) error {
 	if reason := i.DisabledReason(); reason != "" {
@@ -73,6 +103,7 @@ type addProvider struct {
 	finish     chan struct{}
 	finishOnce sync.Once
 	extension  *extensions.Extension
+	invocation *ExtensionInvocation
 }
 
 func (p *addProvider) live() bool {
@@ -180,9 +211,10 @@ func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServe
 	defer cancel()
 	broker := grpcbroker.NewMessageBroker(stream, &azdext.BetaAddProviderEnvelope{}, extension.Id, nil)
 	defer broker.Close()
+	invocation, _ := ctx.Value(extensionInvocationKey{}).(*ExtensionInvocation)
 	provider := &addProvider{
 		ctx: ctx, broker: broker, abort: cancel, ready: make(chan struct{}),
-		finish: make(chan struct{}), extension: extension,
+		finish: make(chan struct{}), extension: extension, invocation: invocation,
 	}
 	category := strings.TrimSpace(request.GetCategory())
 	if category == "" {

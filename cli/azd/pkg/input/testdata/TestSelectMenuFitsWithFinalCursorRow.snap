@@ -1,0 +1,21 @@
+80 columns x 20 rows; 13 choices; 20 rows used (including cursor)
+
+? Choose an item: Item 7
+
+  Filter: Type to filter list
+
+    ...
+    Item 2
+    Item 3
+    Item 4
+    Item 5
+    Item 6
+  > Item 7
+    Item 8
+    Item 9
+    Item 10
+    Item 11
+   ...
+
+───────────────────────────────────
+Use arrows to move

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"strings"
+	"sync"
 
 	"github.com/azure/azure-dev/cli/azd/internal/grpcserver/legacybridge"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -27,6 +28,8 @@ type ServerInfo struct {
 	Address    string
 	Port       int
 	SigningKey []byte
+
+	invocations sync.Map // token ID to *ExtensionInvocation for this server run
 }
 
 type Server struct {
@@ -251,8 +254,11 @@ func (s *Server) validateAuthToken(ctx context.Context, serverInfo *ServerInfo) 
 		return ctx, status.Error(codes.Unauthenticated, "invalid token")
 	}
 
-	// Store validated claims in context for downstream handlers
-	return extensions.WithClaimsContext(ctx, claims), nil
+	ctx = extensions.WithClaimsContext(ctx, claims)
+	if invocation, ok := serverInfo.invocations.Load(claims.ID); ok {
+		ctx = context.WithValue(ctx, extensionInvocationKey{}, invocation)
+	}
+	return ctx, nil
 }
 
 func (s *Server) tokenAuthInterceptor(serverInfo *ServerInfo) grpc.UnaryServerInterceptor {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	tracesdk "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var rpcSpanRecorder = tracetest.NewSpanRecorder()
@@ -34,8 +36,14 @@ func TestMain(m *testing.M) {
 func TestServeRpcExcludesInvocationDropAggregates(t *testing.T) {
 	tracing.ResetUsageAttributesForTest()
 	t.Cleanup(tracing.ResetUsageAttributesForTest)
-	baseline := len(rpcSpanRecorder.Ended())
-	spans := func() []tracesdk.ReadOnlySpan { return rpcSpanRecorder.Ended()[baseline:] }
+	_, command := tracing.Start(t.Context(), "cmd.vs-server")
+	defer command.End()
+	commandSpanContext := command.SpanContext()
+	spans := func() []tracesdk.ReadOnlySpan {
+		return slices.DeleteFunc(rpcSpanRecorder.Ended(), func(span tracesdk.ReadOnlySpan) bool {
+			return span.SpanContext().TraceID() != commandSpanContext.TraceID()
+		})
+	}
 
 	tracing.SetUsageAttributes(fields.ExtensionVersion.String("1.0.0"))
 	started := make(chan struct{}, 2)
@@ -56,6 +64,7 @@ func TestServeRpcExcludesInvocationDropAggregates(t *testing.T) {
 		return reply(ctx, true, nil)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(trace.ContextWithSpanContext(r.Context(), commandSpanContext))
 		serveRpc(w, r, map[string]Handler{"drop": handler, "later": handler, "concurrent": handler})
 	}))
 	defer server.Close()
@@ -102,11 +111,12 @@ func TestServeRpcExcludesInvocationDropAggregates(t *testing.T) {
 		require.Equal(t, "1.0.0", attrs[fields.ExtensionVersion.Key].AsString())
 	}
 	// Filtering must not consume or mutate the hosting command's aggregate.
-	_, command := tracing.Start(ctx, "cmd.vs-server")
 	command.SetAttributes(tracing.GetUsageAttributes()...)
 	command.End()
+	recorded := spans()
+	require.Len(t, recorded, 6)
 	attrs := map[attribute.Key]attribute.Value{}
-	for _, attr := range spans()[5].Attributes() {
+	for _, attr := range recorded[5].Attributes() {
 		attrs[attr.Key] = attr.Value
 	}
 	require.Equal(t, int64(3), attrs[fields.ExtensionUsageDroppedCount.Key].AsInt64())

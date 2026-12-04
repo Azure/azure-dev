@@ -80,6 +80,50 @@ func (a *ExtensionActivator) EnsureInfraGenerationProviders(
 	return a.ensureProviders(ctx, providerNames, environmentName, extensions.InfraGenerationProviderCapability)
 }
 
+// StartAddProviders returns items from installed extensions that successfully start for azd add.
+// It reports individual failures when at least one provider started successfully.
+// The caller must defer cleanup until it no longer needs the providers' streams.
+func (a *ExtensionActivator) StartAddProviders(
+	ctx context.Context,
+	environmentName string,
+	registry *grpcserver.AddProviderRegistry,
+	warn func(error),
+) ([]grpcserver.AddProviderItem, func(), error) {
+	installed, err := a.extensionManager.ListInstalled()
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("listing installed extensions: %w", err)
+	}
+
+	var toStart []*extensions.Extension
+	for _, id := range slices.Sorted(maps.Keys(installed)) {
+		if ext := installed[id]; ext.HasCapability(extensions.AddProviderCapability) {
+			toStart = append(toStart, ext)
+		}
+	}
+
+	failed := make(map[string]bool)
+	if grpcserver.ExtensionListenerScopeFromContext(ctx).ProvisioningProviders == nil {
+		ctx = grpcserver.WithExtensionListenerScope(ctx, grpcserver.ExtensionListenerScope{AddOnly: true})
+	}
+	cleanup, err := a.startExtensions(ctx, toStart, extensions.AddProviderCapability, environmentName,
+		func(ext *extensions.Extension, startErr error) error {
+			if startErr == nil && !registry.HasProvider(ext.Id) {
+				startErr = errors.New("no active add provider registration")
+			}
+			if startErr != nil {
+				failed[ext.Id] = true
+			}
+			return startErr
+		}, warn, registry.CloseStreams)
+	if err != nil {
+		return nil, cleanup, err
+	}
+	items := slices.DeleteFunc(registry.Items(), func(item grpcserver.AddProviderItem) bool {
+		return failed[item.Provider]
+	})
+	return items, cleanup, nil
+}
+
 func (a *ExtensionActivator) ensureProviders(
 	ctx context.Context,
 	providerNames []string,
@@ -108,6 +152,27 @@ func (a *ExtensionActivator) ensureProviders(
 		})
 	})
 
+	return a.startExtensions(ctx, toStart, capability, environmentName,
+		func(ext *extensions.Extension, startErr error) error {
+			if startErr == nil {
+				return nil
+			}
+			return fmt.Errorf("providing %s '%s': %w",
+				strings.ReplaceAll(string(capability), "-", " "),
+				strings.Join(declaredProviders(ext, names, capability), "', '"), startErr)
+		}, nil, nil)
+}
+
+func (a *ExtensionActivator) startExtensions(
+	ctx context.Context,
+	toStart []*extensions.Extension,
+	capability extensions.CapabilityType,
+	environmentName string,
+	checkStartup func(*extensions.Extension, error) error,
+	warn func(error),
+	closeStreams func(),
+) (func(), error) {
+	noop := func() {}
 	if len(toStart) == 0 {
 		return noop, nil
 	}
@@ -125,8 +190,13 @@ func (a *ExtensionActivator) ensureProviders(
 	processCtx, cancelProcesses := context.WithCancel(context.WithoutCancel(ctx))
 	processes := make([]*extensionProcess, len(toStart))
 	var cleanupOnce sync.Once
-	cleanup = func() {
+	cleanup := func() {
 		cleanupOnce.Do(func() {
+			if closeStreams != nil {
+				closeStreams()
+				// Keep the server up while listeners consume EOF and flush their process output.
+				waitForExtensionProcesses(processes, extensionListenerShutdownGracePeriod)
+			}
 			shutdownExtensionProcesses(grpcServer, cancelProcesses, processes)
 		})
 	}
@@ -137,6 +207,7 @@ func (a *ExtensionActivator) ensureProviders(
 		environment: environmentName,
 		noPrompt:    a.globalOptions.NoPrompt,
 		forceColor:  !color.NoColor,
+		addOnly:     capability == extensions.AddProviderCapability,
 	}
 
 	// Start the required extensions concurrently, mirroring ExtensionsMiddleware.
@@ -161,28 +232,41 @@ func (a *ExtensionActivator) ensureProviders(
 		return noop, ctxErr
 	}
 
-	for i, startErr := range startErrs {
+	var failures []error
+	for i, ext := range toStart {
+		startErr := checkStartup(ext, startErrs[i])
 		if startErr == nil {
 			continue
 		}
 
-		// Fail fast with the actual startup error rather than an opaque resolution failure later.
-		ext := toStart[i]
-		if reported := ext.GetReportedError(); reported != nil {
+		if reported := processes[i].reportedError(); reported != nil {
 			startErr = fmt.Errorf("%w: %w", startErr, reported)
 		}
 
-		cleanup()
-		return noop, &internal.ErrorWithSuggestion{
-			Err: fmt.Errorf("extension '%s', which provides %s '%s', failed to start: %w",
-				ext.Id, strings.ReplaceAll(string(capability), "-", " "),
-				strings.Join(declaredProviders(ext, names, capability), "', '"), startErr),
+		failure := &internal.ErrorWithSuggestion{
+			Err: fmt.Errorf("extension '%s' failed to start: %w", ext.Id, startErr),
 			Suggestion: fmt.Sprintf(
 				"Run with %s for details, or check for an update with %s",
 				output.WithHighLightFormat("--debug"),
 				output.WithHighLightFormat("azd extension update %s", ext.Id),
 			),
 		}
+		if warn == nil {
+			cleanup()
+			return noop, failure
+		}
+		failures = append(failures, failure)
+	}
+
+	if len(failures) == len(toStart) {
+		cleanup()
+		if len(failures) == 1 {
+			return noop, failures[0]
+		}
+		return noop, errors.Join(failures...)
+	}
+	for _, failure := range failures {
+		warn(failure)
 	}
 
 	return cleanup, nil

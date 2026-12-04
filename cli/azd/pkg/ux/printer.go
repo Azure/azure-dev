@@ -49,8 +49,13 @@ func NewPrinter(writer io.Writer) Printer {
 		writer = os.Stdout
 	}
 
-	width := ConsoleWidth()
+	printer := newPrinterAtWidth(writer, ConsoleWidth())
+	printer.listenForResize()
+	return printer
+}
 
+// newPrinterAtWidth constructs a printer without subscribing to terminal resizes.
+func newPrinterAtWidth(writer io.Writer, width int) *printer {
 	printer := &printer{
 		Cursor: internal.NewCursor(writer),
 
@@ -61,8 +66,6 @@ func NewPrinter(writer io.Writer) Printer {
 	}
 
 	printer.consoleWidth.Store(int64(width))
-	printer.listenForResize()
-
 	return printer
 }
 

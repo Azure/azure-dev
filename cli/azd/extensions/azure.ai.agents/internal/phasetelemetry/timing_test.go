@@ -77,6 +77,27 @@ func TestPhaseAndStepsUseActualTimesAndOneAttempt(t *testing.T) {
 	require.Equal(t, "4.000", reporter.events[2].Attributes["agent.phase.step.duration_ms"])
 }
 
+func TestMemorySnapshotMarkerRequiresProviderDeploy(t *testing.T) {
+	for _, test := range []struct {
+		name  Name
+		scope Scope
+	}{
+		{Publish, Provider},
+		{Deploy, Command},
+	} {
+		t.Run(string(test.name)+"/"+string(test.scope), func(t *testing.T) {
+			reporter := &recordingReporter{}
+			ctx, phase := Begin(t.Context(), test.name, test.scope, reporter)
+			phase.MemorySnapshot(new(true))
+			phase.End(ctx, nil)
+
+			require.Len(t, reporter.events, 1)
+			require.Equal(t, "agent.phase.completed", reporter.events[0].Name)
+			require.NotContains(t, reporter.events[0].Attributes, "agent.memory.snapshot")
+		})
+	}
+}
+
 func TestOutcomesAndCancellationPreserveBusinessErrorsAndTrace(t *testing.T) {
 	for _, test := range []struct {
 		err     error

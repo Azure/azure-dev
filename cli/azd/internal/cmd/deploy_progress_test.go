@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
+	"github.com/mattn/go-runewidth"
 )
 
 func TestDeployProgressTracker_NonInteractive(t *testing.T) {
@@ -281,6 +282,19 @@ func TestDeployProgressTracker_MultilineDetail(t *testing.T) {
 
 	tracker.PauseRendering()
 	assert.Equal(t, "\033[3A\033[J", buf.String())
+}
+
+func TestPhysicalRows_EastAsianAmbiguousWidth(t *testing.T) {
+	// In CJK locales, ambiguous characters such as the "─" used by the divider are two
+	// columns wide.
+	original := runewidth.DefaultCondition
+	t.Cleanup(func() { runewidth.DefaultCondition = original })
+	cond := runewidth.NewCondition()
+	cond.EastAsianWidth = true
+	runewidth.DefaultCondition = cond
+
+	assert.Equal(t, 2, physicalRows(strings.Repeat("─", 30), 40))
+	assert.Equal(t, 1, physicalRows(strings.Repeat("a", 30), 40))
 }
 
 func TestPhysicalRows(t *testing.T) {

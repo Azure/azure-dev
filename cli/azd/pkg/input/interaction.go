@@ -8,6 +8,10 @@ import "sync"
 // TerminalRenderer is a component that periodically redraws content in the terminal
 // (for example, a live progress table). Registered renderers must yield the terminal
 // while an interactive prompt is displayed so the prompt is not overwritten.
+//
+// PauseRendering and ResumeRendering are called while the interaction coordinator holds its
+// lock. Implementations must not call BeginInteraction, RegisterTerminalRenderer, an end or
+// unregister function, or show a prompt from these methods; doing so deadlocks.
 type TerminalRenderer interface {
 	// PauseRendering stops all terminal output from the renderer and clears any
 	// dynamic content it owns. It must not return until in-flight output completes.

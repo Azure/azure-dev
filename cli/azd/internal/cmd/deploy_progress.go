@@ -138,13 +138,15 @@ func layoutLine(line string, width int) (rows, col int) {
 	rows, state := 1, -1
 	for len(line) > 0 {
 		var cluster string
-		var w int
-		cluster, line, w, state = uniseg.FirstGraphemeClusterInString(line, state)
+		cluster, line, _, state = uniseg.FirstGraphemeClusterInString(line, state)
 		if cluster == "\n" || cluster == "\r\n" {
 			rows++
 			col = 0
 			continue
 		}
+		// Measure with the same locale-aware width policy as the rest of the UX, so
+		// East Asian ambiguous characters such as "─" count as two columns in CJK locales.
+		w := ux.VisibleLength(cluster)
 		if col+w > width {
 			rows++
 			col = 0

@@ -12,7 +12,7 @@
       {{/* Preserve the resources provider's saved quota-aware location after export switches this entry to Bicep. */}}
       {{/* entryEnvKey scopes it as AZURE_RESOURCES_<ENTRY>__AI_DEPLOYMENTS_LOCATION. */}}
       {{- if .AiFoundryProject}}
-      "aiDeploymentsLocation": {
+      "{{aiLocationParameterName .LayerName}}": {
         "value": "{{printf "${%s}" (entryEnvKey .LayerName "AZURE_AI_DEPLOYMENTS_LOCATION")}}"
       },
       {{- end}}

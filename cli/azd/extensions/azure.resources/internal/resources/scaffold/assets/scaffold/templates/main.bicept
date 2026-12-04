@@ -14,7 +14,7 @@ param environmentName string
 param location string
 
 {{ if .AiFoundryProject -}}
-param aiDeploymentsLocation string
+param {{aiLocationParameterName .LayerName}} string
 {{- end }}
 {{- range .Parameters}}
 {{- if .Secret}}
@@ -69,7 +69,7 @@ module aiModelsDeploy 'ai-project.bicep' = {
   name: '{{.AiFoundryProject.Name}}'
   params: {
     tags: tags
-    location: aiDeploymentsLocation
+    location: {{aiLocationParameterName .LayerName}}
     envName: environmentName
 {{- if .LayerName }}
     layerName: layerName

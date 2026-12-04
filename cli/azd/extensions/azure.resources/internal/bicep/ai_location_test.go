@@ -57,7 +57,7 @@ func newAIProvider(t *testing.T, client *azdext.AzdClient, name string) *Provide
 		// Prompt requirements must come from resource config, even with no Bicep metadata.
 		return []byte(`{
 			"$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
-			"parameters": {"aiDeploymentsLocation": {"type": "string"}}
+			"parameters": {"` + scaffold.AILocationParameterName(name) + `": {"type": "string"}}
 		}`), nil
 	}
 	return p
@@ -70,12 +70,12 @@ func TestAIParametersUseResourceConfiguration(t *testing.T) {
 	parameters, err := p.Parameters(t.Context())
 	require.NoError(t, err)
 	require.Len(t, parameters, 1)
-	require.Equal(t, "aiDeploymentsLocation", parameters[0].Name)
+	require.Equal(t, "aiDeploymentsLocation_", parameters[0].Name)
 	require.Equal(t, "westus3", parameters[0].Value)
 	require.True(t, parameters[0].LocalPrompt)
 	require.True(t, parameters[0].UsingEnvVarMapping)
 	require.Equal(t, []string{scaffold.EntryEnvKey("", "AZURE_AI_DEPLOYMENTS_LOCATION")}, parameters[0].EnvVarMapping)
-	require.Equal(t, map[string]any{"value": "westus3"}, p.params["aiDeploymentsLocation"])
+	require.Equal(t, map[string]any{"value": "westus3"}, p.params["aiDeploymentsLocation_"])
 	require.Len(t, prompts.aiRequests, 1)
 
 	repeated, err := p.Parameters(t.Context())
@@ -158,7 +158,7 @@ func TestGeneratedAIParametersPreserveResourceLocationPromptAndReuse(t *testing.
 			return []byte(`{
 				"$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
 				"parameters": {
-					"aiDeploymentsLocation": {"type": "string"},
+					"aiDeploymentsLocation_models": {"type": "string"},
 					"environmentName": {"type": "string"},
 					"layerName": {"type": "string"},
 					"location": {"type": "string"},
@@ -175,7 +175,7 @@ func TestGeneratedAIParametersPreserveResourceLocationPromptAndReuse(t *testing.
 		p := newGeneratedProvider()
 		parameters, err := p.Parameters(t.Context())
 		require.NoError(t, err)
-		require.Equal(t, "aiDeploymentsLocation", parameters[0].Name)
+		require.Equal(t, "aiDeploymentsLocation_models", parameters[0].Name)
 		require.Equal(t, "westus3", parameters[0].Value)
 		require.Equal(t, []string{"AZURE_RESOURCES_MODELS__AI_DEPLOYMENTS_LOCATION"}, parameters[0].EnvVarMapping)
 		require.Equal(t, i == 0, parameters[0].LocalPrompt)
@@ -212,7 +212,7 @@ func TestResourceResolverPreservesNormalBicepParameterResolution(t *testing.T) {
 	p.compile = func(context.Context, string) ([]byte, error) {
 		return []byte(`{
 			"$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
-			"parameters": {"aiDeploymentsLocation": {"type": "string"}, "location": {"type": "string"}}
+			"parameters": {"aiDeploymentsLocation_": {"type": "string"}, "location": {"type": "string"}}
 		}`), nil
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(p.path, "main.parameters.json"),

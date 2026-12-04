@@ -5,6 +5,8 @@ package pipeline
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -135,6 +137,100 @@ func Test_credentialNameSanitizer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := credentialNameSanitizer.ReplaceAllString(tt.input, "-")
 			require.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
+	tests := []struct {
+		authType  PipelineAuthType
+		wantSnips []string
+		wantNot   []string
+	}{
+		{
+			authType: AuthTypeFederated,
+			wantSnips: []string{
+				"      - name: Log in with Azure (Federated Credentials)\n        run: |",
+				`--federated-credential-provider "github"`,
+				"permissions:\n  id-token: write\n  contents: read",
+			},
+			wantNot: []string{
+				"AZURE_CREDENTIALS",
+			},
+		},
+		{
+			authType: AuthTypeClientCredentials,
+			wantSnips: []string{
+				"      - name: Log in with Azure (Client Credentials)\n        run: |",
+				"AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}",
+			},
+			wantNot: []string{
+				"--federated-credential-provider",
+				"permissions:",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(string(tc.authType), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "azure-dev.yml")
+			require.NoError(t, generatePipelineDefinition(path, projectProperties{
+				CiProvider: ciProviderGitHubActions,
+				BranchName: "main",
+				AuthType:   tc.authType,
+			}))
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			generated := normalizeEOL(content)
+
+			reminder, err := gitHubWorkflowAuthReminder(tc.authType, false, false)
+			require.NoError(t, err)
+			require.NotContains(t, reminder, "\r")
+			require.NotContains(t, reminder, "\n\n      - name:")
+			require.NotContains(t, reminder, "couldn't tell which method it uses")
+
+			for _, snip := range tc.wantSnips {
+				require.Contains(t, generated, snip)
+				require.Contains(t, reminder, snip)
+			}
+			for _, unwanted := range tc.wantNot {
+				require.NotContains(t, reminder, unwanted)
+			}
+
+			unknownReminder, err := gitHubWorkflowAuthReminder(tc.authType, false, true)
+			require.NoError(t, err)
+			require.Contains(t, unknownReminder, "couldn't tell which method it uses")
+			for _, snip := range tc.wantSnips {
+				require.Contains(t, unknownReminder, snip)
+			}
+		})
+	}
+}
+
+func Test_gitHubWorkflowAuthReminder_matchesTerraformTemplate(t *testing.T) {
+	envLines := map[PipelineAuthType]string{ //nolint:gosec // G101: workflow secret reference, not a credential
+		AuthTypeFederated:         `ARM_USE_OIDC: "true"`,
+		AuthTypeClientCredentials: "ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}",
+	}
+	for authType, envLine := range envLines {
+		t.Run(string(authType), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "azure-dev.yml")
+			require.NoError(t, generatePipelineDefinition(path, projectProperties{
+				CiProvider:  ciProviderGitHubActions,
+				BranchName:  "main",
+				AuthType:    authType,
+				IsTerraform: true,
+			}))
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			wantCount := 1
+			if authType == AuthTypeClientCredentials {
+				wantCount = 2 // provision and deploy steps
+			}
+			require.Equal(t, wantCount, strings.Count(normalizeEOL(content), envLine))
+			reminder, err := gitHubWorkflowAuthReminder(authType, true, false)
+			require.NoError(t, err)
+			require.Contains(t, reminder, envLine)
 		})
 	}
 }

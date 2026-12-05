@@ -94,6 +94,23 @@ path, module, and configuration while preserving hooks and dependency edges.
 See the [SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta)
 for the beta contract and host/version requirements.
 
+For an add provider, declare `add-provider` in `capabilities` without adding a
+`providers` entry. In your `listen` command, register items on the SDK host
+before calling `Run`:
+
+```go
+// Import v1beta from github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta.
+host.WithBetaAddProvider("Data", []*v1beta.AddItem{
+    {Id: "storage", DisplayName: "Storage account"},
+}, func(ctx context.Context, itemID string) error {
+    return addStorage(ctx, itemID)
+})
+return host.Run(ctx)
+```
+
+This registers the [beta protocol](../../cli/azd/docs/extensions/extension-sdk-reference.md#add-providers-beta).
+[`azd add` command routing](https://github.com/Azure/azure-dev/pull/11014) is separate.
+
 ### 4. Build
 
 ```bash

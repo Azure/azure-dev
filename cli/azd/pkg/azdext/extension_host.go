@@ -123,6 +123,7 @@ type ExtensionHost struct {
 	betaServiceHandlers   []betaServiceEventRegistration
 	provisioningProviders []ProvisioningProviderRegistration
 	infraGenerators       []BetaInfraGenerationProviderRegistration
+	addProvider           *addProviderRegistration
 	validationChecks      []ValidationCheckRegistration
 
 	serviceTargetManager            serviceTargetRegistrar
@@ -331,7 +332,7 @@ func (er *ExtensionHost) WithValidationCheck(
 	return er
 }
 
-// Run wires the configured service targets and event handlers, signals readiness, and blocks until shutdown.
+// Run registers the capabilities for the current azd command, signals readiness, and blocks until shutdown.
 func (er *ExtensionHost) Run(ctx context.Context) error {
 	if err := er.validateServiceEventResponseRegistrations(); err != nil {
 		return err
@@ -360,6 +361,7 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 	} else if isDebug, err := strconv.ParseBool(os.Getenv("AZD_DEBUG")); err == nil && isDebug {
 		brokerLogger = log.New(os.Stderr, "", log.LstdFlags)
 	}
+
 	er.initManagers(extensionId, brokerLogger)
 
 	// Determine which managers will be active
@@ -439,6 +441,22 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 	}
 	if hasValidationChecks {
 		receivers = append(receivers, er.validationManager)
+	}
+
+	if er.addProvider != nil {
+		manager := &betaAddProviderManager{
+			client: er.client.AddProviderBeta(), extensionID: extensionId, logger: brokerLogger,
+		}
+		err := manager.connect(ctx, er.addProvider)
+		switch status.Code(err) {
+		case codes.OK:
+			receivers = append(receivers, manager)
+			defer func() { _ = manager.Close() }()
+		case codes.Unimplemented:
+			// Not every azd host supports Add.
+		default:
+			return fmt.Errorf("registering add provider: %w", err)
+		}
 	}
 
 	// Start receiving messages from active managers in separate goroutines

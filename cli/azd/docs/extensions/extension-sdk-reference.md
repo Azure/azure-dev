@@ -45,6 +45,7 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
   - [NewExtensionHost](#newextensionhost)
   - [ExtensionHost Methods](#extensionhost-methods)
 - [Infrastructure generation (beta)](#infrastructure-generation-beta)
+- [Add providers (beta)](#add-providers-beta)
 - [Client & Utilities](#client--utilities)
   - [AzdClient](#azdclient)
   - [ConfigHelper](#confighelper)
@@ -757,6 +758,45 @@ there is no completion callback.
 The SDK's host starts the stream before registration, registers handlers, and
 waits for registration acknowledgment before signaling readiness. Core enforces
 the installed extension's capability and declared provider ownership.
+
+## Add providers (beta)
+
+These excerpts use the beta SDK and protocol.
+
+**`extension.yaml`** — no `providers` entry is required.
+
+```yaml
+capabilities:
+  - add-provider
+```
+
+**`listen.go`** — register an interactive item with a handler of type `func(context.Context, string) error`.
+
+```go
+import (
+    "context"
+
+    "github.com/azure/azure-dev/cli/azd/pkg/azdext"
+    "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
+)
+
+func listen(ctx context.Context, host *azdext.ExtensionHost) error {
+    items := []*v1beta.AddItem{
+        {Id: "storage", DisplayName: "Storage account"},
+    }
+    host.WithBetaAddProvider("Data", items, addStorage)
+    return host.Run(ctx)
+}
+```
+
+`host.Run` first asks azd to register the Add provider. If azd accepts, the
+listener serves Add items alongside its other configured capabilities, such as
+lifecycle event handlers or deployment targets. For example, a request for
+`storage` calls `addStorage(ctx, "storage")`.
+
+If azd returns gRPC `Unimplemented`, for example because the azd version does
+not support the Add provider protocol, `host.Run` skips Add and continues with
+its other configured capabilities. Any other registration error stops the listener.
 
 ## Client & Utilities
 

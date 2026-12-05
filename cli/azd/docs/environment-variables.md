@@ -167,6 +167,7 @@ and the azd extension framework. They are not intended to be configured as gener
 | Variable | Description |
 | --- | --- |
 | `AZD_ALPHA_ENABLE_ALL` | Enables all alpha features at once. |
+| `AZD_ALPHA_ENABLE_ADD_PROVIDER` | Overrides `alpha.add.provider`. Set to `true` to enable extension-provided items in `azd add` or `false` to use the built-in wizard. The preview is off by default. |
 | `AZD_ALPHA_ENABLE_<name>` | Enables or disables an alpha feature. `<name>` is the upper-cased name of the feature, with dot `.` characters replaced by underscore `_` characters. |
 
 ## External Authentication

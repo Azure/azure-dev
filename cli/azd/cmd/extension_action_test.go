@@ -88,6 +88,10 @@ func newExtensionActionTestManager(
 }
 
 func newExtensionActionTestServer() *grpcserver.Server {
+	return newExtensionActionTestServerWithService(&azdext.UnimplementedExtensionServiceServer{})
+}
+
+func newExtensionActionTestServerWithService(service azdext.ExtensionServiceServer) *grpcserver.Server {
 	return grpcserver.NewServer(
 		&azdext.UnimplementedProjectServiceServer{},
 		&azdext.UnimplementedEnvironmentServiceServer{},
@@ -97,7 +101,7 @@ func newExtensionActionTestServer() *grpcserver.Server {
 		&azdext.UnimplementedEventServiceServer{},
 		&v1beta.UnimplementedComposeServiceServer{},
 		&azdext.UnimplementedWorkflowServiceServer{},
-		&azdext.UnimplementedExtensionServiceServer{},
+		service,
 		&azdext.UnimplementedServiceTargetServiceServer{},
 		&azdext.UnimplementedFrameworkServiceServer{},
 		&azdext.UnimplementedContainerServiceServer{},

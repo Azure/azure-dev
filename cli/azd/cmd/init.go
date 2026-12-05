@@ -489,7 +489,9 @@ func (i *initAction) Run(ctx context.Context) (_ *actions.ActionResult, retErr e
 			}
 
 			header = "Generated azure.yaml project file."
-			followUp = "Run " + output.WithHighLightFormat("azd add") + " to add new Azure components to your project."
+			followUp = "To add components, install an extension that supports " + output.WithHighLightFormat("azd add") +
+				". Run " + output.WithHighLightFormat("azd add") +
+				" to choose from installed extensions or see which extensions are available to install."
 			return nil
 		}
 

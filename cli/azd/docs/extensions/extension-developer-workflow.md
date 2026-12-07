@@ -120,13 +120,13 @@ When you create a new extension using `azd x init`, it generates a directory str
 
 ```
 contoso.azd.samples.<language>/
-â”œâ”€â”€ bin/                    # Contains built binaries
-â”œâ”€â”€ build.ps1               # Windows build script
-â”œâ”€â”€ build.sh                # Unix build script
-â”œâ”€â”€ CHANGELOG.md            # Version history and release notes
-â”œâ”€â”€ extension.yaml          # Extension metadata and capabilities
-â”œâ”€â”€ README.md               # Documentation for your extension
-â””â”€â”€ <language-specific>     # Source code files specific to the chosen language
+├── bin/                    # Contains built binaries
+├── build.ps1               # Windows build script
+├── build.sh                # Unix build script
+├── CHANGELOG.md            # Version history and release notes
+├── extension.yaml          # Extension metadata and capabilities
+├── README.md               # Documentation for your extension
+└── <language-specific>     # Source code files specific to the chosen language
 ```
 
 Key files in the extension structure:
@@ -139,34 +139,34 @@ Each supported language has a slightly different structure:
 
 #### Go Extension Structure
 ```
-â”œâ”€â”€ go.mod                  # Go module definition
-â”œâ”€â”€ go.sum                  # Go dependency checksums
-â”œâ”€â”€ main.go                 # Entry point for the extension
-â””â”€â”€ internal/               # Internal implementation code
+├── go.mod                  # Go module definition
+├── go.sum                  # Go dependency checksums
+├── main.go                 # Entry point for the extension
+└── internal/               # Internal implementation code
 ```
 
 #### .NET Extension Structure
 ```
-â”œâ”€â”€ <ExtensionName>.csproj  # .NET project file
-â”œâ”€â”€ Program.cs              # Entry point for the extension
-â””â”€â”€ Commands/               # Command implementations
+├── <ExtensionName>.csproj  # .NET project file
+├── Program.cs              # Entry point for the extension
+└── Commands/               # Command implementations
 ```
 
 #### Python Extension Structure
 ```
-â”œâ”€â”€ pyproject.toml          # Python project configuration
-â”œâ”€â”€ requirements.txt        # Python dependencies
-â”œâ”€â”€ setup.py                # Package setup script
-â”œâ”€â”€ __main__.py             # Entry point for the extension
-â””â”€â”€ src/                    # Source code directory
+├── pyproject.toml          # Python project configuration
+├── requirements.txt        # Python dependencies
+├── setup.py                # Package setup script
+├── __main__.py             # Entry point for the extension
+└── src/                    # Source code directory
 ```
 
 #### JavaScript Extension Structure
 ```
-â”œâ”€â”€ package.json            # NPM package configuration
-â”œâ”€â”€ package-lock.json       # NPM dependency locks
-â”œâ”€â”€ index.js                # Entry point for the extension
-â””â”€â”€ src/                    # Source code directory
+├── package.json            # NPM package configuration
+├── package-lock.json       # NPM dependency locks
+├── index.js                # Entry point for the extension
+└── src/                    # Source code directory
 ```
 
 ### Version Upgrade Path
@@ -199,9 +199,9 @@ Managing versions of your extension is an important part of the development proc
 
 #### Version Compatibility
 
-- **Major Version Changes (1.0.0 â†’ 2.0.0)**: Indicates breaking changes
-- **Minor Version Changes (1.0.0 â†’ 1.1.0)**: Adds new features while maintaining backward compatibility
-- **Patch Version Changes (1.0.0 â†’ 1.0.1)**: Includes bug fixes with no feature changes
+- **Major Version Changes (1.0.0 → 2.0.0)**: Indicates breaking changes
+- **Minor Version Changes (1.0.0 → 1.1.0)**: Adds new features while maintaining backward compatibility
+- **Patch Version Changes (1.0.0 → 1.0.1)**: Includes bug fixes with no feature changes
 
 When upgrading across major versions, users may need to adapt to API changes. Document these changes clearly in your `CHANGELOG.md`.
 

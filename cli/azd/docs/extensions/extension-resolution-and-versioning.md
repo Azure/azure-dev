@@ -780,11 +780,60 @@ Nightly versions use semver prerelease labels, so the standard `azd extension up
 > [!NOTE]
 > If your nightly was built from a **prerelease** base (for example `1.2.3-preview.nightly.60`), it sorts **above** the matching stable prerelease `1.2.3-preview`. In that case you are not promoted until the stable registry advances to a higher base version. This is expected semver precedence behavior.
 
+## Registry Schema Versioning
+
+The extension registry format includes a `schemaVersion` field that enables
+forward-compatible evolution of the registry schema.
+
+### Version Format
+
+Registry schema versions use `major.minor` format (e.g. `"1.0"`, `"1.1"`, `"2.0"`).
+
+```json
+{
+  "schemaVersion": "1.0",
+  "extensions": [ ... ]
+}
+```
+
+### Compatibility Rules
+
+| Scenario | Behavior |
+|----------|----------|
+| Missing `schemaVersion` | Treated as `"1.0"` for backward compatibility |
+| Same major, newer minor (e.g. `"1.1"`) | Accepted silently — minor bumps are backward compatible |
+| Newer major (e.g. `"2.0"`) | Rejected with an error and update guidance |
+| `0.x` (e.g. `"0.1"`) | Accepted — pre-release schema versions are valid |
+| Malformed version string | Rejected with a descriptive parse error |
+
+### Update Guidance
+
+When azd encounters a registry with a schema version it cannot support, it will
+display an error with a suggestion to update:
+
+```
+ERROR: registry schema version 2.0 is not supported (max supported: 1.0)
+
+Suggestion: Update azd to the latest version to use this registry
+  https://aka.ms/azd/install
+```
+
+### For Registry Authors
+
+When publishing a third-party registry:
+
+1. **Include `schemaVersion`**: Add `"schemaVersion": "1.0"` at the top level of your registry JSON.
+   Omitting it works but triggers a validation warning.
+2. **Use the JSON schema**: Reference `extensions/registry.schema.json` for the full format specification.
+3. **Minor version bumps** add optional fields that older azd versions can safely ignore.
+4. **Major version bumps** indicate breaking changes that require a newer azd version.
+
 ## Related Documentation
 
 | Document | Description |
 |----------|-------------|
-| [Extension Framework](./extension-framework.md) | Architecture overview, source and extension management commands, developing extensions. |
+| [Extension Framework](./extension-framework.md) | Landing page for focused extension guides. |
+| [Extension Management Commands](./extension-management.md) | Source setup and extension management command reference. |
 | [Extension SDK Reference](./extension-sdk-reference.md) | Complete API reference for the `azdext` SDK helpers. |
 | [Extension End-to-End Walkthrough](./extension-e2e-walkthrough.md) | Build a complete extension from scratch. |
 | [Extension Style Guide](./extensions-style-guide.md) | Design guidelines for command integration, flags, and discoverability. |

@@ -52,7 +52,7 @@
       2 — at least one gate breached and -FailOnGate was set
       (any other non-zero exit indicates a script error)
 
-    See cli/azd/docs/code-coverage-guide.md for context on coverage modes.
+    See cli/azd/docs/testing/code-coverage-guide.md for context on coverage modes.
 
 .PARAMETER BaselineFile
     Path to the baseline Go coverage profile (e.g. main's cover.out).

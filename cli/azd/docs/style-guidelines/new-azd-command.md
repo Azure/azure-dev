@@ -859,7 +859,7 @@ func RegisterMyServices(container *ioc.Container) {
 ```
 
 > **Warning**: A resolver must never register a new dependency into the container. Finish registering
-> before you resolve. See the [IoC container contract](../concurrency-model.md#pkgiocnestedcontainer).
+> before you resolve. See the [IoC container contract](../engineering/concurrency-model.md#pkgiocnestedcontainer).
 
 ### Using Services in Actions
 

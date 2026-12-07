@@ -125,7 +125,7 @@ type manager struct {
 	// possible because saveMu is never shared cross-process and flock
 	// handles inter-process serialization.
 	//
-	// See also: docs/concurrency-model.md "Lock Acquisition Order" section.
+	// See also: docs/engineering/concurrency-model.md "Lock Acquisition Order" section.
 	saveMu sync.Mutex
 
 	// State cache manager for managing cached Azure resource information

@@ -18,7 +18,7 @@
     the original sources — important for CI where the coverage profile may
     have been merged from multiple platforms.
 
-    See cli/azd/docs/code-coverage-guide.md for details on how generated
+    See cli/azd/docs/testing/code-coverage-guide.md for details on how generated
     code filtering fits into the overall coverage architecture.
 
 .PARAMETER CoverageFile

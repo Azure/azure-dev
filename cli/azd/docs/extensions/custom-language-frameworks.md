@@ -304,11 +304,11 @@ Your service directory should contain the necessary files for your language:
 
 ```
 api/
-â”œâ”€â”€ Cargo.toml          # Rust project manifest
-â”œâ”€â”€ Cargo.lock          # Dependency lock file
-â”œâ”€â”€ src/
-â”‚   â””â”€â”€ main.rs         # Source code
-â””â”€â”€ Dockerfile          # Optional: custom container image
+├── Cargo.toml          # Rust project manifest
+├── Cargo.lock          # Dependency lock file
+├── src/
+│   └── main.rs         # Source code
+└── Dockerfile          # Optional: custom container image
 ```
 
 ### 3. azd Commands

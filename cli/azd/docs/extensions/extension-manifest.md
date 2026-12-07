@@ -50,7 +50,7 @@ Microsoft-built extensions in this repository after a privacy review and
 publication to the official `azd` registry. Those extensions can call the
 stable telemetry gRPC service using request and response types from
 `pkg/azdext` or `pkg/azdext/contracts/v1`, and events are recorded when the configured source
-matches the verified official `azd` registry name, type, and normalized URL â€”
+matches the verified official `azd` registry name, type, and normalized URL —
 see [Extension Telemetry](./extension-telemetry.md). Published versions that
 depend on the stable service should set `requiredAzdVersion: ">=1.36.0"`
 and consume the published azd SDK v1.36.0 or later.

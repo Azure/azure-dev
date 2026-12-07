@@ -67,7 +67,7 @@ func NewRootCommand() *cobra.Command {
 - Honors `--cwd`/`AZD_CWD` by changing the process working directory before the command runs.
 - Extracts W3C trace context from `TRACEPARENT` / `TRACESTATE` and calls `azdext.WithAccessToken` so the command's `cmd.Context()` is ready to use with the gRPC client.
 
-The returned `*ExtensionContext` is the recommended way to read these values inside subcommand `RunE` handlers â€” do not redeclare any of the standard flags on subcommands.
+The returned `*ExtensionContext` is the recommended way to read these values inside subcommand `RunE` handlers — do not redeclare any of the standard flags on subcommands.
 
 ```go
 type ExtensionContext struct {
@@ -189,7 +189,7 @@ func main() {
 ```
 
 Alternatively, you can use `azdext.ReportError` directly for lower-level control
-(note: `NewContext` is deprecated â€” prefer `Run` for new extensions):
+(note: `NewContext` is deprecated — prefer `Run` for new extensions):
 
 ```go
 func main() {

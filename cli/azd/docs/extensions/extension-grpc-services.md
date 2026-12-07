@@ -15,11 +15,11 @@ back through `ProjectService.AddService`, entries whose values are unchanged kee
 
 Because `ServiceConfig.environment` carries expanded values, `AddService` cannot author `${VAR}`
 references: a new service or a new env key is always persisted as a literal. To create or edit
-raw `${VAR}` templates in `azure.yaml`, use the service config RPCs instead â€”
+raw `${VAR}` templates in `azure.yaml`, use the service config RPCs instead —
 `GetServiceConfigSection`/`SetServiceConfigSection` (or the `Value` variants) with the `env`
-path â€” which read and write the raw document exactly as written. Two caveats when using them:
+path — which read and write the raw document exactly as written. Two caveats when using them:
 values written through the config RPCs are treated as templates, so escape `$` as `$$` when a
-literal dollar is intended; and when editing templates, read them through the config RPCs too â€”
+literal dollar is intended; and when editing templates, read them through the config RPCs too —
 writing values taken from `ServiceConfig.environment` back through a config RPC would persist
 the expanded results in place of the original `${VAR}` references.
 
@@ -1604,7 +1604,7 @@ Sends a prompt to the Copilot agent. On the first call, a new session is created
     - `headless` (bool, optional): Set to true for headless mode (suppresses console output)
 - **Response:** _SendCopilotMessageResponse_
   - Contains:
-    - `session_id` (string): Session ID â€” use in subsequent calls to reuse the session
+    - `session_id` (string): Session ID — use in subsequent calls to reuse the session
     - `usage` (_CopilotUsageMetrics_): Usage metrics for this message turn
     - `file_changes` (repeated _CopilotFileChange_): Files changed during this message turn
 
@@ -1686,7 +1686,7 @@ if err != nil {
 }
 fmt.Printf("Model: %s, Reasoning: %s\n", initResp.Model, initResp.ReasoningEffort)
 
-// Send the first message â€” creates a new session
+// Send the first message — creates a new session
 sendResp, err := copilot.SendMessage(ctx, &v1beta.SendCopilotMessageRequest{
     Prompt:          "Add a health check endpoint to the API",
     Mode:            "autopilot",

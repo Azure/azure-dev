@@ -54,7 +54,10 @@ func TestBrokenLocalLinkAndAnchor(t *testing.T) {
 	if err := run(root, false, &output); err == nil {
 		t.Fatal("expected broken links to fail")
 	}
-	for _, want := range []string{"missing.md: target does not exist", "guide.md#missing: fragment #missing does not exist"} {
+	for _, want := range []string{
+		"missing.md: target does not exist",
+		"guide.md#missing: fragment #missing does not exist",
+	} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("missing diagnostic %q in %s", want, output.String())
 		}

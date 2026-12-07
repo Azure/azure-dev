@@ -2,16 +2,6 @@ name: documentation-ci
 
 on:
   pull_request:
-    paths:
-      - "docs/**"
-      - "cli/azd/docs/**"
-      - "cli/azd/tools/doccheck/**"
-      - "cli/azd/go.mod"
-      - "cli/azd/go.sum"
-      - "AGENTS.md"
-      - "cli/azd/AGENTS.md"
-      - ".github/instructions/documentation.instructions.md"
-      - ".github/workflows/documentation-ci.yml"
 
 permissions:
   contents: read

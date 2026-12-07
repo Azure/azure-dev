@@ -213,7 +213,7 @@ func headingID(md goldmark.Markdown, heading *ast.Heading, source []byte, used m
 	for {
 		kind := tokenizer.Next()
 		if kind == html.ErrorToken {
-			if err := tokenizer.Err(); err != io.EOF {
+			if err := tokenizer.Err(); !errors.Is(err, io.EOF) {
 				return "", err
 			}
 			break

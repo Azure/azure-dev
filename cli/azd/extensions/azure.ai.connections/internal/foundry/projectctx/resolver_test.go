@@ -402,6 +402,13 @@ func TestResolveEnvironment_ProvisionHint(t *testing.T) {
 		want    string
 	}{
 		{"staging", "run `azd provision --environment staging` or "},
+		{"my-env", "run `azd provision --environment my-env` or "},
+		{"1.0", "run `azd provision --environment \"1.0\"` or "},
+		{"01", "run `azd provision --environment \"01\"` or "},
+		{"4gb", "run `azd provision --environment \"4gb\"` or "},
+		{"10s", "run `azd provision --environment \"10s\"` or "},
+		{"-my.env", "run `azd provision --environment \"-my.env\"` or "},
+		{"--", "run `azd provision --environment \"--\"` or "},
 		{"prod(west)", "run `azd provision --environment \"prod(west)\"` or "},
 		{"env-$HOME", ""},
 		{"prod\nwest", ""},

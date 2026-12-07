@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"azure.ai.connections/internal/exterrors"
@@ -17,6 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+var plainEnvNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // ReadAzdHostedSourcesFunc is a package-level seam so tests can stub the
 // daemon-backed lookup without spinning up a real azd gRPC server.
@@ -62,9 +65,10 @@ func ResolveEnvironment(ctx context.Context, environmentName string) (*Resolved,
 	}
 	suggestion := "set FOUNDRY_PROJECT_ENDPOINT (or AZURE_AI_PROJECT_ENDPOINT) in that azd environment"
 	if azdcontext.IsValidEnvironmentName(environmentName) {
-		// azd environment names allow parentheses, but no characters that expand inside double quotes.
+		// azd environment names allow characters and PowerShell numeric/parameter tokens that need double quotes,
+		// but no characters that expand inside double quotes.
 		envArg := environmentName
-		if strings.ContainsAny(envArg, "()") {
+		if !plainEnvNameRE.MatchString(envArg) {
 			envArg = `"` + envArg + `"`
 		}
 		suggestion = fmt.Sprintf("run `azd provision --environment %s` or %s", envArg, suggestion)

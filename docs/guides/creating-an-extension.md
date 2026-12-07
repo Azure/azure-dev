@@ -71,9 +71,9 @@ Edit the generated `extension.yaml` manifest to reflect your extension's metadat
 
 ### 3. Implement the extension
 
-Implement the required interfaces for your declared capabilities. See the extension framework services documentation for interface details.
+Implement the required interfaces for your declared capabilities. See the [gRPC services reference](../../cli/azd/docs/extensions/extension-grpc-services.md) for interface details.
 
-If your extension creates role assignments, use the stable [`Account().GetCurrentPrincipal`](../../cli/azd/docs/extensions/extension-framework.md#getcurrentprincipal) method with the target subscription ID and request types from `azdext` or `contracts/v1`. The host resolves the resource-tenant object ID and principal type without returning an access token. Pin the published azd SDK to v1.36.0 or later and set `requiredAzdVersion: ">=1.36.0"` before replacing an existing lookup. The equivalent beta API is deprecated.
+If your extension creates role assignments, use the stable [`Account().GetCurrentPrincipal`](../../cli/azd/docs/extensions/extension-grpc-services.md#getcurrentprincipal) method with the target subscription ID and request types from `azdext` or `contracts/v1`. The host resolves the resource-tenant object ID and principal type without returning an access token. Pin the published azd SDK to v1.36.0 or later and set `requiredAzdVersion: ">=1.36.0"` before replacing an existing lookup. The equivalent beta API is deprecated.
 
 Extensions that resolve local Foundry configuration `$ref` files should use [`foundry.ResolveFileRefs`](../../cli/azd/pkg/foundry/includes.go). Each referenced file must contain exactly one YAML or JSON object; additional documents, trailing content, arrays, and scalars are rejected. Resolution retains YAML value types, aliases, and sibling overlays. Pass only the selected configuration when unrelated references should remain unopened. Extensions must consume an SDK release containing this validation before their binaries enforce it.
 
@@ -102,7 +102,7 @@ go build
 Choose the publishing path for your extension:
 
 - **Microsoft-authored:** Submit to the azd dev registry first. Once the extension is stable and meets the quality bar, submit it to the main registry.
-- **Community-authored or organization-internal:** Host your own registry for now, or use a self-contained bundle for private distribution. For registry-backed publishing with publicly downloadable GitHub release assets, follow the [publishing workflow](../../cli/azd/docs/extensions/extension-framework.md#publishing-workflow) to package and release your extension. Create a registry file containing `{"schemaVersion":"1.0","extensions":[]}`, then replace the workflow's final command with `azd x publish --repo owner/repo --registry "<path-to-registry.json>"`. Host the updated file and provide its file path or URL to your users. See [extension sources](../../cli/azd/docs/extensions/extension-resolution-and-versioning.md#extension-sources) for source formats and registration.
+- **Community-authored or organization-internal:** Host your own registry for now, or use a self-contained bundle for private distribution. For registry-backed publishing with publicly downloadable GitHub release assets, follow the [publishing workflow](../../cli/azd/docs/extensions/extension-developer-workflow.md#publishing-workflow) to package and release your extension. Create a registry file containing `{"schemaVersion":"1.0","extensions":[]}`, then replace the workflow's final command with `azd x publish --repo owner/repo --registry "<path-to-registry.json>"`. Host the updated file and provide its file path or URL to your users. See [extension sources](../../cli/azd/docs/extensions/extension-resolution-and-versioning.md#extension-sources) for source formats and registration.
 
   The GitHub publishing path downloads release assets without GitHub credentials, even when `gh` is logged in. For private distribution, create a [self-contained bundle](../../cli/azd/docs/extensions/extension-resolution-and-versioning.md#self-contained-bundles) with `azd x pack --bundle`, share the `.zip` through an access-controlled channel, and have recipients install a local copy with `azd extension install "<path-to-bundle.zip>"`. Updating a bundle-installed extension requires installing a newer bundle.
 
@@ -214,7 +214,7 @@ multiple handlers and workflow steps are resolved.
 - **Deployment preview** — To support `azd deploy --preview`, register the host with
   `WithServiceTargetPreview` and implement `azdext.ServiceTargetPreviewProvider`
   using stable `azdext.ServiceConfig` and `azdext.ServiceDeployPreviewResult`.
-  This [stable v1 contract](../../cli/azd/docs/extensions/extension-framework.md#deployment-preview)
+  This [stable v1 contract](../../cli/azd/docs/extensions/extension-capabilities.md#deployment-preview)
   targets host and SDK 1.37.0. Once published, pin SDK v1.37.0 or later and set
   `requiredAzdVersion: ">=1.37.0"`. Deprecated beta APIs remain supported.
   A preview runs on a fresh provider without `Initialize` and must not build,
@@ -255,7 +255,7 @@ it does not replace a root-file comparison or ownership checks.
 
 For comprehensive extension development documentation, see:
 
-- [Extension Framework](../../cli/azd/docs/extensions/extension-framework.md) — Full framework guide
+- [Extension Framework](../../cli/azd/docs/extensions/extension-framework.md) — Landing page for focused extension guides
 - [Extension End-to-End Walkthrough](../../cli/azd/docs/extensions/extension-e2e-walkthrough.md) — Complete worked example
-- [Extension Framework Services](../../cli/azd/docs/extensions/extension-framework-services.md) — Adding language/framework support
+- [Custom Language Frameworks](../../cli/azd/docs/extensions/custom-language-frameworks.md) — Adding language/framework support
 - [Extensions Style Guide](../../cli/azd/docs/extensions/extensions-style-guide.md) — Design guidelines and best practices

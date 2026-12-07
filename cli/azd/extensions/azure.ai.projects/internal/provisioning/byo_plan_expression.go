@@ -249,10 +249,14 @@ type planEnvironment struct {
 }
 
 func planObjectFieldNames(object map[string]any, key string) []string {
-	names := slices.Sorted(maps.Keys(object))
-	return slices.DeleteFunc(names, func(name string) bool {
-		return !strings.EqualFold(name, key)
-	})
+	var names []string
+	for name := range object {
+		if strings.EqualFold(name, key) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 func lookupPlanObject(object map[string]any, key string) (any, bool) {
@@ -686,7 +690,10 @@ func (e *planEnvironment) evaluate(expression planExpression, depth int) any {
 			return map[string]any{"name": e.deployment}
 		case "copyindex":
 			if e.copyIndex < 0 {
-				return planUnknown{reason: "resource copy index cannot be resolved when copy count is unknown"}
+				return planUnknown{
+					reason:   "resource copy index cannot be resolved when copy count is unknown",
+					bindings: planBindingUnknown,
+				}
 			}
 			return float64(e.copyIndex)
 		}

@@ -213,6 +213,7 @@ func TestBYOFederationRoleBindingFollowsCompiledPlan(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
 		condition      any
+		grantCopy      map[string]any
 		roleDefinition map[string]any
 		variables      map[string]any
 		output         string
@@ -225,6 +226,12 @@ func TestBYOFederationRoleBindingFollowsCompiledPlan(t *testing.T) {
 		{name: "built-in inactive grants", embedded: true},
 		{name: "custom inactive grant", condition: false},
 		{name: "active grant", condition: true, wantLookup: true, lookupSucceeds: true},
+		{name: "zero-count copy depends on role emptiness", condition: true,
+			grantCopy: map[string]any{
+				"name":  "federationGrant",
+				"count": "[if(empty(parameters('federatedIdentityRoleDefinitionId')), 1, 0)]",
+			},
+			wantLookup: true, lookupSucceeds: true},
 		{name: "active lookup failure", condition: true, wantLookup: true},
 		{name: "unknown condition", condition: "[parameters('runtimeCondition')]", wantLookup: true},
 		{name: "unparsed output", condition: false, output: "[custom.role()]", wantLookup: true},
@@ -268,6 +275,9 @@ func TestBYOFederationRoleBindingFollowsCompiledPlan(t *testing.T) {
 						"properties": map[string]any{
 							"roleDefinitionId": "[parameters('federatedIdentityRoleDefinitionId')]",
 						},
+					}
+					if tt.grantCopy != nil {
+						resources["federationGrant"].(map[string]any)["copy"] = tt.grantCopy
 					}
 					if tt.roleDefinition != nil {
 						definitions, ok := template["parameters"].(map[string]any)

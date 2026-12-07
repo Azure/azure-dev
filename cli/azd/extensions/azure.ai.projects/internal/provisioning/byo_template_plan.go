@@ -213,8 +213,14 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 			number, ok := value.(float64)
 			if !ok || number < 0 || number > 128 || number != float64(int(number)) {
 				copyMissing = "resource copy count cannot be resolved within the local plan limit (128)"
-			} else {
-				count = int(number)
+			} else if count = int(number); count == 0 {
+				if len(r.nodes) >= 2048 {
+					incomplete()
+					return
+				}
+				r.nodes = append(r.nodes, &planResource{
+					raw: map[string]any{"copy": copy}, env: env, resolver: r, inactive: true,
+				})
 			}
 		}
 		for index := range count {
@@ -410,14 +416,19 @@ func (n *planResource) module() *planEnvironment {
 func (n *planResource) resourceScope() (string, string) {
 	sub, subMissing := n.env.scope.subscriptionID, n.env.scope.missing
 	rawRG, hasRG := planObjectField(n.raw, "resourceGroup")
+	isRG := strings.EqualFold(n.kind, "Microsoft.Resources/resourceGroups")
 	if rawSub, hasSub := planObjectField(n.raw, "subscriptionId"); hasSub {
 		var why string
 		if sub, why = planString(n.env.value(rawSub)); why != "" {
 			return "", "resource subscription: " + why
 		}
-		if hasRG || strings.EqualFold(n.kind, "Microsoft.Resources/resourceGroups") {
+		if hasRG || isRG {
 			subMissing = ""
 		}
+	} else if (hasRG || isRG) && sub != "" &&
+		strings.EqualFold(n.env.scope.subscriptionARMID, "/subscriptions/"+sub) &&
+		strings.HasPrefix(subMissing, "module resource group: ") {
+		subMissing = ""
 	}
 	if subMissing != "" {
 		return "", subMissing
@@ -782,7 +793,11 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 	var mask planBindingMask
 	for _, node := range r.nodes {
 		if node.inactive {
-			mask |= planBindings(node.env.value(node.raw["condition"])) & planBindingFederationRole
+			copy, _ := node.raw["copy"].(map[string]any)
+			mask |= planBindings(
+				node.env.value(node.raw["condition"]),
+				node.env.value(copy["count"]),
+			) & planBindingFederationRole
 			continue
 		}
 		if node.missing != "" || node.raw["resources"] != nil {

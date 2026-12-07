@@ -83,8 +83,8 @@ func TestBYOPlanAccountSelectionAndHostingResolution(t *testing.T) {
 		return []any{map[string]any{"scenario": "agent", "subnetArmId": id, "useMicrosoftManagedNetwork": false}}
 	}
 	mod := func(name, sub, rg string, resources, outputs map[string]any) map[string]any {
-		return map[string]any{
-			"type": "Microsoft.Resources/deployments", "name": name, "subscriptionId": sub, "resourceGroup": rg,
+		m := map[string]any{
+			"type": "Microsoft.Resources/deployments", "name": name, "resourceGroup": rg,
 			"properties": map[string]any{
 				"expressionEvaluationOptions": map[string]any{"scope": "inner"},
 				"template": map[string]any{
@@ -92,6 +92,10 @@ func TestBYOPlanAccountSelectionAndHostingResolution(t *testing.T) {
 				},
 			},
 		}
+		if sub != "" {
+			m["subscriptionId"] = sub
+		}
+		return m
 	}
 	withFields := func(base, extra map[string]any) map[string]any {
 		maps.Copy(base, extra)
@@ -156,6 +160,12 @@ func TestBYOPlanAccountSelectionAndHostingResolution(t *testing.T) {
 					"existingAlias": map[string]any{
 						"existing": true, "type": "Microsoft.CognitiveServices/accounts",
 						"subscriptionId": "sub-a", "resourceGroup": "rg-a", "name": "account-a",
+					},
+				}, nil),
+				"modRuntimeRG": mod("mod-runtime-rg", "", "[parameters('runtimeToolsRG')]", map[string]any{
+					"existingSameSubAlias": map[string]any{
+						"existing": true, "type": "Microsoft.CognitiveServices/accounts",
+						"resourceGroup": "rg-a", "name": "account-a",
 					},
 				}, nil),
 				"diagLoop": withFields(mod("diag", "sub-a", "rg-a", map[string]any{
@@ -492,9 +502,18 @@ func TestBYOPlanConditionalOutputBindings(t *testing.T) {
 				"parameters('outputs'))))]",
 			wantValue: float64(1),
 		},
+		{
+			name:         "unknown copyIndex retains unknown binding mask",
+			expression:   "[copyIndex()]",
+			wantBindings: planBindingUnknown,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			value := env.value(tt.expression)
+			evalEnv := *env
+			if tt.expression == "[copyIndex()]" {
+				evalEnv.copyIndex = -1
+			}
+			value := evalEnv.value(tt.expression)
 			if tt.wantValue != nil {
 				assert.Equal(t, tt.wantValue, value)
 			} else {

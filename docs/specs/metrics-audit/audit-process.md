@@ -222,7 +222,7 @@ jobs:
                     `Audit window: Weeks 1–2\n` +
                     `Report due: End of Week 3\n\n` +
                     `### Checklist\n\n` +
-                    `See [audit-process.md](docs/specs/metrics-audit/audit-process.md) for full details.\n\n` +
+                    `See [audit-process.md](${context.payload.repository.html_url}/blob/${context.payload.repository.default_branch}/docs/specs/metrics-audit/audit-process.md) for full details.\n\n` +
                     `- [ ] Command coverage scan\n` +
                     `- [ ] Field inventory\n` +
                     `- [ ] Event inventory\n` +

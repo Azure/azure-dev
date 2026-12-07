@@ -75,3 +75,10 @@ System overviews, design context, and decision records.
 - [cli/azd/docs/](../cli/azd/docs/) — Detailed implementation-level documentation
 - [cli/azd/docs/style-guidelines/](../cli/azd/docs/style-guidelines/): Core CLI user experience and code standards
 - [cli/azd/docs/extensions/](../cli/azd/docs/extensions/): Extension framework details, user experience guidance, and code standards
+
+## Checking documentation links
+
+From the repository root, run `go -C cli/azd run ./tools/doccheck -root ../..`. The check validates local
+Markdown and HTML links and Markdown anchors in `docs/` and `cli/azd/docs/`. External URLs and links in
+code examples are not checked. Unreachable Markdown pages are reported as warnings while the indexes
+are being updated.

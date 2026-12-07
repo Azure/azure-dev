@@ -1,0 +1,94 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeFixture(t *testing.T, root, name, content string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFixture(t, root, "docs/README.md", `# Hub
+
+[Guide][guide]
+[Details](../cli/azd/docs/)
+[External](https://example.com/missing.md)
+
+`+"```md\n[Example](missing.md)\n```\n"+`
+[guide]: guide.md#hello-world
+`)
+	writeFixture(t, root, "docs/guide.md", "# Hello world\n\n<a id=\"custom\"></a>\n")
+	writeFixture(t, root, "cli/azd/docs/README.md", "# Implementation\n\n[Custom](../../../docs/guide.md#custom)\n")
+	return root
+}
+
+func TestValidLinksAndReachability(t *testing.T) {
+	root := fixture(t)
+	var output bytes.Buffer
+	if err := run(root, true, &output); err != nil {
+		t.Fatalf("run: %v\n%s", err, output.String())
+	}
+}
+
+func TestBrokenLocalLinkAndAnchor(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "docs/broken.md", "[Missing](missing.md)\n[Anchor](guide.md#missing)\n")
+	var output bytes.Buffer
+	if err := run(root, false, &output); err == nil {
+		t.Fatal("expected broken links to fail")
+	}
+	for _, want := range []string{"missing.md: target does not exist", "guide.md#missing: fragment #missing does not exist"} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("missing diagnostic %q in %s", want, output.String())
+		}
+	}
+}
+
+func TestReachabilityWarningAndStrictMode(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "docs/unreachable.md", "# Unreachable\n")
+	var output bytes.Buffer
+	if err := run(root, false, &output); err != nil {
+		t.Fatalf("warning mode failed: %v", err)
+	}
+
+	if !strings.Contains(output.String(), "unreachable: docs/unreachable.md") {
+		t.Fatalf("missing warning: %s", output.String())
+	}
+	if err := run(root, true, &output); err == nil {
+		t.Fatal("strict mode must fail for unreachable pages")
+	}
+}
+
+func TestRejectsLinksOutsideRepository(t *testing.T) {
+	root := fixture(t)
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("# Outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "docs", "outside.md")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	c := &checker{root: root, pages: map[string]*page{}}
+	if _, err := c.resolve(filepath.Join(root, "docs", "README.md"), "outside.md"); err == nil {
+		t.Fatal("expected a symlink outside the repository to be rejected")
+	}
+}

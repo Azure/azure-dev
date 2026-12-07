@@ -12,7 +12,7 @@ goals:
     and contains only azure.yaml templates, each with a non-empty manifestUrl and a string initCommand.
   - >-
     Confirm each non-empty initCommand starts with 'azd ai agent init -t '.
-    For each manifestUrl containing only ASCII letters, digits, or the characters -_./:+=, confirm
+    For each manifestUrl containing only ASCII letters, digits, or the characters -_./:+, confirm
     initCommand is 'azd ai agent init -t ' followed by the unquoted URL. For each manifestUrl
     containing a dollar sign or backtick, confirm initCommand is empty.
   - "Run: azd ai agent sample list --featured-only --output json. Confirm only featured samples are returned (a subset of the full list)."

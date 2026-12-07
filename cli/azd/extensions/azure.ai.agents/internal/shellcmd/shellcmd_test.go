@@ -23,6 +23,8 @@ func TestRender(t *testing.T) {
 		{"spaces", "prod west", Hint{Line: `azd "prod west"`}},
 		{"parentheses", "prod(west)", Hint{Line: `azd "prod(west)"`}},
 		{"apostrophe", "O'Brien", Hint{Line: `azd "O'Brien"`}},
+		{"leading equals", "=templates/azure.yaml", Hint{Line: `azd "=templates/azure.yaml"`}},
+		{"embedded equals", "token=abc==", Hint{Line: `azd "token=abc=="`}},
 		{"non-ASCII", "caf\u00e9", Hint{Line: "azd \"caf\u00e9\""}},
 		{"dollar", "$HOME", Hint{Line: "azd '$HOME'", POSIXOnly: true}},
 		{"backtick", "part`name", Hint{Line: "azd 'part`name'", POSIXOnly: true}},
@@ -38,6 +40,9 @@ func TestRender(t *testing.T) {
 		{"terminal escape", "first\x1b[0m", Hint{}},
 		{"nul", "first\x00second", Hint{}},
 		{"line separator", "first\u2028second", Hint{}},
+		{"bidi override", "safe\u202eexe", Hint{}},
+		{"bidi isolate", "safe\u2066name", Hint{}},
+		{"zero-width format", "my\u200bagent", Hint{}},
 		{"invalid UTF-8", "value\xff", Hint{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -51,6 +56,7 @@ func TestRenderPortableShellRoundTrip(t *testing.T) {
 	t.Parallel()
 	want := []string{
 		"staging", "prod west", "prod(west)", `C:\O'Brien's templates\azure.yaml`,
+		"=templates/azure.yaml", "token=abc==",
 		"https://example.test/manifest?ref=dev&v=1",
 	}
 	hint := Render(want...)
@@ -63,6 +69,7 @@ func TestRenderPortableShellRoundTrip(t *testing.T) {
 		prefix string
 	}{
 		{"sh", []string{"-c"}, `set -- ` + hint.Line + `; printf '%s\n' "$@"`},
+		{"zsh", []string{"-c"}, `set -- ` + hint.Line + `; printf '%s\n' "$@"`},
 		{"pwsh", []string{"-NoProfile", "-NonInteractive", "-Command"}, `& { $args } ` + hint.Line},
 	} {
 		t.Run(shell.name, func(t *testing.T) {

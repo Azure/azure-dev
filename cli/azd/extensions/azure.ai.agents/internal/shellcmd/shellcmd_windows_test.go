@@ -16,7 +16,7 @@ import (
 func TestRenderCmdRoundTrip(t *testing.T) {
 	t.Parallel()
 	for _, filename := range []string{
-		"staging.json", "prod west.json", "prod(west).json", `O'Brien's templates\azure.yaml`,
+		"staging.json", "prod west.json", "prod(west).json", "=equals.json", `O'Brien's templates\azure.yaml`,
 	} {
 		t.Run(filename, func(t *testing.T) {
 			t.Parallel()

@@ -23,8 +23,7 @@ func Render(args ...string) Hint {
 	var posixOnly bool
 	for i, arg := range args {
 		switch {
-		case !utf8.ValidString(arg), strings.ContainsAny(arg, "\u2028\u2029"),
-			strings.ContainsFunc(arg, unicode.IsControl):
+		case !utf8.ValidString(arg), strings.ContainsFunc(arg, unsafeControlRune):
 			return Hint{}
 		case arg != "" && !strings.ContainsFunc(arg, func(r rune) bool { return !plainRune(r) }):
 			parts[i] = arg
@@ -38,9 +37,13 @@ func Render(args ...string) Hint {
 	return Hint{Line: strings.Join(parts, " "), POSIXOnly: posixOnly}
 }
 
+func unsafeControlRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029'
+}
+
 func plainRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
-		strings.ContainsRune("-_./:+=", r)
+		strings.ContainsRune("-_./:+", r)
 }
 
 func portableDoubleQuoted(arg string) bool {

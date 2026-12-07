@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -245,8 +246,8 @@ func checkDeveloperRBAC(
 				), fmt.Sprintf(
 					"Ask a subscription Owner or User Access Administrator to assign the role:\n"+
 						"az role assignment create --assignee %s --role "+roleAzureAIUser+
-						" --scope %q  # Foundry User (formerly Azure AI User)",
-					principalID, info.ProjectScope,
+						" --scope %s  # Foundry User (formerly Azure AI User)",
+					principalID, shellcmd.SingleQuote(info.ProjectScope),
 				))
 			} else {
 				warn("Foundry User auto-assign failed (non-auth error): "+
@@ -299,9 +300,9 @@ func checkDeveloperRBAC(
 				"      • Foundry Project Manager\n"+
 				"      • Foundry Account Owner\n"+
 				"      az role assignment create --assignee %s "+
-				"--role \"Role Based Access Control Administrator\" --scope %q\n"+
+				"--role \"Role Based Access Control Administrator\" --scope %s\n"+
 				"    Or, if roles are managed externally: AZD_AGENT_SKIP_ROLE_ASSIGNMENTS=true",
-			principalID, info.ProjectScope,
+			principalID, shellcmd.SingleQuote(info.ProjectScope),
 		))
 	} else {
 		fmt.Println("  ✓ Role assignment write on Foundry Project")
@@ -364,8 +365,8 @@ func checkDeveloperRBAC(
 					"      • Container Registry Repository Writer (ABAC push)\n"+
 					"      • Container Registry Repository Contributor (superset of Writer)\n\n"+
 					"      az role assignment create --assignee %s "+
-					"--role \"Container Registry Repository Writer\" --scope %q",
-				principalID, acrResourceID,
+					"--role \"Container Registry Repository Writer\" --scope %s",
+				principalID, shellcmd.SingleQuote(acrResourceID),
 			))
 		} else {
 			warn(fmt.Sprintf(
@@ -378,8 +379,8 @@ func checkDeveloperRBAC(
 					"      • AcrPush (push and pull images)\n"+
 					"      • Container Registry Tasks Contributor (remote build)\n"+
 					"      • Container Registry Repository Contributor (repository operations)\n\n"+
-					"      az role assignment create --assignee %s --role \"AcrPush\" --scope %q",
-				principalID, acrResourceID,
+					"      az role assignment create --assignee %s --role \"AcrPush\" --scope %s",
+				principalID, shellcmd.SingleQuote(acrResourceID),
 			))
 		}
 		return messages, nil

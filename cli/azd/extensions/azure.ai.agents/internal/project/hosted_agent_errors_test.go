@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -106,7 +107,7 @@ func TestHostedAgentCreateErrorResourceValidation(t *testing.T) {
 			require.Contains(t, serviceErr.Suggestion, "container.resources.cpu")
 			require.Contains(t, serviceErr.Suggestion, "container.resources.memory")
 			require.Contains(t, serviceErr.Suggestion, "$ref")
-			require.Contains(t, serviceErr.Suggestion, `azd deploy "my-service"`)
+			require.Contains(t, serviceErr.Suggestion, "azd deploy 'my-service'")
 
 			relayed := azdext.UnwrapError(azdext.WrapError(result))
 			require.Equal(t, serviceErr.Message, azdext.ErrorMessage(relayed))
@@ -122,7 +123,7 @@ func TestHostedAgentCreateErrorResourceValidation(t *testing.T) {
 			require.Contains(t, display, `Foundry rejected the resource configuration for service "my-service"`)
 			require.Contains(t, display, tt.message)
 			require.Contains(t, display, "Suggestion:")
-			require.Contains(t, display, `azd deploy "my-service"`)
+			require.Contains(t, display, "azd deploy 'my-service'")
 		})
 	}
 }
@@ -224,8 +225,18 @@ func TestHostedAgentCreateErrorRetryCommandSafety(t *testing.T) {
 			result := hostedAgentCreateError(original, tt.service, hostedResourceRequest("4", "4Gi"))
 			suggestion := azdext.ErrorSuggestion(azdext.UnwrapError(azdext.WrapError(result)))
 			if tt.safeToCopy {
-				require.Contains(t, suggestion, `retry 'azd deploy "`+tt.service+`"'.`)
+				expectedCmd := "azd deploy '" + tt.service + "'"
+				require.Contains(t, suggestion, "retry `"+expectedCmd+"`.")
+				if shPath, err := exec.LookPath("sh"); err == nil {
+					script := `azd() { printf '%s\n' "$@"; }; ` + expectedCmd
+					// #nosec G204 -- test invokes system sh to verify retry hint parses literally.
+					out, err := exec.CommandContext(t.Context(), shPath, "-c", script).Output()
+					require.NoError(t, err)
+					lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+					require.Equal(t, []string{"deploy", tt.service}, lines)
+				}
 			} else {
+				require.NotContains(t, suggestion, "retry `azd deploy")
 				require.NotContains(t, suggestion, "retry 'azd deploy")
 				require.Contains(t, suggestion, "shell-escaped argument to azd deploy")
 			}

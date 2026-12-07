@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"azureaiagent/internal/project"
@@ -258,6 +260,39 @@ func TestClassifyRBACResult_FailsAndIncludesIdentitiesWhenUnredacted(t *testing.
 		"unredacted mode must not substitute placeholder for the principal id")
 	require.NotContains(t, got.Suggestion, shellSafePlaceholderScope,
 		"unredacted mode must not substitute placeholder for the scope")
+}
+
+func TestClassifyRBACResult_ScopeShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	hostileScope := "/subscriptions/sub/resourceGroups/bob's $(printf INJECTED) `printf INJECTED` rg"
+	got := classifyRBACResult(&project.DeveloperRBACResult{
+		PrincipalID:         "principal-oid",
+		PrincipalDisplay:    "Alice Example",
+		HasSufficientAIRole: false,
+		ProjectScope:        hostileScope,
+		AccountName:         "acct",
+		ProjectName:         "proj",
+	}, true /* unredacted */)
+
+	_, cmdBlock, found := strings.Cut(got.Suggestion, "  az role assignment create ")
+	require.True(t, found, "expected az command in suggestion: %q", got.Suggestion)
+	cmd := "az role assignment create " + cmdBlock
+
+	script := `az() { printf '%s\n' "$@"; }; ` + cmd
+	// #nosec G204 -- test invokes system sh to verify RBAC suggestion parses literally.
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	require.Equal(t, []string{
+		"role", "assignment", "create",
+		"--role", "53ca6127-db72-4b80-b1b0-d745d6d5456d",
+		"--assignee", "principal-oid",
+		"--scope", hostileScope,
+	}, lines)
 }
 
 func TestClassifyRBACResult_FallsBackToGenericDisplayWhenMissing(t *testing.T) {

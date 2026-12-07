@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -254,20 +255,102 @@ func TestCheckDeveloperRBACWarnings(t *testing.T) {
 				} else {
 					assert.Contains(t, suggestion, `--role "AcrPush"`)
 				}
-				assert.Contains(t, suggestion, `--scope "registry-scope"`)
+				assert.Contains(t, suggestion, "--scope 'registry-scope'")
 			}
 			if tt.aiMissing && errors.Is(tt.assignErr, forbidden) {
 				assert.Contains(t, messages[0].Suggestion, "--role "+roleAzureAIUser)
-				assert.Contains(t, messages[0].Suggestion, fmt.Sprintf("--scope %q", rbacTestProjectScope))
+				assert.Contains(t, messages[0].Suggestion, "--scope '"+rbacTestProjectScope+"'")
 			}
 			if tt.roleMissing {
 				for _, message := range messages {
 					if strings.Contains(message.Message, "Role assignment write") {
 						assert.Contains(t, message.Suggestion, `--role "Role Based Access Control Administrator"`)
-						assert.Contains(t, message.Suggestion, fmt.Sprintf("--scope %q", rbacTestProjectScope))
+						assert.Contains(t, message.Suggestion, "--scope '"+rbacTestProjectScope+"'")
 						assert.Contains(t, message.Suggestion, "AZD_AGENT_SKIP_ROLE_ASSIGNMENTS=true")
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestCheckDeveloperRBAC_ScopeShellRoundTrip(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	t.Setenv("AZD_AGENT_SKIP_ROLE_ASSIGNMENTS", "")
+	forbidden := &azcore.ResponseError{StatusCode: http.StatusForbidden}
+	hostileProjectScope := "/subscriptions/sub/resourceGroups/bob's $(printf INJECTED) rg/" +
+		"providers/Microsoft.CognitiveServices/accounts/account/projects/project"
+	hostileACRScope := "/subscriptions/sub/resourceGroups/`printf INJECTED` \"rg\"/" +
+		"providers/Microsoft.ContainerRegistry/registries/reg'1"
+
+	for _, abac := range []bool{false, true} {
+		name := "classic-acr"
+		wantACRRole := "AcrPush"
+		if abac {
+			name = "abac-acr"
+			wantACRRole = "Container Registry Repository Writer"
+		}
+		t.Run(name, func(t *testing.T) {
+			client := newRBACClient(t, &rbacEnvironmentServer{values: map[string]string{
+				"AZURE_AI_PROJECT_ID":               hostileProjectScope,
+				"AZURE_CONTAINER_REGISTRY_ENDPOINT": "registry.azurecr.io",
+			}}, &rbacAccountServer{})
+			ops := developerRBACOperations{
+				hasAnyRoleAssignment: func(
+					context.Context, *azidentity.AzureDeveloperCLICredential, string, []string, string,
+				) (bool, error) {
+					return false, nil
+				},
+				assignRoleToIdentity: func(
+					context.Context, *azidentity.AzureDeveloperCLICredential, string, string, string, string,
+					armauthorization.PrincipalType,
+				) (bool, error) {
+					return false, forbidden
+				},
+				resolveACRInfo: func(
+					context.Context, *azidentity.AzureDeveloperCLICredential, string, string,
+				) (string, bool, error) {
+					return hostileACRScope, abac, nil
+				},
+			}
+
+			messages, err := checkDeveloperRBAC(t.Context(), client, true, ops)
+			require.NoError(t, err)
+			require.Len(t, messages, 3)
+
+			expected := []struct {
+				role  string
+				scope string
+			}{
+				{role: roleAzureAIUser, scope: hostileProjectScope},
+				{role: "Role Based Access Control Administrator", scope: hostileProjectScope},
+				{role: wantACRRole, scope: hostileACRScope},
+			}
+			for i, want := range expected {
+				var cmdLine string
+				for line := range strings.SplitSeq(messages[i].Suggestion, "\n") {
+					trimmed := strings.TrimSpace(line)
+					if strings.HasPrefix(trimmed, "az role assignment create ") {
+						cmdLine = trimmed
+						break
+					}
+				}
+				require.NotEmpty(t, cmdLine, "expected az command in message %d: %q", i, messages[i].Suggestion)
+
+				script := `az() { printf '%s\n' "$@"; }; ` + cmdLine
+				// #nosec G204 -- test invokes system sh to verify RBAC hint parses literally.
+				out, execErr := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+				require.NoError(t, execErr)
+				lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+				assert.Equal(t, []string{
+					"role", "assignment", "create",
+					"--assignee", "principal",
+					"--role", want.role,
+					"--scope", want.scope,
+				}, lines)
 			}
 		})
 	}

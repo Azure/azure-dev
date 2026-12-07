@@ -5,7 +5,7 @@ package cmd
 
 import (
 	"encoding/json"
-	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -108,7 +108,7 @@ func TestMapAgentTemplateToDTO_AzureYamlType(t *testing.T) {
 	require.Equal(t, []string{"featured", "recommended"}, got.Tags)
 	require.True(t, got.Featured)
 	require.True(t, got.Recommended)
-	require.Equal(t, fmt.Sprintf("azd ai agent init -t %q", src), got.InitCommand)
+	require.Equal(t, "azd ai agent init -t '"+src+"'", got.InitCommand)
 }
 
 func TestMapAgentTemplateToDTO_AzdType(t *testing.T) {
@@ -130,7 +130,7 @@ func TestMapAgentTemplateToDTO_AzdType(t *testing.T) {
 	require.Equal(t, src, got.RepoURL)
 	require.False(t, got.Featured)
 	require.False(t, got.Recommended)
-	require.Equal(t, fmt.Sprintf("azd init -t %q", src), got.InitCommand)
+	require.Equal(t, "azd init -t '"+src+"'", got.InitCommand)
 }
 
 func TestMapAgentTemplateToDTO_ManifestUrlAndRepoUrlAreMutuallyExclusive(t *testing.T) {
@@ -387,15 +387,9 @@ func TestBuildTemplateListItems_InitCommandIsReadyToExecute(t *testing.T) {
 }
 
 // TestMapAgentTemplateToDTO_InitCommandQuotesURLs asserts that the source
-// URL/slug is wrapped with Go's %q verb in the generated initCommand. This
-// keeps the URL a single argument under POSIX shells and PowerShell when it
-// contains whitespace or embedded double quotes, so coding agents and
-// copy-paste users do not silently fragment the argument list.
-//
-// The catalog is trusted upstream, so this is not a hardening boundary
-// against untrusted input -- %q does not neutralize shell expansion of `$`
-// or backticks. Cases below cover the tokenizer hazards we actually expect
-// to see in upstream catalog data.
+// URL/slug is wrapped with POSIX single-quoting in the generated initCommand
+// so whitespace, quotes, `$`, backticks, and non-ASCII characters remain
+// literal when pasted into a POSIX shell.
 func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 	t.Parallel()
 
@@ -411,7 +405,7 @@ func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 				TemplateType:  "extension.ai.agent",
 				ExtensionTags: nil,
 			},
-			want: `azd ai agent init -t "https://example.com/path with space/azure.yaml"`,
+			want: "azd ai agent init -t 'https://example.com/path with space/azure.yaml'",
 		},
 		{
 			name: "azure.yaml type quotes a clean URL too",
@@ -420,7 +414,7 @@ func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 				TemplateType:  "extension.ai.agent",
 				ExtensionTags: nil,
 			},
-			want: `azd ai agent init -t "https://example.com/clean/azure.yaml"`,
+			want: "azd ai agent init -t 'https://example.com/clean/azure.yaml'",
 		},
 		{
 			name: "azd type quotes the repo slug",
@@ -429,16 +423,25 @@ func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 				TemplateType:  "azd.template",
 				ExtensionTags: nil,
 			},
-			want: `azd init -t "Azure-Samples/some thing"`,
+			want: "azd init -t 'Azure-Samples/some thing'",
 		},
 		{
-			name: "embedded double quotes are escaped via %q",
+			name: "embedded double quotes stay literal inside single quotes",
 			in: AgentTemplate{
 				Source:        `https://x/y "evil" path/azure.yaml`,
 				TemplateType:  "extension.ai.agent",
 				ExtensionTags: nil,
 			},
-			want: fmt.Sprintf(`azd ai agent init -t %q`, `https://x/y "evil" path/azure.yaml`),
+			want: `azd ai agent init -t 'https://x/y "evil" path/azure.yaml'`,
+		},
+		{
+			name: "embedded single quotes, dollar, and backticks are shell-safe",
+			in: AgentTemplate{
+				Source:        "https://x/bob's $(id) `id`/azure.yaml",
+				TemplateType:  "extension.ai.agent",
+				ExtensionTags: nil,
+			},
+			want: `azd ai agent init -t 'https://x/bob'\''s $(id) ` + "`id`/azure.yaml'",
 		},
 	}
 
@@ -447,5 +450,58 @@ func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 			got := mapAgentTemplateToDTO(tc.in)
 			require.Equal(t, tc.want, got.InitCommand)
 		})
+	}
+}
+
+func TestMapAgentTemplateToDTO_InitCommandShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	for _, tmplType := range []struct {
+		name         string
+		templateType string
+		sources      []string
+		wantPrefix   []string
+	}{
+		{
+			name:         "azure.yaml",
+			templateType: "extension.ai.agent",
+			sources: []string{
+				"https://example.com/path with space/azure.yaml",
+				"https://example.com/$(printf INJECTED)/`printf INJECTED`/azure.yaml",
+				`https://example.com/bob's "agent"/café/azure.yaml`,
+			},
+			wantPrefix: []string{"ai", "agent", "init", "-t"},
+		},
+		{
+			name:         "azd",
+			templateType: "azd.template",
+			sources: []string{
+				"Azure-Samples/path with space",
+				"https://example.com/$(printf INJECTED)/`printf INJECTED`/repo",
+				`Azure-Samples/bob's "agent"/café`,
+			},
+			wantPrefix: []string{"init", "-t"},
+		},
+	} {
+		for _, src := range tmplType.sources {
+			t.Run(tmplType.name+"/"+src, func(t *testing.T) {
+				t.Parallel()
+				got := mapAgentTemplateToDTO(AgentTemplate{
+					Source:       src,
+					TemplateType: tmplType.templateType,
+				})
+				require.NotEmpty(t, got.InitCommand)
+				script := `azd() { printf '%s\n' "$@"; }; ` + got.InitCommand
+				// #nosec G204 -- test invokes system sh to verify InitCommand parses literally.
+				out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+				require.NoError(t, err)
+				lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+				want := append(append([]string(nil), tmplType.wantPrefix...), src)
+				require.Equal(t, want, lines)
+			})
+		}
 	}
 }

@@ -238,11 +238,40 @@ func TestResolveAfterInit_QualifiesExplicitEnvironment(t *testing.T) {
 	out := ResolveAfterInit(state, nil)
 	require.Len(t, out, 3)
 	assert.Equal(t,
-		`azd --environment "prod west" env set AZURE_SUBSCRIPTION_ID <value>`,
+		"azd --environment 'prod west' env set AZURE_SUBSCRIPTION_ID <value>",
 		out[0].Command,
 	)
-	assert.Equal(t, `azd --environment "prod west" provision`, out[1].Command)
-	assert.Equal(t, `azd --environment "prod west" deploy`, out[2].Command)
+	assert.Equal(t, "azd --environment 'prod west' provision", out[1].Command)
+	assert.Equal(t, "azd --environment 'prod west' deploy", out[2].Command)
+}
+
+func TestQualifyCommandEnvironmentShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	envNames := []string{
+		"prod west",
+		"env-$(printf INJECTED)",
+		"env-`printf INJECTED`",
+		`bob's "env"`,
+		"café-env",
+	}
+	for _, envName := range envNames {
+		t.Run(envName, func(t *testing.T) {
+			t.Parallel()
+			cmd := qualifyCommandEnvironment("azd deploy", envName)
+			require.True(t, strings.HasPrefix(cmd, "azd --environment "))
+
+			script := `azd() { printf '%s\n' "$@"; }; ` + cmd
+			// #nosec G204 -- test invokes system sh to verify shell-safe quoting round-trips literally.
+			out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+			require.NoError(t, err)
+			lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+			assert.Equal(t, []string{"--environment", envName, "deploy"}, lines)
+		})
+	}
 }
 
 func TestResolveAfterInit_NilState(t *testing.T) {

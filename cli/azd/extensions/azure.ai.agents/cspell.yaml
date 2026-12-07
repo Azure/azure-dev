@@ -26,6 +26,7 @@ words:
   - evaluatorgen
   - lookback
   - optconfig
+  - shellcmd
   - signup
   # Terms
   - Reprompt

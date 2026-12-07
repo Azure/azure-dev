@@ -13,6 +13,7 @@ import (
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/envkey"
 	"azureaiagent/internal/pkg/servicekey"
+	"azureaiagent/internal/shellcmd"
 )
 
 const promptSkillsDirName = "skills"
@@ -256,9 +257,9 @@ func resolveSkillMarkers(skills []string, projectEndpoint string, env map[string
 				exterrors.CodeFoundryDependencyNotReady,
 				fmt.Sprintf("skill %q has not been published (%s is not set)", name, versionKey),
 				fmt.Sprintf(
-					"run 'azd deploy %q' or 'azd deploy --all' to publish the skill, or add an %s service "+
-						"named %q with 'azd ai skill add %s ...' and list %q in the agent service's uses:",
-					name, foundrySkillHost, name, name, name,
+					"run `azd deploy %s` or `azd deploy --all` to publish the skill, or add an %s service "+
+						"named %q with `azd ai skill add %s ...` and list %q in the agent service's uses:",
+					shellcmd.SingleQuote(name), foundrySkillHost, name, name, name,
 				),
 			)
 		}

@@ -21,6 +21,7 @@ import (
 	"azureaiagent/internal/pkg/paths"
 	"azureaiagent/internal/pkg/projectconfig"
 	projectpkg "azureaiagent/internal/project"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
@@ -671,7 +672,7 @@ func validateAgentServiceAddProjectFlag(
 				requested,
 				projectServiceName,
 			),
-			fmt.Sprintf("use --project %q or omit --project", projectServiceName),
+			fmt.Sprintf("use --project %s or omit --project", shellcmd.SingleQuote(projectServiceName)),
 		)
 	}
 	return nil

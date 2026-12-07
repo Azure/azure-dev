@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"azureaiagent/internal/pkg/agents/optimize_api"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 )
@@ -308,12 +309,14 @@ func printSkillOptimizeCandidate(out io.Writer, jobID string, candidate optimize
 	for _, file := range candidate.Files {
 		fmt.Fprintf(out, "\n  File: %s (%s, %d bytes)\n",
 			optimizeTerminalText(file.Path), optimizeTerminalText(file.Type), file.SizeInBytes)
-		// Only suggest commands when Go quoting is also literal in common shells.
+		// Only suggest commands when values are safe and literal in common shells.
 		if skillDownloadArgumentPattern.MatchString(jobID) &&
 			skillDownloadArgumentPattern.MatchString(candidate.CandidateID) &&
 			skillDownloadArgumentPattern.MatchString(file.Path) {
-			fmt.Fprintf(out, "    azd ai agent optimize download %q --candidate %q --file %q\n",
-				jobID, candidate.CandidateID, file.Path)
+			fmt.Fprintf(out, "    azd ai agent optimize download %s --candidate %s --file %s\n",
+				shellcmd.SingleQuote(jobID),
+				shellcmd.SingleQuote(candidate.CandidateID),
+				shellcmd.SingleQuote(file.Path))
 		} else {
 			fmt.Fprintln(out, "    Use 'azd ai agent optimize download --help' for download options.")
 		}

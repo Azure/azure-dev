@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"azureaiagent/internal/pkg/servicekey"
+	"azureaiagent/internal/shellcmd"
 )
 
 const (
@@ -580,7 +581,11 @@ func qualifyCommandEnvironment(command, environmentName string) string {
 	if environmentName == "" || !strings.HasPrefix(command, "azd ") {
 		return command
 	}
-	return fmt.Sprintf("azd --environment %q %s", environmentName, strings.TrimPrefix(command, "azd "))
+	return fmt.Sprintf(
+		"azd --environment %s %s",
+		shellEscapeSingleQuoted(environmentName),
+		strings.TrimPrefix(command, "azd "),
+	)
 }
 
 // runFollowUpDescription picks the description for the
@@ -1180,5 +1185,5 @@ func localA2AInvokeCommand(state *State, serviceName string) string {
 // single-quoted string is represented by two consecutive apostrophes
 // instead. The suggestions are otherwise portable.
 func shellEscapeSingleQuoted(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return shellcmd.SingleQuote(s)
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
@@ -89,13 +90,11 @@ type TemplateListItem struct {
 	// `azd init -t <RepoURL>` -- note that the agent extension must be run
 	// separately after the core init completes.
 	//
-	// The URL segment is quoted with Go's %q verb so whitespace, embedded
-	// double quotes, and similar tokenizer-breaking characters survive a
-	// copy/paste into a POSIX or PowerShell prompt. The catalog is trusted
-	// (curated upstream), so this is not a hardening boundary against
-	// untrusted input; %q does NOT neutralize shell expansion of `$` or
-	// backticks. Coding agents that prefer pre-tokenized argv should reach
-	// for ManifestURL/RepoURL directly and skip InitCommand.
+	// The URL segment is wrapped with POSIX single-quoting (shellcmd.SingleQuote)
+	// so whitespace, quotes, `$`, backticks, and non-ASCII characters survive a
+	// copy/paste into a POSIX shell without expansion. Coding agents that prefer
+	// pre-tokenized argv should reach for ManifestURL/RepoURL directly and skip
+	// InitCommand.
 	InitCommand string `json:"initCommand"`
 }
 
@@ -296,10 +295,10 @@ func mapAgentTemplateToDTO(t AgentTemplate) TemplateListItem {
 	switch effective {
 	case TemplateTypeAzureYaml:
 		item.ManifestURL = t.Source
-		item.InitCommand = fmt.Sprintf("azd ai agent init -t %q", t.Source)
+		item.InitCommand = fmt.Sprintf("azd ai agent init -t %s", shellcmd.SingleQuote(t.Source))
 	case TemplateTypeAzd:
 		item.RepoURL = t.Source
-		item.InitCommand = fmt.Sprintf("azd init -t %q", t.Source)
+		item.InitCommand = fmt.Sprintf("azd init -t %s", shellcmd.SingleQuote(t.Source))
 	}
 
 	return item

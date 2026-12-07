@@ -26,6 +26,7 @@ import (
 	"azureaiagent/internal/featureflags"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/useragent"
+	"azureaiagent/internal/shellcmd"
 	"azureaiagent/internal/telemetry"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -1022,7 +1023,7 @@ func (a *InvokeAction) resolveDeployedProtocol(
 			fmt.Sprintf(
 				"wait for the deployment to finish, run `azd deploy %s` "+
 					"to refresh protocol metadata, or pass --protocol explicitly",
-				strconv.Quote(rc.serviceName),
+				shellcmd.SingleQuote(rc.serviceName),
 			),
 		)
 	}
@@ -1035,7 +1036,7 @@ func (a *InvokeAction) resolveDeployedProtocol(
 			),
 			fmt.Sprintf(
 				"run `azd deploy %s` to refresh protocol metadata, or pass --protocol explicitly",
-				strconv.Quote(rc.serviceName),
+				shellcmd.SingleQuote(rc.serviceName),
 			),
 		)
 	}

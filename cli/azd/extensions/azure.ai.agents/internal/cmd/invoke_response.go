@@ -21,6 +21,7 @@ import (
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/useragent"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
@@ -90,14 +91,14 @@ func buildResponsesRequestBody(message, sessionID, conversationID string, backgr
 func (a *InvokeAction) responseLifecycleCommand(
 	rc *remoteContext, id string, operation invocationOperation,
 ) string {
-	command := fmt.Sprintf("azd ai agent invocations %s --id %q", operation, id)
+	command := fmt.Sprintf("azd ai agent invocations %s --id %s", operation, shellcmd.SingleQuote(id))
 	if a.endpoint != nil {
 		endpoint := buildResponsesURL(a.endpoint.ProjectEndpoint, a.endpoint.AgentName, a.endpoint.APIVersion)
-		return command + fmt.Sprintf(" --agent-endpoint %q", endpoint)
+		return command + fmt.Sprintf(" --agent-endpoint %s", shellcmd.SingleQuote(endpoint))
 	}
 	command += " --protocol responses"
 	if name := rc.nextStepName(); name != "" {
-		command += fmt.Sprintf(" --agent-name %q", name)
+		command += fmt.Sprintf(" --agent-name %s", shellcmd.SingleQuote(name))
 	}
 	return command
 }

@@ -14,6 +14,7 @@ import (
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/envkey"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
@@ -306,9 +307,9 @@ func foundryDependenciesError(
 	if requiresDeploy && len(configurationFixes) == 0 && !requiresMigration &&
 		len(failures) == 1 && serviceExists(services, failures[0].name) {
 		actions = append(actions, fmt.Sprintf(
-			"run 'azd deploy %s' or 'azd deploy --all', then retry 'azd deploy %s'",
-			strconv.Quote(failures[0].name),
-			strconv.Quote(agent.GetName()),
+			"run `azd deploy %s` or `azd deploy --all`, then retry `azd deploy %s`",
+			shellcmd.SingleQuote(failures[0].name),
+			shellcmd.SingleQuote(agent.GetName()),
 		))
 	} else if requiresDeploy || requiresMigration {
 		actions = append(actions, "run 'azd deploy --all'")
@@ -317,7 +318,7 @@ func foundryDependenciesError(
 		actions = append(actions, "run 'azd deploy --all'")
 	}
 	suggestion := strings.Join(actions, ", then ")
-	if !strings.Contains(suggestion, "retry 'azd deploy") {
+	if !strings.Contains(suggestion, "retry `azd deploy") {
 		suggestion += ", then retry the agent deployment"
 	}
 
@@ -511,8 +512,8 @@ func resolveHostedVoiceTarget(
 	}
 	if name == "" || version == "" || projectEndpoint == "" {
 		return nil, fmt.Errorf(
-			"hosted voice target service %q is not deployed; run 'azd deploy %s' or 'azd deploy --all'",
-			targetServiceName, strconv.Quote(targetServiceName))
+			"hosted voice target service %q is not deployed; run `azd deploy %s` or `azd deploy --all`",
+			targetServiceName, shellcmd.SingleQuote(targetServiceName))
 	}
 	if !sameProjectEndpoint(projectEndpoint, env["FOUNDRY_PROJECT_ENDPOINT"]) {
 		return nil, fmt.Errorf(

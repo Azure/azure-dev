@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"azureaiagent/internal/pkg/agents/optimize_api"
@@ -35,10 +37,62 @@ func TestWarnBaselineAdvancementFailure(t *testing.T) {
 	assert.Contains(
 		t,
 		output.String(),
-		"azd ai agent optimize apply --agent \"my-agent\" --candidate \"cand-123\"",
+		"azd ai agent optimize apply --agent 'my-agent' --candidate 'cand-123'",
 	)
-	assert.Contains(t, output.String(), "azd deploy \"my-agent\"")
+	assert.Contains(t, output.String(), "azd deploy 'my-agent'")
 	assert.Contains(t, output.String(), assert.AnError.Error())
+}
+
+func TestWarnBaselineAdvancementFailureShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	serviceName := `bob's $(printf INJECTED) "agent"`
+	candidateID := "cand `printf INJECTED` 'v2'"
+	var output bytes.Buffer
+	warnBaselineAdvancementFailure(&output, serviceName, candidateID, assert.AnError)
+
+	var applyCmd, deployCmd string
+	for line := range strings.SplitSeq(output.String(), "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, "azd ai agent optimize apply "):
+			applyCmd = trimmed
+		case strings.HasPrefix(trimmed, "azd deploy "):
+			deployCmd = trimmed
+		}
+	}
+	require.NotEmpty(t, applyCmd)
+	require.NotEmpty(t, deployCmd)
+
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		want []string
+	}{
+		{
+			name: "optimize apply",
+			cmd:  applyCmd,
+			want: []string{"ai", "agent", "optimize", "apply", "--agent", serviceName, "--candidate", candidateID},
+		},
+		{
+			name: "deploy",
+			cmd:  deployCmd,
+			want: []string{"deploy", serviceName},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			script := `azd() { printf '%s\n' "$@"; }; ` + tc.cmd
+			// #nosec G204 -- test invokes system sh to verify command hint parses literally.
+			out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+			require.NoError(t, err)
+			lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+			assert.Equal(t, tc.want, lines)
+		})
+	}
 }
 
 func TestFormatCandidateRowWithoutEvaluation(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -829,6 +830,34 @@ func TestAgentServiceAddCommand_RequiresFileBeforeCreatingClient(t *testing.T) {
 	)
 	require.ErrorContains(t, err, `required flag(s) "file" not set`)
 	assert.Zero(t, clientFactoryCalls)
+}
+
+func TestValidateAgentServiceAddProject_SuggestionShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	projectName := `bob's $(printf INJECTED) ` + "`printf INJECTED`" + ` "project"`
+	services := map[string]*azdext.ServiceConfig{
+		projectName: {Name: projectName, Host: "azure.ai.project"},
+	}
+
+	err := validateAgentServiceAddProjectFlag("other", true, services)
+	require.Error(t, err)
+	localErr, ok := errors.AsType[*azdext.LocalError](err)
+	require.True(t, ok)
+
+	_, rest, found := strings.Cut(localErr.Suggestion, "use --project ")
+	require.True(t, found, "expected --project hint in suggestion: %q", localErr.Suggestion)
+	quotedProject, _, found := strings.Cut(rest, " or omit --project")
+	require.True(t, found, "expected suffix in suggestion: %q", localErr.Suggestion)
+
+	script := "set -- " + quotedProject + `; printf '%d:%s' "$#" "$1"`
+	// #nosec G204 -- test invokes system sh to verify --project suggestion parses literally.
+	out, execErr := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+	require.NoError(t, execErr)
+	assert.Equal(t, "1:"+projectName, string(out))
 }
 
 func TestAgentServiceAddCommand_PreservesCancellationAndRPCFailures(t *testing.T) {

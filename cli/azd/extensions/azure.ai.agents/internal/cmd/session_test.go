@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -445,6 +446,35 @@ func TestPrintSessionListTable_Empty(t *testing.T) {
 
 	err := printSessionListTable(result)
 	require.NoError(t, err)
+}
+
+func TestPrintSessionListTable_PaginationTokenShellRoundTrip(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	token := `tok $(printf INJECTED) ` + "`printf INJECTED`" + ` 'single' "double"`
+	result := &agent_api.SessionListResult{
+		Data:            []agent_api.AgentSessionResource{{AgentSessionID: "session-1"}},
+		PaginationToken: &token,
+	}
+
+	var printErr error
+	output := withCapturedStdout(t, func() {
+		printErr = printSessionListTable(result)
+	})
+	require.NoError(t, printErr)
+
+	_, rest, found := strings.Cut(output, "Use --pagination-token ")
+	require.True(t, found, "expected pagination hint in output: %q", output)
+	quotedToken, _, found := strings.Cut(rest, " to fetch the next page.")
+	require.True(t, found, "expected suffix in pagination hint: %q", output)
+
+	script := "set -- " + quotedToken + `; printf '%d:%s' "$#" "$1"`
+	// #nosec G204 -- test invokes system sh to verify pagination token parses literally.
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+	require.NoError(t, err)
+	assert.Equal(t, "1:"+token, string(out))
 }
 
 // ---------------------------------------------------------------------------

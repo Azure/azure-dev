@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"azureaiagent/internal/project"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
@@ -375,8 +376,8 @@ func classifyRBACResult(res *project.DeveloperRBACResult, unredacted bool) Resul
 				"  az role assignment create \\\n"+
 				"    --role 53ca6127-db72-4b80-b1b0-d745d6d5456d \\\n"+
 				"    --assignee %s \\\n"+
-				"    --scope %q",
-			principalArg, scopeArg),
+				"    --scope %s",
+			principalArg, shellcmd.SingleQuote(scopeArg)),
 		Links:   []string{rbacLearnLink},
 		Details: details,
 	}

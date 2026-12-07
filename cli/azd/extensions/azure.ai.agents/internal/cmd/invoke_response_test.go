@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -50,17 +51,17 @@ func TestResponseLifecycleCommand(t *testing.T) {
 	}{
 		{
 			name: "project follow retains accepted identity",
-			want: `azd ai agent invocations follow --id "resp_test" --protocol responses --agent-name "resp-test"`,
+			want: "azd ai agent invocations follow --id 'resp_test' --protocol responses --agent-name 'resp-test'",
 		},
 		{
 			name: "endpoint mode retains targeting", endpoint: endpoint,
-			want: `azd ai agent invocations follow --id "resp_test" --agent-endpoint "` + endpoint + `"`,
+			want: "azd ai agent invocations follow --id 'resp_test' --agent-endpoint '" + endpoint + "'",
 		},
 		{
 			name: "endpoint credentials are not disclosed",
 			endpoint: strings.Replace(endpoint, "https://", "https://private-user:private-password@", 1) +
 				"&sig=private-signature&token=private-token#private-fragment",
-			want: `azd ai agent invocations follow --id "resp_test" --agent-endpoint "` + endpoint + `"`,
+			want: "azd ai agent invocations follow --id 'resp_test' --agent-endpoint '" + endpoint + "'",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,6 +75,62 @@ func TestResponseLifecycleCommand(t *testing.T) {
 			assert.Equal(t, tt.want, action.responseLifecycleCommand(rc, "resp_test", invocationFollow))
 			assert.Equal(t, strings.Replace(tt.want, "invocations follow", "invocations show", 1),
 				action.responseLifecycleCommand(rc, "resp_test", invocationShow))
+		})
+	}
+}
+
+func TestResponseLifecycleCommandShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	hostileID := `resp $(printf INJECTED) 'quote' "dq"`
+	hostileAgent := "bob's `printf INJECTED` agent"
+	hostileEndpoint := &parsedAgentEndpoint{
+		ProjectEndpoint: "https://example.services.ai.azure.com/api/projects/p'1",
+		AgentName:       "agent$(id)",
+		APIVersion:      "v1",
+	}
+
+	for _, tc := range []struct {
+		name   string
+		action *InvokeAction
+		rc     *remoteContext
+		want   []string
+	}{
+		{
+			name:   "project mode",
+			action: &InvokeAction{flags: &invokeFlags{}},
+			rc:     &remoteContext{serviceName: hostileAgent},
+			want: []string{
+				"ai", "agent", "invocations", "follow",
+				"--id", hostileID, "--protocol", "responses", "--agent-name", hostileAgent,
+			},
+		},
+		{
+			name:   "endpoint mode",
+			action: &InvokeAction{flags: &invokeFlags{}, endpoint: hostileEndpoint},
+			rc:     &remoteContext{},
+			want: []string{
+				"ai", "agent", "invocations", "follow", "--id", hostileID, "--agent-endpoint",
+				buildResponsesURL(
+					hostileEndpoint.ProjectEndpoint,
+					hostileEndpoint.AgentName,
+					hostileEndpoint.APIVersion,
+				),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := tc.action.responseLifecycleCommand(tc.rc, hostileID, invocationFollow)
+			script := `azd() { printf '%s\n' "$@"; }; ` + cmd
+			// #nosec G204 -- test invokes system sh to verify command guidance parses literally.
+			out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+			require.NoError(t, err)
+			lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+			assert.Equal(t, tc.want, lines)
 		})
 	}
 }
@@ -186,7 +243,7 @@ func TestResponsesRemoteNoWaitSaveFailurePrintsRecovery(t *testing.T) {
 	output := withCapturedStdout(t, func() { invokeErr = action.responsesRemote(t.Context()) })
 	require.ErrorContains(t, invokeErr, "parse agent state")
 	assert.Contains(t, output, "Next:\n  "+
-		`azd ai agent invocations follow --id "resp_accepted" --protocol responses --agent-name "resp-test"`)
+		"azd ai agent invocations follow --id 'resp_accepted' --protocol responses --agent-name 'resp-test'")
 	assert.NotContains(t, output, "must not render")
 	assert.Equal(t, []string{"POST"}, methods)
 }

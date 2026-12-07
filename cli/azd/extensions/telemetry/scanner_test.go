@@ -59,7 +59,7 @@ func TestScanFoldsSamePackageConstantKeys(t *testing.T) {
 	root := t.TempDir()
 	writeExtensionSource(t, root, "contoso.agent/internal/telemetry/events.go", `package telemetry
 
-import foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+import foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 
 const routeAttribute = "route"
 

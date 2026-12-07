@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type recordingClient struct {
@@ -163,7 +165,7 @@ func TestReporterLogsStatusWithoutSensitiveDetails(t *testing.T) {
 	t.Parallel()
 
 	var logs bytes.Buffer
-	client := &recordingClient{err: errors.New("secret transport detail")}
+	client := &recordingClient{err: status.Error(codes.InvalidArgument, "secret transport detail")}
 	reporter := NewReporter(client, &Options{Logger: azdext.NewLogger(
 		"test",
 		azdext.LoggerOptions{Debug: true, Writer: &logs},
@@ -174,6 +176,8 @@ func TestReporterLogsStatusWithoutSensitiveDetails(t *testing.T) {
 	})
 
 	assert.True(t, strings.Contains(logs.String(), "resource.created"))
+	assert.Contains(t, logs.String(), "code=InvalidArgument")
+	assert.Equal(t, 1, strings.Count(logs.String(), "telemetry event was not reported"))
 	assert.NotContains(t, logs.String(), "customer-secret")
 	assert.NotContains(t, logs.String(), "secret transport detail")
 }

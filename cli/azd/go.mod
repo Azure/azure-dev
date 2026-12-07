@@ -38,6 +38,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/adam-lavrik/go-imath v0.0.0-20210910152346-265a42a96f0b
+	github.com/azure/azure-dev/cli/shared/foundry v0.2.1
 	github.com/benbjohnson/clock v1.3.5
 	github.com/blang/semver/v4 v4.0.0
 	github.com/bmatcuk/doublestar/v4 v4.10.3

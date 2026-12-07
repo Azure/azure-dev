@@ -74,8 +74,10 @@ identity fields — a key of `extension.id` is recorded as `ext.extension.id`.
 
 ## Reporting an event
 
-Microsoft Foundry extensions should use the shared reporter in
-`pkg/foundry/telemetry` instead of calling the generated gRPC client directly:
+Microsoft Foundry extensions can use the azd SDK adapter in
+`pkg/foundry/telemetry` instead of calling the generated gRPC client directly.
+The adapter delegates reporting to the standalone `cli/shared/foundry/telemetry`
+package and keeps azd-specific gRPC status logging at the transport boundary:
 
 ```go
 import "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
@@ -97,6 +99,10 @@ It never logs attribute values or raw transport error details. Each Foundry
 extension should keep its approved event builders and bounded value types in
 the extension that owns those product semantics, and declare each attribute in
 the shared field inventory.
+
+The first-party governance scanner recognizes `Event` literals from both the
+azd SDK adapter and the standalone shared package. The same static attribute
+key and field declaration rules apply to both.
 
 Other extension families can call the generated client directly until they
 have an appropriate shared package:

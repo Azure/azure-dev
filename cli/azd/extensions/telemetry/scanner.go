@@ -15,16 +15,17 @@ import (
 	"strings"
 )
 
-// Well-known azd packages whose telemetry payload types first-party extensions
+// Well-known packages whose telemetry payload types first-party extensions
 // construct. An extension records usage by building one of these payloads and
 // handing it to the azd host, so every emitted attribute key lives inside a
 // payload composite literal.
 const (
-	azdextPackagePath           = "github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	azdextV1BetaPackagePath     = "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
-	foundryTelemetryPackagePath = "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
-	tracingFieldsPackagePath    = "github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
-	otelAttributePackagePath    = "go.opentelemetry.io/otel/attribute"
+	azdextPackagePath                 = "github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	azdextV1BetaPackagePath           = "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
+	legacyFoundryTelemetryPackagePath = "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	sharedFoundryTelemetryPackagePath = "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
+	tracingFieldsPackagePath          = "github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
+	otelAttributePackagePath          = "go.opentelemetry.io/otel/attribute"
 )
 
 // telemetryUsage is one attribute key discovered inside a telemetry payload literal.
@@ -324,7 +325,7 @@ func isTelemetryPayloadType(expression ast.Expr, source *sourceFile) bool {
 func telemetryPayloadName(importPath, typeName string) bool {
 	switch typeName {
 	case "Event":
-		return importPath == foundryTelemetryPackagePath
+		return importPath == legacyFoundryTelemetryPackagePath || importPath == sharedFoundryTelemetryPackagePath
 	case "ReportUsageRequest":
 		return importPath == azdextPackagePath || importPath == azdextV1BetaPackagePath
 	}

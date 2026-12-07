@@ -6,16 +6,15 @@ package telemetry
 
 import (
 	"context"
-	"maps"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/status"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	contracts "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/status"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 )
-
-const defaultReportTimeout = time.Second
 
 // Event is an extension-owned usage event.
 type Event struct {
@@ -44,48 +43,42 @@ type Options struct {
 }
 
 type reporter struct {
-	client  Client
-	timeout time.Duration
-	logger  *azdext.Logger
+	shared foundryTelemetry.Reporter
 }
 
 // NewReporter creates a best-effort usage reporter backed by the azd host.
 func NewReporter(client Client, options *Options) Reporter {
-	timeout := defaultReportTimeout
-	logger := azdext.NewLogger("foundry.telemetry")
-	if options != nil {
-		if options.Timeout > 0 {
-			timeout = options.Timeout
-		}
-		if options.Logger != nil {
-			logger = options.Logger
-		}
+	if client == nil {
+		return &reporter{shared: foundryTelemetry.NewReporter(nil, nil)}
 	}
 
-	return &reporter{client: client, timeout: timeout, logger: logger}
+	var timeout time.Duration
+	var logger *azdext.Logger
+	if options != nil {
+		timeout = options.Timeout
+		logger = options.Logger
+	}
+	if logger == nil {
+		logger = azdext.NewLogger("foundry.telemetry")
+	}
+
+	send := func(ctx context.Context, event foundryTelemetry.Event) error {
+		response, err := client.ReportUsage(ctx, &contracts.ReportUsageRequest{
+			EventName:  event.Name,
+			Attributes: event.Attributes,
+		})
+		if err != nil {
+			logger.Debug("telemetry event was not reported", "event", event.Name, "code", status.Code(err).String())
+			return err
+		}
+		if response == nil {
+			logger.Debug("telemetry event returned an empty response", "event", event.Name)
+		}
+		return nil
+	}
+	return &reporter{shared: foundryTelemetry.NewReporter(send, &foundryTelemetry.Options{Timeout: timeout})}
 }
 
 func (r *reporter) Report(ctx context.Context, event Event) {
-	if r.client == nil {
-		return
-	}
-
-	reportCtx, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
-
-	response, err := r.client.ReportUsage(reportCtx, &contracts.ReportUsageRequest{
-		EventName:  event.Name,
-		Attributes: maps.Clone(event.Attributes),
-	})
-	if err != nil {
-		r.logger.Debug(
-			"telemetry event was not reported",
-			"event", event.Name,
-			"code", status.Code(err).String(),
-		)
-		return
-	}
-	if response == nil {
-		r.logger.Debug("telemetry event returned an empty response", "event", event.Name)
-	}
+	r.shared.Report(ctx, foundryTelemetry.Event(event))
 }

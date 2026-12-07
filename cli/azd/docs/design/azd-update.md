@@ -416,7 +416,7 @@ These codes are integrated into azd's `MapError` pipeline, so update failures sh
 
 ### 8. Feature Stage (Beta)
 
-The update command is listed as **Beta** in [`feature-stages.md`](../feature-stages.md).
+The update command is listed as **Beta** in [Feature Status](../../../../docs/reference/feature-status.md).
 
 - `azd update` works without needing any config toggle.
 - On first use, when no `updates.*` configuration exists, a notice is displayed and a default channel is persisted so the notice only appears once.

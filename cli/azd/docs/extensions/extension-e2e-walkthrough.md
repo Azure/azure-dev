@@ -8,6 +8,10 @@ walkthrough creates a **resource-tagging** extension that:
 3. Hooks into the `postprovision` lifecycle event to auto-tag resources.
 4. Uses `MCPSecurityPolicy` to validate user-supplied URLs.
 
+> [!NOTE]
+> This walkthrough is an end-to-end example. For the getting-started path, design guidance, and publishing steps,
+> start with [Creating an extension](../../../../docs/guides/creating-an-extension.md).
+
 > **Prerequisites:**
 >
 > - Go ≥ 1.22

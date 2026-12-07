@@ -1,6 +1,12 @@
 # Environment Variables
 
-Environment variables that configure Azure Developer CLI behavior. These can be set in your shell, CI/CD pipeline, or `.env` files.
+Summary of commonly used environment variables that configure Azure Developer CLI behavior. These can be set in your shell, CI/CD pipeline, or `.env` files.
+
+> [!IMPORTANT]
+> The canonical reference is [cli/azd/docs/environment-variables.md](../../cli/azd/docs/environment-variables.md).
+> It lists every variable that core azd reads, with accepted values and full behavior. This page is a curated summary;
+> when the two differ, the canonical reference wins. Add new variables there first, and add them here only when they are
+> useful to most readers. Document extension-only variables in the extension's own documentation.
 
 ## Feature Flags
 
@@ -74,4 +80,4 @@ For details on the external authentication protocol, see [cli/azd/docs/external-
 
 ## See Also
 
-For the full reference with implementation details, see [cli/azd/docs/environment-variables.md](../../cli/azd/docs/environment-variables.md).
+For the canonical reference with every variable and full implementation details, see [cli/azd/docs/environment-variables.md](../../cli/azd/docs/environment-variables.md).

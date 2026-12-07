@@ -2,6 +2,10 @@
 
 Comprehensive reference of environment variables used by `azd`.
 
+This is the canonical environment-variable reference. The contributor docs keep a curated summary in
+[docs/reference/environment-variables.md](../../../docs/reference/environment-variables.md) that links here; update this
+page first when adding or changing a variable.
+
 For environment variables that accept a boolean, the values `1, t, T, TRUE, true, True` are accepted
 as "true"; the values `0, f, F, FALSE, false, False` are all accepted as "false".
 

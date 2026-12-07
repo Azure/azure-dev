@@ -10,6 +10,19 @@
 
 Changing collection? Start with the [privacy review checklist](../specs/metrics-audit/privacy-review-checklist.md).
 
+## How this page relates to the telemetry schema
+
+azd has two telemetry reference pages with distinct roles:
+
+- **This page** is the consumer reference. It explains the emitted data shape, how events and fields appear in
+  Application Insights, feature-to-telemetry mappings, and data nuances to account for when analyzing telemetry.
+- The [telemetry schema](../specs/metrics-audit/telemetry-schema.md) is the contributor reference and source of truth
+  for event and field definitions, data classifications, purposes, hashing rules, and declaration contracts.
+
+Where event or field information overlaps, the telemetry schema is authoritative. Its definitions come from
+`cli/azd/internal/tracing/events` and `cli/azd/internal/tracing/fields`. Update the schema first when you add or
+change an event or field, then update this page if the change affects how data is consumed.
+
 ## Data Shape
 
 Microsoft-bound azd telemetry is emitted as Application Insights `RequestData` envelopes. Each command execution
@@ -992,5 +1005,5 @@ How to find telemetry for a given feature area. Start here if you know the featu
 
 - [Architecture](../architecture/telemetry.md) — End-to-end telemetry flow
 - [Feature Telemetry Guide](../guides/feature-telemetry.md) — How to add telemetry for new features
-- [Telemetry Schema (canonical)](../specs/metrics-audit/telemetry-schema.md) — Source-of-truth schema in the codebase
+- [Telemetry Schema (canonical)](../specs/metrics-audit/telemetry-schema.md) — Authoritative event and field definitions, classifications, and hashing rules
 - [Privacy Review Checklist](../specs/metrics-audit/privacy-review-checklist.md) — When and how to do privacy reviews

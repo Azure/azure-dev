@@ -5,6 +5,12 @@ and data pipeline details in the Azure Developer CLI (`azd`).
 
 For contributor steps and approval coverage, use the [privacy review checklist](privacy-review-checklist.md).
 
+This page is the contributor reference and source of truth for event and field definitions. The
+[telemetry data reference](../../reference/telemetry-data.md) is the consumer reference: it explains how emitted data
+appears in Application Insights, feature-to-telemetry mappings, and analysis nuances. Where the two pages overlap,
+this page is authoritative. When you add or change an event or field, update this page first, then update the data
+reference if the change affects how the data is consumed.
+
 ## Events
 
 Events are defined in `cli/azd/internal/tracing/events/events.go`. Each event is emitted as an

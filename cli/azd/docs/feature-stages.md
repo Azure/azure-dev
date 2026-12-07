@@ -1,48 +1,6 @@
-# Alpha, Beta and Stable Feature Stages
+# Alpha, Beta and Stable Feature Stages (moved)
 
-As of `1.21.1`, each Azure Developer CLI feature has been evaluated and assigned to a feature stage. You can read more about the definition of each phase and the graduation criteria by visiting [aka.ms/azd](https://aka.ms/azd). Here is a list that includes each feature/command supported by `azd` and its current stage.
+This page has moved. Its feature table was reconciled into the current reference:
 
-| **Category** | **Feature**              | **Stage** |
-| ------------ | ------------------------ | --------- |
-| Command      | config                   | Stable    |
-| Command      | deploy                   | Stable    |
-| Command      | down                     | Stable    |
-| Command      | env                      | Stable    |
-| Command      | env unset                | Beta      |
-| Command      | help                     | Stable    |
-| Command      | init                     | Stable    |
-| Command      | auth                     | Stable    |
-| Command      | provision                | Stable    |
-| Command      | up                       | Stable    |
-| Command      | version                  | Stable    |
-| Command      | show                     | Stable    |
-| Command      | monitor                  | Beta      |
-| Command      | pipeline                 | Beta      |
-| Command      | restore                  | Beta      |
-| Command      | template                 | Beta      |
-| Command      | package                  | Beta      |
-| Command      | add                      | Beta      |
-| Command      | infra generate           | Beta      |
-| Command      | update                   | Beta      |
-| Language     | Python                   | Stable    |
-| Language     | JavaScript/TypeScript    | Stable    |
-| Language     | Java                     | Stable    |
-| Language     | .NET                     | Stable    |
-| Client       | Visual Studio Code       | Beta      |
-| Client       | Visual Studio            | Alpha     |
-| Client       | Codespaces               | Beta      |
-| Client       | CloudShell               | Beta      |
-| Extension    | Extensions               | Stable    |
-| CI/CD        | GitHub Actions           | Stable    |
-| CI/CD        | Azure Pipelines          | Stable    |
-| IaC          | Bicep                    | Stable    |
-| IaC          | Terraform                | Beta      |
-| IaC          | Resource Group-Scope Deployments | Beta      |
-| IaC          | Deployment Stacks        | Alpha     |
-| IaC          | Layered Provisioning     | Beta      |
-| Host         | Azure App Service        | Stable    |
-| Host         | Azure Static Web Apps    | Stable    |
-| Host         | Azure Container Apps     | Stable    |
-| Host         | Azure Functions          | Stable    |
-| Host         | Azure Kubernetes Service | Beta      |
-| Host         | Azure AI                 | Beta      |
+- For the current stage of each feature, see [Feature Status](../../../docs/reference/feature-status.md).
+- For stage definitions and graduation criteria, see [Feature Stages](../../../docs/concepts/feature-stages.md).

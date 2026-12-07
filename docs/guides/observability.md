@@ -18,10 +18,17 @@ All commands automatically create a root command event with a `cmd.` namespace p
 
 ## Viewing Traces Locally
 
+azd can write the spans for a command execution to a file or send them to an OpenTelemetry-compatible endpoint:
+
+- `--trace-log-file` writes a JSON file containing the spans for the command.
+- `--trace-log-url` sends spans to an endpoint using the OTLP HTTP protocol.
+
 The file and OTLP outputs use the same resource policy as azd's Application Insights telemetry. azd exports only its
 declared application resource fields and standard OpenTelemetry SDK metadata. Environment-provided resource values,
-including `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`, are not included in the exported resource. This does
-not remove declared span attributes or first-party extension `ext.*` usage attributes.
+including `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`, and values from other resource detectors, are not included
+in the exported resource. This does not remove declared span attributes or first-party extension `ext.*` usage
+attributes. The trace-file JSON is useful for inspecting this policy, but it is an exporter-specific representation and
+is not byte-identical to the Application Insights payload.
 
 ### Write to file
 
@@ -87,5 +94,7 @@ defer span.End()
 
 ## Detailed Reference
 
+This guide owns the contributor workflow for tracing. For more detail, see:
+
 - [Tracing in azd](../../cli/azd/docs/tracing-in-azd.md) — Full tracing implementation guide
-- [Observability](../../cli/azd/docs/observability.md) — Trace output configuration
+- [Telemetry schema](../specs/metrics-audit/telemetry-schema.md) — Authoritative event and field definitions

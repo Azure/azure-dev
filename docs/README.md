@@ -98,7 +98,7 @@ The old root Markdown paths are compatibility pointers; update their topic pages
 
 ## Checking documentation links
 
-From the repository root, run `go -C cli/azd run ./tools/doccheck -root ../..`. The check validates local
-Markdown and HTML links and Markdown anchors in `docs/` and `cli/azd/docs/`. External URLs and links in
-code examples are not checked. Unreachable Markdown pages are reported as warnings while the indexes
-are being updated.
+From the repository root, run `go -C cli/azd run ./tools/doccheck -root ../.. -strict-reachability`.
+The check validates local Markdown and HTML links and Markdown anchors in `docs/` and `cli/azd/docs/`.
+CI fails for broken links or pages unreachable from this index. External URLs and links in code examples
+are not checked. Omit `-strict-reachability` to report unreachable pages as warnings locally.

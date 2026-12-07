@@ -86,6 +86,7 @@ func TestRejectsLinksOutsideRepository(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("# Outside\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
 	link := filepath.Join(root, "docs", "outside.md")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skipf("symlinks are unavailable: %v", err)
@@ -93,5 +94,18 @@ func TestRejectsLinksOutsideRepository(t *testing.T) {
 	c := &checker{root: root, pages: map[string]*page{}}
 	if _, err := c.resolve(filepath.Join(root, "docs", "README.md"), "outside.md"); err == nil {
 		t.Fatal("expected a symlink outside the repository to be rejected")
+	}
+}
+
+func TestImagesDoNotMakePagesReachable(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "docs/guide.md", "# Hello world\n\n<a id=\"custom\"></a>\n\n![Image](isolated.md)\n")
+	writeFixture(t, root, "docs/isolated.md", "# Isolated\n")
+	var output bytes.Buffer
+	if err := run(root, false, &output); err != nil {
+		t.Fatalf("warning mode failed: %v\n%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), "unreachable: docs/isolated.md") {
+		t.Fatalf("image incorrectly made a page reachable: %s", output.String())
 	}
 }

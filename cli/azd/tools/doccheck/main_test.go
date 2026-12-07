@@ -17,7 +17,7 @@ func writeFixture(t *testing.T, root, name, content string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -83,9 +83,10 @@ func TestReachabilityWarningAndStrictMode(t *testing.T) {
 func TestRejectsLinksOutsideRepository(t *testing.T) {
 	root := fixture(t)
 	outside := filepath.Join(t.TempDir(), "outside.md")
-	if err := os.WriteFile(outside, []byte("# Outside\n"), 0o644); err != nil {
+	if err := os.WriteFile(outside, []byte("# Outside\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+
 	link := filepath.Join(root, "docs", "outside.md")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skipf("symlinks are unavailable: %v", err)
@@ -93,5 +94,77 @@ func TestRejectsLinksOutsideRepository(t *testing.T) {
 	c := &checker{root: root, pages: map[string]*page{}}
 	if _, err := c.resolve(filepath.Join(root, "docs", "README.md"), "outside.md"); err == nil {
 		t.Fatal("expected a symlink outside the repository to be rejected")
+	}
+}
+
+func TestImagesDoNotMakePagesReachable(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "docs/guide.md", "# Hello world\n\n<a id=\"custom\"></a>\n\n![Image](isolated.md)\n")
+	writeFixture(t, root, "docs/isolated.md", "# Isolated\n")
+	var output bytes.Buffer
+	if err := run(root, false, &output); err != nil {
+		t.Fatalf("warning mode failed: %v\n%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), "unreachable: docs/isolated.md") {
+		t.Fatalf("image incorrectly made a page reachable: %s", output.String())
+	}
+}
+
+func TestGitHubHeadingAnchors(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "docs/guide.md", `# Hello world
+
+<a id="custom"></a>
+
+## Example Test_Cli_Extension_Capabilities
+## [Build](README.md) & `+"`API`"+`
+## Example Test_Cli_Extension_Capabilities
+## Café
+
+[First](#example-test_cli_extension_capabilities)
+[Rendered heading](#build--api)
+[Duplicate](#example-test_cli_extension_capabilities-1)
+[Unicode](#caf%C3%A9)
+`)
+	var output bytes.Buffer
+	if err := run(root, true, &output); err != nil {
+		t.Fatalf("valid GitHub anchors failed: %v\n%s", err, output.String())
+	}
+	writeFixture(t, root, "docs/invalid.md", "[Wrong](guide.md#example-test-cli-extension-capabilities)\n")
+	output.Reset()
+	if err := run(root, false, &output); err == nil ||
+		!strings.Contains(output.String(), "fragment #example-test-cli-extension-capabilities does not exist") {
+		t.Fatalf("expected the non-GitHub anchor to fail: %s", output.String())
+	}
+}
+
+func TestHTMLLinksAndImages(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "docs/guide.md", `# Hello world
+
+<a id="custom"></a>
+<div>
+<a href="/docs/README.md#hub">Back</a>
+<a href="/docs/missing.md">Missing</a>
+<img src="/docs/missing.png">
+</div>
+`)
+	var output bytes.Buffer
+	if err := run(root, false, &output); err == nil {
+		t.Fatal("expected broken HTML targets to fail")
+	}
+	for _, want := range []string{
+		"/docs/missing.md: target does not exist",
+		"/docs/missing.png: target does not exist",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("missing diagnostic %q in %s", want, output.String())
+		}
+	}
+	writeFixture(t, root, "docs/missing.png", "fixture")
+	writeFixture(t, root, "docs/missing.md", "# Missing\n")
+	output.Reset()
+	if err := run(root, true, &output); err != nil {
+		t.Fatalf("valid HTML links failed: %v\n%s", err, output.String())
 	}
 }

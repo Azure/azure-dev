@@ -17,4 +17,4 @@ jobs:
       - name: Test documentation checker
         run: go -C cli/azd test ./tools/doccheck
       - name: Check documentation links and reachability
-        run: go -C cli/azd run ./tools/doccheck -root ../..
+        run: go -C cli/azd run ./tools/doccheck -root ../.. -strict-reachability

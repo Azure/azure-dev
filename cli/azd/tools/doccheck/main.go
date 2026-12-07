@@ -244,8 +244,10 @@ func (c *checker) resolve(from, link string) (string, error) {
 				return "", err
 			}
 			name = readme
-		} else {
+		} else if errors.Is(err, os.ErrNotExist) {
 			return "", nil
+		} else {
+			return "", err
 		}
 	}
 	if u.Fragment != "" && strings.EqualFold(filepath.Ext(name), ".md") {

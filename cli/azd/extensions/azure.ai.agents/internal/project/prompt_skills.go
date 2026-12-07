@@ -283,6 +283,6 @@ func resolveSkillMarkers(skills []string, projectEndpoint string, env map[string
 }
 
 func addSkillHint(name string) string {
-	return shellcmd.Render("azd", "ai", "skill", "add", name, "...").
+	return shellcmd.Render("azd", "ai", "skill", "add", name).
 		Inline("`azd ai skill add` and the original skill name")
 }

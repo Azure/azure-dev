@@ -452,7 +452,7 @@ stages:
                 )
             }
             # MaxPackageDecrease < 0 disables BOTH gates (advisory output only).
-            # See cli/azd/docs/code-coverage-guide.md for the supported way to
+            # See cli/azd/docs/testing/code-coverage-guide.md for the supported way to
             # opt out (set the YAML param to -1 in your stage extension).
 
             pwsh @diffArgs

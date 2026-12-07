@@ -57,6 +57,12 @@ System overviews, design context, and decision records.
 - [ADR-001: Extension Telemetry Events](architecture/adr-001-extension-telemetry-events.md) — Why extensions report named events with dynamic attributes
 - [ADR Template](architecture/adr-template.md) — Template for lightweight architecture decision records
 
+## Style guide
+
+Core CLI user experience and code standards remain in the
+[Azure Developer CLI style guide](../cli/azd/docs/style-guidelines/azd-style-guide.md).
+Keep these guides in `cli/azd/docs/style-guidelines/`; they are not part of the implementation topic moves.
+
 ---
 
 ## Where do new docs go?
@@ -67,9 +73,21 @@ System overviews, design context, and decision records.
 | A how-to for contributors | `docs/guides/` |
 | A configuration reference | `docs/reference/` |
 | A system design or ADR | `docs/architecture/` |
+| Authentication or networking implementation | `cli/azd/docs/auth-and-networking/` |
+| IDE and host integration protocols | `cli/azd/docs/integrations/` |
+| Environment variables and secrets | `cli/azd/docs/environment/` |
+| Project hooks and template file handling | `cli/azd/docs/project/` |
+| Provisioning, Bicep parameter substitution, and deployment pipelines | `cli/azd/docs/deployment/` |
+| Command implementation and completion generation | `cli/azd/docs/commands/` |
+| Tracing implementation | `cli/azd/docs/observability/` |
+| Test recording and code coverage | `cli/azd/docs/testing/` |
+| Concurrency, SDK versioning, dependency policy, and API migrations | `cli/azd/docs/engineering/` |
 | Detailed implementation design | `cli/azd/docs/design/` |
 | Extension development details | `cli/azd/docs/extensions/` |
 | Core CLI user experience and code standards | `cli/azd/docs/style-guidelines/` |
+
+Add implementation pages to the matching topic directory, not the `cli/azd/docs/` root.
+The old root Markdown paths are compatibility pointers; update their topic pages instead.
 
 ## Related documentation
 

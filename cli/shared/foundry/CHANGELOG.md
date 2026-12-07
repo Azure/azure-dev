@@ -1,6 +1,12 @@
 # Release History
 
-## 0.2.0 (Unreleased)
+## 0.2.1 (Unreleased)
+
+### Features Added
+
+- Add the `telemetry` package for best-effort usage reporting with a caller-provided transport, timeout and cancellation handling, and debug logs that omit attribute values and raw transport errors. [[#11053]](https://github.com/Azure/azure-dev/pull/11053)
+
+## 0.2.0 (2026-11-13)
 
 ### Features Added
 

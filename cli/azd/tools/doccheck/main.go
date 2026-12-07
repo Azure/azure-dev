@@ -18,18 +18,23 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"golang.org/x/net/html"
 )
 
 type page struct {
-	links   []string
+	links   []link
 	anchors map[string]bool
+}
+
+type link struct {
+	destination string
+	navigable   bool
 }
 
 type checker struct {
@@ -80,8 +85,8 @@ func run(root string, strict bool, out io.Writer) error {
 			return err
 		}
 		for _, link := range p.links {
-			if _, err := c.resolve(name, link); err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %s: %v", c.relative(name), link, err))
+			if _, err := c.resolve(name, link.destination); err != nil {
+				failures = append(failures, fmt.Sprintf("%s: %s: %v", c.relative(name), link.destination, err))
 			}
 		}
 	}
@@ -104,7 +109,10 @@ func run(root string, strict bool, out io.Writer) error {
 			return err
 		}
 		for _, link := range p.links {
-			target, err := c.resolve(name, link)
+			if !link.navigable {
+				continue
+			}
+			target, err := c.resolve(name, link.destination)
 			if err == nil && target != "" && strings.EqualFold(filepath.Ext(target), ".md") && !visited[target] {
 				queue = append(queue, target)
 			}
@@ -150,26 +158,31 @@ func (c *checker) read(name string) (*page, error) {
 	p := &page{anchors: map[string]bool{}}
 	md := goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
-		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 	)
 	doc := md.Parser().Parse(text.NewReader(source))
+	headingIDs := map[string]bool{}
 	err = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
 		switch n := node.(type) {
 		case *ast.Link:
-			p.links = append(p.links, string(n.Destination))
+			p.links = append(p.links, link{destination: string(n.Destination), navigable: true})
 		case *ast.Image:
-			p.links = append(p.links, string(n.Destination))
+			p.links = append(p.links, link{destination: string(n.Destination)})
 		case *ast.Heading:
-			if id, ok := n.AttributeString("id"); ok {
-				if value, ok := id.([]byte); ok {
-					p.anchors[string(value)] = true
-				}
+			id, err := headingID(md, n, source, headingIDs)
+			if err != nil {
+				return ast.WalkStop, err
 			}
+			p.anchors[id] = true
 		case *ast.RawHTML:
-			parseHTML(n.Text(source), p)
+			var content []byte
+			for i := 0; i < n.Segments.Len(); i++ {
+				segment := n.Segments.At(i)
+				content = append(content, segment.Value(source)...)
+			}
+			parseHTML(content, p)
 		case *ast.HTMLBlock:
 			var content []byte
 			for i := 0; i < n.Lines().Len(); i++ {
@@ -190,6 +203,43 @@ func (c *checker) read(name string) (*page, error) {
 	return p, nil
 }
 
+func headingID(md goldmark.Markdown, heading *ast.Heading, source []byte, used map[string]bool) (string, error) {
+	var rendered bytes.Buffer
+	if err := md.Renderer().Render(&rendered, source, heading); err != nil {
+		return "", err
+	}
+	var title strings.Builder
+	tokenizer := html.NewTokenizer(&rendered)
+	for {
+		kind := tokenizer.Next()
+		if kind == html.ErrorToken {
+			if err := tokenizer.Err(); !errors.Is(err, io.EOF) {
+				return "", err
+			}
+			break
+		}
+		if kind == html.TextToken {
+			title.Write(tokenizer.Text())
+		}
+	}
+	var slug strings.Builder
+	for _, r := range strings.ToLower(title.String()) {
+		switch {
+		case r == ' ':
+			slug.WriteByte('-')
+		case unicode.IsLetter(r), unicode.IsNumber(r), unicode.IsMark(r), r == '-', r == '_':
+			slug.WriteRune(r)
+		}
+	}
+	base := slug.String()
+	id := base
+	for i := 1; used[id]; i++ {
+		id = fmt.Sprintf("%s-%d", base, i)
+	}
+	used[id] = true
+	return id, nil
+}
+
 func parseHTML(content []byte, p *page) {
 	tokenizer := html.NewTokenizer(bytes.NewReader(content))
 	for {
@@ -206,9 +256,9 @@ func parseHTML(content []byte, p *page) {
 			case attr.Key == "id" || (token.Data == "a" && attr.Key == "name"):
 				p.anchors[attr.Val] = true
 			case token.Data == "a" && attr.Key == "href":
-				p.links = append(p.links, attr.Val)
+				p.links = append(p.links, link{destination: attr.Val, navigable: true})
 			case token.Data == "img" && attr.Key == "src":
-				p.links = append(p.links, attr.Val)
+				p.links = append(p.links, link{destination: attr.Val})
 			}
 		}
 	}

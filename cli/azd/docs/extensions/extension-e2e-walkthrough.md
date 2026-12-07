@@ -554,5 +554,6 @@ contoso.azd.tagger/
 - [Extension SDK Reference](./extension-sdk-reference.md) — Full API reference for all helpers.
 - [Extension Migration Guide](./extension-migration-guide.md) — Migrate existing extensions from legacy patterns.
 - [Extension Framework](./extension-framework.md) — General framework documentation.
-- [Extension Framework Services](./extension-framework-services.md) — gRPC service reference.
+- [gRPC Services Reference](./extension-grpc-services.md) — Host service operations, messages, and examples.
+- [Custom Language Frameworks](./custom-language-frameworks.md) — Implement custom language framework providers.
 - [Extension Style Guide](./extensions-style-guide.md) — Design guidelines.

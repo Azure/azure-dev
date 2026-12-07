@@ -140,7 +140,7 @@ the stable API by replacing `BetaServiceEventResponse` with
 `ServiceEventResponse`, `[]azdext.BetaServiceEventMessage` with
 `[]*azdext.ServiceEventMessage`, and the beta kinds with the
 `ServiceEventMessageKind_SERVICE_EVENT_MESSAGE_KIND_*` constants.
-See the [extension framework guide](extension-framework.md#event-service)
+See the [gRPC services reference](extension-grpc-services.md#event-service)
 for the host behavior and the demo implementation.
 
 ### RunOption / WithPreExecute
@@ -797,7 +797,7 @@ for deprecated route retention and direct beta client construction.
 
 `Account().GetCurrentPrincipal(ctx, &azdext.GetCurrentPrincipalRequest{SubscriptionId: subscriptionID})` returns the current identity's `ObjectId` in the subscription's resource tenant and its `PrincipalType` enum. Use stable types from `azdext` or `contracts/v1`. Use both values for role assignments instead of decoding access tokens in the extension. The subscription ID is required, and no active environment is needed. Require azd 1.36.0 or later; the equivalent beta method and `AccountBeta()` accessor are deprecated.
 
-See [GetCurrentPrincipal](extension-framework.md#getcurrentprincipal) for the enum mapping, guest-user behavior, and host compatibility requirements.
+See [GetCurrentPrincipal](extension-grpc-services.md#getcurrentprincipal) for the enum mapping, guest-user behavior, and host compatibility requirements.
 
 #### TelemetryService
 
@@ -1116,8 +1116,9 @@ guidance. Use `WrapError(err)` to convert a `LocalError`, `ServiceError`, or
 
 ## See Also
 
-- [Extension Framework](./extension-framework.md) — Getting started, managing extensions, developing extensions.
+- [Extension Framework](./extension-framework.md) — Landing page for focused extension guides.
+- [gRPC Services Reference](./extension-grpc-services.md) — Host service operations, messages, and examples.
 - [Extension Migration Guide](./extension-migration-guide.md) — Migrate from pre-#6856 patterns to new SDK helpers.
 - [Extension End-to-End Walkthrough](./extension-e2e-walkthrough.md) — Build a complete extension from scratch.
-- [Extension Framework Services](./extension-framework-services.md) — gRPC service reference for custom language frameworks.
+- [Custom Language Frameworks](./custom-language-frameworks.md) — Implement custom language framework providers.
 - [Extension Style Guide](./extensions-style-guide.md) — Design guidelines and best practices.

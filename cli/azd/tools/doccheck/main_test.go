@@ -120,11 +120,19 @@ func TestGitHubHeadingAnchors(t *testing.T) {
 ## [Build](README.md) & `+"`API`"+`
 ## Example Test_Cli_Extension_Capabilities
 ## Café
+## İstanbul
+## ΟΣ
+## Circled ⓐ
+## Compatibility A²
 
 [First](#example-test_cli_extension_capabilities)
 [Rendered heading](#build--api)
 [Duplicate](#example-test_cli_extension_capabilities-1)
 [Unicode](#caf%C3%A9)
+[Unicode lowercase](#i%CC%87stanbul)
+[Final sigma](#%CE%BF%CF%82)
+[Circled](#circled-%E2%93%90)
+[Superscript](#compatibility-a)
 `)
 	var output bytes.Buffer
 	if err := run(root, true, &output); err != nil {

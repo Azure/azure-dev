@@ -28,8 +28,13 @@ import (
 )
 
 type page struct {
-	links   []string
+	links   []link
 	anchors map[string]bool
+}
+
+type link struct {
+	destination string
+	navigable   bool
 }
 
 type checker struct {
@@ -80,8 +85,8 @@ func run(root string, strict bool, out io.Writer) error {
 			return err
 		}
 		for _, link := range p.links {
-			if _, err := c.resolve(name, link); err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %s: %v", c.relative(name), link, err))
+			if _, err := c.resolve(name, link.destination); err != nil {
+				failures = append(failures, fmt.Sprintf("%s: %s: %v", c.relative(name), link.destination, err))
 			}
 		}
 	}
@@ -104,7 +109,10 @@ func run(root string, strict bool, out io.Writer) error {
 			return err
 		}
 		for _, link := range p.links {
-			target, err := c.resolve(name, link)
+			if !link.navigable {
+				continue
+			}
+			target, err := c.resolve(name, link.destination)
 			if err == nil && target != "" && strings.EqualFold(filepath.Ext(target), ".md") && !visited[target] {
 				queue = append(queue, target)
 			}
@@ -159,9 +167,9 @@ func (c *checker) read(name string) (*page, error) {
 		}
 		switch n := node.(type) {
 		case *ast.Link:
-			p.links = append(p.links, string(n.Destination))
+			p.links = append(p.links, link{destination: string(n.Destination), navigable: true})
 		case *ast.Image:
-			p.links = append(p.links, string(n.Destination))
+			p.links = append(p.links, link{destination: string(n.Destination)})
 		case *ast.Heading:
 			if id, ok := n.AttributeString("id"); ok {
 				if value, ok := id.([]byte); ok {
@@ -206,9 +214,9 @@ func parseHTML(content []byte, p *page) {
 			case attr.Key == "id" || (token.Data == "a" && attr.Key == "name"):
 				p.anchors[attr.Val] = true
 			case token.Data == "a" && attr.Key == "href":
-				p.links = append(p.links, attr.Val)
+				p.links = append(p.links, link{destination: attr.Val, navigable: true})
 			case token.Data == "img" && attr.Key == "src":
-				p.links = append(p.links, attr.Val)
+				p.links = append(p.links, link{destination: attr.Val})
 			}
 		}
 	}

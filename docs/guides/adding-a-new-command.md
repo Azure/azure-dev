@@ -106,7 +106,7 @@ UPDATE_SNAPSHOTS=true go test ./cmd -run 'TestFigSpec|TestUsage'
 
 ## Detailed Reference
 
-For the full implementation guide including middleware, telemetry integration, and advanced patterns, see:
+This guide is the entry point. For the full procedure, including middleware, telemetry integration, and advanced patterns, see:
 
-- [cli/azd/docs/style-guidelines/new-azd-command.md](../../cli/azd/docs/style-guidelines/new-azd-command.md)
+- [Adding New azd Commands](../../cli/azd/docs/style-guidelines/new-azd-command.md) — Full procedure
 - [Guiding Principles](../../cli/azd/docs/style-guidelines/guiding-principles.md)

@@ -25,6 +25,8 @@ import (
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
 	"golang.org/x/net/html"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 type page struct {
@@ -223,11 +225,13 @@ func headingID(md goldmark.Markdown, heading *ast.Heading, source []byte, used m
 		}
 	}
 	var slug strings.Builder
-	for _, r := range strings.ToLower(title.String()) {
+	for _, r := range cases.Lower(language.Und).String(title.String()) {
 		switch {
 		case r == ' ':
 			slug.WriteByte('-')
-		case unicode.IsLetter(r), unicode.IsNumber(r), unicode.IsMark(r), r == '-', r == '_':
+		// GitHub preserves connector punctuation and enclosed letters but removes other symbols.
+		case unicode.IsLetter(r), unicode.IsDigit(r), unicode.Is(unicode.Nl, r), unicode.IsMark(r),
+			unicode.Is(unicode.Pc, r), r == '-', r >= 'ⓐ' && r <= 'ⓩ', r >= '🄰' && r <= '🅉':
 			slug.WriteRune(r)
 		}
 	}

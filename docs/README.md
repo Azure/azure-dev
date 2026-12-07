@@ -1,5 +1,7 @@
 # Azure Developer CLI Documentation
 
+<!-- cspell:ignore doccheck -->
+
 > Documentation for contributors and coding agents working on the Azure Developer CLI (`azd`).
 
 For end-user documentation, see [aka.ms/azd](https://aka.ms/azd). For template examples, see [awesome-azd](https://azure.github.io/awesome-azd/).

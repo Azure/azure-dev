@@ -16,7 +16,7 @@
     Note: this script is no longer wired into the CI pipeline. PR coverage
     enforcement is handled by Get-CoverageDiff.ps1, which runs a two-gate
     check (per-package decrease + overall floor) — see
-    cli/azd/docs/code-coverage-guide.md for details.
+    cli/azd/docs/testing/code-coverage-guide.md for details.
 
 .PARAMETER CoverageFile
     Path to the Go coverage profile (typically cover.out).

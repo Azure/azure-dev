@@ -39,7 +39,7 @@ cd cli/azd
 
 **ALWAYS** use the IoC container. **NEVER** use direct instantiation for major components.
 **NEVER** register a new dependency from inside a resolver. Finish registering before you resolve. See the
-[IoC container contract](../concurrency-model.md#pkgiocnestedcontainer).
+[IoC container contract](../engineering/concurrency-model.md#pkgiocnestedcontainer).
 
 ```go
 // 1. Register with container

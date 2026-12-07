@@ -115,7 +115,7 @@
 ### Breaking Changes
 
 - [[#10439]](https://github.com/Azure/azure-dev/pull/10439) Update `AzdClient.Telemetry()` and the shared Foundry telemetry client to use stable v1 types; extension source adopting SDK v1.36.0 must migrate beta-typed requests and mocks.
-- [[#10243]](https://github.com/Azure/azure-dev/pull/10243) Update exported environment and state path APIs to return errors and require an `AzdContext` when constructing state cache managers; see the [migration guide](docs/environment-state-api-migration.md).
+- [[#10243]](https://github.com/Azure/azure-dev/pull/10243) Update exported environment and state path APIs to return errors and require an `AzdContext` when constructing state cache managers; see the [migration guide](docs/engineering/environment-state-api-migration.md).
 
 ### Bugs Fixed
 
@@ -1408,7 +1408,7 @@
 ### Features Added
 
 - [[4729]](https://github.com/Azure/azure-dev/pull/4729) Improve Maven project detection using effective POM. Thanks @rujche for the contribution!
-- [[4517]](https://github.com/Azure/azure-dev/pull/4517) New `azd env set-secret` command and hooks support for using Azure Key Vault secrets in an azd environment. [Learn more](docs/using-environment-secrets.md).
+- [[4517]](https://github.com/Azure/azure-dev/pull/4517) New `azd env set-secret` command and hooks support for using Azure Key Vault secrets in an azd environment. [Learn more](docs/environment/using-environment-secrets.md).
 - [[2856]](https://github.com/Azure/azure-dev/pull/2856) Show identity info after successful `azd auth login` and new `azd auth login --check-status` standalone command. Thanks @john0isaac for the contribution!
 - [[4595]](https://github.com/Azure/azure-dev/pull/4595) Support custom `pwsh` arguments in hook definitions. Thanks @Yionse for the contribution!
 

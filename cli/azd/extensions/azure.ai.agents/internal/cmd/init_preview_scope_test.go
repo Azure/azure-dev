@@ -87,6 +87,7 @@ func (s *initScopeHost) start(t *testing.T) {
 		return handler(ctx, request)
 	}))
 	azdext.RegisterProjectServiceServer(server, &s.project)
+	registerInitBetaProject(server, &s.project)
 	azdext.RegisterEnvironmentServiceServer(server, &s.env)
 	azdext.RegisterUserConfigServiceServer(server, &s.config)
 	azdext.RegisterWorkflowServiceServer(server, &s.workflow)
@@ -165,7 +166,7 @@ func TestInitPreviewNamedCreationScope(t *testing.T) {
 						t.Chdir(root)
 						host := &initScopeHost{}
 						if scope == "fresh" {
-							host.project.err = status.Error(codes.Unknown, initScopeNoProject)
+							host.project.err = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 						} else {
 							host.project.project = &azdext.ProjectConfig{Path: root}
 							if scope == "existing project" {
@@ -256,7 +257,7 @@ func TestInitInteractiveNamedCreationScope(t *testing.T) {
 					},
 				}}
 				if scope == "fresh" {
-					host.project.err = status.Error(codes.Unknown, initScopeNoProject)
+					host.project.err = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 				} else {
 					host.project.project = &azdext.ProjectConfig{Path: root}
 					host.env.err = status.Error(codes.Unknown, "environment not found")
@@ -290,7 +291,7 @@ func TestInitOrdinaryProtocolsPreserveCreationSelection(t *testing.T) {
 				require.NoError(t, os.WriteFile("main.py", []byte("print('hello')\n"), 0o600))
 				host := &initScopeHost{}
 				if scope == "fresh" {
-					host.project.err = status.Error(codes.Unknown, initScopeNoProject)
+					host.project.err = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 				} else {
 					host.project.project = &azdext.ProjectConfig{Path: root}
 					host.env.err = status.Error(codes.Unknown, "environment not found")

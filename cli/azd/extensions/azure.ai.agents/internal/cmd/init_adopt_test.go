@@ -1063,6 +1063,7 @@ func TestRunInitManaged_PendingModelDeploymentSignalAndNextSteps(t *testing.T) {
 			azdext.RegisterPromptServiceServer(grpcServer, &helpersPromptServer{})
 			azdext.RegisterAccountServiceServer(grpcServer, &projectSetupAccountServer{})
 			azdext.RegisterAiModelServiceServer(grpcServer, &managedInitAiModelServer{})
+			registerInitBetaProject(grpcServer, projServer)
 
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			require.NoError(t, err)
@@ -1257,6 +1258,7 @@ func TestRunInitManaged_PreservesPendingSignalBeforeModelAuthoringCompletes(t *t
 			azdext.RegisterPromptServiceServer(grpcServer, promptServer)
 			azdext.RegisterAccountServiceServer(grpcServer, &projectSetupAccountServer{})
 			azdext.RegisterAiModelServiceServer(grpcServer, &managedInitAiModelServer{})
+			registerInitBetaProject(grpcServer, projServer)
 
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			require.NoError(t, err)

@@ -165,7 +165,7 @@ func TestInitStepTimingGeneratedProjectOnlyRecordsScaffolding(t *testing.T) {
 					}}, &helpersPromptServer{})
 				} else {
 					host := &initScopeHost{project: helpersProjectServer{
-						err: status.Error(codes.NotFound, initScopeNoProject),
+						err: initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND"),
 					}}
 					host.start(t)
 					var err error
@@ -320,6 +320,7 @@ func executeTimedInit(
 	azdext.RegisterAiModelServiceServer(server, &initAuthOrderingAiServer{})
 	if project != nil {
 		azdext.RegisterProjectServiceServer(server, project)
+		registerInitBetaProject(server, project)
 	}
 	if prompts != nil {
 		azdext.RegisterPromptServiceServer(server, prompts)

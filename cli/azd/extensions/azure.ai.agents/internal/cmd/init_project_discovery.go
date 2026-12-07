@@ -7,29 +7,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"azureaiagent/internal/exterrors"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
-	"google.golang.org/grpc"
+	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // probeInitProject returns nil only for a project that has not been initialized.
 func probeInitProject(ctx context.Context, client *azdext.AzdClient) (*azdext.ProjectConfig, error) {
-	var trailers metadata.MD
-	response, err := client.Project().Get(ctx, &azdext.EmptyRequest{}, grpc.Trailer(&trailers))
+	response, err := client.ProjectBeta().Get(ctx, &v1beta.EmptyRequest{})
 	if err == nil {
 		if response.GetProject() == nil {
 			return nil, exterrors.Dependency(
 				exterrors.CodeProjectNotFound, "the azd host returned no project configuration", "",
 			)
 		}
-		return response.GetProject(), nil
+		// Init still uses stable project types after discovery.
+		data, err := proto.Marshal(response.GetProject())
+		if err != nil {
+			return nil, fmt.Errorf("encoding beta project configuration: %w", err)
+		}
+		project := new(azdext.ProjectConfig)
+		if err := proto.Unmarshal(data, project); err != nil {
+			return nil, fmt.Errorf("decoding project configuration: %w", err)
+		}
+		return project, nil
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -38,25 +45,14 @@ func probeInitProject(ctx context.Context, client *azdext.AzdClient) (*azdext.Pr
 	if code == codes.Canceled || code == codes.DeadlineExceeded {
 		return nil, err
 	}
-	reasons := trailers.Get("azd-project-get-error")
-	if len(reasons) == 1 && reasons[0] == "not_found" ||
-		len(reasons) == 0 && code == codes.NotFound {
-		return nil, nil
-	}
-	if len(reasons) == 0 && code == codes.Unknown && len(status.Convert(err).Details()) == 0 {
-		// Older hosts use Unknown for ErrNoProject. Check the same local project
-		// search as core before permitting scaffolding on those hosts.
-		var discoveryErr error
-		if root := os.Getenv("AZD_EXEC_PROJECT_DIR"); root != "" {
-			_, discoveryErr = azdcontext.NewAzdContextFromWd(root)
-		} else {
-			_, discoveryErr = azdcontext.NewAzdContext()
-		}
-		if errors.Is(discoveryErr, azdcontext.ErrNoProject) {
-			return nil, nil
-		}
-		if discoveryErr != nil {
-			return nil, fmt.Errorf("check for an existing azd project: %w", errors.Join(err, discoveryErr))
+	// The pinned SDK predates ProjectErrorReason. Read the standard detail
+	// directly until the helper is available in a released SDK.
+	for _, detail := range status.Convert(err).Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == "azd.project" {
+			if info.GetReason() == "PROJECT_NOT_FOUND" {
+				return nil, nil
+			}
+			break
 		}
 	}
 	return nil, fmt.Errorf("load existing azd project: %w", err)

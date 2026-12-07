@@ -73,6 +73,7 @@ func executeReuseInitACR(
 	azdext.RegisterEnvironmentServiceServer(server, environments)
 	azdext.RegisterWorkflowServiceServer(server, workflow)
 	azdext.RegisterProjectServiceServer(server, project)
+	registerInitBetaProject(server, project)
 	azdext.RegisterPromptServiceServer(server, prompts)
 	azdext.RegisterAccountServiceServer(server, account)
 	azdext.RegisterAiModelServiceServer(server, &initAuthOrderingAiServer{})

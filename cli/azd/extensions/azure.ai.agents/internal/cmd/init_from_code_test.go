@@ -625,7 +625,7 @@ func TestInitFromCodeValidatesACRBeforeSetupWrites(t *testing.T) {
 			manifest := []byte("name: test\nservices: {}\n")
 			projects := &recordingProjectServer{projectPath: root}
 			if tt.freshProject {
-				projects.getProjectErr = status.Error(codes.NotFound, initScopeNoProject)
+				projects.getProjectErr = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), manifest, 0o600))
 			}
@@ -652,6 +652,7 @@ func TestInitFromCodeValidatesACRBeforeSetupWrites(t *testing.T) {
 			}
 			server := grpc.NewServer()
 			azdext.RegisterProjectServiceServer(server, projects)
+			registerInitBetaProject(server, projects)
 			azdext.RegisterEnvironmentServiceServer(server, environments)
 			azdext.RegisterPromptServiceServer(server, prompts)
 			azdext.RegisterAccountServiceServer(server, account)
@@ -898,7 +899,7 @@ func TestInitFromCodeMissingEnvironmentACRScopeBeforeWrites(t *testing.T) {
 			}
 			projects := &recordingProjectServer{projectPath: root}
 			if tt.fresh {
-				projects.getProjectErr = status.Error(codes.NotFound, initScopeNoProject)
+				projects.getProjectErr = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), content, 0o600))
 			}

@@ -96,6 +96,7 @@ func TestRootInitReportsExistingTelemetryBeforeFullTimingBuffer(t *testing.T) {
 			server := grpc.NewServer()
 			azdext.RegisterTelemetryServiceServer(server, capture)
 			azdext.RegisterProjectServiceServer(server, capture)
+			registerInitBetaProject(server, capture)
 			azdext.RegisterAiModelServiceServer(server, &initAuthOrderingAiServer{})
 			azdext.RegisterEnvironmentServiceServer(server, &testEnvironmentServiceServer{
 				current: &azdext.Environment{Name: "dev"},

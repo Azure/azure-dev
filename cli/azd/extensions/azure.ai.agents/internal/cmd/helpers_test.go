@@ -24,7 +24,6 @@ import (
 	goyaml "go.yaml.in/yaml/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -479,18 +478,14 @@ func TestIsTerminal_NonTTY(t *testing.T) {
 // helpersProjectServer is a fake ProjectServiceServer that returns a fixed project config.
 type helpersProjectServer struct {
 	azdext.UnimplementedProjectServiceServer
-	project      *azdext.ProjectConfig
-	err          error
-	getErrReason string
+	project *azdext.ProjectConfig
+	err     error
 }
 
 func (s *helpersProjectServer) Get(
-	ctx context.Context, _ *azdext.EmptyRequest,
+	_ context.Context, _ *azdext.EmptyRequest,
 ) (*azdext.GetProjectResponse, error) {
 	if s.err != nil {
-		if s.getErrReason != "" {
-			_ = grpc.SetTrailer(ctx, metadata.Pairs("azd-project-get-error", s.getErrReason))
-		}
 		return nil, s.err
 	}
 	return &azdext.GetProjectResponse{Project: s.project}, nil
@@ -580,6 +575,7 @@ func newHelpersTestAzdClient(
 
 	grpcServer := grpc.NewServer()
 	azdext.RegisterProjectServiceServer(grpcServer, projectServer)
+	registerInitBetaProject(grpcServer, projectServer)
 	azdext.RegisterPromptServiceServer(grpcServer, promptServer)
 	if len(environmentServers) > 0 {
 		azdext.RegisterEnvironmentServiceServer(grpcServer, environmentServers[0])

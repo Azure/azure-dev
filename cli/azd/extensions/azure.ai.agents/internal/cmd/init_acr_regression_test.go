@@ -462,7 +462,9 @@ func TestInitACRProjectsCapabilityBeforeWrites(t *testing.T) {
 			} else if boundary == "check error" {
 				workflow.probeErr = status.Error(codes.Unavailable, "host unavailable")
 			}
-			projects := &recordingProjectServer{getProjectErr: status.Error(codes.NotFound, "no project")}
+			projects := &recordingProjectServer{
+				getProjectErr: initTestProjectError(t, codes.Unknown, "no project", "PROJECT_NOT_FOUND"),
+			}
 			client := newProjectWorkflowClient(t, projects, workflow)
 			flags := &initFlags{noPrompt: true, src: ".", env: "test", protocols: []string{"responses"}}
 			flags.projectsAddHelp = testProjectsACRHelp(workflow)
@@ -724,6 +726,7 @@ func newInstalledProjectsCapabilityClient(
 	server := grpc.NewServer()
 	azdext.RegisterUserConfigServiceServer(server, config)
 	azdext.RegisterProjectServiceServer(server, projects)
+	registerInitBetaProject(server, projects)
 	azdext.RegisterWorkflowServiceServer(server, workflow)
 	azdext.RegisterEnvironmentServiceServer(server, &testEnvironmentServiceServer{})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

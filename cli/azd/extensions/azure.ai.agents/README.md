@@ -1228,9 +1228,9 @@ as a parameter prefix.
 ### Initialization failures
 
 When Init cannot read an existing project, fix the project configuration or
-access error before retrying. Init does not scaffold over a project it cannot
-read. On older azd hosts, Init checks the local project path when the host does
-not distinguish a missing project from a read failure.
+access error before retrying. Init uses the beta project service to confirm
+that the project is missing before scaffolding. If the host returns no
+recognized reason, Init surfaces the discovery error without scaffolding.
 
 ### Environment reference validation
 

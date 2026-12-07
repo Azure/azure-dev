@@ -14,6 +14,8 @@ You can develop a community-authored or organization-internal extension in your 
 
 ## Overview
 
+This guide is the getting-started path. For a complete worked example that builds an extension with custom commands, an MCP server, and lifecycle event handlers, follow the [extension end-to-end walkthrough](../../cli/azd/docs/extensions/extension-e2e-walkthrough.md). For how the framework works, see the [extension framework architecture](../architecture/extension-framework.md).
+
 azd extensions use a gRPC-based framework to add functionality. The extension framework is [generally available (GA)](https://devblogs.microsoft.com/azure-sdk/azd-extension-framework-ga/); individual extensions you create may still be experimental or pre-release until you publish a stable version. Extensions can provide:
 
 - **Custom commands** — Expose new command groups and commands to azd
@@ -266,5 +268,6 @@ it does not replace a root-file comparison or ownership checks.
 For comprehensive extension development documentation, see:
 
 - [Extension Framework](../../cli/azd/docs/extensions/extension-framework.md) — Full framework guide
+- [Extension End-to-End Walkthrough](../../cli/azd/docs/extensions/extension-e2e-walkthrough.md) — Complete worked example
 - [Extension Framework Services](../../cli/azd/docs/extensions/extension-framework-services.md) — Adding language/framework support
 - [Extensions Style Guide](../../cli/azd/docs/extensions/extensions-style-guide.md) — Design guidelines and best practices

@@ -331,7 +331,7 @@ overrides:
       - Moby
       - postflight
       - upsert
-  - filename: docs/proxy-configuration.md
+  - filename: docs/auth-and-networking/proxy-configuration.md
     words:
       - Telerik
   - filename: test/recording/recording.go
@@ -423,7 +423,7 @@ overrides:
   - filename: pkg/extensions/manager.go
     words:
       - myext
-  - filename: docs/recording-functional-tests-guide.md
+  - filename: docs/testing/recording-functional-tests-guide.md
     words:
       - httptest
       - Logf
@@ -498,7 +498,7 @@ overrides:
   - filename: "extensions/azure.ai.agents/internal/{cmd/optimize*.go,pkg/agents/optconfig/*.go}"
     words:
       - optconfig
-  - filename: docs/code-coverage-guide.md
+  - filename: docs/testing/code-coverage-guide.md
     words:
       - covdata
       - GOWORK

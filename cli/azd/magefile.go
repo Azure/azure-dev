@@ -1292,7 +1292,7 @@ func addToPathUnix(dir string) error {
 }
 
 // Coverage contains commands for measuring and reporting code coverage.
-// Four modes mirror the developer workflow in docs/code-coverage-guide.md:
+// Four modes mirror the developer workflow in docs/testing/code-coverage-guide.md:
 //
 //	mage coverage:unit    — unit tests only (fast, no Azure resources)
 //	mage coverage:full    — unit + integration tests locally (needs Azure)
@@ -1303,7 +1303,7 @@ func addToPathUnix(dir string) error {
 //	mage coverage:diff    — compare current branch vs main baseline
 //	mage coverage:pr      — preview the CI PR coverage gate (fail-loud)
 //
-// See cli/azd/docs/code-coverage-guide.md for prerequisites and details.
+// See cli/azd/docs/testing/code-coverage-guide.md for prerequisites and details.
 type Coverage mg.Namespace
 
 // Unit runs unit tests with coverage and shows a per-package report.

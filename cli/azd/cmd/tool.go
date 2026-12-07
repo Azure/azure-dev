@@ -585,7 +585,7 @@ func (a *toolInstallAction) Run(ctx context.Context) (*actions.ActionResult, err
 	}
 
 	// Emit tool.id (single) or tool.ids (batch) — never both. See
-	// toolIDUsageAttrs and the rationale in tracing-in-azd.md.
+	// toolIDUsageAttrs and the rationale in docs/observability/tracing-in-azd.md.
 	idAttrs := toolIDUsageAttrs(a.flags.dryRun, resolvedIDs)
 	tracing.SetUsageAttributes(idAttrs...)
 
@@ -2317,7 +2317,7 @@ func wrapToolNotFoundIfErr(err error) error {
 
 // toolIDUsageAttrs returns the usage attributes for a tool operation. tool.id
 // (single target) and tool.ids (sorted, batch) are mutually exclusive per
-// tracing-in-azd.md ("Single-target" vs "Batch"); emitting both would
+// docs/observability/tracing-in-azd.md ("Single-target" vs "Batch"); emitting both would
 // double-count single-tool operations in any query against tool.ids. tool.ids
 // is sorted so the value is a canonical set rather than a permutation.
 // tool.dry_run is always emitted alongside so dry_run never appears without a

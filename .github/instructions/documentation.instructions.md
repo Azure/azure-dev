@@ -21,7 +21,7 @@ docs/
 
 - **New command or flag:** Update `docs/guides/adding-a-new-command.md` if the pattern changes; update `docs/reference/feature-status.md` with the new feature's stage.
 - **User-visible behavior change:** Update relevant command docs/help when behavior affects workflows, especially `--no-prompt` or CI/script semantics.
-- **New environment variable:** For variables read by core azd, add them to `cli/azd/docs/environment-variables.md` (canonical), and keep `docs/reference/environment-variables.md` in sync when appropriate. Document extension-only variables in the extension's own documentation.
+- **New environment variable:** For variables read by core azd, add them to `cli/azd/docs/environment/environment-variables.md` (canonical), and keep `docs/reference/environment-variables.md` in sync when appropriate. Document extension-only variables in the extension's own documentation.
 - **New extension capability:** Update `docs/architecture/extension-framework.md` and `docs/guides/creating-an-extension.md`.
 - **Feature stage change:** Update `docs/reference/feature-status.md` when a feature graduates (alpha → beta → stable).
 - **New concept or term:** Add it to `docs/concepts/glossary.md`.
@@ -37,9 +37,25 @@ docs/
 | Contributor how-to | `docs/guides/` |
 | Configuration reference | `docs/reference/` |
 | System design or ADR | `docs/architecture/` |
+| Authentication and networking implementation | `cli/azd/docs/auth-and-networking/` |
+| IDE and host integration protocols | `cli/azd/docs/integrations/` |
+| Environment variables and secrets | `cli/azd/docs/environment/` |
+| Project hooks and template file handling | `cli/azd/docs/project/` |
+| Provisioning, Bicep parameter substitution, and deployment pipelines | `cli/azd/docs/deployment/` |
+| Command implementation and completion generation | `cli/azd/docs/commands/` |
+| Tracing implementation | `cli/azd/docs/observability/` |
+| Test recording and code coverage | `cli/azd/docs/testing/` |
+| Concurrency, SDK versioning, dependency policy, and API migrations | `cli/azd/docs/engineering/` |
 | Implementation design details | `cli/azd/docs/design/` |
 | Extension development details | `cli/azd/docs/extensions/` |
 | Code style standards | `cli/azd/docs/style-guidelines/` |
+
+Add implementation pages to an existing topic directory rather than the `cli/azd/docs/` root.
+Keep old root paths as descriptive pointers when moving pages, and update repository-wide inbound references
+and each moved page's relative links. The root pointer pages are not the owning documentation.
+
+Style guide remains a top-level concept in the documentation hub, linking directly to the existing
+`cli/azd/docs/style-guidelines/azd-style-guide.md` entry point. Keep the style guide files in place.
 
 ## Documentation standards
 

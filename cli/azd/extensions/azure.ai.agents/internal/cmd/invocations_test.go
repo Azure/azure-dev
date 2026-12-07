@@ -184,7 +184,7 @@ func TestResponsesHTTP(t *testing.T) {
 				require.True(t, ok)
 				assert.Equal(t, tt.status, serviceErr.StatusCode)
 				assert.Contains(t, serviceErr.Suggestion, tt.wantSuggestion)
-				assert.Contains(t, serviceErr.Suggestion, "--id 'resp_test'")
+				assert.Contains(t, serviceErr.Suggestion, "--id resp_test")
 				assert.NotContains(t, serviceErr.Suggestion, "resp_current")
 				assert.NotContains(t, serviceErr.Message, "cancelled", "unavailable replay does not prove cancellation")
 			}
@@ -604,7 +604,7 @@ func TestExplicitVersionInvokePreservesLifecycleSelection(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, 1, sends.Load())
 			if protocol == "responses" {
-				assert.Contains(t, output, "invocations follow --id 'resp_v7' --protocol responses --agent-name 'target'")
+				assert.Contains(t, output, "invocations follow --id resp_v7 --protocol responses --agent-name target")
 			}
 			wantID := "inv_v7"
 			if protocol == "responses" {

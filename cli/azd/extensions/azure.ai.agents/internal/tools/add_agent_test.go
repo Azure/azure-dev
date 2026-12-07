@@ -13,9 +13,10 @@ import (
 
 func TestUnifiedInitGuidanceUsesTemplateFlag(t *testing.T) {
 	t.Parallel()
-	guidance := unifiedInitGuidance(`C:\agent templates\azure.yaml`)
+	guidance := unifiedInitGuidance(`C:\O'Brien's templates\azure.yaml`)
 
-	require.Contains(t, guidance, `azd ai agent init -t 'C:\agent templates\azure.yaml'`)
+	require.NotContains(t, guidance, "(POSIX shell)")
+	require.Contains(t, guidance, `azd ai agent init -t "C:\O'Brien's templates\azure.yaml"`)
 	require.NotContains(t, guidance, "azd ai agent init -m")
 }
 
@@ -26,6 +27,7 @@ func TestUnifiedInitGuidanceShellRoundTrip(t *testing.T) {
 	}
 
 	locations := []string{
+		"agent templates/azure.yaml",
 		`C:\agent templates\azure.yaml`,
 		"https://example.com/$(printf INJECTED)/`printf INJECTED`/azure.yaml",
 		`bob's "agent" dir/café/azure.yaml`,

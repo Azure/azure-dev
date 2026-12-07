@@ -51,17 +51,17 @@ func TestResponseLifecycleCommand(t *testing.T) {
 	}{
 		{
 			name: "project follow retains accepted identity",
-			want: "azd ai agent invocations follow --id 'resp_test' --protocol responses --agent-name 'resp-test'",
+			want: "azd ai agent invocations follow --id resp_test --protocol responses --agent-name resp-test",
 		},
 		{
 			name: "endpoint mode retains targeting", endpoint: endpoint,
-			want: "azd ai agent invocations follow --id 'resp_test' --agent-endpoint '" + endpoint + "'",
+			want: `azd ai agent invocations follow --id resp_test --agent-endpoint "` + endpoint + `"`,
 		},
 		{
 			name: "endpoint credentials are not disclosed",
 			endpoint: strings.Replace(endpoint, "https://", "https://private-user:private-password@", 1) +
 				"&sig=private-signature&token=private-token#private-fragment",
-			want: "azd ai agent invocations follow --id 'resp_test' --agent-endpoint '" + endpoint + "'",
+			want: `azd ai agent invocations follow --id resp_test --agent-endpoint "` + endpoint + `"`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,9 +72,11 @@ func TestResponseLifecycleCommand(t *testing.T) {
 				action.endpoint = parsed
 			}
 			rc := &remoteContext{name: "deployed-agent", serviceName: "resp-test"}
-			assert.Equal(t, tt.want, action.responseLifecycleCommand(rc, "resp_test", invocationFollow))
+			follow := action.responseLifecycleCommand(rc, "resp_test", invocationFollow)
+			assert.Equal(t, tt.want, follow.Line)
+			assert.False(t, follow.POSIXOnly)
 			assert.Equal(t, strings.Replace(tt.want, "invocations follow", "invocations show", 1),
-				action.responseLifecycleCommand(rc, "resp_test", invocationShow))
+				action.responseLifecycleCommand(rc, "resp_test", invocationShow).Line)
 		})
 	}
 }
@@ -125,7 +127,8 @@ func TestResponseLifecycleCommandShellRoundTrip(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cmd := tc.action.responseLifecycleCommand(tc.rc, hostileID, invocationFollow)
-			script := `azd() { printf '%s\n' "$@"; }; ` + cmd
+			require.True(t, cmd.POSIXOnly)
+			script := `azd() { printf '%s\n' "$@"; }; ` + cmd.Line
 			// #nosec G204 -- test invokes system sh to verify command guidance parses literally.
 			out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
 			require.NoError(t, err)
@@ -243,7 +246,7 @@ func TestResponsesRemoteNoWaitSaveFailurePrintsRecovery(t *testing.T) {
 	output := withCapturedStdout(t, func() { invokeErr = action.responsesRemote(t.Context()) })
 	require.ErrorContains(t, invokeErr, "parse agent state")
 	assert.Contains(t, output, "Next:\n  "+
-		"azd ai agent invocations follow --id 'resp_accepted' --protocol responses --agent-name 'resp-test'")
+		"azd ai agent invocations follow --id resp_accepted --protocol responses --agent-name resp-test")
 	assert.NotContains(t, output, "must not render")
 	assert.Equal(t, []string{"POST"}, methods)
 }

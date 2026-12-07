@@ -467,7 +467,7 @@ func TestPrintSessionListTable_PaginationTokenShellRoundTrip(t *testing.T) {
 
 	_, rest, found := strings.Cut(output, "Use --pagination-token ")
 	require.True(t, found, "expected pagination hint in output: %q", output)
-	quotedToken, _, found := strings.Cut(rest, " to fetch the next page.")
+	quotedToken, _, found := strings.Cut(rest, " (POSIX shell) to fetch the next page.")
 	require.True(t, found, "expected suffix in pagination hint: %q", output)
 
 	script := "set -- " + quotedToken + `; printf '%d:%s' "$#" "$1"`
@@ -475,6 +475,16 @@ func TestPrintSessionListTable_PaginationTokenShellRoundTrip(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
 	require.NoError(t, err)
 	assert.Equal(t, "1:"+token, string(out))
+}
+
+func TestPrintSessionListTable_PaginationTokenWithControlsUsesJSON(t *testing.T) {
+	token := "token\x1b[0m"
+	result := &agent_api.SessionListResult{PaginationToken: &token}
+	output := withCapturedStdout(t, func() {
+		require.NoError(t, printSessionListTable(result))
+	})
+	assert.NotContains(t, output, token)
+	assert.Contains(t, output, "Use --output json to read pagination_token")
 }
 
 // ---------------------------------------------------------------------------

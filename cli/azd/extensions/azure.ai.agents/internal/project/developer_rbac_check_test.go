@@ -253,19 +253,19 @@ func TestCheckDeveloperRBACWarnings(t *testing.T) {
 					assert.Contains(t, suggestion, `--role "Container Registry Repository Writer"`)
 					assert.NotContains(t, suggestion, "AcrPush")
 				} else {
-					assert.Contains(t, suggestion, `--role "AcrPush"`)
+					assert.Contains(t, suggestion, "--role AcrPush")
 				}
-				assert.Contains(t, suggestion, "--scope 'registry-scope'")
+				assert.Contains(t, suggestion, "--scope registry-scope")
 			}
 			if tt.aiMissing && errors.Is(tt.assignErr, forbidden) {
 				assert.Contains(t, messages[0].Suggestion, "--role "+roleAzureAIUser)
-				assert.Contains(t, messages[0].Suggestion, "--scope '"+rbacTestProjectScope+"'")
+				assert.Contains(t, messages[0].Suggestion, "--scope "+rbacTestProjectScope)
 			}
 			if tt.roleMissing {
 				for _, message := range messages {
 					if strings.Contains(message.Message, "Role assignment write") {
 						assert.Contains(t, message.Suggestion, `--role "Role Based Access Control Administrator"`)
-						assert.Contains(t, message.Suggestion, "--scope '"+rbacTestProjectScope+"'")
+						assert.Contains(t, message.Suggestion, "--scope "+rbacTestProjectScope)
 						assert.Contains(t, message.Suggestion, "AZD_AGENT_SKIP_ROLE_ASSIGNMENTS=true")
 					}
 				}

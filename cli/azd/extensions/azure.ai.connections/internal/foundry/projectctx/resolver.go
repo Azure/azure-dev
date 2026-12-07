@@ -13,6 +13,7 @@ import (
 	"azure.ai.connections/internal/exterrors"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -59,20 +60,20 @@ func ResolveEnvironment(ctx context.Context, environmentName string) (*Resolved,
 		}
 		return &Resolved{Endpoint: endpoint, Source: SourceAzdEnv, AzdEnvName: environmentName}, nil
 	}
+	suggestion := "set FOUNDRY_PROJECT_ENDPOINT (or AZURE_AI_PROJECT_ENDPOINT) in that azd environment"
+	if azdcontext.IsValidEnvironmentName(environmentName) {
+		// azd environment names allow parentheses, but no characters that expand inside double quotes.
+		envArg := environmentName
+		if strings.ContainsAny(envArg, "()") {
+			envArg = `"` + envArg + `"`
+		}
+		suggestion = fmt.Sprintf("run `azd provision --environment %s` or %s", envArg, suggestion)
+	}
 	return nil, exterrors.Dependency(
 		exterrors.CodeMissingProjectEndpoint,
 		fmt.Sprintf("azd environment %q has no Foundry project endpoint", environmentName),
-		fmt.Sprintf("run `azd provision --environment %s` or set FOUNDRY_PROJECT_ENDPOINT "+
-			"(or AZURE_AI_PROJECT_ENDPOINT) in that azd environment", shellEscapeSingleQuoted(environmentName)),
+		suggestion,
 	)
-}
-
-// shellEscapeSingleQuoted wraps s in POSIX single quotes so characters such as
-// spaces, $, backticks, double quotes, and non-ASCII runes remain literal when
-// pasted into a POSIX shell. Embedded apostrophes are escaped with the
-// standard close/escape/reopen single-quote sequence.
-func shellEscapeSingleQuoted(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // readAzdHostedSources dials the azd daemon (if reachable) and reads both the

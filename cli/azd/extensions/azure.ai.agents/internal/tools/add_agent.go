@@ -69,9 +69,13 @@ func NewAddAgentTool() server.ServerTool {
 }
 
 func unifiedInitGuidance(azureYamlLocation string) string {
+	init := shellcmd.Render("azd", "ai", "agent", "init", "-t", azureYamlLocation)
+	if init.Line == "" {
+		return "No files or resources were changed. Run `azd ai agent init -t` " +
+			"with the original azure.yaml location as one argument."
+	}
 	return fmt.Sprintf(
-		"No files or resources were changed. To initialize this project from azure.yaml, run:\n\n"+
-			"azd ai agent init -t %s",
-		shellcmd.SingleQuote(azureYamlLocation),
+		"No files or resources were changed. To initialize this project from azure.yaml, run%s:\n\n%s",
+		init.ShellSuffix(), init.Line,
 	)
 }

@@ -665,6 +665,11 @@ func validateAgentServiceAddProjectFlag(
 
 	requested = strings.TrimSpace(requested)
 	if requested != projectServiceName {
+		projectFlag := shellcmd.Render("--project", projectServiceName)
+		suggestion := "omit --project to use the sole azure.ai.project service"
+		if projectFlag.Line != "" {
+			suggestion = fmt.Sprintf("use %s%s or omit --project", projectFlag.Line, projectFlag.ShellSuffix())
+		}
 		return exterrors.Validation(
 			exterrors.CodeConflictingArguments,
 			fmt.Sprintf(
@@ -672,7 +677,7 @@ func validateAgentServiceAddProjectFlag(
 				requested,
 				projectServiceName,
 			),
-			fmt.Sprintf("use --project %s or omit --project", shellcmd.SingleQuote(projectServiceName)),
+			suggestion,
 		)
 	}
 	return nil

@@ -219,6 +219,7 @@ func TestClassifyRBACResult_FailsWithTemplatedAzCommand(t *testing.T) {
 	// (NOT `<redacted>`, because bash/zsh treat `<word>` as input
 	// redirection — a literal copy-paste must fail safely or work).
 	require.Contains(t, got.Suggestion, "az role assignment create")
+	require.NotContains(t, got.Suggestion, "\\\n", "the command must also work in cmd.exe and PowerShell")
 	require.Contains(t, got.Suggestion, "53ca6127-db72-4b80-b1b0-d745d6d5456d")
 	require.Contains(t, got.Suggestion, "Foundry User")
 	require.Contains(t, got.Suggestion, shellSafePlaceholderID,
@@ -278,6 +279,7 @@ func TestClassifyRBACResult_ScopeShellRoundTrip(t *testing.T) {
 		ProjectName:         "proj",
 	}, true /* unredacted */)
 
+	require.Contains(t, got.Suggestion, "(POSIX shell)")
 	_, cmdBlock, found := strings.Cut(got.Suggestion, "  az role assignment create ")
 	require.True(t, found, "expected az command in suggestion: %q", got.Suggestion)
 	cmd := "az role assignment create " + cmdBlock

@@ -313,10 +313,9 @@ func printSkillOptimizeCandidate(out io.Writer, jobID string, candidate optimize
 		if skillDownloadArgumentPattern.MatchString(jobID) &&
 			skillDownloadArgumentPattern.MatchString(candidate.CandidateID) &&
 			skillDownloadArgumentPattern.MatchString(file.Path) {
-			fmt.Fprintf(out, "    azd ai agent optimize download %s --candidate %s --file %s\n",
-				shellcmd.SingleQuote(jobID),
-				shellcmd.SingleQuote(candidate.CandidateID),
-				shellcmd.SingleQuote(file.Path))
+			download := shellcmd.Render("azd", "ai", "agent", "optimize", "download",
+				jobID, "--candidate", candidate.CandidateID, "--file", file.Path)
+			fmt.Fprintln(out, "    "+download.Line)
 		} else {
 			fmt.Fprintln(out, "    Use 'azd ai agent optimize download --help' for download options.")
 		}

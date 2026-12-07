@@ -37,9 +37,9 @@ func TestWarnBaselineAdvancementFailure(t *testing.T) {
 	assert.Contains(
 		t,
 		output.String(),
-		"azd ai agent optimize apply --agent 'my-agent' --candidate 'cand-123'",
+		"azd ai agent optimize apply --agent my-agent --candidate cand-123",
 	)
-	assert.Contains(t, output.String(), "azd deploy 'my-agent'")
+	assert.Contains(t, output.String(), "azd deploy my-agent")
 	assert.Contains(t, output.String(), assert.AnError.Error())
 }
 
@@ -54,6 +54,7 @@ func TestWarnBaselineAdvancementFailureShellRoundTrip(t *testing.T) {
 	var output bytes.Buffer
 	warnBaselineAdvancementFailure(&output, serviceName, candidateID, assert.AnError)
 
+	require.Contains(t, output.String(), "(POSIX shell)")
 	var applyCmd, deployCmd string
 	for line := range strings.SplitSeq(output.String(), "\n") {
 		trimmed := strings.TrimSpace(line)

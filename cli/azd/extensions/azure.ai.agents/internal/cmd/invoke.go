@@ -1013,31 +1013,24 @@ func (a *InvokeAction) resolveDeployedProtocol(
 		return selectRemoteInvokeProtocol(protocols, rc.invocableProtocols)
 	}
 
-	if rc.deployedProtocolMetadataIncomplete {
-		return "", exterrors.Compatibility(
-			exterrors.CodeIncompleteAgentProtocolMetadata,
-			fmt.Sprintf(
-				"deployed protocol metadata for agent service %q is incomplete",
-				rc.serviceName,
-			),
-			fmt.Sprintf(
-				"wait for the deployment to finish, run `azd deploy %s` "+
-					"to refresh protocol metadata, or pass --protocol explicitly",
-				shellcmd.SingleQuote(rc.serviceName),
-			),
-		)
-	}
-	if rc.deployedProtocolMetadataStale {
+	if rc.deployedProtocolMetadataIncomplete || rc.deployedProtocolMetadataStale {
+		deploy := shellcmd.Render("azd", "deploy", rc.serviceName)
+		suggestion := "run " + deploy.Inline("`azd deploy` with the original service name as an argument") +
+			" to refresh protocol metadata, or pass --protocol explicitly"
+		if rc.deployedProtocolMetadataIncomplete {
+			return "", exterrors.Compatibility(
+				exterrors.CodeIncompleteAgentProtocolMetadata,
+				fmt.Sprintf("deployed protocol metadata for agent service %q is incomplete", rc.serviceName),
+				"wait for the deployment to finish, "+suggestion,
+			)
+		}
 		return "", exterrors.Compatibility(
 			exterrors.CodeLegacyAgentProtocolMetadata,
 			fmt.Sprintf(
 				"deployed protocol metadata for agent service %q was created by an older extension version",
 				rc.serviceName,
 			),
-			fmt.Sprintf(
-				"run `azd deploy %s` to refresh protocol metadata, or pass --protocol explicitly",
-				shellcmd.SingleQuote(rc.serviceName),
-			),
+			suggestion,
 		)
 	}
 
@@ -2012,7 +2005,6 @@ func (a *InvokeAction) responsesRemote(ctx context.Context) error {
 			},
 		},
 	)
-	followCommand := a.responseLifecycleCommand(rc, tracker.responseID, invocationFollow)
 	if a.flags.noWait && tracker.responseID != "" {
 		if errors.Is(streamErr, errBackgroundNoWait) {
 			streamErr = nil
@@ -2022,13 +2014,20 @@ func (a *InvokeAction) responsesRemote(ctx context.Context) error {
 				return err
 			}
 		}
-		_, guidanceErr := fmt.Fprintf(os.Stdout, "\nNext:\n  %s\n", followCommand)
+		follow := a.responseLifecycleCommand(rc, tracker.responseID, invocationFollow)
+		var guidanceErr error
+		if follow.Line != "" {
+			_, guidanceErr = fmt.Fprintf(os.Stdout, "\nNext%s:\n  %s\n", follow.ShellSuffix(), follow.Line)
+		} else {
+			_, guidanceErr = fmt.Fprint(os.Stdout, "\nNext:\n  Run "+responseFollowFallback+".\n")
+		}
 		return errors.Join(streamErr, guidanceErr)
 	}
 	if streamErr != nil {
 		if a.flags.longRunning && tracker.responseID != "" &&
 			errors.Is(streamErr, errResponsesStreamDisconnected) {
-			return fmt.Errorf("%w; replay and follow it with `%s`", streamErr, followCommand)
+			follow := a.responseLifecycleCommand(rc, tracker.responseID, invocationFollow)
+			return fmt.Errorf("%w; replay and follow it with %s", streamErr, follow.Inline(responseFollowFallback))
 		}
 		return streamErr
 	}

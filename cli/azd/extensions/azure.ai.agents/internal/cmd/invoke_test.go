@@ -1085,7 +1085,7 @@ func TestResolveProtocolRejectsLegacyMetadataBeforeLocalFallback(t *testing.T) {
 		t.Errorf("error = %q, want legacy metadata guidance", err)
 	}
 	suggestion := azdext.WrapError(err).GetSuggestion()
-	if !strings.Contains(suggestion, "azd deploy 'target-agent'") ||
+	if !strings.Contains(suggestion, "azd deploy target-agent") ||
 		!strings.Contains(suggestion, "--protocol") {
 		t.Errorf("suggestion = %q, want redeploy and protocol guidance", suggestion)
 	}
@@ -2070,7 +2070,7 @@ func TestResolveDeployedProtocolRequiresRefreshForLegacyMetadata(t *testing.T) {
 		t.Errorf("error = %q, want legacy metadata guidance", err)
 	}
 	suggestion := azdext.WrapError(err).GetSuggestion()
-	if !strings.Contains(suggestion, "azd deploy 'agent-service'") ||
+	if !strings.Contains(suggestion, "azd deploy agent-service") ||
 		!strings.Contains(suggestion, "--protocol") {
 		t.Errorf("suggestion = %q, want redeploy and explicit protocol guidance", suggestion)
 	}
@@ -2096,7 +2096,7 @@ func TestResolveDeployedProtocolRequiresCompletedMetadata(t *testing.T) {
 	}
 	suggestion := azdext.WrapError(err).GetSuggestion()
 	if !strings.Contains(suggestion, "wait for the deployment") ||
-		!strings.Contains(suggestion, "azd deploy 'agent-service'") ||
+		!strings.Contains(suggestion, "azd deploy agent-service") ||
 		!strings.Contains(suggestion, "--protocol") {
 		t.Errorf("suggestion = %q, want retry, redeploy, and explicit protocol guidance", suggestion)
 	}
@@ -2134,7 +2134,7 @@ func TestResolveDeployedProtocolDeployHintShellRoundTrip(t *testing.T) {
 			if !found {
 				t.Fatalf("expected backtick-wrapped deploy command in suggestion: %q", suggestion)
 			}
-			cmd, _, found := strings.Cut(afterRun, "` to refresh protocol metadata")
+			cmd, _, found := strings.Cut(afterRun, "` (POSIX shell) to refresh protocol metadata")
 			if !found {
 				t.Fatalf("expected deploy command suffix in suggestion: %q", suggestion)
 			}

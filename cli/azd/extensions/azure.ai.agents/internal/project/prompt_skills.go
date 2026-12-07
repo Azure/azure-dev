@@ -108,11 +108,11 @@ func validateSkillDependencies(ctx context.Context, g *promptGraph, skills []str
 				exterrors.CodeFoundryDependencyNotReady,
 				fmt.Sprintf("skill %q has no enabled %s sibling service", name, foundrySkillHost),
 				fmt.Sprintf(
-					"add an %s service named %q with 'azd ai skill add %s ...', list %q in the agent "+
+					"add an %s service named %q with %s, list %q in the agent "+
 						"service's uses:, and run 'azd deploy --all', or replace the versionless skills: "+
 						"entry with '{name: %q, version: \"<version>\"}' to pin an already-published "+
 						"Foundry skill",
-					foundrySkillHost, name, name, name, name,
+					foundrySkillHost, name, addSkillHint(name), name, name,
 				),
 			)
 		}
@@ -253,13 +253,18 @@ func resolveSkillMarkers(skills []string, projectEndpoint string, env map[string
 		versionKey := envkey.SkillVersion(name)
 		version := strings.TrimSpace(env[versionKey])
 		if version == "" {
+			deploy := shellcmd.Render("azd", "deploy", name)
+			publish := "run `azd deploy --all`"
+			if deploy.Line != "" {
+				publish = "run " + deploy.Inline("") + " or `azd deploy --all`"
+			}
 			return nil, exterrors.Dependency(
 				exterrors.CodeFoundryDependencyNotReady,
 				fmt.Sprintf("skill %q has not been published (%s is not set)", name, versionKey),
 				fmt.Sprintf(
-					"run `azd deploy %s` or `azd deploy --all` to publish the skill, or add an %s service "+
-						"named %q with `azd ai skill add %s ...` and list %q in the agent service's uses:",
-					shellcmd.SingleQuote(name), foundrySkillHost, name, name, name,
+					"%s to publish the skill, or add an %s service "+
+						"named %q with %s and list %q in the agent service's uses:",
+					publish, foundrySkillHost, name, addSkillHint(name), name,
 				),
 			)
 		}
@@ -275,4 +280,9 @@ func resolveSkillMarkers(skills []string, projectEndpoint string, env map[string
 		resolved = append(resolved, resolvedSkill{AuthoredName: s, Name: name, Version: version})
 	}
 	return resolved, nil
+}
+
+func addSkillHint(name string) string {
+	return shellcmd.Render("azd", "ai", "skill", "add", name, "...").
+		Inline("`azd ai skill add` and the original skill name")
 }

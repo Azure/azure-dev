@@ -522,8 +522,8 @@ func TestValidateFoundryDependencies(t *testing.T) {
 			},
 			wantErr: true,
 			wantDetail: []string{
-				"azd deploy 'toolbox'",
-				"azd deploy 'agent'",
+				"azd deploy toolbox",
+				"azd deploy agent",
 			},
 		},
 		{
@@ -590,7 +590,7 @@ func TestValidateFoundryDependencies(t *testing.T) {
 				envkey.SkillProjectEndpoint("summarize"): "https://example.test/projects/current",
 			},
 			wantErr:    true,
-			wantDetail: []string{"summarize (azure.ai.skill): SKILL_SUMMARIZE_VERSION is not set", "azd deploy 'summarize'"},
+			wantDetail: []string{"summarize (azure.ai.skill): SKILL_SUMMARIZE_VERSION is not set", "azd deploy summarize"},
 		},
 		{
 			name: "legacy connection names without scope are rejected",
@@ -693,8 +693,8 @@ func TestFoundryDependencyDeploymentSuggestions(t *testing.T) {
 			localErr, ok := errors.AsType[*azdext.LocalError](err)
 			require.True(t, ok)
 			require.Equal(t, exterrors.CodeFoundryDependencyNotReady, localErr.Code)
-			require.Contains(t, localErr.Suggestion, "azd deploy 'dependency'")
-			require.Contains(t, localErr.Suggestion, "azd deploy 'agent'")
+			require.Contains(t, localErr.Suggestion, "azd deploy dependency")
+			require.Contains(t, localErr.Suggestion, "azd deploy agent")
 			require.NotContains(t, localErr.Suggestion, "azd provision")
 		})
 	}
@@ -761,7 +761,7 @@ func TestValidateFoundryDependenciesSplitToolboxReference(t *testing.T) {
 	localErr, ok := errors.AsType[*azdext.LocalError](err)
 	require.True(t, ok)
 	require.NotContains(t, localErr.Message, "legacy bundled toolbox")
-	require.Contains(t, localErr.Suggestion, "azd deploy 'tools'")
+	require.Contains(t, localErr.Suggestion, "azd deploy tools")
 }
 
 func TestValidateFoundryDependenciesUnwiredSplitToolbox(t *testing.T) {
@@ -954,7 +954,7 @@ func TestValidateFoundryDependenciesConnectionUsesDeployMarker(t *testing.T) {
 		err := validateFoundryDependencies(t.Context(), agent, nil, services, nil, nil)
 		localErr, ok := errors.AsType[*azdext.LocalError](err)
 		require.True(t, ok)
-		require.Contains(t, localErr.Suggestion, "azd deploy 'connection'")
+		require.Contains(t, localErr.Suggestion, "azd deploy connection")
 		require.NotContains(t, localErr.Suggestion, "azd provision")
 	})
 
@@ -1056,9 +1056,9 @@ func TestFoundryDependencyDeployHintsShellRoundTrip(t *testing.T) {
 
 	_, afterRun, found := strings.Cut(localErr.Suggestion, "run `")
 	require.True(t, found)
-	depCmd, afterDep, found := strings.Cut(afterRun, "` or `azd deploy --all`, then retry `")
+	depCmd, afterDep, found := strings.Cut(afterRun, "` (POSIX shell) or `azd deploy --all`, then retry `")
 	require.True(t, found)
-	retryCmd, _, found := strings.Cut(afterDep, "`")
+	retryCmd, _, found := strings.Cut(afterDep, "` (POSIX shell)")
 	require.True(t, found)
 
 	for _, tc := range []struct {

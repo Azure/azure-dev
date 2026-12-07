@@ -90,11 +90,9 @@ type TemplateListItem struct {
 	// `azd init -t <RepoURL>` -- note that the agent extension must be run
 	// separately after the core init completes.
 	//
-	// The URL segment is wrapped with POSIX single-quoting (shellcmd.SingleQuote)
-	// so whitespace, quotes, `$`, backticks, and non-ASCII characters survive a
-	// copy/paste into a POSIX shell without expansion. Coding agents that prefer
-	// pre-tokenized argv should reach for ManifestURL/RepoURL directly and skip
-	// InitCommand.
+	// InitCommand is empty when the source needs shell-specific quoting or
+	// cannot safely be displayed as a command. Consumers can always use
+	// ManifestURL or RepoURL directly as a single argument without a shell.
 	InitCommand string `json:"initCommand"`
 }
 
@@ -142,8 +140,9 @@ func newSampleListCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 
 Each entry includes the manifest URL or repo URL that can be passed back into
 ` + "`azd ai agent init -t <url>`" + ` (for azure.yaml project documents) or ` + "`azd init -t <url>`" + `
-(for full azd template repositories), and a ready-to-execute ` + "`initCommand`" + `
-string so coding agents don't have to compose flags.
+(for full azd template repositories). The JSON field ` + "`initCommand`" + `
+is empty if the source cannot be quoted portably. When invoking the CLI without
+a shell, pass the URL or slug directly as one argument.
 
 The catalog is fetched from the same source the interactive template picker uses.`,
 		Example: `  # List all samples in the default text format
@@ -292,13 +291,17 @@ func mapAgentTemplateToDTO(t AgentTemplate) TemplateListItem {
 		Recommended: t.isRecommended(),
 	}
 
+	var init shellcmd.Hint
 	switch effective {
 	case TemplateTypeAzureYaml:
 		item.ManifestURL = t.Source
-		item.InitCommand = fmt.Sprintf("azd ai agent init -t %s", shellcmd.SingleQuote(t.Source))
+		init = shellcmd.Render("azd", "ai", "agent", "init", "-t", t.Source)
 	case TemplateTypeAzd:
 		item.RepoURL = t.Source
-		item.InitCommand = fmt.Sprintf("azd init -t %s", shellcmd.SingleQuote(t.Source))
+		init = shellcmd.Render("azd", "init", "-t", t.Source)
+	}
+	if !init.POSIXOnly {
+		item.InitCommand = init.Line
 	}
 
 	return item
@@ -369,7 +372,6 @@ func printSampleListText(w io.Writer, items []TemplateListItem) error {
 		}
 	}
 
-	_, err := fmt.Fprintln(w,
-		"Run `azd ai agent sample list --output json` for the machine-readable form (includes ready-to-run initCommand).")
+	_, err := fmt.Fprintln(w, "Run `azd ai agent sample list --output json` for URLs and copyable commands where available.")
 	return err
 }

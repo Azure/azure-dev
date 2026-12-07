@@ -850,7 +850,7 @@ func TestValidateAgentServiceAddProject_SuggestionShellRoundTrip(t *testing.T) {
 
 	_, rest, found := strings.Cut(localErr.Suggestion, "use --project ")
 	require.True(t, found, "expected --project hint in suggestion: %q", localErr.Suggestion)
-	quotedProject, _, found := strings.Cut(rest, " or omit --project")
+	quotedProject, _, found := strings.Cut(rest, " (POSIX shell) or omit --project")
 	require.True(t, found, "expected suffix in suggestion: %q", localErr.Suggestion)
 
 	script := "set -- " + quotedProject + `; printf '%d:%s' "$#" "$1"`

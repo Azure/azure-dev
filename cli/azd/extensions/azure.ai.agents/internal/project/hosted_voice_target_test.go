@@ -220,7 +220,7 @@ func TestResolveHostedVoiceTargetNotDeployedHintShellRoundTrip(t *testing.T) {
 
 	_, afterRun, found := strings.Cut(err.Error(), "run `")
 	require.True(t, found, "expected backtick-wrapped deploy hint in error: %q", err.Error())
-	cmd, _, found := strings.Cut(afterRun, "` or `azd deploy --all`")
+	cmd, _, found := strings.Cut(afterRun, "` (POSIX shell) or `azd deploy --all`")
 	require.True(t, found, "expected deploy hint suffix in error: %q", err.Error())
 
 	script := `azd() { printf '%s\n' "$@"; }; ` + cmd

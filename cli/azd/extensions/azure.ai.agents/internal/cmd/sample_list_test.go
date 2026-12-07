@@ -108,7 +108,7 @@ func TestMapAgentTemplateToDTO_AzureYamlType(t *testing.T) {
 	require.Equal(t, []string{"featured", "recommended"}, got.Tags)
 	require.True(t, got.Featured)
 	require.True(t, got.Recommended)
-	require.Equal(t, "azd ai agent init -t '"+src+"'", got.InitCommand)
+	require.Equal(t, "azd ai agent init -t "+src, got.InitCommand)
 }
 
 func TestMapAgentTemplateToDTO_AzdType(t *testing.T) {
@@ -130,7 +130,7 @@ func TestMapAgentTemplateToDTO_AzdType(t *testing.T) {
 	require.Equal(t, src, got.RepoURL)
 	require.False(t, got.Featured)
 	require.False(t, got.Recommended)
-	require.Equal(t, "azd init -t '"+src+"'", got.InitCommand)
+	require.Equal(t, "azd init -t "+src, got.InitCommand)
 }
 
 func TestMapAgentTemplateToDTO_ManifestUrlAndRepoUrlAreMutuallyExclusive(t *testing.T) {
@@ -386,10 +386,6 @@ func TestBuildTemplateListItems_InitCommandIsReadyToExecute(t *testing.T) {
 	}
 }
 
-// TestMapAgentTemplateToDTO_InitCommandQuotesURLs asserts that the source
-// URL/slug is wrapped with POSIX single-quoting in the generated initCommand
-// so whitespace, quotes, `$`, backticks, and non-ASCII characters remain
-// literal when pasted into a POSIX shell.
 func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 	t.Parallel()
 
@@ -405,16 +401,16 @@ func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 				TemplateType:  "extension.ai.agent",
 				ExtensionTags: nil,
 			},
-			want: "azd ai agent init -t 'https://example.com/path with space/azure.yaml'",
+			want: `azd ai agent init -t "https://example.com/path with space/azure.yaml"`,
 		},
 		{
-			name: "azure.yaml type quotes a clean URL too",
+			name: "azure.yaml type leaves a clean URL unquoted",
 			in: AgentTemplate{
 				Source:        "https://example.com/clean/azure.yaml",
 				TemplateType:  "extension.ai.agent",
 				ExtensionTags: nil,
 			},
-			want: "azd ai agent init -t 'https://example.com/clean/azure.yaml'",
+			want: "azd ai agent init -t https://example.com/clean/azure.yaml",
 		},
 		{
 			name: "azd type quotes the repo slug",
@@ -423,25 +419,30 @@ func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 				TemplateType:  "azd.template",
 				ExtensionTags: nil,
 			},
-			want: "azd init -t 'Azure-Samples/some thing'",
+			want: `azd init -t "Azure-Samples/some thing"`,
 		},
 		{
-			name: "embedded double quotes stay literal inside single quotes",
+			name: "embedded double quotes need shell-specific quoting",
 			in: AgentTemplate{
 				Source:        `https://x/y "evil" path/azure.yaml`,
 				TemplateType:  "extension.ai.agent",
 				ExtensionTags: nil,
 			},
-			want: `azd ai agent init -t 'https://x/y "evil" path/azure.yaml'`,
 		},
 		{
-			name: "embedded single quotes, dollar, and backticks are shell-safe",
+			name: "dollar and backticks need shell-specific quoting",
 			in: AgentTemplate{
 				Source:        "https://x/bob's $(id) `id`/azure.yaml",
 				TemplateType:  "extension.ai.agent",
 				ExtensionTags: nil,
 			},
-			want: `azd ai agent init -t 'https://x/bob'\''s $(id) ` + "`id`/azure.yaml'",
+		},
+		{
+			name: "terminal controls are not rendered as commands",
+			in: AgentTemplate{
+				Source:       "https://x/path\nwith-newline",
+				TemplateType: "azd.template",
+			},
 		},
 	}
 
@@ -449,6 +450,11 @@ func TestMapAgentTemplateToDTO_InitCommandQuotesURLs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := mapAgentTemplateToDTO(tc.in)
 			require.Equal(t, tc.want, got.InitCommand)
+			if got.Type == TemplateTypeAzureYaml {
+				require.Equal(t, tc.in.Source, got.ManifestURL)
+			} else {
+				require.Equal(t, tc.in.Source, got.RepoURL)
+			}
 		})
 	}
 }
@@ -470,8 +476,7 @@ func TestMapAgentTemplateToDTO_InitCommandShellRoundTrip(t *testing.T) {
 			templateType: "extension.ai.agent",
 			sources: []string{
 				"https://example.com/path with space/azure.yaml",
-				"https://example.com/$(printf INJECTED)/`printf INJECTED`/azure.yaml",
-				`https://example.com/bob's "agent"/café/azure.yaml`,
+				"https://example.com/bob's-agent/caf\u00e9/azure.yaml",
 			},
 			wantPrefix: []string{"ai", "agent", "init", "-t"},
 		},
@@ -480,8 +485,7 @@ func TestMapAgentTemplateToDTO_InitCommandShellRoundTrip(t *testing.T) {
 			templateType: "azd.template",
 			sources: []string{
 				"Azure-Samples/path with space",
-				"https://example.com/$(printf INJECTED)/`printf INJECTED`/repo",
-				`Azure-Samples/bob's "agent"/café`,
+				"Azure-Samples/bob's-agent/caf\u00e9",
 			},
 			wantPrefix: []string{"init", "-t"},
 		},

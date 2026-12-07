@@ -811,11 +811,14 @@ func printSessionListTable(result *agent_api.SessionListResult) error {
 	}
 
 	if result.PaginationToken != nil && *result.PaginationToken != "" {
-		fmt.Printf(
-			"\nMore results available. "+
-				"Use --pagination-token %s to fetch the next page.\n",
-			shellcmd.SingleQuote(*result.PaginationToken),
-		)
+		nextPage := shellcmd.Render("--pagination-token", *result.PaginationToken)
+		if nextPage.Line == "" {
+			fmt.Println("\nMore results available. Use --output json to read pagination_token " +
+				"and pass it as one argument to --pagination-token.")
+		} else {
+			fmt.Printf("\nMore results available. Use %s%s to fetch the next page.\n",
+				nextPage.Line, nextPage.ShellSuffix())
+		}
 	}
 
 	return nil

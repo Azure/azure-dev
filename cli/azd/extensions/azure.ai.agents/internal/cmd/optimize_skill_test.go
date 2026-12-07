@@ -891,35 +891,41 @@ func TestSkillOptimizeCandidateDownloadSuggestions(t *testing.T) {
 
 func TestSkillOptimizeCandidateDownloadSuggestionShellRoundTrip(t *testing.T) {
 	t.Parallel()
-	for _, shell := range []struct {
-		name   string
-		args   []string
-		prefix string
+	for _, tc := range []struct {
+		path, argument string
 	}{
-		{"sh", []string{"-c"}, `azd() { printf '%s\n' "$@"; }; `},
-		{"pwsh", []string{"-NoProfile", "-NonInteractive", "-Command"}, "function azd { $args }; "},
+		{"reports/trace-analysis.json", "reports/trace-analysis.json"},
+		{"reports/trace analysis.json", `"reports/trace analysis.json"`},
 	} {
-		t.Run(shell.name, func(t *testing.T) {
+		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
-			if _, err := exec.LookPath(shell.name); err != nil {
-				t.Skip(shell.name + " is not available on PATH")
+			var candidate optimize_api.CandidateResult
+			require.NoError(t, json.Unmarshal([]byte(skillOptimizeTestCandidate), &candidate))
+			candidate.Files[0].Path = tc.path
+			var output bytes.Buffer
+			printSkillOptimizeCandidate(&output, "job-skill", candidate)
+			var suggestion string
+			for line := range strings.SplitSeq(output.String(), "\n") {
+				if strings.HasPrefix(line, "    azd ai agent optimize download ") {
+					suggestion = strings.TrimSpace(line)
+					break
+				}
 			}
-			for _, path := range []string{"reports/trace-analysis.json", "reports/trace analysis.json"} {
-				t.Run(path, func(t *testing.T) {
+			require.Equal(t, "azd ai agent optimize download job-skill --candidate candidate-skill --file "+tc.argument,
+				suggestion)
+			for _, shell := range []struct {
+				name   string
+				args   []string
+				prefix string
+			}{
+				{"sh", []string{"-c"}, `azd() { printf '%s\n' "$@"; }; `},
+				{"pwsh", []string{"-NoProfile", "-NonInteractive", "-Command"}, "function azd { $args }; "},
+			} {
+				t.Run(shell.name, func(t *testing.T) {
 					t.Parallel()
-					var candidate optimize_api.CandidateResult
-					require.NoError(t, json.Unmarshal([]byte(skillOptimizeTestCandidate), &candidate))
-					candidate.Files[0].Path = path
-					var output bytes.Buffer
-					printSkillOptimizeCandidate(&output, "job-skill", candidate)
-					var suggestion string
-					for line := range strings.SplitSeq(output.String(), "\n") {
-						if strings.HasPrefix(line, "    azd ai agent optimize download ") {
-							suggestion = strings.TrimSpace(line)
-							break
-						}
+					if _, err := exec.LookPath(shell.name); err != nil {
+						t.Skip(shell.name + " is not available on PATH")
 					}
-					require.NotEmpty(t, suggestion)
 					args := append([]string{}, shell.args...)
 					args = append(args, shell.prefix+suggestion)
 					actual, err := exec.CommandContext(t.Context(), shell.name, args...).Output()
@@ -927,7 +933,7 @@ func TestSkillOptimizeCandidateDownloadSuggestionShellRoundTrip(t *testing.T) {
 					lines := strings.Split(strings.TrimRight(strings.ReplaceAll(string(actual), "\r\n", "\n"), "\n"), "\n")
 					assert.Equal(t, []string{
 						"ai", "agent", "optimize", "download", "job-skill",
-						"--candidate", "candidate-skill", "--file", path,
+						"--candidate", "candidate-skill", "--file", tc.path,
 					}, lines)
 				})
 			}

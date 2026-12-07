@@ -7,8 +7,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os/exec"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -398,23 +396,18 @@ func TestContainsGRPCCode_NonGRPCErrorReturnsFalse(t *testing.T) {
 	assert.False(t, containsGRPCCode(nil, 0))
 }
 
-func TestResolveEnvironment_ProvisionHintShellRoundTrip(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("sh is not available on PATH")
-	}
-
-	envNames := []string{
-		"staging",
-		"prod west",
-		"env-$(printf INJECTED)",
-		"env-`printf INJECTED`",
-		`bob's "env"`,
-		"café-env",
-	}
-
-	for _, envName := range envNames {
-		t.Run(envName, func(t *testing.T) {
-			environment := &strictEnvironmentServer{t: t, expectedEnv: envName}
+func TestResolveEnvironment_ProvisionHint(t *testing.T) {
+	for _, tt := range []struct {
+		envName string
+		want    string
+	}{
+		{"staging", "run `azd provision --environment staging` or "},
+		{"prod(west)", "run `azd provision --environment \"prod(west)\"` or "},
+		{"env-$HOME", ""},
+		{"prod\nwest", ""},
+	} {
+		t.Run(tt.envName, func(t *testing.T) {
+			environment := &strictEnvironmentServer{t: t, expectedEnv: tt.envName}
 			server := grpc.NewServer()
 			azdext.RegisterEnvironmentServiceServer(server, environment)
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -423,23 +416,14 @@ func TestResolveEnvironment_ProvisionHintShellRoundTrip(t *testing.T) {
 			t.Cleanup(func() { server.Stop(); _ = listener.Close() })
 			t.Setenv("AZD_SERVER", listener.Addr().String())
 
-			_, err = ResolveEnvironment(t.Context(), envName)
+			_, err = ResolveEnvironment(t.Context(), tt.envName)
 			require.Error(t, err)
 			localErr, ok := errors.AsType[*azdext.LocalError](err)
 			require.True(t, ok)
 			require.Equal(t, exterrors.CodeMissingProjectEndpoint, localErr.Code)
 
-			_, rest, found := strings.Cut(localErr.Suggestion, "run `")
-			require.True(t, found, "expected backtick-wrapped provision command in suggestion: %q", localErr.Suggestion)
-			cmd, _, found := strings.Cut(rest, "` or set FOUNDRY_PROJECT_ENDPOINT")
-			require.True(t, found, "expected provision command suffix in suggestion: %q", localErr.Suggestion)
-
-			script := `azd() { printf '%s\n' "$@"; }; ` + cmd
-			// #nosec G204 -- test invokes system sh to verify provision hint parses literally.
-			out, execErr := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
-			require.NoError(t, execErr)
-			lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-			assert.Equal(t, []string{"provision", "--environment", envName}, lines)
+			assert.Equal(t, tt.want+
+				"set FOUNDRY_PROJECT_ENDPOINT (or AZURE_AI_PROJECT_ENDPOINT) in that azd environment", localErr.Suggestion)
 		})
 	}
 }

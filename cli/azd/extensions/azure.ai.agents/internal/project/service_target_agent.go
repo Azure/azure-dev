@@ -4949,7 +4949,7 @@ func hostedAgentCreateError(
 	}
 	retry := "retry deployment, passing this service's name as a shell-escaped argument to azd deploy."
 	if hostedAgentRetryServiceNamePattern.MatchString(serviceName) {
-		retry = fmt.Sprintf("retry `azd deploy %s`.", shellcmd.SingleQuote(serviceName))
+		retry = "retry " + shellcmd.Render("azd", "deploy", serviceName).Inline("") + "."
 	}
 	serviceErr.Suggestion = fmt.Sprintf(
 		"Update container.resources.cpu and container.resources.memory for service %q in azure.yaml "+

@@ -107,7 +107,7 @@ func TestHostedAgentCreateErrorResourceValidation(t *testing.T) {
 			require.Contains(t, serviceErr.Suggestion, "container.resources.cpu")
 			require.Contains(t, serviceErr.Suggestion, "container.resources.memory")
 			require.Contains(t, serviceErr.Suggestion, "$ref")
-			require.Contains(t, serviceErr.Suggestion, "azd deploy 'my-service'")
+			require.Contains(t, serviceErr.Suggestion, "azd deploy my-service")
 
 			relayed := azdext.UnwrapError(azdext.WrapError(result))
 			require.Equal(t, serviceErr.Message, azdext.ErrorMessage(relayed))
@@ -123,7 +123,7 @@ func TestHostedAgentCreateErrorResourceValidation(t *testing.T) {
 			require.Contains(t, display, `Foundry rejected the resource configuration for service "my-service"`)
 			require.Contains(t, display, tt.message)
 			require.Contains(t, display, "Suggestion:")
-			require.Contains(t, display, "azd deploy 'my-service'")
+			require.Contains(t, display, "azd deploy my-service")
 		})
 	}
 }
@@ -202,20 +202,20 @@ func TestHostedAgentCreateErrorTopLevelAndMultipleResourceMessages(t *testing.T)
 func TestHostedAgentCreateErrorRetryCommandSafety(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name       string
-		service    string
-		safeToCopy bool
+		name        string
+		service     string
+		expectedCmd string
 	}{
-		{"ordinary service", "my-service", true},
-		{"space in service", "my service", true},
-		{"command substitution", "$(Invoke-Expression evil)", false},
-		{"backtick substitution", "`evil`", false},
-		{"environment expansion", "%PATH%", false},
-		{"double quote", `my"service`, false},
-		{"single quote", "my'service", false},
-		{"leading option", "--all", false},
-		{"line break", "my\nservice", false},
-		{"empty name", "", false},
+		{"ordinary service", "my-service", "azd deploy my-service"},
+		{"space in service", "my service", `azd deploy "my service"`},
+		{"command substitution", "$(Invoke-Expression evil)", ""},
+		{"backtick substitution", "`evil`", ""},
+		{"environment expansion", "%PATH%", ""},
+		{"double quote", `my"service`, ""},
+		{"single quote", "my'service", ""},
+		{"leading option", "--all", ""},
+		{"line break", "my\nservice", ""},
+		{"empty name", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -224,11 +224,10 @@ func TestHostedAgentCreateErrorRetryCommandSafety(t *testing.T) {
 			)
 			result := hostedAgentCreateError(original, tt.service, hostedResourceRequest("4", "4Gi"))
 			suggestion := azdext.ErrorSuggestion(azdext.UnwrapError(azdext.WrapError(result)))
-			if tt.safeToCopy {
-				expectedCmd := "azd deploy '" + tt.service + "'"
-				require.Contains(t, suggestion, "retry `"+expectedCmd+"`.")
+			if tt.expectedCmd != "" {
+				require.Contains(t, suggestion, "retry `"+tt.expectedCmd+"`.")
 				if shPath, err := exec.LookPath("sh"); err == nil {
-					script := `azd() { printf '%s\n' "$@"; }; ` + expectedCmd
+					script := `azd() { printf '%s\n' "$@"; }; ` + tt.expectedCmd
 					// #nosec G204 -- test invokes system sh to verify retry hint parses literally.
 					out, err := exec.CommandContext(t.Context(), shPath, "-c", script).Output()
 					require.NoError(t, err)

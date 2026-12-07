@@ -4,6 +4,9 @@
 
 Architecture of the gRPC-based extension system in azd.
 
+This page owns the architecture overview. For developer detail, including service APIs, manifests, and publishing,
+see the [Extension Framework developer guide](../../cli/azd/docs/extensions/extension-framework.md).
+
 ## Overview
 
 Extensions are external processes that communicate with azd via gRPC. They allow Microsoft teams, community authors, and organizations to add new capabilities — languages, hosting targets, event handlers, and more — without modifying the core CLI.
@@ -225,7 +228,7 @@ Microsoft-authored extensions live in `cli/azd/extensions/` and are published th
 
 ## Detailed Reference
 
-- [Extension Framework Guide](../../cli/azd/docs/extensions/extension-framework.md) — Getting started
+- [Extension Framework Guide](../../cli/azd/docs/extensions/extension-framework.md) — Developer detail: managing extensions, capabilities, gRPC services, and publishing
 - [Extension Framework Services](../../cli/azd/docs/extensions/extension-framework-services.md) — Adding language support
 - [Extensions Style Guide](../../cli/azd/docs/extensions/extensions-style-guide.md) — Design guidelines
 - [Creating an Extension](../guides/creating-an-extension.md) — Step-by-step guide

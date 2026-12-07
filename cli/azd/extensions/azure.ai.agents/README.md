@@ -355,6 +355,7 @@ for extensions installed from the official registry.
 Init also records [business-step elapsed times](docs/init-telemetry.md), including
 loading and interaction together. The other events are documented under
 [Agent context telemetry](#agent-context-telemetry),
+[Snapshot deployment telemetry](#snapshot-deployment-telemetry),
 [Operation classification markers](#operation-classification-markers),
 [Remote invoke adoption telemetry](#remote-invoke-adoption-telemetry), and
 [Local client route telemetry](#local-client-route-telemetry).
@@ -385,6 +386,14 @@ both azd-created and existing ACR destinations. Ambiguous legacy or invalid
 hosted configurations, and those with an `AGENT_DEFINITION_PATH` override,
 are reported as `unknown`. The event never includes agent names, service keys,
 registry connections, image references, paths, URLs, prompts, or other customer content.
+
+### Snapshot deployment telemetry
+
+Hosted provider Deploy reuses `agent.phase.completed`, adding
+`ext.agent.memory.snapshot=true` only after resolving a hosted definition with
+snapshots explicitly enabled. Use `ext.agent.phase.outcome` on the same record
+to count observed deployment results, not snapshot capture or restore outcomes.
+See [phase telemetry](docs/phase-telemetry.md) for scope and reporting limits.
 
 ### Remote invoke adoption telemetry
 

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore doccheck goldmark yuin
+
 // doccheck validates local documentation links and reachability from the documentation hub.
 package main
 

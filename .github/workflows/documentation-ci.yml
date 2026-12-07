@@ -1,0 +1,30 @@
+name: documentation-ci
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "cli/azd/docs/**"
+      - "cli/azd/tools/doccheck/**"
+      - "cli/azd/go.mod"
+      - "cli/azd/go.sum"
+      - "AGENTS.md"
+      - "cli/azd/AGENTS.md"
+      - ".github/instructions/documentation.instructions.md"
+      - ".github/workflows/documentation-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: cli/azd/go.mod
+      - name: Test documentation checker
+        run: go -C cli/azd test ./tools/doccheck
+      - name: Check documentation links and reachability
+        run: go -C cli/azd run ./tools/doccheck -root ../..

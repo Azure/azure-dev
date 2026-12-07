@@ -4,20 +4,9 @@
 package azdext
 
 import (
-	"context"
-
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
-
-// ProjectErrorInfoMetadataKey is the request metadata key for opting into project error details.
-const ProjectErrorInfoMetadataKey = "azd-project-error-info"
-
-// WithProjectErrorInfo requests structured error details on Project.Get for stable and beta clients.
-func WithProjectErrorInfo(ctx context.Context) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, ProjectErrorInfoMetadataKey, "1")
-}
 
 // ProjectErrorDomain identifies project errors in gRPC ErrorInfo details.
 const ProjectErrorDomain = "azd.project"

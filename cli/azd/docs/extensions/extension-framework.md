@@ -227,12 +227,13 @@ and how multiple handlers and workflow steps are resolved.
 
 Extensions can implement custom service targets that handle the full deployment lifecycle (package, publish, deploy) for specialized Azure services or custom deployment patterns. `ExtensionHost` handles registration and readiness by default.
 
-**Recommended:**
+Pass `WithServiceTarget` a factory that creates a provider for each service:
+
 ```go
-// Create a service target provider and register it using the extension host
-provider := project.NewCustomServiceTargetProvider(azdClient)
 host := azdext.NewExtensionHost(azdClient).
-  WithServiceTarget("customtype", provider)
+  WithServiceTarget("customtype", func() azdext.ServiceTargetProvider {
+    return project.NewCustomServiceTargetProvider(azdClient)
+  })
 
 // Run blocks until the azd server shuts down the connection
 if err := host.Run(ctx); err != nil {
@@ -245,11 +246,38 @@ A service target provider must implement the `azdext.ServiceTargetProvider` inte
 ```go
 type ServiceTargetProvider interface {
     Initialize(ctx context.Context, serviceConfig *ServiceConfig) error
-    GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *ServiceConfig) (*TargetResource, error)
-    Package(ctx context.Context, serviceConfig *ServiceConfig, frameworkPackage *ServicePackageResult, progress ProgressReporter) (*ServicePackageResult, error)
-    Publish(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, targetResource *TargetResource, progress ProgressReporter) (*ServicePublishResult, error)
-    Deploy(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, servicePublish *ServicePublishResult, targetResource *TargetResource, progress ProgressReporter) (*ServiceDeployResult, error)
-    Endpoints(ctx context.Context, serviceConfig *ServiceConfig, targetResource *TargetResource) ([]string, error)
+    Endpoints(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        targetResource *TargetResource,
+    ) ([]string, error)
+    GetTargetResource(
+        ctx context.Context,
+        subscriptionId string,
+        serviceConfig *ServiceConfig,
+        defaultResolver func() (*TargetResource, error),
+    ) (*TargetResource, error)
+    Package(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        progress ProgressReporter,
+    ) (*ServicePackageResult, error)
+    Publish(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        targetResource *TargetResource,
+        publishOptions *PublishOptions,
+        progress ProgressReporter,
+    ) (*ServicePublishResult, error)
+    Deploy(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        targetResource *TargetResource,
+        progress ProgressReporter,
+    ) (*ServiceDeployResult, error)
 }
 ```
 

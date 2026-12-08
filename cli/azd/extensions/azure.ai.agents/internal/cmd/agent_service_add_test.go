@@ -1017,12 +1017,21 @@ func (s *agentServiceAddFileServer) AddService(
 func TestAgentServiceAddHostedInvalidProjectRefDoesNotWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name, projectFile, projectFields, reference, want string
+		notWant                                           []string
 	}{
-		{"root missing", "azure.yaml", "    $ref: ./missing.yaml\n", "", "cannot read $ref file"},
-		{"nested missing", "azure.yaml", "    network:\n      $ref: ./missing.yaml\n", "", "cannot read $ref file"},
-		{"nested missing yml", "azure.yml", "    network:\n      $ref: ./missing.yaml\n", "", "cannot read $ref file"},
-		{"nested null", "azure.yaml", "    network:\n      $ref: ./network.yaml\n", "null\n", "empty or not a mapping"},
-		{"nested empty", "azure.yaml", "    network:\n      $ref: ./network.yaml\n", "\n", "empty or not a mapping"},
+		{"root missing", "azure.yaml", "    $ref: ./missing.yaml\n", "", "cannot read $ref file", nil},
+		{"nested missing", "azure.yaml", "    network:\n      $ref: ./missing.yaml\n", "", "cannot read $ref file", nil},
+		{"nested missing yml", "azure.yml", "    network:\n      $ref: ./missing.yaml\n", "", "cannot read $ref file", nil},
+		{"nested null", "azure.yaml", "    network:\n      $ref: ./network.yaml\n", "null\n", "empty or not a mapping", nil},
+		{"nested empty", "azure.yaml", "    network:\n      $ref: ./network.yaml\n", "\n", "empty or not a mapping", nil},
+		{
+			"https ref redacts url credentials",
+			"azure.yaml",
+			"    $ref: https://testuser:testpass@example.com/cfg/project.yaml?sv=2024-01-01&sig=testsig#frag\n",
+			"",
+			"https://example.com/cfg/project.yaml",
+			[]string{"testuser", "testpass", "testsig", "sv=", "frag"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1037,6 +1046,9 @@ func TestAgentServiceAddHostedInvalidProjectRefDoesNotWrite(t *testing.T) {
 			_, _, err := executeAgentServiceAddWithRecordingClient(t, client, "agent", "--file", "agent.yaml")
 			require.ErrorContains(t, err, tc.want)
 			require.ErrorContains(t, err, `current project file "`+tc.projectFile+`" is invalid`)
+			for _, secret := range tc.notWant {
+				require.NotContains(t, err.Error(), secret)
+			}
 			if tc.projectFile == "azure.yml" {
 				require.NotContains(t, err.Error(), `current project file "azure.yaml"`)
 			}
@@ -1180,13 +1192,30 @@ func TestAgentServiceAddHostedDefaultsRoundTrip(t *testing.T) {
 	}{
 		{"container", "", "", "kind: hosted\nname: agent\n", "docker", true},
 		{"inline network", "    network: {}\n", "", "kind: hosted\nname: agent\n", "docker", false},
-		{"referenced network", "    $ref: ./project.yaml\n", "network: {}\n", "kind: hosted\nname: agent\n", "docker", false},
-		{"nested network ref", "    network:\n      $ref: ./project.yaml\n", "{}\n", "kind: hosted\nname: agent\n", "docker", false},
+		{
+			"referenced network", "    $ref: ./project.yaml\n", "network: {}\n",
+			"kind: hosted\nname: agent\n", "docker", false,
+		},
+		{
+			"nested network ref", "    network:\n      $ref: ./project.yaml\n", "{}\n",
+			"kind: hosted\nname: agent\n", "docker", false,
+		},
 		{"inline null network", "    network: null\n", "", "kind: hosted\nname: agent\n", "docker", true},
-		{"referenced null network", "    $ref: ./project.yaml\n", "network: null\n", "kind: hosted\nname: agent\n", "docker", true},
+		{
+			"referenced null network", "    $ref: ./project.yaml\n", "network: null\n",
+			"kind: hosted\nname: agent\n", "docker", true,
+		},
 		{"non-map network", "    network: disabled\n", "", "kind: hosted\nname: agent\n", "docker", true},
-		{"python", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n", "", false},
-		{"dotnet", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: dotnet_10, entryPoint: app.dll}\n", "", false},
+		{
+			"python", "", "",
+			"kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n",
+			"", false,
+		},
+		{
+			"dotnet", "", "",
+			"kind: hosted\nname: agent\ncodeConfiguration: {runtime: dotnet_10, entryPoint: app.dll}\n",
+			"", false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

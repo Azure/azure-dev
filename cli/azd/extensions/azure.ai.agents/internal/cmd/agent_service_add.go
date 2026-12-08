@@ -354,7 +354,7 @@ func (a *agentServiceAddAction) Run(ctx context.Context) (runErr error) {
 			if err != nil {
 				// Classify the resolver failure as project configuration so the filename is retained.
 				return invalidAgentServiceAddProjectFile(currentProject.projectFile, fmt.Errorf(
-					"resolving project service %q: %s", projectName, err.Error(),
+					"resolving project service %q: %s", projectName, exterrors.SafeErrorMessage(err),
 				))
 			}
 		}

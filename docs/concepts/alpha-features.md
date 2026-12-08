@@ -1,6 +1,6 @@
 # Alpha Features
 
-Alpha features are experimental capabilities under active development. They are gated behind feature flags and carry no stability guarantees.
+Alpha features are experimental. The `azd` team may change or remove them. You can enable individual alpha features or all of them at once.
 
 ## Enabling Alpha Features
 
@@ -53,4 +53,4 @@ When implementing a new alpha feature:
 2. Guard all feature codepaths behind the flag check (see [`cli/azd/pkg/alpha`](../../cli/azd/pkg/alpha/alpha_feature_manager.go))
 3. Document the flag in help text or docs so interested users can discover it
 
-For stage definitions and graduation criteria, see [Feature Stages](feature-stages.md). For the original toggle design, see the [alpha feature toggle design](../../cli/azd/docs/design/alpha-feature-toggle.md).
+For stage definitions and graduation criteria, see [Feature Stages](feature-stages.md).

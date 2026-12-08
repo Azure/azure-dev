@@ -422,7 +422,7 @@ azd restore --debug
 
 - [Extension Framework Overview](./extension-framework.md)
 - [Service Target Extensions](./extension-framework.md#service-target-providers)
-- [Adding a New Command](../style-guidelines/new-azd-command.md)
+- [Add a Command to Your Extension](./extension-e2e-walkthrough.md#step-3-add-a-custom-command)
 
 ## Support
 

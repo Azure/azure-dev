@@ -5,7 +5,7 @@ or declare them in `azure.yaml`.
 
 ## Get started
 
-You need azd 1.38.0 or later, an Azure subscription, and Bicep. Install Bicep
+You'll need the latest azd, an Azure subscription, and Bicep. Install Bicep
 and make `bicep` available on your `PATH`, or set `AZD_BICEP_TOOL_PATH` to its
 executable. The extension does not install Bicep for you.
 
@@ -108,6 +108,72 @@ choice is saved in the environment and reused on later deployments. Deployments
 use your selected environment's cloud configuration, falling back to project
 settings, user settings, then Azure Public Cloud.
 
+## Export infrastructure to Bicep
+
+Run the core generation command to take ownership of the infrastructure:
+
+```sh
+azd infra generate
+```
+
+The extension generates Bicep sources from the same resource definitions used for
+provisioning, without contacting Azure or initializing its provisioning provider. Named entries export
+to `infra/<entry-name>/`. A standalone `infra` entry (ie, no layers) may omit its name,
+in which case it exports to `infra/`. The entry's `path` does not override the export destination.
+
+The extension writes the files and returns a replacement provider entry.
+After generation succeeds, core replaces the original named
+infrastructure entry in place with `provider: bicep`, the output
+`path`, and `module: main`. Its name, position, hooks, and dependencies are
+preserved, as are other layers, services, and unrelated YAML comments.
+The resource `config` is removed. Future provisioning uses the exported files
+instead of regenerating them from resource declarations.
+
+The exported Bicep creates the resource group only if it does not exist. This
+preserves existing group tags, including `azd-resources-owner`, when you
+provision the export and later restore the original `resources` entry for the
+same project and environment. If the exported Bicep creates the group first, it
+does not set an ownership tag. The `resources` provider will not adopt that
+group if you later restore the original entry.
+
+For a managed Foundry project, the exported parameter file references the
+entry-scoped AI deployment location saved by the resources provider. If no
+location has been saved, Bicep provisioning prompts for the parameter rather
+than using the resources provider's quota-aware location selection. The exported
+parameter name is also scoped to the entry so azd does not reuse another entry's
+cached answer. To avoid prompts, set the variable shown in `main.parameters.json`
+with `azd env set` before provisioning.
+
+If generated files already exist, this extension refuses to overwrite them.
+Use `azd infra generate --force` to allow overwriting.
+
+A file write failure prevents configuration conversion. If configuration
+conversion fails after writing, the command reports the failure and retains
+the generated files.
+Changes to the selected entry during generation are rejected rather than overwritten.
+
+Generation uses the beta-only `infra-generation-provider` capability and requires
+an azd host and SDK containing `InfraGenerationService` (target azd 1.41.0).
+This extension's local SDK replacement supports development before that release.
+Pin a published SDK containing the API before publishing the extension.
+
+### Test from this checkout
+
+From the repository root on Windows, Linux, or macOS, with PowerShell 7.4 or
+later, Git, and the Go toolchain required by this checkout, run:
+
+```powershell
+pwsh -NoProfile -File "cli/azd/extensions/azure.resources/Test-AzureResources.ps1" -GenerateOnly
+```
+
+The [script](./Test-AzureResources.ps1) builds and installs
+the extension from this checkout in an isolated azd configuration. It exports
+the `data` layer to `infra/data` without Azure sign-in or deployment and prints
+how to open the temporary workspace to inspect the result.
+
+Omit `-GenerateOnly` to sign in and deploy before and after export. **Azure
+charges may apply.** The script prints the cleanup command for the test environment.
+
 ## Delete resources safely
 
 Removing a resource from `azure.yaml` does **not** delete it from Azure.
@@ -158,7 +224,8 @@ references before provisioning, then provision each layer again. See the
 - `azd resources add` requires interactive input and does not support
   `--no-prompt`. Use saved configuration with `azd provision` for automation.
 - Use `azd resources add`, not `azd add`, for these declarations.
-  `azd infra gen` does not support them.
+- Infrastructure generation supports flat `infra` declarations as well as
+  named `infra.layers` and `layers[].infra` entries.
 - Before using `azd resources add`, move flat `infra` settings into named
   `infra.layers` entries. Top-level project `layers` are not supported by this
   command. Existing top-level `resources` declarations remain supported by

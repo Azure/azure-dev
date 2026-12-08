@@ -68,6 +68,12 @@ func RemoveDotAndDash(name string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(name, ".", ""), "-", "")
 }
 
+// AILocationParameterName returns the entry-scoped Bicep parameter for the AI deployment region.
+func AILocationParameterName(entry string) string {
+	// Valid entry names cannot contain underscores, so replacing hyphens preserves distinct names.
+	return "aiDeploymentsLocation_" + strings.ReplaceAll(entry, "-", "_")
+}
+
 // EntryEnvKey returns an environment variable name scoped to a resource entry.
 func EntryEnvKey(entry, key string) string {
 	// Preserve repeated/trailing hyphens: collapsing them would merge distinct entry names.

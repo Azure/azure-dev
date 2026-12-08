@@ -56,8 +56,8 @@ func TestGenerateAIProjectDoesNotEmitPromptMetadata(t *testing.T) {
 	files, err := Generate("backend", catalogConfig())
 	require.NoError(t, err)
 	main := string(files["main.bicep"])
-	require.Contains(t, main, "param aiDeploymentsLocation string")
-	require.Contains(t, main, "location: aiDeploymentsLocation")
+	require.Contains(t, main, "param aiDeploymentsLocation_backend string")
+	require.Contains(t, main, "location: aiDeploymentsLocation_backend\n")
 	require.NotContains(t, main, "@metadata")
 	require.NotContains(t, main, "usageName:")
 }

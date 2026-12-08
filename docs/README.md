@@ -59,7 +59,7 @@ System overviews, design context, and decision records.
 
 Core CLI user experience and code standards remain in the
 [Azure Developer CLI style guide](../cli/azd/docs/style-guidelines/azd-style-guide.md).
-Keep these guides in `cli/azd/docs/style-guidelines/`; they are not part of the implementation topic moves.
+Add or update style guides in `cli/azd/docs/style-guidelines/`.
 
 ---
 

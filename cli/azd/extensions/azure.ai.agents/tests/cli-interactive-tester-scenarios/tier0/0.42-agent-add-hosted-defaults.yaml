@@ -44,7 +44,8 @@ goals:
     json --no-prompt'. Confirm exit 0 and one JSON object with name 'hosted-dotnet', host
     'azure.ai.agent', mutation 'added', ref './definitions/hosted-dotnet.yaml', project
     'definitions', and dependencies exactly ['ai-project']. Inspect parsed azure.yaml: the new
-    service has language 'csharp' and no docker field. The existing services remain unchanged.
+    service omits both language and docker fields, preserving noOpProject for codeConfiguration.
+    The existing services remain unchanged.
   - >-
     Run exactly 'azd ai agent add hosted-dotnet --file ./definitions/hosted-dotnet.yaml --output
     json --no-prompt' again. Confirm exit 0, the same JSON except mutation 'unchanged', and

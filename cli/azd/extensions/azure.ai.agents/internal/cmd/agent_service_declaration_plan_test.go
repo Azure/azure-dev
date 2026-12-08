@@ -560,8 +560,8 @@ func TestPlanAgentServiceDeclarationHostedDefaults(t *testing.T) {
 	}{
 		{"container", "kind: hosted\nname: agent\n", "docker", false, true, true},
 		{"private container", "kind: hosted\nname: agent\n", "docker", true, true, false},
-		{"python", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n", "python", false, false, false},
-		{"dotnet", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: ' DOTNET_10 ', entryPoint: app.dll}\n", "csharp", false, false, false},
+		{"python", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n", "", false, false, false},
+		{"dotnet", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: ' DOTNET_10 ', entryPoint: app.dll}\n", "", false, false, false},
 		{"prompt", agentServiceAddDefinition, "", false, false, false},
 		{"voice", "kind: voice\nname: voice-agent\nmodel: {id: gpt-realtime}\n", "", false, false, false},
 		{"prompt voice", "kind: prompt-voice\nname: voice-agent\nmodel: {id: gpt-realtime}\n", "", false, false, false},

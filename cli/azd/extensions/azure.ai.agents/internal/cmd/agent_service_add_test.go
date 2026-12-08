@@ -1185,8 +1185,8 @@ func TestAgentServiceAddHostedDefaultsRoundTrip(t *testing.T) {
 		{"inline null network", "    network: null\n", "", "kind: hosted\nname: agent\n", "docker", true},
 		{"referenced null network", "    $ref: ./project.yaml\n", "network: null\n", "kind: hosted\nname: agent\n", "docker", true},
 		{"non-map network", "    network: disabled\n", "", "kind: hosted\nname: agent\n", "docker", true},
-		{"python", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n", "python", false},
-		{"dotnet", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: dotnet_10, entryPoint: app.dll}\n", "csharp", false},
+		{"python", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n", "", false},
+		{"dotnet", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: dotnet_10, entryPoint: app.dll}\n", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1220,7 +1220,11 @@ func TestAgentServiceAddHostedDefaultsRoundTrip(t *testing.T) {
 			require.True(t, ok)
 			agent, ok := services["agent"].(map[string]any)
 			require.True(t, ok)
-			require.Equal(t, tc.language, agent["language"])
+			if tc.language == "" {
+				require.NotContains(t, agent, "language")
+			} else {
+				require.Equal(t, tc.language, agent["language"])
+			}
 			if tc.remote {
 				require.Equal(t, map[string]any{"remoteBuild": true}, agent["docker"])
 			} else {

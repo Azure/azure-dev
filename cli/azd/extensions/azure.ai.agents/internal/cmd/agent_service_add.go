@@ -21,6 +21,7 @@ import (
 	"azureaiagent/internal/pkg/paths"
 	"azureaiagent/internal/pkg/projectconfig"
 	projectpkg "azureaiagent/internal/project"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
@@ -664,6 +665,11 @@ func validateAgentServiceAddProjectFlag(
 
 	requested = strings.TrimSpace(requested)
 	if requested != projectServiceName {
+		projectFlag := shellcmd.Render("--project", projectServiceName)
+		suggestion := "omit --project to use the sole azure.ai.project service"
+		if projectFlag.Line != "" {
+			suggestion = fmt.Sprintf("use %s%s or omit --project", projectFlag.Line, projectFlag.ShellSuffix())
+		}
 		return exterrors.Validation(
 			exterrors.CodeConflictingArguments,
 			fmt.Sprintf(
@@ -671,7 +677,7 @@ func validateAgentServiceAddProjectFlag(
 				requested,
 				projectServiceName,
 			),
-			fmt.Sprintf("use --project %q or omit --project", projectServiceName),
+			suggestion,
 		)
 	}
 	return nil

@@ -231,18 +231,61 @@ func TestResolveAfterInit_QualifiesExplicitEnvironment(t *testing.T) {
 	t.Parallel()
 
 	state := &State{
-		EnvironmentName:         "prod west",
+		EnvironmentName:         "prod(west)",
 		PendingProvisionReasons: []string{"project"},
 		MissingAzureContextVars: []string{"AZURE_SUBSCRIPTION_ID"},
 	}
 	out := ResolveAfterInit(state, nil)
 	require.Len(t, out, 3)
 	assert.Equal(t,
-		`azd --environment "prod west" env set AZURE_SUBSCRIPTION_ID <value>`,
+		`azd --environment "prod(west)" env set AZURE_SUBSCRIPTION_ID <value>`,
 		out[0].Command,
 	)
-	assert.Equal(t, `azd --environment "prod west" provision`, out[1].Command)
-	assert.Equal(t, `azd --environment "prod west" deploy`, out[2].Command)
+	assert.Equal(t, `azd --environment "prod(west)" provision`, out[1].Command)
+	assert.Equal(t, `azd --environment "prod(west)" deploy`, out[2].Command)
+}
+
+func TestQualifyCommandEnvironmentShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	envNames := []string{
+		"prod(west)",
+		"env-$(printf INJECTED)",
+		"env-`printf INJECTED`",
+		`bob's "env"`,
+		"café-env",
+	}
+	for _, envName := range envNames {
+		t.Run(envName, func(t *testing.T) {
+			t.Parallel()
+			got := qualifyCommandEnvironment([]Suggestion{{Command: "azd deploy", Description: "deploy"}}, envName)
+			require.Len(t, got, 1)
+			require.True(t, strings.HasPrefix(got[0].Command, "azd --environment "))
+			if envName == "env-`printf INJECTED`" {
+				require.Equal(t, "POSIX shell: deploy", got[0].Description)
+			}
+
+			script := `azd() { printf '%s\n' "$@"; }; ` + got[0].Command
+			// #nosec G204 -- test invokes system sh to verify shell-safe quoting round-trips literally.
+			out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+			require.NoError(t, err)
+			lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+			assert.Equal(t, []string{"--environment", envName, "deploy"}, lines)
+		})
+	}
+}
+
+func TestQualifyCommandEnvironmentOmitsCommandsWithUnprintableName(t *testing.T) {
+	t.Parallel()
+	navigation := Suggestion{Command: "cd project", Description: "enter your project folder"}
+	got := qualifyCommandEnvironment([]Suggestion{navigation, {Command: "azd deploy"}}, "prod\nwest")
+	require.Len(t, got, 2)
+	assert.Equal(t, navigation, got[0])
+	assert.Contains(t, got[1].Command, "--environment")
+	assert.NotContains(t, got[1].Command, "azd deploy")
 }
 
 func TestResolveAfterInit_NilState(t *testing.T) {

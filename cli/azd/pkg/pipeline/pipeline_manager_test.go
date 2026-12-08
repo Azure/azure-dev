@@ -1307,7 +1307,6 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 		reminder    = "azd didn't change your existing workflow"
 		unknownHint = "couldn't tell which method it uses"
 	)
-	msiEnv := map[string]string{AzurePipelineMsiResourceId: "msi-id"}
 	legacyEnv := map[string]string{AzurePipelineClientIdEnvVarName: "app-id"}
 	for _, tc := range []struct {
 		name, flag       string
@@ -1320,11 +1319,20 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 		wantUnknownHint  bool
 	}{
 		{name: "interactive", prompt: true},
+		{
+			name:             "interactive with existing workflow",
+			prompt:           true,
+			existingWorkflow: true,
+			wantReminder:     true,
+			wantUnknownHint:  true,
+		},
 		{name: "explicit flag", flag: string(AuthTypeClientCredentials)},
 		{
 			name:             "new env explicit flag with existing workflow",
 			flag:             string(AuthTypeClientCredentials),
 			existingWorkflow: true,
+			wantReminder:     true,
+			wantUnknownHint:  true,
 		},
 		{
 			name:             "rerun keeps saved method",
@@ -1348,25 +1356,10 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 			wantReminder:     true,
 			wantUnknownHint:  true,
 		},
-		{name: "switch from managed identity", flag: string(AuthTypeClientCredentials), env: msiEnv},
-		{
-			name:             "switch from managed identity with existing workflow",
-			flag:             string(AuthTypeClientCredentials),
-			env:              msiEnv,
-			existingWorkflow: true,
-			wantReminder:     true,
-		},
 		{
 			name:       "failed upload then unflagged retry",
 			flag:       string(AuthTypeClientCredentials),
 			failUpload: true,
-		},
-		{
-			name:         "failed switch then unflagged retry",
-			flag:         string(AuthTypeClientCredentials),
-			env:          msiEnv,
-			failUpload:   true,
-			wantReminder: true, // the failed run generated the workflow, so the retry sees it as existing
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1449,7 +1442,6 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 				saved := (*saves)[len(*saves)-1]
 				assert.Equal(t, "app-id", saved[AzurePipelineClientIdEnvVarName])
 				assert.Equal(t, string(AuthTypeClientCredentials), saved[AzurePipelineAuthTypeEnvVarName])
-				assert.Equal(t, tc.env[AzurePipelineMsiResourceId], saved[AzurePipelineMsiResourceId])
 				fail = false
 				pm.args.PipelineAuthTypeName = ""
 				_, err = pm.Configure(t.Context(), "test", &project.Infra{
@@ -1459,7 +1451,6 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 			require.NoError(t, err)
 			require.ElementsMatch(t, []string{"AZURE_CREDENTIALS", "ARM_CLIENT_SECRET"}, secrets)
 			assert.Equal(t, string(AuthTypeClientCredentials), env.Getenv(AzurePipelineAuthTypeEnvVarName))
-			assert.Empty(t, env.Getenv(AzurePipelineMsiResourceId))
 			assert.Equal(t, tc.prompt, prompted)
 			out := strings.Join(mc.Console.Output(), "\n")
 			assert.Contains(t, out, "https://github.com/test-owner/test-repo/settings/secrets/actions")
@@ -1477,8 +1468,114 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 	}
 }
 
-// A failed managed identity setup in an environment that previously used client credentials must not leave the
-// managed identity next to a saved client-credentials method, which a retry would treat as an unfinished switch.
+func TestPipelineConfig_GitHubFederatedWorkflowReminder(t *testing.T) {
+	t.Setenv("AZD_GH_TOOL_PATH", "gh")
+	const (
+		reminder    = "azd didn't change your existing workflow"
+		unknownHint = "couldn't tell which method it uses"
+	)
+	for _, tc := range []struct {
+		name            string
+		env             map[string]string
+		existingSp      bool
+		prompt          bool
+		wantReminder    bool
+		wantUnknownHint bool
+	}{
+		{
+			name:   "fresh env with existing workflow stays silent",
+			prompt: true,
+		},
+		{
+			name:            "legacy env explicit federated shows unknown-previous reminder",
+			env:             map[string]string{AzurePipelineClientIdEnvVarName: "app-id"},
+			existingSp:      true,
+			wantReminder:    true,
+			wantUnknownHint: true,
+		},
+		{
+			name:         "switch from saved client-credentials shows federated reminder",
+			env:          map[string]string{AzurePipelineAuthTypeEnvVarName: string(AuthTypeClientCredentials)},
+			existingSp:   true,
+			wantReminder: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			resetAzureYaml(t, filepath.Join(dir, "azure.yaml"))
+			createPipelineFiles(t, dir, ciProviderGitHubActions, 0)
+			mc := resetContext(dir, t.Context())
+			appName := mockExistingPipelineApp(mc, "unused")
+			if tc.existingSp {
+				mockgraphsdk.RegisterServicePrincipalListMock(mc, http.StatusOK, []graphsdk.ServicePrincipal{
+					{AppId: "app-id", DisplayName: appName, AppOwnerOrganizationId: new("tenant-id")},
+				})
+			}
+			mockgraphsdk.RegisterFederatedCredentialsListMock(
+				mc, "object-id", http.StatusOK, []graphsdk.FederatedIdentityCredential{},
+			)
+			mockgraphsdk.RegisterFederatedCredentialCreateItemMock(
+				mc, "object-id", http.StatusCreated, &graphsdk.FederatedIdentityCredential{
+					Name:    "cred",
+					Issuer:  federatedIdentityIssuer,
+					Subject: "repo:test-owner/test-repo:ref:refs/heads/main",
+				},
+			)
+			mc.CommandRunner.When(func(_ exec.RunArgs, cmd string) bool {
+				return strings.Contains(cmd, "remote get-url origin")
+			}).Respond(exec.NewRunResult(0, "https://github.com/test-owner/test-repo.git", ""))
+			mc.CommandRunner.When(func(_ exec.RunArgs, cmd string) bool {
+				return strings.Contains(cmd, "/actions/oidc/customization/sub")
+			}).Respond(exec.NewRunResult(0, `{"use_default":true}`, ""))
+			mc.CommandRunner.When(func(_ exec.RunArgs, cmd string) bool {
+				return strings.Contains(cmd, "variable set")
+			}).Respond(exec.NewRunResult(0, "", ""))
+			mc.Console.WhenSelect(func(o input.ConsoleOptions) bool {
+				return strings.Contains(o.Message, "federated identity credential subjects")
+			}).Respond(0)
+			if tc.prompt {
+				mc.Console.WhenSelect(func(o input.ConsoleOptions) bool {
+					return slices.Contains(o.Options, "Federated Service Principal (SP + OIDC)")
+				}).RespondFn(func(o input.ConsoleOptions) (any, error) {
+					return slices.Index(o.Options, "Federated Service Principal (SP + OIDC)"), nil
+				})
+			}
+			mc.Console.WhenConfirm(func(o input.ConsoleOptions) bool {
+				return strings.Contains(o.Message, "Commit and push")
+			}).Respond(false)
+
+			env := environment.NewWithValues("test", map[string]string{
+				AzurePipelineClientIdEnvVarName: "",
+				AzurePipelineMsiResourceId:      "",
+			})
+			for k, v := range tc.env {
+				env.DotenvSet(k, v)
+			}
+			pm, err := createPipelineManager(mc, azdcontext.NewAzdContextWithDirectory(dir), env, &PipelineManagerArgs{
+				PipelineServicePrincipalName: appName,
+				PipelineProvider:             gitHubCode,
+				PipelineRemoteName:           "origin",
+				PipelineAuthTypeName:         string(AuthTypeFederated),
+			})
+			require.NoError(t, err)
+
+			_, err = pm.Configure(t.Context(), "test", &project.Infra{})
+			require.NoError(t, err)
+
+			assert.Equal(t, string(AuthTypeFederated), env.Getenv(AzurePipelineAuthTypeEnvVarName))
+			out := strings.Join(mc.Console.Output(), "\n")
+			assert.Equal(t, tc.wantReminder, strings.Contains(out, reminder))
+			assert.Equal(t, tc.wantUnknownHint, strings.Contains(out, unknownHint))
+			if tc.wantReminder {
+				assert.Contains(t, out, "--federated-credential-provider")
+				assert.Contains(t, out, "permissions:")
+			}
+		})
+	}
+}
+
+// A failed managed identity setup in an environment that previously saved client-credentials clears the stale
+// saved method alongside saving the managed identity ID.
 func TestPipelineConfig_FailedMsiSetupClearsSavedMethod(t *testing.T) {
 	t.Setenv("AZD_GH_TOOL_PATH", "gh")
 	dir := t.TempDir()
@@ -1535,9 +1632,10 @@ func TestPipelineConfig_FailedMsiSetupClearsSavedMethod(t *testing.T) {
 func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 	t.Setenv("AZD_GH_TOOL_PATH", "gh")
 	const (
-		removeReminder = "Remove `keepAzSessionActive: true`"
-		addReminder    = "Add `keepAzSessionActive: true` back"
-		authPrompt     = "Which authentication method does this pipeline currently use?"
+		removeReminder     = "Remove `keepAzSessionActive: true`"
+		addReminder        = "Add `keepAzSessionActive: true` back"
+		unknownAddReminder = "Make sure `keepAzSessionActive: true` is set"
+		authPrompt         = "Which authentication method does this pipeline currently use?"
 	)
 	for _, tc := range []struct {
 		name             string
@@ -1559,6 +1657,14 @@ func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 			wantReminders:    []string{removeReminder, ""},
 		},
 		{
+			name:             "legacy env explicit federated with existing pipeline",
+			flag:             string(AuthTypeFederated),
+			env:              map[string]string{AzurePipelineClientIdEnvVarName: "app-id"},
+			existingPipeline: true,
+			wantAuthType:     AuthTypeFederated,
+			wantReminders:    []string{unknownAddReminder},
+		},
+		{
 			name:             "switch from federated with existing pipeline",
 			flag:             string(AuthTypeClientCredentials),
 			env:              map[string]string{AzurePipelineAuthTypeEnvVarName: string(AuthTypeFederated)},
@@ -1572,6 +1678,13 @@ func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 			env:           map[string]string{AzurePipelineAuthTypeEnvVarName: string(AuthTypeFederated)},
 			wantAuthType:  AuthTypeClientCredentials,
 			wantReminders: []string{""},
+		},
+		{
+			name:             "fresh federated with existing pipeline stays silent",
+			flag:             string(AuthTypeFederated),
+			existingPipeline: true,
+			wantAuthType:     AuthTypeFederated,
+			wantReminders:    []string{""},
 		},
 		{
 			name:             "switch from client credentials with existing pipeline",
@@ -1638,6 +1751,7 @@ func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 					out := runOutput(start)
 					assert.NotContains(t, out, removeReminder)
 					assert.NotContains(t, out, addReminder)
+					assert.NotContains(t, out, unknownAddReminder)
 					return &workflow{repoDetails: repo}, nil
 				},
 			}
@@ -1647,7 +1761,7 @@ func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 				_, err = pm.Configure(t.Context(), "test", &project.Infra{})
 				require.NoError(t, err)
 				out := runOutput(start)
-				for _, reminder := range []string{removeReminder, addReminder} {
+				for _, reminder := range []string{removeReminder, addReminder, unknownAddReminder} {
 					assert.Equal(t, reminder == wantReminder, strings.Contains(out, reminder), "run %d: %s", i+1, reminder)
 				}
 			}
@@ -1807,6 +1921,12 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			wantErr:              `invalid AZURE_PIPELINE_AUTH_TYPE value "secret"`,
 		},
 		{
+			name:        "explicit client-credentials with existing MSI returns error",
+			authTypeArg: string(AuthTypeClientCredentials),
+			usingMsi:    true,
+			wantErr:     "--auth-type client-credentials is not supported with managed identity authentication",
+		},
+		{
 			name:            "explicit federated omits client credentials option",
 			authTypeArg:     string(AuthTypeFederated),
 			selectOption:    "Federated Service Principal (SP + OIDC)",
@@ -1837,6 +1957,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
+				answeredLegacyPrompt: true,
 			},
 		},
 		{
@@ -1850,6 +1971,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
+				answeredLegacyPrompt: true,
 			},
 		},
 		{
@@ -1898,6 +2020,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
+				answeredLegacyPrompt: true,
 			},
 		},
 		{
@@ -1911,6 +2034,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
+				answeredLegacyPrompt: true,
 			},
 		},
 		{
@@ -1947,14 +2071,18 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				return 0, fmt.Errorf("option %q not found in %v", selectOption, options.Options)
 			})
 
+			envValues := map[string]string{
+				AzurePipelineAuthTypeEnvVarName: tt.savedAuthType,
+				AzurePipelineClientIdEnvVarName: tt.savedClientId,
+			}
+			if tt.usingMsi {
+				envValues[AzurePipelineMsiResourceId] = "msi-id"
+			}
 			pm := &PipelineManager{
 				args:           &PipelineManagerArgs{PipelineAuthTypeName: tt.authTypeArg},
 				console:        mockContext.Console,
 				ciProviderType: tt.ciProvider,
-				env: environment.NewWithValues("dev", map[string]string{
-					AzurePipelineAuthTypeEnvVarName: tt.savedAuthType,
-					AzurePipelineClientIdEnvVarName: tt.savedClientId,
-				}),
+				env:            environment.NewWithValues("dev", envValues),
 			}
 
 			got, err := pm.resolvePipelineAuth(t.Context(), tt.usingMsi, tt.usingAppRegistration)
@@ -1969,6 +2097,63 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tt.wantPrompted, prompted)
 			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func Test_PipelineManager_msiToClientCredentialsSuggestion(t *testing.T) {
+	tests := []struct {
+		name         string
+		dotenv       map[string]string
+		shellValue   string
+		wantContains []string
+		wantMissing  []string
+	}{
+		{
+			name:   "value in selected environment",
+			dotenv: map[string]string{AzurePipelineMsiResourceId: "msi-id"},
+			wantContains: []string{
+				"run `azd env unset AZURE_PIPELINE_MSI_CLIENT_ID -e \"staging (eu)\"`, then rerun " +
+					"`azd pipeline config -e \"staging (eu)\" --auth-type client-credentials`",
+			},
+			wantMissing: []string{"shell or CI"},
+		},
+		{
+			name:       "value inherited from shell",
+			dotenv:     map[string]string{},
+			shellValue: "msi-id",
+			wantContains: []string{
+				"remove AZURE_PIPELINE_MSI_CLIENT_ID from your shell or CI environment, then rerun " +
+					"`azd pipeline config -e \"staging (eu)\" --auth-type client-credentials`",
+			},
+			wantMissing: []string{"azd env unset"},
+		},
+		{
+			name:       "value in both",
+			dotenv:     map[string]string{AzurePipelineMsiResourceId: "msi-id"},
+			shellValue: "msi-id",
+			wantContains: []string{
+				"run `azd env unset AZURE_PIPELINE_MSI_CLIENT_ID -e \"staging (eu)\"` and " +
+					"remove AZURE_PIPELINE_MSI_CLIENT_ID from your shell or CI environment",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(AzurePipelineMsiResourceId, tt.shellValue)
+			if tt.shellValue == "" {
+				require.NoError(t, os.Unsetenv(AzurePipelineMsiResourceId))
+			}
+
+			pm := &PipelineManager{env: environment.NewWithValues("staging (eu)", tt.dotenv)}
+			got := pm.msiToClientCredentialsSuggestion()
+			for _, want := range tt.wantContains {
+				require.Contains(t, got, want)
+			}
+			for _, notWant := range tt.wantMissing {
+				require.NotContains(t, got, notWant)
+			}
 		})
 	}
 }

@@ -143,9 +143,10 @@ func Test_credentialNameSanitizer(t *testing.T) {
 
 func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 	tests := []struct {
-		authType  PipelineAuthType
-		wantSnips []string
-		wantNot   []string
+		authType     PipelineAuthType
+		wantSnips    []string
+		wantGuidance string
+		wantNot      []string
 	}{
 		{
 			authType: AuthTypeFederated,
@@ -154,6 +155,7 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 				`--federated-credential-provider "github"`,
 				"permissions:\n  id-token: write\n  contents: read",
 			},
+			wantGuidance: "or job, if it defines `permissions`",
 			wantNot: []string{
 				"AZURE_CREDENTIALS",
 			},
@@ -164,6 +166,7 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 				"      - name: Log in with Azure (Client Credentials)\n        run: |",
 				"AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}",
 			},
+			wantGuidance: "remove `id-token: write` from `permissions`",
 			wantNot: []string{
 				"--federated-credential-provider",
 				"permissions:",
@@ -188,6 +191,7 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 			require.NotContains(t, reminder, "\r")
 			require.NotContains(t, reminder, "\n\n      - name:")
 			require.NotContains(t, reminder, "couldn't tell which method it uses")
+			require.Contains(t, reminder, tc.wantGuidance)
 
 			for _, snip := range tc.wantSnips {
 				require.Contains(t, generated, snip)
@@ -200,6 +204,7 @@ func Test_gitHubWorkflowAuthReminder_matchesTemplate(t *testing.T) {
 			unknownReminder, err := gitHubWorkflowAuthReminder(tc.authType, false, true)
 			require.NoError(t, err)
 			require.Contains(t, unknownReminder, "couldn't tell which method it uses")
+			require.Contains(t, unknownReminder, tc.wantGuidance)
 			for _, snip := range tc.wantSnips {
 				require.Contains(t, unknownReminder, snip)
 			}

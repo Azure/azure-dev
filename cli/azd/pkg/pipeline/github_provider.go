@@ -501,7 +501,11 @@ func gitHubWorkflowAuthReminder(authType PipelineAuthType, isTerraform bool, pre
 		if err != nil {
 			return "", err
 		}
-		lines = append(lines, loginStep)
+		lines = append(
+			lines,
+			loginStep,
+			"Also remove `id-token: write` from `permissions` if no other step needs OIDC.",
+		)
 		if isTerraform {
 			lines = append(lines, "For Terraform, also remove `ARM_USE_OIDC` and add "+
 				"`ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}` to the provision and deploy step env.")
@@ -515,7 +519,13 @@ func gitHubWorkflowAuthReminder(authType PipelineAuthType, isTerraform bool, pre
 		if err != nil {
 			return "", err
 		}
-		lines = append(lines, loginStep, "Also set the workflow permissions to:", permissions)
+		lines = append(
+			lines,
+			loginStep,
+			"Also ensure your workflow (or job, if it defines `permissions`) includes "+
+				"these permissions alongside any others it needs:",
+			permissions,
+		)
 		if isTerraform {
 			lines = append(lines, "For Terraform, also add `ARM_USE_OIDC: \"true\"` to the job env and remove "+
 				"`ARM_CLIENT_SECRET` from the provision and deploy step env. You can keep the repository secret.")

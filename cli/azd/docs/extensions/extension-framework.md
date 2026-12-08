@@ -2917,18 +2917,7 @@ This service handles the full deployment lifecycle for services, including packa
 
 #### Provider Interface
 
-Service target providers implement the `ServiceTargetProvider` interface:
-
-```go
-type ServiceTargetProvider interface {
-    Initialize(ctx context.Context, serviceConfig *ServiceConfig) error
-    GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *ServiceConfig) (*TargetResource, error)
-    Package(ctx context.Context, serviceConfig *ServiceConfig, frameworkPackage *ServicePackageResult, progress ProgressReporter) (*ServicePackageResult, error)
-    Publish(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, targetResource *TargetResource, progress ProgressReporter) (*ServicePublishResult, error)
-    Deploy(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, servicePublish *ServicePublishResult, targetResource *TargetResource, progress ProgressReporter) (*ServiceDeployResult, error)
-    Endpoints(ctx context.Context, serviceConfig *ServiceConfig, targetResource *TargetResource) ([]string, error)
-}
-```
+See [Service Target Providers](#service-target-providers) for the `ServiceTargetProvider` interface and factory registration.
 
 #### Stream
 
@@ -2944,84 +2933,8 @@ The service target service uses a bidirectional stream for communication between
     - `ServiceTargetDeployRequest/Response`: Deploy the service
     - `ServiceTargetEndpointsRequest/Response`: Get service endpoints
 
-**Example: Custom Service Target Provider (Go):**
-
-```go
-// Custom VM service target provider
-type VMServiceTargetProvider struct{}
-
-func (v *VMServiceTargetProvider) Initialize(ctx context.Context, serviceConfig *azdext.ServiceConfig) error {
-    // Initialize VM-specific settings
-    return nil
-}
-
-func (v *VMServiceTargetProvider) GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *azdext.ServiceConfig) (*azdext.TargetResource, error) {
-    return &azdext.TargetResource{
-        ResourceId: fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/virtualMachines/%s", 
-            subscriptionId, serviceConfig.ResourceGroupName, serviceConfig.ResourceName),
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Package(ctx context.Context, serviceConfig *azdext.ServiceConfig, frameworkPackage *azdext.ServicePackageResult, progress azdext.ProgressReporter) (*azdext.ServicePackageResult, error) {
-    // Create deployment package for VM
-    return &azdext.ServicePackageResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_ARCHIVE,
-                Path: "vm-deploy.zip",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Publish(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServicePublishResult, error) {
-    // Upload package to storage or registry
-    return &azdext.ServicePublishResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_ENDPOINT,
-                Path: "https://storage.azure.com/packages/vm-deploy.zip",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Deploy(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, servicePublish *azdext.ServicePublishResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServiceDeployResult, error) {
-    // Deploy to VM using scripts or ARM templates
-    return &azdext.ServiceDeployResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_DEPLOYMENT,
-                Path: "deployment-12345",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Endpoints(ctx context.Context, serviceConfig *azdext.ServiceConfig, targetResource *azdext.TargetResource) ([]string, error) {
-    // Return VM endpoints
-    return []string{"https://myvm.azure.com:8080"}, nil
-}
-
-// Register the service target provider
-func main() {
-    ctx := azdext.WithAccessToken(azdext.NewContext())
-    azdClient, err := azdext.NewAzdClient()
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer azdClient.Close()
-
-    host := azdext.NewExtensionHost(azdClient).
-        WithServiceTarget("vm", func() azdext.ServiceTargetProvider {
-            return &VMServiceTargetProvider{}
-        })
-
-    if err := host.Run(ctx); err != nil {
-        log.Fatalf("failed to run extension: %v", err)
-    }
-}
-```
+For a Go example, see the demo extension's [service target provider](../../extensions/microsoft.azd.demo/internal/project/service_target_demo.go)
+and [factory registration](../../extensions/microsoft.azd.demo/internal/cmd/listen.go).
 
 ---
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/paths"
 	projectpkg "azureaiagent/internal/project"
 
@@ -30,12 +31,13 @@ const (
 )
 
 type agentServiceDeclarationInput struct {
-	ServiceName     string
-	ProjectRoot     string
-	Definition      projectpkg.AgentDefinitionFile
-	Dependencies    agentDependencyPlan
-	ExistingService *structpb.Struct
-	SourceOverride  *string
+	ServiceName       string
+	ProjectRoot       string
+	Definition        projectpkg.AgentDefinitionFile
+	Dependencies      agentDependencyPlan
+	ExistingService   *structpb.Struct
+	SourceOverride    *string
+	ProjectHasNetwork bool
 }
 
 type agentServiceDeclarationPlan struct {
@@ -105,6 +107,31 @@ func planAgentServiceDeclaration(
 			sourcePath,
 			input.Dependencies.Uses,
 		)
+		if input.Definition.Kind == agent_yaml.AgentKindHosted {
+			language := "docker"
+			code, codeDeploy := input.Definition.ResolvedProperties["codeConfiguration"].(map[string]any)
+			if codeDeploy {
+				language = "python"
+				runtime, _ := code["runtime"].(string)
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(runtime)), "dotnet_") {
+					language = "csharp"
+				}
+			} else {
+				docker, err := dockerProjectOptionsForHostedContainer("", input.ProjectHasNetwork)
+				if err != nil {
+					return agentServiceDeclarationPlan{}, err
+				}
+				plan.NewServiceConfig.Docker = docker
+				// Core omits its zero-valued docker struct when saving a service.
+				if docker.GetRemoteBuild() {
+					desired.Fields["docker"] = structpb.NewStructValue(&structpb.Struct{Fields: map[string]*structpb.Value{
+						"remoteBuild": structpb.NewBoolValue(true),
+					}})
+				}
+			}
+			desired.Fields["language"] = structpb.NewStringValue(language)
+			plan.NewServiceConfig.Language = language
+		}
 	} else if proto.Equal(input.ExistingService, desired) {
 		plan.Mutation = agentServiceMutationUnchanged
 	} else {

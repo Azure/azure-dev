@@ -956,6 +956,95 @@ type agentServiceAddFileServer struct {
 
 	projectRoot string
 	setRequests []*azdext.SetServiceConfigSectionRequest
+	addRequests []*azdext.AddServiceRequest
+}
+
+func (s *agentServiceAddFileServer) AddService(
+	_ context.Context, request *azdext.AddServiceRequest,
+) (*azdext.EmptyResponse, error) {
+	s.addRequests = append(s.addRequests, proto.Clone(request).(*azdext.AddServiceRequest))
+	service := request.GetService()
+	// Mirror core's YAML tags and zero-value omission for this in-process fake.
+	coreService := struct {
+		Host         string   `yaml:"host"`
+		Language     string   `yaml:"language,omitempty"`
+		RelativePath string   `yaml:"project,omitempty"`
+		Uses         []string `yaml:"uses,omitempty"`
+		Docker       struct {
+			RemoteBuild bool `yaml:"remoteBuild,omitempty"`
+		} `yaml:"docker,omitempty"`
+		AdditionalProperties map[string]any `yaml:",inline"`
+	}{
+		Host: service.GetHost(), Language: service.GetLanguage(),
+		RelativePath: service.GetRelativePath(), Uses: service.GetUses(),
+		AdditionalProperties: service.GetAdditionalProperties().AsMap(),
+	}
+	if service.GetDocker() != nil {
+		coreService.Docker.RemoteBuild = service.GetDocker().GetRemoteBuild()
+	}
+	encoded, err := yaml.Marshal(coreService)
+	if err != nil {
+		return nil, err
+	}
+	var section map[string]any
+	if err := yaml.Unmarshal(encoded, &section); err != nil {
+		return nil, err
+	}
+	projectFile := filepath.Join(s.projectRoot, "azure.yaml")
+	data, err := os.ReadFile(projectFile)
+	if err != nil {
+		return nil, err
+	}
+	var document map[string]any
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return nil, err
+	}
+	services, ok := document["services"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("project file has no services mapping")
+	}
+	services[service.GetName()] = section
+	data, err = yaml.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(projectFile, data, 0o600); err != nil {
+		return nil, err
+	}
+	return &azdext.EmptyResponse{}, nil
+}
+
+func TestAgentServiceAddHostedInvalidProjectRefDoesNotWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, projectFile, projectFields, reference, want string
+	}{
+		{"root missing", "azure.yaml", "    $ref: ./missing.yaml\n", "", "cannot read $ref file"},
+		{"nested missing", "azure.yaml", "    network:\n      $ref: ./missing.yaml\n", "", "cannot read $ref file"},
+		{"nested missing yml", "azure.yml", "    network:\n      $ref: ./missing.yaml\n", "", "cannot read $ref file"},
+		{"nested null", "azure.yaml", "    network:\n      $ref: ./network.yaml\n", "null\n", "empty or not a mapping"},
+		{"nested empty", "azure.yaml", "    network:\n      $ref: ./network.yaml\n", "\n", "empty or not a mapping"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			project := "name: agent-add-test\nservices:\n  ai-project:\n    host: azure.ai.project\n" + tc.projectFields
+			require.NoError(t, os.WriteFile(filepath.Join(root, tc.projectFile), []byte(project), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), []byte("kind: hosted\nname: agent\n"), 0o600))
+			if tc.reference != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "network.yaml"), []byte(tc.reference), 0o600))
+			}
+			before := snapshotAgentServiceAddProjectTree(t, root)
+			client := &recordingAgentServiceAddClient{projectPath: root}
+			_, _, err := executeAgentServiceAddWithRecordingClient(t, client, "agent", "--file", "agent.yaml")
+			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, `current project file "`+tc.projectFile+`" is invalid`)
+			if tc.projectFile == "azure.yml" {
+				require.NotContains(t, err.Error(), `current project file "azure.yaml"`)
+			}
+			require.Empty(t, client.addRequests)
+			require.Empty(t, client.setRequests)
+			require.Equal(t, before, snapshotAgentServiceAddProjectTree(t, root))
+		})
+	}
 }
 
 func (s *agentServiceAddFileServer) Get(
@@ -1082,4 +1171,95 @@ customTemplate: ${CUSTOM_VALUE}
 	require.True(t, ok)
 	require.Equal(t, "${AGENT_API_KEY}", environment["API_KEY"])
 	assert.True(t, strings.Contains(stdout, `"mutation": "updated"`))
+}
+
+func TestAgentServiceAddHostedDefaultsRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		name, projectFields, reference, definition, language string
+		remote                                               bool
+	}{
+		{"container", "", "", "kind: hosted\nname: agent\n", "docker", true},
+		{"inline network", "    network: {}\n", "", "kind: hosted\nname: agent\n", "docker", false},
+		{"referenced network", "    $ref: ./project.yaml\n", "network: {}\n", "kind: hosted\nname: agent\n", "docker", false},
+		{"nested network ref", "    network:\n      $ref: ./project.yaml\n", "{}\n", "kind: hosted\nname: agent\n", "docker", false},
+		{"inline null network", "    network: null\n", "", "kind: hosted\nname: agent\n", "docker", true},
+		{"referenced null network", "    $ref: ./project.yaml\n", "network: null\n", "kind: hosted\nname: agent\n", "docker", true},
+		{"non-map network", "    network: disabled\n", "", "kind: hosted\nname: agent\n", "docker", true},
+		{"python", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n", "python", false},
+		{"dotnet", "", "", "kind: hosted\nname: agent\ncodeConfiguration: {runtime: dotnet_10, entryPoint: app.dll}\n", "csharp", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeAgentServiceAddProject(t, root, "  ai-project:\n    host: azure.ai.project\n"+tc.projectFields)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), []byte(tc.definition), 0o600))
+			if tc.reference != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), []byte(tc.reference), 0o600))
+			}
+			server := &agentServiceAddFileServer{projectRoot: root}
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			grpcServer := grpc.NewServer()
+			azdext.RegisterProjectServiceServer(grpcServer, server)
+			go func() { _ = grpcServer.Serve(listener) }()
+			t.Cleanup(grpcServer.Stop)
+			conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			client := azdext.NewProjectServiceClient(conn)
+			factory := agentServiceAddFactory(client)
+			out, _, err := executeAgentServiceAddCommand(t, factory, t.Context(),
+				"agent", "--file", "./agent.yaml", "--output", "json")
+			require.NoError(t, err)
+			require.Contains(t, out, `"mutation": "added"`)
+			require.Len(t, server.addRequests, 1)
+			data, err := os.ReadFile(filepath.Join(root, "azure.yaml"))
+			require.NoError(t, err)
+			var doc map[string]any
+			require.NoError(t, yaml.Unmarshal(data, &doc))
+			services, ok := doc["services"].(map[string]any)
+			require.True(t, ok)
+			agent, ok := services["agent"].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, tc.language, agent["language"])
+			if tc.remote {
+				require.Equal(t, map[string]any{"remoteBuild": true}, agent["docker"])
+			} else {
+				require.NotContains(t, agent, "docker")
+			}
+			before := snapshotAgentServiceAddProjectTree(t, root)
+			out, _, err = executeAgentServiceAddCommand(t, factory, t.Context(),
+				"agent", "--file", "./agent.yaml", "--output", "json")
+			require.NoError(t, err)
+			require.Contains(t, out, `"mutation": "unchanged"`)
+			require.Len(t, server.addRequests, 1)
+			require.Empty(t, server.setRequests)
+			require.Equal(t, before, snapshotAgentServiceAddProjectTree(t, root))
+		})
+	}
+}
+
+func TestAgentServiceAddHostedUpdatePreservesCoreFields(t *testing.T) {
+	for _, kind := range []string{"prompt", "hosted"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			writeAgentServiceAddProject(t, root, `  ai-project:
+    host: azure.ai.project
+  agent:
+    host: azure.ai.agent
+    kind: `+kind+`
+    language: custom
+    docker: {path: ./CustomDockerfile, remoteBuild: false}
+    image: custom.example/agent:latest
+`)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), []byte("kind: hosted\nname: agent\n"), 0o600))
+			client := &recordingAgentServiceAddClient{projectPath: root}
+			_, _, err := executeAgentServiceAddWithRecordingClient(t, client, "agent", "--file", "agent.yaml")
+			require.NoError(t, err)
+			require.Len(t, client.setRequests, 1)
+			section := client.setRequests[0].GetSection().AsMap()
+			require.Equal(t, "custom", section["language"])
+			require.Equal(t, "custom.example/agent:latest", section["image"])
+			require.Equal(t, map[string]any{"path": "./CustomDockerfile", "remoteBuild": false}, section["docker"])
+		})
+	}
 }

@@ -18,11 +18,13 @@ import (
 	"strings"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/paths"
 	"azureaiagent/internal/pkg/projectconfig"
 	projectpkg "azureaiagent/internal/project"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -67,6 +69,7 @@ type agentServiceAddClientFactory func() (
 )
 
 type agentServiceAddProject struct {
+	projectFile string
 	rawServices map[string]map[string]any
 	services    map[string]*azdext.ServiceConfig
 }
@@ -338,13 +341,34 @@ func (a *agentServiceAddAction) Run(ctx context.Context) (runErr error) {
 	if err != nil {
 		return err
 	}
+	projectHasNetwork := false
+	if existingService == nil && definition.Kind == agent_yaml.AgentKindHosted &&
+		definition.ResolvedProperties["codeConfiguration"] == nil {
+		projectName, err := uniqueAgentProjectService(currentProject.services)
+		if err != nil {
+			return err
+		}
+		properties := currentProject.rawServices[projectName]
+		if properties != nil {
+			properties, err = foundry.ResolveFileRefs(maps.Clone(properties), projectRoot)
+			if err != nil {
+				// Classify the resolver failure as project configuration so the filename is retained.
+				return invalidAgentServiceAddProjectFile(currentProject.projectFile, fmt.Errorf(
+					"resolving project service %q: %s", projectName, err.Error(),
+				))
+			}
+		}
+		network, ok := properties["network"].(map[string]any)
+		projectHasNetwork = ok && network != nil
+	}
 	plan, err := planAgentServiceDeclaration(agentServiceDeclarationInput{
-		ServiceName:     a.flags.serviceName,
-		ProjectRoot:     projectRoot,
-		Definition:      definition,
-		Dependencies:    dependencies,
-		ExistingService: existingService,
-		SourceOverride:  sourceOverride,
+		ServiceName:       a.flags.serviceName,
+		ProjectRoot:       projectRoot,
+		Definition:        definition,
+		Dependencies:      dependencies,
+		ExistingService:   existingService,
+		SourceOverride:    sourceOverride,
+		ProjectHasNetwork: projectHasNetwork,
 	})
 	if err != nil {
 		return err
@@ -463,6 +487,7 @@ func readAgentServiceAddProject(
 	}
 
 	return agentServiceAddProject{
+		projectFile: projectFile,
 		rawServices: rawServiceSections,
 		services:    services,
 	}, nil

@@ -1,6 +1,6 @@
 # Legacy implementation doc paths
 
-These pages used to live at the root of `cli/azd/docs/`. Each old path now holds a short pointer so existing links keep working.
+These pages were moved or renamed. Each old path under `cli/azd/docs/` now holds a short pointer so existing links keep working.
 Link to the new location in new content.
 
 | Old path | New location |

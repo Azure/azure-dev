@@ -15,12 +15,14 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/pkg/errorhandler"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/installer"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
+	"github.com/sethvargo/go-retry"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -98,9 +100,17 @@ func copyFileWindows(src, dst string) error {
 func restoreExeFromBackup(originalPath, backupPath string) error {
 	// The safety copy at originalPath may be the old version or a partially-installed
 	// new binary. Overwrite it with the known-good backup.
-	_ = os.Remove(originalPath)
-
-	if err := copyFileWindows(backupPath, originalPath); err != nil {
+	attempt := 0
+	backoff := retry.BackoffFunc(func() (time.Duration, bool) {
+		attempt++
+		return time.Duration(attempt) * 100 * time.Millisecond, false
+	})
+	if err := retryExecutableRestore(backoff, func() error {
+		if err := os.Remove(originalPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return copyFileWindows(backupPath, originalPath)
+	}); err != nil {
 		log.Printf("WARNING: failed to restore executable from backup %s -> %s: %v", backupPath, originalPath, err)
 		return fmt.Errorf("failed to restore executable from backup %s -> %s: %w", backupPath, originalPath, err)
 	}
@@ -108,6 +118,19 @@ func restoreExeFromBackup(originalPath, backupPath string) error {
 	_ = os.RemoveAll(filepath.Dir(backupPath))
 	log.Printf("Restored executable from backup: %s -> %s", backupPath, originalPath)
 	return nil
+}
+
+func retryExecutableRestore(backoff retry.Backoff, restore func() error) error {
+	// Recovery must finish even if the update was canceled.
+	return retry.Do(context.Background(), retry.WithMaxRetries(9, backoff), func(context.Context) error {
+		err := restore()
+		if errors.Is(err, windows.ERROR_USER_MAPPED_FILE) ||
+			errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+			errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return retry.RetryableError(err)
+		}
+		return err
+	})
 }
 
 // msiInstallation describes the MSI-installed azd that is currently running.

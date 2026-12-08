@@ -945,7 +945,7 @@
       "description": "Register and version Foundry datasets from your terminal. (Beta)",
       "versions": [
         {
-          "version": "1.0.0-beta.2.nightly.7151113",
+          "version": "1.0.0-beta.2.nightly.7156770",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -968,7 +968,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "e34ce800fbb096c0d80fe528f98371a37dfcfc61331ffbef429790a246759c24"
+                "value": "851c31cc0a378a789d31e966e364197e887ae2da10b0992000701fb7f04bf825"
               },
               "entryPoint": "azure-ai-dataset-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-dataset/nightly/azure-ai-dataset-darwin-amd64.zip"
@@ -976,7 +976,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "96ffc689877196aa20f8a30e4c8e4f6ae1ba18112647b94758846d060053de69"
+                "value": "5d4e6b3b924e64c599284645af10da4bfd9455a97b62965efe38892a5c1f48a3"
               },
               "entryPoint": "azure-ai-dataset-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-dataset/nightly/azure-ai-dataset-darwin-arm64.zip"
@@ -984,7 +984,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "be8df35a29d40d4fb00e2a666faf3a241731d8728cc253ae75031bb59b303b87"
+                "value": "200ee5f4e5f367fe56874205d159a7d9b28b6eb5633add4ccc5b3d454619f038"
               },
               "entryPoint": "azure-ai-dataset-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-dataset/nightly/azure-ai-dataset-linux-amd64.tar.gz"
@@ -992,7 +992,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "9f89a2a8d601843b03ce9e0fb50efd759b02ec1bef1cb4419188b264fc77d1b2"
+                "value": "624d143d029fec99f2748ce2eb89cf1cb78993125094f31cf098b0e508bd3093"
               },
               "entryPoint": "azure-ai-dataset-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-dataset/nightly/azure-ai-dataset-linux-arm64.tar.gz"
@@ -1000,7 +1000,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "c078c18dc98eba88be919e1db716a42d6ec492dce4ea35b6ae316fd3bed44f36"
+                "value": "80e0a41e94859b43485531adffafdaf024a984c587ff86dff5a462f093c77a7b"
               },
               "entryPoint": "azure-ai-dataset-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-dataset/nightly/azure-ai-dataset-windows-amd64.zip"
@@ -1008,7 +1008,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "d354d4ae03d31404ae5da321e25e767e8977c6cc2bef595d5bcaed624f5c0290"
+                "value": "7fb1c67e6924769c104caa5ee3491cff0b62e68af69f798b91d124ebe7cefef5"
               },
               "entryPoint": "azure-ai-dataset-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-dataset/nightly/azure-ai-dataset-windows-arm64.zip"

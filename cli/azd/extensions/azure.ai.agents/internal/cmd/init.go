@@ -850,6 +850,10 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 				}
 			}
 
+			if err := validateExplicitInitSourcePath(cmd, args, flags.src); err != nil {
+				return err
+			}
+
 			if len(flags.protocols) > 0 {
 				if _, err := selectExplicitHostedProtocols(flags.protocols, noticeWriter); err != nil {
 					return err
@@ -1487,6 +1491,9 @@ func validateInitPreviewArgs(cmd *cobra.Command, args []string, flags initFlags)
 			}
 		}
 	}
+	if err := validateExplicitInitSourcePath(cmd, args, flags.src); err != nil {
+		return err
+	}
 	if flags.image != "" {
 		if err := validateImageFlag(flags.image, flags.deployMode); err != nil {
 			return err
@@ -2115,6 +2122,24 @@ func applyPositionalArg(arg string, flags *initFlags, cmd *cobra.Command) error 
 		flags.src = arg
 	}
 
+	return nil
+}
+
+func validateExplicitInitSourcePath(cmd *cobra.Command, args []string, src string) error {
+	if cmd.Flags().Changed("src") && strings.TrimSpace(src) == "" {
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"--src cannot be empty",
+			"pass a non-empty source directory path (for example, --src . or --src ./src), or omit --src",
+		)
+	}
+	if len(args) > 0 && strings.TrimSpace(args[0]) == "" {
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"positional path cannot be empty",
+			"pass a non-empty template or source directory path, or omit the empty argument",
+		)
+	}
 	return nil
 }
 

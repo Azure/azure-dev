@@ -3149,7 +3149,7 @@ func TestEjectInfraAfterInit_RegistryDefaultGroupWithoutDotenvName(t *testing.T)
 
 func TestInitInfra_NoPromptIgnoresParentProject(t *testing.T) {
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
-	projectRoot := t.TempDir()
+	projectRoot := resolvedTempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "azure.yaml"), []byte(`name: test
 services:
   ai-project:

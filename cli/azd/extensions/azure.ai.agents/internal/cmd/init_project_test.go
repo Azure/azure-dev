@@ -192,9 +192,16 @@ func TestInitProjectRootDoesNotWalkParents(t *testing.T) {
 	require.ErrorIs(t, err, azdext.ErrProjectNotFound)
 }
 
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return resolved
+}
+
 func TestValidateInitProjectLocation(t *testing.T) {
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
-	root := t.TempDir()
+	root := resolvedTempDir(t)
 	parent := filepath.Join(root, "project with spaces")
 	child := filepath.Join(parent, "nested", "child")
 	require.NoError(t, os.MkdirAll(child, 0o700))
@@ -219,7 +226,7 @@ func TestInitAncestorGuardHonorsCwdFlag(t *testing.T) {
 	clearPreviewProcess(t)
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
 	t.Setenv("AZD_CWD", "")
-	parent := t.TempDir()
+	parent := resolvedTempDir(t)
 	writeReuseTestFile(t, parent, "azure.yaml", "name: parent\n")
 	child := filepath.Join(parent, "child")
 	require.NoError(t, os.Mkdir(child, 0o700))
@@ -307,7 +314,7 @@ func TestInitBareNoPromptRejectsBeforeHostAndMutation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("AZD_EXEC_PROJECT_DIR", "")
 			t.Setenv("AZD_SERVER", "")
-			parent := t.TempDir()
+			parent := resolvedTempDir(t)
 			content := []byte("name: parent\n")
 			path := filepath.Join(parent, "azure.yaml")
 			require.NoError(t, os.WriteFile(path, content, 0o600))
@@ -424,7 +431,7 @@ func TestInitFreshRoutesDoNotConsultParentProjectBeforeScaffolding(t *testing.T)
 				clearPreviewProcess(t)
 				t.Setenv("AZD_EXEC_PROJECT_DIR", "")
 				t.Setenv("AZD_NO_PROMPT", "false")
-				parent := filepath.Join(t.TempDir(), "parent project")
+				parent := filepath.Join(resolvedTempDir(t), "parent project")
 				require.NoError(t, os.Mkdir(parent, 0o700))
 				manifest := []byte("name: parent\nservices:\n  project:\n    host: azure.ai.project\n")
 				path := filepath.Join(parent, manifestName)
@@ -467,7 +474,7 @@ func TestInitFreshRoutesDoNotConsultParentProjectBeforeScaffolding(t *testing.T)
 func TestInteractiveInitInfraStartsFreshUnderParentProject(t *testing.T) {
 	clearPreviewProcess(t)
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
-	parent := t.TempDir()
+	parent := resolvedTempDir(t)
 	manifest := "name: parent\nservices:\n  project:\n    host: azure.ai.project\n"
 	path := writeReuseTestFile(t, parent, "azure.yaml", manifest)
 	child := filepath.Join(parent, "child")
@@ -496,4 +503,45 @@ func TestInteractiveInitInfraStartsFreshUnderParentProject(t *testing.T) {
 	entries, err := os.ReadDir(child)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+}
+
+func TestInitRejectsEmptyExplicitSourceBeforeHostAndMutation(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "empty src flag no-prompt", args: []string{"--src=", "--no-prompt"}, wantErr: "--src cannot be empty"},
+		{name: "whitespace src flag no-prompt", args: []string{"--src", "   ", "--no-prompt"}, wantErr: "--src cannot be empty"},
+		{name: "empty src flag interactive", args: []string{"--src="}, wantErr: "--src cannot be empty"},
+		{name: "empty positional no-prompt", args: []string{"", "--no-prompt"}, wantErr: "positional path cannot be empty"},
+		{name: "whitespace positional no-prompt", args: []string{" \t ", "--no-prompt"}, wantErr: "positional path cannot be empty"},
+		{name: "empty positional interactive", args: []string{""}, wantErr: "positional path cannot be empty"},
+		{name: "empty src precedes disabled preview", args: []string{"--protocol", "a2a", "--src="}, wantErr: "--src cannot be empty"},
+		{name: "empty positional precedes disabled preview", args: []string{"--protocol", "a2a", ""}, wantErr: "positional path cannot be empty"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clearPreviewProcess(t)
+			t.Setenv("AZD_EXEC_PROJECT_DIR", "")
+			t.Setenv("AZD_NO_PROMPT", "false")
+			root := resolvedTempDir(t)
+			t.Chdir(root)
+			host := &initScopeHost{}
+			host.project.err = status.Error(codes.Unknown, initScopeNoProject)
+			host.start(t)
+			auth := initScopeAuthFixture(t, true)
+
+			err := runInitScopeRoot(t, test.args...)
+			local, ok := errors.AsType[*azdext.LocalError](err)
+			require.True(t, ok)
+			require.Equal(t, exterrors.CodeInvalidParameter, local.Code)
+			require.Contains(t, local.Message, test.wantErr)
+			require.Zero(t, host.workflow.runCalls)
+			require.Empty(t, host.methods, "empty source validation must precede every host request")
+			require.NoFileExists(t, auth)
+			entries, readErr := os.ReadDir(root)
+			require.NoError(t, readErr)
+			require.Empty(t, entries)
+		})
+	}
 }

@@ -19,7 +19,7 @@
     hybrid approach (local unit + CI integration), use
     Get-LocalCoverageReport.ps1 -MergeWithCI.
 
-    See cli/azd/docs/code-coverage-guide.md for a full overview of all
+    See cli/azd/docs/testing/code-coverage-guide.md for a full overview of all
     coverage modes, prerequisites, and troubleshooting.
 
 .PARAMETER BuildId

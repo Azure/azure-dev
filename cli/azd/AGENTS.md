@@ -103,9 +103,9 @@ Additional mage targets:
 
 - `go tool mage schema:format` — format every JSON file below the repository's `schemas/` directory with four-space indentation.
 - `go tool mage schema:check` — verify that every JSON file below the repository's `schemas/` directory is formatted.
-- `go tool mage record` — re-record functional test cassettes against a live Azure subscription. Accepts an optional `-filter=TestName` flag to re-record specific tests. Typically only core maintainers need to run this; external contributors can rely on playback mode (the default) which requires no Azure access. Requires `azd auth login` and a configured test subscription (see `docs/recording-functional-tests-guide.md`).
+- `go tool mage record` — re-record functional test cassettes against a live Azure subscription. Accepts an optional `-filter=TestName` flag to re-record specific tests. Typically only core maintainers need to run this; external contributors can rely on playback mode (the default) which requires no Azure access. Requires `azd auth login` and a configured test subscription (see `docs/testing/recording-functional-tests-guide.md`).
 - `go tool mage generateProtos` — regenerate the checked-in Go, Python, and JavaScript protobuf bindings using the pinned containerized toolchain.
-- `go tool mage coverage:pr` — preview the CI PR coverage gate locally before pushing. Resolves PR-touched `.go` files via `git merge-base origin/main HEAD` for the per-package summary, runs the diff against the latest `main` baseline, and fails (exit 2) on **either** breach type: any PR-touched package drops more than 0.5 pp, or overall coverage falls below 69% (defaults match CI; override via `COVERAGE_MAX_PACKAGE_DECREASE`, `COVERAGE_MIN_OVERALL`). See `docs/code-coverage-guide.md` for details.
+- `go tool mage coverage:pr` — preview the CI PR coverage gate locally before pushing. Resolves PR-touched `.go` files via `git merge-base origin/main HEAD` for the per-package summary, runs the diff against the latest `main` baseline, and fails (exit 2) on **either** breach type: any PR-touched package drops more than 0.5 pp, or overall coverage falls below 69% (defaults match CI; override via `COVERAGE_MAX_PACKAGE_DECREASE`, `COVERAGE_MIN_OVERALL`). See `docs/testing/code-coverage-guide.md` for details.
 - `go tool mage updateGoVersion <version>` — bump the pinned Go toolchain version everywhere it is referenced (every `cli/azd` `go.mod`, the ADO `setup-go` template, Dockerfiles, and the devcontainer Go feature). `cli/azd/go.mod` is the source of truth enforced by the `validate-go-version` workflow. This is the single source of truth for the sync logic. Example: `go tool mage updateGoVersion 1.26.4`.
 
 ```bash
@@ -173,7 +173,7 @@ ioc.RegisterSingleton(container, func() *MyService {
 ```
 
 > **Warning**: A resolver must never register a new dependency into the container. Finish registering
-> before you resolve. See [the IoC container contract](docs/concurrency-model.md#pkgiocnestedcontainer).
+> before you resolve. See [the IoC container contract](docs/engineering/concurrency-model.md#pkgiocnestedcontainer).
 
 ### Action-Based Commands
 
@@ -253,7 +253,7 @@ Read this file instead when working on the AI-driven / agentic experience (the "
 
 The graph-driven `up`/`provision`/`deploy` engine runs multiple service steps and (when `infra.layers[]` is configured) multiple layer provision steps in parallel. Several long-lived types now have explicit locking contracts that you MUST honor when adding new methods or write paths.
 
-See [docs/concurrency-model.md](./docs/concurrency-model.md) for the full list — `environment.Environment`, `environment.Manager`, `kubectl.Cli`, `containerAppTarget`/`aksTarget`, and `serviceManager` — and the rules for adding new concurrent state.
+See [docs/engineering/concurrency-model.md](docs/engineering/concurrency-model.md) for the full list — `environment.Environment`, `environment.Manager`, `kubectl.Cli`, `containerAppTarget`/`aksTarget`, and `serviceManager` — and the rules for adding new concurrent state.
 
 When adding a method that mutates one of these types: take the documented lock, hold it across the full read-modify-write, and run `go test -race` to catch missed locks (single-goroutine tests will not).
 
@@ -274,10 +274,10 @@ When adding a method that mutates one of these types: take the documented lock, 
 
 #### Environment Variables Documentation
 
-The file `cli/azd/docs/environment-variables.md` is the single source of truth for every environment
+The file `cli/azd/docs/environment/environment-variables.md` is the single source of truth for every environment
 variable `azd` reads. When adding or modifying an `os.Getenv` / `os.LookupEnv` call:
 
-1. Add the variable to the appropriate section in `environment-variables.md`.
+1. Add the variable to the appropriate section in `docs/environment/environment-variables.md`.
 2. Include a one-line description that explains what it controls and its default if non-obvious.
 3. Place debug/internal variables under **Debug Variables** with the unsupported warning.
 
@@ -461,7 +461,7 @@ Tools follow `server.ServerTool` interface from `github.com/mark3labs/mcp-go/ser
 
 ### Go Module Versioning
 
-Go module version tags (`cli/azd/vX.Y.Z`) are created alongside each CLI release tag (`azure-dev-cli_X.Y.Z`). Extension developers should use semver references in `go.mod` instead of pseudo-versions. See `docs/sdk-versioning.md` for details.
+Go module version tags (`cli/azd/vX.Y.Z`) are created alongside each CLI release tag (`azure-dev-cli_X.Y.Z`). Extension developers should use semver references in `go.mod` instead of pseudo-versions. See `docs/engineering/sdk-versioning.md` for details.
 
 When cutting a release, `eng/scripts/Update-CliVersion.ps1` automatically updates both `cli/version.txt` and `pkg/azdext/version.go` to keep versions in sync.
 
@@ -470,7 +470,7 @@ When cutting a release, `eng/scripts/Update-CliVersion.ps1` automatically update
 `cli/azd/go.mod` is the source of truth for dependencies directly shared by core and first-party Go extensions.
 Run `go tool mage checkDependencyVersions` to validate alignment or `go tool mage syncDependencyVersions` to update unapproved
 mismatches. Temporary exceptions must be exact, issue-linked entries in `dependency-versions.json`. See
-`docs/dependency-version-sync.md` for the policy and workflow.
+`docs/engineering/dependency-version-sync.md` for the policy and workflow.
 
 ## Extensions
 
@@ -498,8 +498,8 @@ Feature-specific docs are in `docs/` — refer to them as needed. Some key docs 
 - `docs/style-guidelines/new-azd-command.md` - Adding new commands
 - `docs/extensions/extension-framework.md` - Extension development using gRPC extension framework
 - `docs/style-guidelines/guiding-principles.md` - Design principles
-- `docs/tracing-in-azd.md` - Tracing/telemetry guidelines
-- `docs/sdk-versioning.md` - Go module versioning for extension developers
+- `docs/observability/tracing-in-azd.md` - Tracing/telemetry guidelines
+- `docs/engineering/sdk-versioning.md` - Go module versioning for extension developers
 
 ## CI / GitHub Actions
 

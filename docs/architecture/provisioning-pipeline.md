@@ -73,5 +73,5 @@ After deployment, azd stores a hash of the template and parameters. On subsequen
 
 ## Detailed Reference
 
-- [Provision State](../../cli/azd/docs/provision-state.md) — Hash-based change detection
+- [Provision State](../../cli/azd/docs/deployment/provision-state.md) — Hash-based change detection
 - [Provision Validation](../../cli/azd/docs/design/provision-validation.md) — Provision validation design

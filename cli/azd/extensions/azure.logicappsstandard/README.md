@@ -108,7 +108,7 @@ ERROR: initializing service '...', getting framework service: language 'logicapp
 
 Keep dependencies shared with azd core aligned with the versions in `cli/azd/go.mod`,
 including the indirect gRPC and OpenTelemetry requirements. See the
-[dependency synchronization policy](../../docs/dependency-version-sync.md) for the
+[dependency synchronization policy](../../docs/engineering/dependency-version-sync.md) for the
 shared direct dependency check.
 
 ### Prerequisites

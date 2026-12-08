@@ -57,7 +57,7 @@ container.MustRegisterSingleton(func(dep *Dependency) *MyService {
 })
 ```
 
-> **Warning**: A resolver must never register a new dependency into the container. Finish registering before you resolve. See the [IoC container contract](../../cli/azd/docs/concurrency-model.md#pkgiocnestedcontainer).
+> **Warning**: A resolver must never register a new dependency into the container. Finish registering before you resolve. See the [IoC container contract](../../cli/azd/docs/engineering/concurrency-model.md#pkgiocnestedcontainer).
 
 ### Infrastructure Provisioning
 

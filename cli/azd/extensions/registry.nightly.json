@@ -8,7 +8,7 @@
       "description": "This extension provides examples of the azd extension framework.",
       "versions": [
         {
-          "version": "0.8.0-nightly.7153207",
+          "version": "0.8.0-nightly.7158475",
           "requiredAzdVersion": ">=1.40.0",
           "capabilities": [
             "custom-commands",
@@ -79,7 +79,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "b53b5dc7cfe2f3398cfeb37fa92392acd2b4ba8feca1638e6942b3be15618528"
+                "value": "dbf6449485d86e8ac84e7ac367ae70b2ad4c315f2ada65791e3b5baa5dc2064b"
               },
               "entryPoint": "microsoft-azd-demo-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/microsoft-azd-demo/nightly/microsoft-azd-demo-darwin-amd64.zip"
@@ -87,7 +87,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "ebbdb21d36e07558ca1ad12650fb4ad6715f0fb44a98028bc95c271f9e43419f"
+                "value": "c815eaf918562573173f2f026c7239c204a2e56cfe78209a0c603e5b1d0935a3"
               },
               "entryPoint": "microsoft-azd-demo-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/microsoft-azd-demo/nightly/microsoft-azd-demo-darwin-arm64.zip"
@@ -95,7 +95,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "69c52d982ce5c0dbbd9bbe16ac31a5489160130f0c76311484aee5442bba2968"
+                "value": "76d7a91cd86506c5ac254fdd566d3485b3325a1b33b28a04bb9109acd87cbc7c"
               },
               "entryPoint": "microsoft-azd-demo-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/microsoft-azd-demo/nightly/microsoft-azd-demo-linux-amd64.tar.gz"
@@ -103,7 +103,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "ddd3e757caf54b8435b2172039289a084aeacd397886b219dc5554c3ab055493"
+                "value": "a3fbdeb330f98c57b25364040e19a35f1cbce3688d7d7fb1b103e04e1fbf87e9"
               },
               "entryPoint": "microsoft-azd-demo-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/microsoft-azd-demo/nightly/microsoft-azd-demo-linux-arm64.tar.gz"
@@ -111,7 +111,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "ab31bba8ab5f52aa9899becf0cd43f2d9c3e87c9b1b91a7982cae495d75995ff"
+                "value": "49b7cc26d2a5de778cba061fefff366de56a96b3b1e1f8cbe2ffb0269713a803"
               },
               "entryPoint": "microsoft-azd-demo-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/microsoft-azd-demo/nightly/microsoft-azd-demo-windows-amd64.zip"
@@ -119,7 +119,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "305bf009daf55daa9532ecc700bb01c5ca72fdf4143cbee044f617a538e19a46"
+                "value": "d2c9ca03900f78f816988bf1e74892a407684d5ba6a6300236086e02b66c1969"
               },
               "entryPoint": "microsoft-azd-demo-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/microsoft-azd-demo/nightly/microsoft-azd-demo-windows-arm64.zip"

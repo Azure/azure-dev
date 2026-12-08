@@ -9,20 +9,27 @@ using StreamJsonRpc;
 byte[] certBytes = Convert.FromBase64String(Settings.ServerCertBase64);
 X509Certificate2 cert = new X509Certificate2(certBytes);
 
+// The auth token changes every time `azd vs-server` starts, so it is read at run time and kept only in memory.
+string authToken = ReadAuthToken();
+
 ClientWebSocket wsClientES = new ClientWebSocket();
 wsClientES.Options.RemoteCertificateValidationCallback = ValidateCertificateCallback;
+wsClientES.Options.SetRequestHeader("Authorization", $"Bearer {authToken}");
 await wsClientES.ConnectAsync(new Uri("wss://127.0.0.1:8080/EnvironmentService/v1.0"), CancellationToken.None);
 
 ClientWebSocket wsClientAS = new ClientWebSocket();
 wsClientAS.Options.RemoteCertificateValidationCallback = ValidateCertificateCallback;
+wsClientAS.Options.SetRequestHeader("Authorization", $"Bearer {authToken}");
 await wsClientAS.ConnectAsync(new Uri("wss://127.0.0.1:8080/AspireService/v1.0"), CancellationToken.None);
 
 ClientWebSocket wsClientSS = new ClientWebSocket();
 wsClientSS.Options.RemoteCertificateValidationCallback = ValidateCertificateCallback;
+wsClientSS.Options.SetRequestHeader("Authorization", $"Bearer {authToken}");
 await wsClientSS.ConnectAsync(new Uri("wss://127.0.0.1:8080/ServerService/v1.0"), CancellationToken.None);
 
 ClientWebSocket wsClientDS = new ClientWebSocket();
 wsClientDS.Options.RemoteCertificateValidationCallback = ValidateCertificateCallback;
+wsClientDS.Options.SetRequestHeader("Authorization", $"Bearer {authToken}");
 await wsClientDS.ConnectAsync(new Uri("wss://127.0.0.1:8080/TestDebugService/v1.0"), CancellationToken.None);
 
 IEnvironmentService esSvc = JsonRpc.Attach<IEnvironmentService>(new WebSocketMessageHandler(wsClientES));
@@ -55,6 +62,35 @@ IDebugService dsSvc = JsonRpc.Attach<IDebugService>(new WebSocketMessageHandler(
     await Task.Delay(2000);
     await t;
     Console.WriteLine("== Done Testing IObservable ==");
+}
+
+// Reads the `authToken` value from the `azd vs-server` startup line without echoing it to the console.
+string ReadAuthToken() {
+    Console.Write("Enter the authToken from the azd vs-server startup output: ");
+    if (Console.IsInputRedirected) {
+        return Console.ReadLine()?.Trim() ?? throw new InvalidOperationException("No auth token was provided.");
+    }
+
+    var token = new System.Text.StringBuilder();
+    while (true) {
+        var key = Console.ReadKey(intercept: true);
+        if (key.Key == ConsoleKey.Enter) {
+            break;
+        }
+        if (key.Key == ConsoleKey.Backspace) {
+            if (token.Length > 0) {
+                token.Length--;
+            }
+            continue;
+        }
+        token.Append(key.KeyChar);
+    }
+    Console.WriteLine();
+
+    if (token.Length == 0) {
+        throw new InvalidOperationException("No auth token was provided.");
+    }
+    return token.ToString().Trim();
 }
 
 bool ValidateCertificateCallback(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors sslPolicyErrors) {

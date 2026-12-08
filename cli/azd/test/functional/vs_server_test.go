@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,9 @@ func Test_CLI_VsServerExternalAuth(t *testing.T) {
 	}
 
 	var stdout bytes.Buffer
-	cmd.Stdout = io.MultiWriter(&stdout, &logWriter{initialTime: time.Now(), t: t, prefix: "[svr-out] "})
+	cmd.Stdout = io.MultiWriter(&stdout, &logWriter{
+		initialTime: time.Now(), t: t, prefix: "[svr-out] ", redact: redactAuthToken,
+	})
 	cmd.Stderr = &logWriter{initialTime: time.Now(), t: t, prefix: "[svr-err] "}
 	err := cmd.Start()
 	require.NoError(t, err)
@@ -70,7 +73,7 @@ func Test_CLI_VsServerExternalAuth(t *testing.T) {
 					err,
 					"failed to parse JSON after %d attempts, output: %s",
 					maxAttempts,
-					string(outputData),
+					redactAuthToken(string(outputData)),
 				)
 			}
 		} else if i == maxAttempts-1 {
@@ -78,13 +81,26 @@ func Test_CLI_VsServerExternalAuth(t *testing.T) {
 		}
 	}
 
-	ssConn, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/ServerService/v1.0", svr.Port), nil)
+	require.NotEmpty(t, svr.AuthToken)
+	authHeader := http.Header{"Authorization": []string{"Bearer " + svr.AuthToken}}
+
+	// Connections without the auth token are rejected before the WebSocket upgrade.
+	_, unauthResp, err := websocket.DefaultDialer.Dial(
+		fmt.Sprintf("ws://127.0.0.1:%d/ServerService/v1.0", svr.Port), nil)
+	require.ErrorIs(t, err, websocket.ErrBadHandshake)
+	require.NotNil(t, unauthResp)
+	require.Equal(t, http.StatusUnauthorized, unauthResp.StatusCode)
+	unauthResp.Body.Close()
+
+	ssConn, _, err := websocket.DefaultDialer.Dial(
+		fmt.Sprintf("ws://127.0.0.1:%d/ServerService/v1.0", svr.Port), authHeader)
 	require.NoError(t, err)
 
 	ssRpcConn := jsonrpc2.NewConn(newWebSocketStream(ssConn))
 	ssRpcConn.Go(ctx, nil)
 
-	dsConn, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/TestDebugService/v1.0", svr.Port), nil)
+	dsConn, _, err := websocket.DefaultDialer.Dial(
+		fmt.Sprintf("ws://127.0.0.1:%d/TestDebugService/v1.0", svr.Port), authHeader)
 	require.NoError(t, err)
 
 	dsRpcConn := jsonrpc2.NewConn(newWebSocketStream(dsConn))
@@ -246,7 +262,9 @@ func Test_CLI_VsServer(t *testing.T) {
 			}
 
 			var stdout bytes.Buffer
-			cmd.Stdout = io.MultiWriter(&stdout, &logWriter{initialTime: time.Now(), t: t, prefix: "[svr-out] "})
+			cmd.Stdout = io.MultiWriter(&stdout, &logWriter{
+				initialTime: time.Now(), t: t, prefix: "[svr-out] ", redact: redactAuthToken,
+			})
 			cmd.Stderr = &logWriter{initialTime: time.Now(), t: t, prefix: "[svr-err] "}
 			err = cmd.Start()
 			require.NoError(t, err)
@@ -270,7 +288,7 @@ func Test_CLI_VsServer(t *testing.T) {
 							err,
 							"failed to parse JSON after %d attempts, output: %s",
 							maxAttempts,
-							string(outputData),
+							redactAuthToken(string(outputData)),
 						)
 					}
 				} else if i == maxAttempts-1 {
@@ -289,6 +307,7 @@ func Test_CLI_VsServer(t *testing.T) {
 			cmd.Env = append(cmd.Env, "AZURE_LOCATION="+cfg.Location)
 			cmd.Env = append(cmd.Env, fmt.Sprintf("PORT=%d", svr.Port))
 			cmd.Env = append(cmd.Env, "CERTIFICATE_BYTES="+*svr.CertificateBytes)
+			cmd.Env = append(cmd.Env, "AUTH_TOKEN="+svr.AuthToken)
 			cmd.Env = append(cmd.Env, "ROOT_DIR="+dir)
 			cmd.Env = append(cmd.Env, "APP_HOST_PATHS="+
 				filepath.Join(dir, "AspireAzdTests.AppHost", "AspireAzdTests.AppHost.csproj"))
@@ -346,4 +365,19 @@ func (s *wsStream) Write(ctx context.Context, msg jsonrpc2.Message) (int64, erro
 
 func newWebSocketStream(c *websocket.Conn) *wsStream {
 	return &wsStream{c: c}
+}
+
+var authTokenPattern = regexp.MustCompile(`("authToken"\s*:\s*")[^"]*"`)
+
+// redactAuthToken hides the vs-server auth token so it isn't written to test logs.
+func redactAuthToken(s string) string {
+	return authTokenPattern.ReplaceAllString(s, `${1}<redacted>"`)
+}
+
+func Test_RedactAuthToken(t *testing.T) {
+	line := `{"port":1234,"pid":42,"authToken":"SECRETVALUE","azd":{"version":"1.0.0"}}`
+	redacted := redactAuthToken(line)
+	require.NotContains(t, redacted, "SECRETVALUE")
+	require.Contains(t, redacted, `"authToken":"<redacted>"`)
+	require.Contains(t, redacted, `"port":1234`)
 }

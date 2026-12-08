@@ -82,9 +82,14 @@ func (s *vsServerAction) Run(ctx context.Context) (*actions.ActionResult, error)
 	versionRes.Azd.Commit = versionSpec.Commit
 	versionRes.Azd.Version = versionSpec.Version.String()
 
+	// A fresh token per process authenticates every connection. It is only ever written to this process's stdout, which
+	// is a pipe owned by the client that launched us.
+	authToken := rand.Text()
+
 	res := contracts.VsServerResult{
 		Port:          listener.Addr().(*net.TCPAddr).Port,
 		Pid:           os.Getpid(),
+		AuthToken:     authToken,
 		VersionResult: versionRes,
 	}
 
@@ -112,7 +117,7 @@ func (s *vsServerAction) Run(ctx context.Context) (*actions.ActionResult, error)
 
 	fmt.Printf("%s\n", string(resString))
 
-	return nil, vsrpc.NewServer(s.rootContainer).Serve(listener)
+	return nil, vsrpc.NewServer(s.rootContainer, authToken).Serve(listener)
 }
 
 // generateCertificate generates a self-signed certificate for use in the server. It returns the tls.Certificate (for use

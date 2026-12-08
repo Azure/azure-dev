@@ -82,7 +82,7 @@ Use the existing [link verification script](../eng/common/scripts/Verify-Links.p
 from the repository root to check a documentation page:
 
 ```powershell
-& ".\eng\common\scripts\Verify-Links.ps1" -urls ".\docs\README.md" -recursive:$false
+& "./eng/common/scripts/Verify-Links.ps1" -urls "./docs/README.md" -recursive:$false
 ```
 
 The script checks linked local paths and HTTP URLs, but does not validate anchors, images, or whether

@@ -29,6 +29,12 @@ func IsTerminal(status string) bool {
 	return slices.Contains([]string{StatusSucceeded, StatusFailed, StatusCancelled, StatusSkipped}, status)
 }
 
+// Optimization goals for agent and prompt optimization.
+const (
+	GoalImproveQuality = "improve_quality"
+	GoalReduceCost     = "reduce_cost"
+)
+
 // OptimizeRequest is the unwrapped body of POST /agent_optimization_jobs.
 type OptimizeRequest struct {
 	DisplayName                    string                    `json:"display_name,omitempty"`
@@ -59,6 +65,7 @@ type OptimizationConfiguration struct {
 	AgentOptimizationSpace       *OptimizationSpace            `json:"agent_optimization_space,omitempty"`
 	Context                      []OptimizationContext         `json:"context,omitempty"`
 	AdditionalSkills             []FoundrySkillReference       `json:"additional_skills,omitzero"`
+	TrainingSplitRatio           *float64                      `json:"training_split_ratio,omitempty"`
 }
 
 // OptimizationContext supplies steering, trace selection, or exact skill baselines.
@@ -103,8 +110,9 @@ type EvaluationConfiguration struct {
 
 // EvaluatorGenerationConfiguration requests service-generated evaluators from traces.
 type EvaluatorGenerationConfiguration struct {
-	Type   string  `json:"type"`
-	Prompt *string `json:"prompt,omitempty"`
+	Type        string            `json:"type"`
+	Prompt      *string           `json:"prompt,omitempty"`
+	TraceWindow *SkillTraceWindow `json:"trace_window,omitempty"`
 }
 
 // EvaluationModelConfiguration selects the judge and its sampling settings.
@@ -128,7 +136,7 @@ type SetInput struct {
 	DefaultSimulationConfiguration *SimulationConfiguration `json:"default_simulation_configuration,omitempty"`
 }
 
-// SimulationConfiguration controls text conversation simulation.
+// SimulationConfiguration controls conversation simulation.
 type SimulationConfiguration struct {
 	MaxNumTurns             *int `json:"max_num_turns,omitempty"`
 	ConversationRepetitions *int `json:"conversation_repetitions,omitempty"`
@@ -147,6 +155,8 @@ type Dataset struct {
 	Name      string            `json:"name,omitempty"`
 	Version   string            `json:"version,omitempty"`
 	TestCases []json.RawMessage `json:"test_cases,omitempty"`
+	// DataGenerationJobID records the data generation job that produced the dataset.
+	DataGenerationJobID string `json:"data_generation_job_id,omitempty"`
 }
 
 // EvaluatorRef selects a built-in or versioned custom evaluator.
@@ -154,6 +164,8 @@ type EvaluatorRef struct {
 	Name                     string         `json:"name"`
 	Version                  string         `json:"version,omitempty"`
 	InitializationParameters map[string]any `json:"initialization_parameters,omitempty"`
+	// EvaluatorGenerationJobID records the evaluator generation job that produced the evaluator.
+	EvaluatorGenerationJobID string `json:"evaluator_generation_job_id,omitempty"`
 }
 
 // SkillDefinition is a named skill included in a baseline.
@@ -272,13 +284,14 @@ type CandidateSummary struct {
 
 // JobTokenUsage groups tokens by optimization stage and model.
 type JobTokenUsage struct {
-	Stage           string `json:"stage"`
-	Model           string `json:"model,omitempty"`
-	InputTokens     *int64 `json:"input_tokens,omitempty"`
-	OutputTokens    *int64 `json:"output_tokens,omitempty"`
-	TotalTokens     *int64 `json:"total_tokens,omitempty"`
-	CachedTokens    *int64 `json:"cached_tokens,omitempty"`
-	ReasoningTokens *int64 `json:"reasoning_tokens,omitempty"`
+	Stage               string `json:"stage"`
+	Model               string `json:"model,omitempty"`
+	InputTokens         *int64 `json:"input_tokens,omitempty"`
+	OutputTokens        *int64 `json:"output_tokens,omitempty"`
+	TotalTokens         *int64 `json:"total_tokens,omitempty"`
+	CachedTokens        *int64 `json:"cached_tokens,omitempty"`
+	CacheCreationTokens *int64 `json:"cache_creation_tokens,omitempty"`
+	ReasoningTokens     *int64 `json:"reasoning_tokens,omitempty"`
 }
 
 // JobLatency groups measured call latency by stage and model.
@@ -379,6 +392,40 @@ type CandidateEvaluation struct {
 	EvalID          string             `json:"eval_id,omitempty"`
 	EvalRunID       string             `json:"eval_run_id,omitempty"`
 	CompletedAt     *int64             `json:"completed_at,omitempty"`
+	CandidateCost   *CandidateCost     `json:"candidate_cost,omitempty"`
+}
+
+// CandidateCost is the measured serving cost of a candidate's validation batch.
+type CandidateCost struct {
+	ModelCosts           []ModelCost `json:"model_costs,omitempty"`
+	EstimatedCost        *float64    `json:"estimated_cost,omitempty"`
+	EstimatedCostPerTask *float64    `json:"estimated_cost_per_task,omitempty"`
+	MeasurementCoverage  float64     `json:"measurement_coverage"`
+	Currency             string      `json:"currency,omitempty"`
+}
+
+// ModelCost is the estimated cost attributed to one serving model.
+type ModelCost struct {
+	Model         string               `json:"model"`
+	TokenUsage    *CandidateTokenUsage `json:"token_usage,omitempty"`
+	EstimatedCost *float64             `json:"estimated_cost,omitempty"`
+}
+
+// CandidateTokenUsage is the serving token usage attributed to one model.
+type CandidateTokenUsage struct {
+	PromptTokens     *int64 `json:"prompt_tokens,omitempty"`
+	CachedTokens     int64  `json:"cached_tokens"`
+	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
+	ReasoningTokens  int64  `json:"reasoning_tokens"`
+	TotalTokens      *int64 `json:"total_tokens,omitempty"`
+}
+
+// CostPerTask returns the candidate's estimated cost per validation task, or nil when unmeasured.
+func (c *CandidateResult) CostPerTask() *float64 {
+	if c.Evaluation != nil && c.Evaluation.CandidateCost != nil {
+		return c.Evaluation.CandidateCost.EstimatedCostPerTask
+	}
+	return nil
 }
 
 // CandidatePromotionInfo records the actual promoted agent.

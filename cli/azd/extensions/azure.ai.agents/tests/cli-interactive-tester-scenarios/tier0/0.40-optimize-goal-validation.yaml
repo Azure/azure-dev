@@ -1,0 +1,12 @@
+# Tier 0 (offline) - an unsupported --goal value must fail before authentication or mutations.
+name: "optimize-goal-validation"
+command: "azd ai agent optimize --agent demo-agent --goal faster --no-prompt"
+cwd: "/tmp"
+tags: ["tier:0", "cmd:optimize", "negative-path", "parallel-safe"]
+goals:
+  - "Confirm the command exits non-zero with a validation error stating that --goal must be improve_quality or reduce_cost and naming the rejected value \"faster\"."
+  - "Confirm the error suggests using --goal improve_quality or --goal reduce_cost."
+  - "Confirm the command does not prompt for a goal, target models, an agent, or credentials, and does not attempt an optimization request."
+  - "Confirm no optimization job ID is printed and no project files or environment values are changed."
+  - "Take a screenshot of the validation output; screenshot capture failure is only an observation."
+  - "Report a finding if the invalid goal is accepted or silently replaced, authentication starts, a job is submitted, or the error does not list the supported goals."

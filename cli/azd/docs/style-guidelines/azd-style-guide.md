@@ -38,6 +38,8 @@ cd cli/azd
 #### Dependency Injection (IoC)
 
 **ALWAYS** use the IoC container. **NEVER** use direct instantiation for major components.
+**NEVER** register a new dependency from inside a resolver. Finish registering before you resolve. See the
+[IoC container contract](../concurrency-model.md#pkgiocnestedcontainer).
 
 ```go
 // 1. Register with container
@@ -286,7 +288,7 @@ Hint: This is a help message
 - The capitalized letter reflects the default value: `[Y/n]` when the default is yes, `[y/N]` when it is no, and `[y/n]` when no default is set.
 
 ```
-? Do you want to initialize a new Git repository in this directory? [Y/n] Yes
+? Initialize a new Git repository in this directory? [Y/n] Yes
 ```
 
 > Colors: `?` → `WithHighLightFormat` + `WithBold`.
@@ -324,6 +326,7 @@ The prompt is displayed with a `Filter:` line showing ghost-text ("Type to filte
 
 - The `[Type ? for hint]` pattern follows the same behavior as Text Input — **hi-blue bold** via `WithHighLightFormat` (Bright Blue, ANSI 94).
 - If users need to compare options before choosing, use `OptionDetails` with `ShowOptionDetailsBelow` to show a short hint directly beneath each label. Use text such as `(Recommended)` rather than color alone to identify a recommendation.
+- Leave a blank line after a hinted option when another option follows. On short terminals, the interactive selector omits these separators first, then shows fewer options if needed. Moving the highlight does not change the spacing or how many options are shown.
 
 **After submitting:**
 

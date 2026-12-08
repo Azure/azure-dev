@@ -350,6 +350,7 @@ func TestLogInDetails(t *testing.T) {
 
 		// mock command runner to return a user account
 		mockContext := mocks.NewMockContext(t.Context())
+		mockContext.CommandRunner.MockToolInPath("az", nil)
 		mockContext.CommandRunner.When(func(args exec.RunArgs, cmd string) bool {
 			return strings.Contains(cmd, "az account show")
 		}).Respond(exec.RunResult{
@@ -380,6 +381,7 @@ func TestLogInDetails(t *testing.T) {
 
 		// mock command runner to return a user account
 		mockContext := mocks.NewMockContext(t.Context())
+		mockContext.CommandRunner.MockToolInPath("az", nil)
 		mockContext.CommandRunner.When(func(args exec.RunArgs, cmd string) bool {
 			return strings.Contains(cmd, "az account show")
 		}).Respond(exec.RunResult{
@@ -410,6 +412,7 @@ func TestLogInDetails(t *testing.T) {
 
 		// mock command runner to return an exit error with "az login" message
 		mockContext := mocks.NewMockContext(t.Context())
+		mockContext.CommandRunner.MockToolInPath("az", nil)
 		mockContext.CommandRunner.When(func(args exec.RunArgs, cmd string) bool {
 			return strings.Contains(cmd, "az account show")
 		}).SetError(fmt.Errorf(

@@ -14,6 +14,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/entraid"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
+	"github.com/azure/azure-dev/cli/azd/pkg/errorhandler"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/graphsdk"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
@@ -149,7 +150,7 @@ func (p *AzdoScmProvider) createNewGitRepositoryFromInput(ctx context.Context, c
 	var repo *azdoGit.GitRepository
 	for {
 		name, err := console.Prompt(ctx, input.ConsoleOptions{
-			Message:      "Enter the name for your new Azure DevOps Repository OR Hit enter to use this name:",
+			Message:      "Enter a new Azure DevOps repository name:",
 			DefaultValue: p.repoDetails.projectName,
 		})
 		if err != nil {
@@ -252,12 +253,12 @@ func (p *AzdoScmProvider) ensureProjectExists(ctx context.Context, console input
 		return p.repoDetails.projectName, p.repoDetails.projectId, false, nil
 	}
 	idx, err := console.Select(ctx, input.ConsoleOptions{
-		Message: "How would you like to configure your git remote to Azure DevOps?",
+		Message: "Use an existing Azure DevOps project or create a new one?",
 		Options: []string{
 			"Select an existing Azure DevOps project",
-			"Create a new Azure DevOps Project",
+			"Create a new Azure DevOps project",
 		},
-		DefaultValue: "Create a new Azure DevOps Project",
+		DefaultValue: "Create a new Azure DevOps project",
 	})
 	if err != nil {
 		return "", "", false, fmt.Errorf("prompting for azdo project type: %w", err)
@@ -379,12 +380,15 @@ func (p *AzdoScmProvider) promptForAzdoRepository(ctx context.Context, console i
 	var remoteUrl string
 	// There are a few ways to configure the remote so offer a choice to the user.
 	idx, err := console.Select(ctx, input.ConsoleOptions{
-		Message: fmt.Sprintf("How would you like to configure your remote? (Organization: %s)", p.repoDetails.projectName),
+		Message: fmt.Sprintf(
+			"Use an existing repository in Azure DevOps project %s or create a new one?",
+			p.repoDetails.projectName,
+		),
 		Options: []string{
-			"Select an existing Azure DevOps Repository",
-			"Create a new private Azure DevOps Repository",
+			"Select an existing Azure DevOps repository",
+			"Create a new private Azure DevOps repository",
 		},
-		DefaultValue: "Create a new private Azure DevOps Repository",
+		DefaultValue: "Create a new private Azure DevOps repository",
 	})
 
 	if err != nil {
@@ -607,6 +611,92 @@ func gitInsteadOfConfig(
 	return remoteAndPatUrl, originalUrl
 }
 
+// pushUsesPat reports whether every effective push URL uses the PAT injected by gitInsteadOfConfig.
+// Use exactly the push's rewrite configuration and keep retries available when resolution fails.
+// The resolved URLs can contain credentials, so do not log command output.
+func (p *AzdoScmProvider) pushUsesPat(
+	ctx context.Context,
+	gitRepo *gitRepositoryDetails,
+	remoteName, pat, remoteAndPatUrl, originalUrl string,
+) bool {
+	if pat == "" {
+		return false
+	}
+	res, err := p.commandRunner.Run(ctx, exec.NewRunArgsWithSensitiveData("git",
+		[]string{"-C", gitRepo.gitProjectPath, "-c", fmt.Sprintf("%s.insteadOf=%s", remoteAndPatUrl, originalUrl),
+			"remote", "get-url", "--push", "--all", remoteName},
+		[]string{pat}).WithDebugLogging(false))
+	if err != nil || strings.TrimSpace(res.Stdout) == "" {
+		return false
+	}
+	patPrefix := strings.TrimPrefix(remoteAndPatUrl, "url.")
+	for url := range strings.SplitSeq(strings.TrimSpace(res.Stdout), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(url), patPrefix) {
+			return false
+		}
+	}
+	return true
+}
+
+// noRetryError marks a failure that pushing again cannot fix: a push that Azure DevOps rejected while the PAT was in
+// the push URL (so there is no cached credential to refresh), or a step that failed after `git push` had already
+// succeeded. pushGitRepo does not retry it.
+type noRetryError struct {
+	err error
+}
+
+func (e *noRetryError) Error() string { return e.err.Error() }
+
+func (e *noRetryError) Unwrap() error { return e.err }
+
+// afterPushError reports a failure of a step that runs after `git push` succeeded: the message says that the changes
+// were pushed and which step failed, so the user does not read it as a failed push.
+func afterPushError(step string, branchName string, err error) error {
+	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
+		Err:     fmt.Errorf("%s: %w", step, err),
+		Message: fmt.Sprintf("Changes were pushed, but azd couldn't %s.", step),
+		Suggestion: fmt.Sprintf("Fix the error below. Then check in Azure DevOps that the '%s' branch has a build "+
+			"validation policy for this pipeline (create one on '%s' if it is missing). ",
+			azdo.DefaultBranch, azdo.DefaultBranch) + "Check the run history for branch " +
+			fmt.Sprintf("'%s' first: the branch's push trigger may already have started a run, so run the pipeline "+
+				"there if no run for this commit is active or has succeeded. ", branchName) +
+			"Running 'azd pipeline config' again would push the branch again, which a protected branch can reject.",
+	}}
+}
+
+// queueErrorWithSuggestion reports a queue request that failed after the push succeeded. A missing 'setup-azd' task
+// gets the extension advice. A rejection with other validation results is shown as Azure DevOps gave it. Any other
+// failure may have been accepted by Azure DevOps before the error, so the user is told to check the run history.
+func queueErrorWithSuggestion(branchName string, err error) error {
+	message := "Changes were pushed, but azd couldn't queue the pipeline run."
+	suggestion := fmt.Sprintf("Fix the error below. Then check the run history for branch '%s' and run the pipeline "+
+		"there if no run for this commit is active or has succeeded; the push trigger may already have started one.",
+		branchName)
+	var links []errorhandler.ErrorLink
+	switch {
+	case azdo.IsMissingSetupAzdTask(err):
+		message = "Changes were pushed, but azd couldn't queue the pipeline run because the 'setup-azd' task " +
+			"isn't installed."
+		suggestion = "Install the 'Install azd' extension (ms-azuretools.azd) in your Azure DevOps organization, " +
+			fmt.Sprintf("then check the run history for branch '%s' and run the pipeline there if no run for this "+
+				"commit is active or has succeeded. ",
+				branchName) +
+			"Or, in a pull request, replace the 'setup-azd' step with the commented-out Bash install step in azure-dev.yml."
+		links = []errorhandler.ErrorLink{{URL: "https://marketplace.visualstudio.com/items?itemName=ms-azuretools.azd",
+			Title: "Install azd (Azure DevOps extension)"}}
+	case !azdo.IsQueueRejected(err):
+		message = "Changes were pushed, but azd couldn't confirm that the pipeline run was queued."
+		suggestion = fmt.Sprintf("Check the pipeline's run history for branch '%s' in Azure DevOps before you start "+
+			"another run, because Azure DevOps may have accepted this one.", branchName)
+	}
+	return &noRetryError{err: &errorhandler.ErrorWithSuggestion{
+		Err:        fmt.Errorf("queuing the pipeline run: %w", err),
+		Message:    message,
+		Suggestion: suggestion,
+		Links:      links,
+	}}
+}
+
 // Push code and queue pipeline
 func (p *AzdoScmProvider) GitPush(
 	ctx context.Context,
@@ -636,14 +726,28 @@ func (p *AzdoScmProvider) GitPush(
 		},
 	).WithInteractive(true)
 	if _, err := p.commandRunner.Run(ctx, runArgs); err != nil {
-		// this error should not fail the operation
-		log.Printf("Error setting git config: insteadOf url: %v", err)
+		// Queuing the pipeline after a failed push would run the old code and report success.
+		// A failed push may still have reached the server, so the message does not say the remote is unchanged.
+		pushErr := &errorhandler.ErrorWithSuggestion{
+			Err:     fmt.Errorf("git push %s %s: %w", remoteName, branchName, err),
+			Message: "Couldn't confirm that the push to Azure DevOps succeeded, so azd didn't queue a pipeline run.",
+			Suggestion: fmt.Sprintf("Check git's output above and the branch in Azure DevOps. If the commit is there, "+
+				"check its pipeline runs before you start another one. If '%s' requires a pull request, run "+
+				"'git push %s HEAD:<new-branch>' in the project's repository and open a pull request into '%s'.",
+				branchName, remoteName, branchName),
+		}
+		if !p.pushUsesPat(ctx, gitRepo, remoteName, pat, remoteAndPatUrl, originalUrl) {
+			// The PAT is only injected for push URLs written as https://<org>@dev.azure.com/. Any other form can use a
+			// cached git credential, which the next attempt may refresh, so pushGitRepo may retry it.
+			return pushErr
+		}
+		return &noRetryError{err: pushErr}
 	}
 
 	// *** Queue pipeline
 	connection, err := p.getAzdoConnection(ctx)
 	if err != nil {
-		return err
+		return afterPushError("connect to Azure DevOps", branchName, err)
 	}
 	err = azdo.CreateBuildPolicy(
 		ctx,
@@ -654,13 +758,14 @@ func (p *AzdoScmProvider) GitPush(
 		p.env,
 	)
 	if err != nil {
-		return err
+		return afterPushError("create the build validation policy", branchName, err)
 	}
 
 	err = azdo.QueueBuild(
 		ctx, connection, p.repoDetails.projectId, p.repoDetails.buildDefinition, branchName)
 	if err != nil {
-		return err
+		// The push has already succeeded here: say that the run could not be queued, and keep Azure DevOps' reason.
+		return queueErrorWithSuggestion(branchName, err)
 	}
 
 	return nil
@@ -860,8 +965,8 @@ type pipeline struct {
 func (p *pipeline) name() string {
 	return *p.repoDetails.buildDefinition.Name
 }
-func (p *pipeline) url() string {
+func (p *pipeline) url(context.Context) string {
 	repoUrl := p.repoDetails.repoWebUrl
-	repoPrefix := strings.Split(repoUrl, "_git")[0]
+	repoPrefix, _, _ := strings.Cut(repoUrl, "_git")
 	return fmt.Sprintf("%s_build?definitionId=%d", repoPrefix, *p.repoDetails.buildDefinition.Id)
 }

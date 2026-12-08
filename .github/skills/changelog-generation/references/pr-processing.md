@@ -51,10 +51,14 @@ When uncertain whether a change has user impact, **include it** — the user can
 ## External Contributor Detection
 
 1. Get the PR author's GitHub handle.
-2. Check if `@{handle}` appears as a whitespace-delimited token in `.github/CODEOWNERS`.
-3. If **not found** in CODEOWNERS, treat as an external contributor.
+2. Query the `@Azure/azure-dev-core` GitHub team members (once per run) and compare handles case-insensitively:
+   ```bash
+   gh api orgs/Azure/teams/azure-dev-core/members --paginate --jq '.[].login'
+   ```
+3. Also check if `@{handle}` appears as a whitespace-delimited token in `.github/CODEOWNERS` (case-insensitively), which covers extension owners and serves as a fallback if the team API query fails due to permissions.
+4. If the author is not in `@Azure/azure-dev-core` and not found in `.github/CODEOWNERS`, treat them as an external contributor.
 
-This is approximate — CODEOWNERS maps file ownership, not team membership. Err on the side of attributing (a core member getting a "thanks" is harmless; an external contributor not getting one is not).
+If querying GitHub team membership fails, note the fallback to `.github/CODEOWNERS` and err on the side of attributing (a core member getting a "thanks" is harmless; an external contributor not getting one is not).
 
 ## Entry Format
 

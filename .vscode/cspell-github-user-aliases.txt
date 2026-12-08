@@ -35,6 +35,7 @@ hyoshis
 imatiach
 isatty
 jayzhang
+jessiezhu-m
 joho
 karolz
 kitsiosk
@@ -43,6 +44,7 @@ lc48t
 LianwMS
 Lunatico9
 mattn
+MaxonT
 Menghua1
 mikekistler
 Mstiekema

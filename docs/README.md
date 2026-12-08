@@ -1,7 +1,5 @@
 # Azure Developer CLI Documentation
 
-<!-- cspell:ignore doccheck -->
-
 > Documentation for contributors and coding agents working on the Azure Developer CLI (`azd`).
 
 For end-user documentation, see [aka.ms/azd](https://aka.ms/azd). For template examples, see [awesome-azd](https://azure.github.io/awesome-azd/).
@@ -98,7 +96,14 @@ The old root Markdown paths are compatibility pointers; update their topic pages
 
 ## Checking documentation links
 
-From the repository root, run `go -C cli/azd run ./tools/doccheck -root ../..`. The check validates local
-Markdown and HTML links and Markdown anchors in `docs/` and `cli/azd/docs/`. External URLs and links in
-code examples are not checked. Unreachable Markdown pages are reported as warnings while the indexes
-are being updated.
+Use the existing [link verification script](../eng/common/scripts/Verify-Links.ps1) with PowerShell 7
+from the repository root to check a documentation page:
+
+```powershell
+& ".\eng\common\scripts\Verify-Links.ps1" -urls ".\docs\README.md" -recursive:$false
+```
+
+The script checks linked local paths and HTTP URLs, but does not validate anchors, images, or whether
+pages are reachable from this index. By default, HTTP 400, 404, and selected DNS errors fail the check;
+other HTTP errors and request exceptions may be reported without failing.
+Full-tree checks currently report pre-existing broken links, so this is a manual check, not a CI gate.

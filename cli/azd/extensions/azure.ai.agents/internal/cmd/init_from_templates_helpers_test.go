@@ -341,20 +341,26 @@ func TestPromptInitMode_NoPromptNonEmptyDirUsesCurrentDirectory(t *testing.T) {
 	err := os.WriteFile(filepath.Join(dir, "main.py"), []byte("print('hello')\n"), 0600)
 	require.NoError(t, err)
 
-	mode, err := promptInitMode(t.Context(), nil, true)
+	mode, err := promptInitMode(t.Context(), nil, true, true)
 
 	require.NoError(t, err)
 	require.Equal(t, initModeFromCode, mode)
 }
 
-func TestPromptInitMode_NoPromptEmptyDirUsesTemplate(t *testing.T) {
+func TestPromptInitMode_NoPromptEmptyDirUsesCode(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 
-	mode, err := promptInitMode(t.Context(), nil, true)
+	mode, err := promptInitMode(t.Context(), nil, true, true)
 
 	require.NoError(t, err)
-	require.Equal(t, initModeTemplate, mode)
+	require.Equal(t, initModeFromCode, mode)
+}
+
+func TestPromptInitMode_NoPromptWithoutInputsFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, err := promptInitMode(t.Context(), nil, true)
+	require.ErrorContains(t, err, "requires explicit inputs")
 }
 
 func TestPromptInitMode_ShowsVoiceChoiceWhenEnabled(t *testing.T) {

@@ -101,9 +101,9 @@ func TestInitStepTimingSuccessRetryAndCancellation(t *testing.T) {
 func TestInitStepTimingNonInteractive(t *testing.T) {
 	t.Chdir(t.TempDir())
 	ctx, timing := inittelemetry.NewContext(t.Context())
-	mode, err := promptInitMode(ctx, nil, true)
+	mode, err := promptInitMode(ctx, nil, true, true)
 	require.NoError(t, err)
-	assert.Equal(t, initModeTemplate, mode)
+	assert.Equal(t, initModeFromCode, mode)
 	name, err := resolveInitAgentName(ctx, nil, &initFlags{
 		noPrompt: true, agentName: "scripted-agent",
 	}, "default-agent")
@@ -160,6 +160,7 @@ func TestInitStepTimingGeneratedProjectOnlyRecordsScaffolding(t *testing.T) {
 				t.Chdir(root)
 				var client *azdext.AzdClient
 				if existing {
+					require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte("name: test\n"), 0o600))
 					client = newHelpersTestAzdClient(t, &helpersProjectServer{project: &azdext.ProjectConfig{
 						Path: root, Infra: &azdext.InfraOptions{Provider: "microsoft.foundry"},
 					}}, &helpersPromptServer{})
@@ -384,6 +385,7 @@ func TestInitStepTimingLateValidationExcludesAuthentication(t *testing.T) {
 				), 0o600))
 			}
 			if test.invalidProject {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte("name: test\n"), 0o600))
 				config.Services = map[string]*azdext.ServiceConfig{"agent": {Name: "agent", Host: AiAgentHost}}
 			}
 			args := append([]string(nil), test.args...)
@@ -394,7 +396,9 @@ func TestInitStepTimingLateValidationExcludesAuthentication(t *testing.T) {
 				), 0o600))
 				args = append(args, "-t", pointer)
 			}
-			err, recorder := executeTimedInit(t, args, true, &helpersProjectServer{project: config}, nil, nil)
+			err, recorder := executeTimedInit(
+				t, args, true, &helpersProjectServer{project: config}, nil, &testEnvironmentServiceServer{},
+			)
 			require.ErrorContains(t, err, test.wantErr)
 			validationSequences := []int{}
 			authSequence := 0
@@ -412,6 +416,9 @@ func TestInitStepTimingLateValidationExcludesAuthentication(t *testing.T) {
 				require.Len(t, validationSequences, 3, "the failing late group must have its own completed timing")
 				require.Greater(t, authSequence, validationSequences[1])
 				require.Less(t, authSequence, validationSequences[2])
+			} else if test.name == "infra parsing" {
+				require.Len(t, validationSequences, 1)
+				require.Zero(t, authSequence)
 			} else {
 				require.Len(t, validationSequences, 2)
 				require.Zero(t, authSequence)
@@ -425,6 +432,7 @@ func TestInitStepTimingExistingProjectReuse(t *testing.T) {
 		t.Run(fmt.Sprintf("noPrompt=%t", noPrompt), func(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte("name: test\n"), 0o600))
 			prompts := &testPromptServiceServer{confirmResponses: []bool{true}}
 			project := &helpersProjectServer{project: &azdext.ProjectConfig{
 				Path: root, Services: map[string]*azdext.ServiceConfig{"chat": inlineAgentService(t, "chat", "chat-agent")},
@@ -448,10 +456,11 @@ func TestInitStepTimingVoiceConfigurationBothEntryPoints(t *testing.T) {
 		t.Run(fmt.Sprintf("explicit-kind=%t", explicit), func(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte("name: test\n"), 0o600))
 			project := &helpersProjectServer{project: &azdext.ProjectConfig{
 				Path: root, Infra: &azdext.InfraOptions{Provider: "microsoft.foundry"},
 			}}
-			prompts := &helpersPromptServer{selectIndex: 1, promptValue: "voice-agent"}
+			prompts := &helpersPromptServer{selectIndex: 2, promptValue: "voice-agent"}
 			environment := &helpersFailingEnvironmentServer{
 				testEnvironmentServiceServer: testEnvironmentServiceServer{current: &azdext.Environment{Name: "dev"}},
 				getValuesErr:                 status.Error(codes.Internal, "voice setup stopped"),
@@ -469,7 +478,7 @@ func TestInitStepTimingVoiceConfigurationBothEntryPoints(t *testing.T) {
 				require.Zero(t, prompts.selectCalls.Load())
 			} else {
 				require.EqualValues(t, 1, prompts.selectCalls.Load())
-				require.Contains(t, prompts.lastSelect.Options.Choices[1].Label, "voice")
+				require.Contains(t, prompts.lastSelect.Options.Choices[2].Label, "voice")
 			}
 		})
 	}

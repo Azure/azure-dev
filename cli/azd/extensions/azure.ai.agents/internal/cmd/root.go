@@ -6,6 +6,8 @@ package cmd
 import (
 	"azureaiagent/internal/helpformat"
 	"azureaiagent/internal/inittelemetry"
+	"encoding/json"
+	"fmt"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/spf13/cobra"
@@ -39,6 +41,11 @@ func NewRootCommand() *cobra.Command {
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if sdkPreRun != nil {
 			if err := sdkPreRun(cmd, args); err != nil {
+				return err
+			}
+		}
+		if telemetryOperation(cmd.CommandPath()) == "init" {
+			if err := validateInitProjectLocation(); err != nil {
 				return err
 			}
 		}
@@ -87,9 +94,7 @@ func NewRootCommand() *cobra.Command {
 	rootCmd.AddCommand(newRunCommand(extCtx))
 	rootCmd.AddCommand(newInvokeCommand(extCtx))
 	rootCmd.AddCommand(newMcpCommand())
-	rootCmd.AddCommand(azdext.NewMetadataCommand("1.0", "azure.ai.agents", func() *cobra.Command {
-		return rootCmd
-	}))
+	rootCmd.AddCommand(newAgentMetadataCommand(rootCmd))
 	rootCmd.AddCommand(newShowCommand(extCtx))
 	rootCmd.AddCommand(newDeleteCommand(extCtx))
 	rootCmd.AddCommand(newPackCommand(extCtx))
@@ -111,4 +116,50 @@ func NewRootCommand() *cobra.Command {
 	helpformat.Install(rootCmd, "azd ai", agentHelpFooter())
 
 	return rootCmd
+}
+
+func newAgentMetadataCommand(root *cobra.Command) *cobra.Command {
+	return &cobra.Command{
+		Use: "metadata", Hidden: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			data, err := json.Marshal(azdext.GenerateExtensionMetadata("1.0", "azure.ai.agents", root))
+			if err != nil {
+				return fmt.Errorf("encoding extension metadata: %w", err)
+			}
+			var metadata struct {
+				Commands []map[string]json.RawMessage `json:"commands"`
+			}
+			if err := json.Unmarshal(data, &metadata); err != nil {
+				return fmt.Errorf("decoding extension metadata: %w", err)
+			}
+			found := false
+			for _, command := range metadata.Commands {
+				var name []string
+				if err := json.Unmarshal(command["name"], &name); err != nil {
+					return fmt.Errorf("decoding extension command name: %w", err)
+				}
+				if len(name) == 1 && name[0] == "init" {
+					command["launch"] = json.RawMessage(`{"noAzdEnvironment":true}`)
+					found = true
+				}
+			}
+			if !found {
+				return fmt.Errorf("init command missing from extension metadata")
+			}
+			var document map[string]json.RawMessage
+			if err := json.Unmarshal(data, &document); err != nil {
+				return fmt.Errorf("decoding extension metadata: %w", err)
+			}
+			document["commands"], err = json.Marshal(metadata.Commands)
+			if err != nil {
+				return fmt.Errorf("encoding extension commands: %w", err)
+			}
+			data, err = json.Marshal(document)
+			if err != nil {
+				return fmt.Errorf("encoding extension metadata: %w", err)
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
+			return err
+		},
+	}
 }

@@ -1,0 +1,40 @@
+# Tier 0: a parent project must not be reused or changed by bare init.
+name: "init-no-prompt-parent-isolation"
+command: "azd ai agent init --no-prompt"
+cwd: "~/working/azd-agents-init-parent-{instance}/child"
+tags: ["tier:0", "cmd:init", "negative-path", "parallel-safe"]
+env:
+  AZD_EXEC_PROJECT_DIR: ""
+  AZD_DISABLE_AGENT_DETECT: "1"
+  AZURE_DEV_COLLECT_TELEMETRY: "no"
+  AZD_SKIP_UPDATE_CHECK: "true"
+  NO_COLOR: "1"
+pre:
+  - run: >-
+      work="$HOME/working/azd-agents-init-parent-{instance}" &&
+      rm -rf -- "$work" && mkdir -p -- "$work/child" &&
+      printf 'name: parent\nservices:\n  project:\n    host: azure.ai.project\n' > "$work/azure.yaml" &&
+      cp -- "$work/azure.yaml" "$work/azure.yaml.before" &&
+      printf 'print("hello")\n' > "$work/child/main.py"
+    cwd: "~/working"
+    name: "seed an isolated parent project and child source directory"
+goals:
+  - >-
+    OFFLINE CONTRACT: No product prompts are allowed. Do not sign in, fetch files,
+    contact Azure, or create cloud resources. Inspect files read-only.
+  - >-
+    Confirm init exits non-zero explaining that initialization cannot run in a
+    subdirectory of the existing azd project. Confirm the suggestion quotes the
+    parent project path in a cd command, suggests init or azd ai agent add
+    <name> --file <path> in that project, and suggests initializing outside it.
+  - >-
+    Run `azd ai agent init --infra --no-prompt` in the same child directory.
+    Confirm the same non-zero validation and actionable suggestion, with no
+    authentication, interactive prompt, or infrastructure generation.
+  - >-
+    Confirm ../azure.yaml remains byte-for-byte identical to ../azure.yaml.before,
+    main.py remains unchanged, and no azure.yaml, azure.yml, .azure, infra, or
+    other files have appeared in the child or parent project.
+  - >-
+    Take a best-effort screenshot of the validation output. Report a finding for
+    a different error, prompt, successful init, or mutation; do not retry.

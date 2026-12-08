@@ -193,24 +193,27 @@ var voiceInitChoice = &azdext.SelectChoice{
 // template, or create a prompt voice agent.
 // If the current directory is empty, the "use existing code" option is omitted
 // (there is no code to use).
-// In no-prompt mode the directory contents decide: empty -> template, otherwise
-// use the current directory. Voice is only selectable interactively (or via
-// --kind prompt-voice in no-prompt mode).
+// In no-prompt mode explicit inputs select the from-code flow. Voice is only
+// selectable interactively (or via --kind prompt-voice in no-prompt mode).
 // Returns initModeFromCode, initModeTemplate, or initModeVoice.
-func promptInitMode(ctx context.Context, azdClient *azdext.AzdClient, noPrompt bool) (string, error) {
+func promptInitMode(ctx context.Context, azdClient *azdext.AzdClient, noPrompt bool, hasInput ...bool) (string, error) {
 	defer inittelemetry.Start(ctx, inittelemetry.InitModeSelection)()
 
+	if noPrompt {
+		if len(hasInput) == 0 || !hasInput[0] {
+			return "", exterrors.Validation(
+				exterrors.CodeInvalidParameter,
+				"non-interactive initialization requires explicit inputs",
+				"pass --src <dir>, --deploy-mode <code|container>, or another agent input",
+			)
+		}
+		return initModeFromCode, nil
+	}
 	empty, err := dirIsEmpty(".")
 	if err != nil {
 		return "", fmt.Errorf("checking current directory: %w", err)
 	}
 
-	if noPrompt {
-		if empty {
-			return initModeTemplate, nil
-		}
-		return initModeFromCode, nil
-	}
 	var choices []*azdext.SelectChoice
 	if empty {
 		// No local code to adopt; offer template + voice.

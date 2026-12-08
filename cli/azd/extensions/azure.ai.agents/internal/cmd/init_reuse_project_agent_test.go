@@ -411,7 +411,8 @@ func TestDetectProjectAgentServices_ConfiguredDiskDefinitionFromServiceDir(t *te
 			"  - protocol: responses\n    version: \"1.0.0\"\n"),
 		0o600,
 	))
-	t.Chdir(serviceDir)
+	writeReuseTestFile(t, projectRoot, "azure.yaml", "name: test\n")
+	t.Chdir(projectRoot)
 
 	client := newHelpersTestAzdClient(t,
 		&helpersProjectServer{project: &azdext.ProjectConfig{

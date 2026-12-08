@@ -305,6 +305,7 @@ type operationTelemetryServer struct {
 	err         error
 	block       bool
 	traceparent string
+	projectRoot string
 }
 
 func (s *operationTelemetryServer) Get(
@@ -315,6 +316,7 @@ func (s *operationTelemetryServer) Get(
 		return nil, err
 	}
 	return &azdext.GetProjectResponse{Project: &azdext.ProjectConfig{
+		Path: s.projectRoot,
 		Services: map[string]*azdext.ServiceConfig{
 			"agent": {Host: AiAgentHost, AdditionalProperties: props},
 		},
@@ -556,8 +558,12 @@ func TestInitOperationReportsAfterCancellationWithoutChangingResult(t *testing.T
 }
 
 func TestInitOperationSuccessPreservesOriginalEventPriority(t *testing.T) {
+	rootDir := t.TempDir()
+	t.Chdir(rootDir)
+	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
+	writeReuseTestFile(t, rootDir, "azure.yaml", "name: test\n")
 	server := grpc.NewServer()
-	capture := &operationTelemetryServer{}
+	capture := &operationTelemetryServer{projectRoot: rootDir}
 	contracts.RegisterTelemetryServiceServer(server, capture)
 	azdext.RegisterProjectServiceServer(server, capture)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

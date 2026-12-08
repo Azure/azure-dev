@@ -62,9 +62,8 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 			return err
 		}
 	} else if !a.sourceValidated {
-		if projectResponse, projectErr := a.azdClient.Project().Get(
-			ctx, &azdext.EmptyRequest{},
-		); projectErr == nil && projectResponse.GetProject() != nil {
+		if projectResponse, projectErr := getInitProject(ctx, a.azdClient); projectErr == nil &&
+			projectResponse.GetProject() != nil {
 			if err := validateExistingProjectAgentServices(projectResponse.GetProject()); err != nil {
 				return err
 			}
@@ -76,7 +75,7 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 		srcDir = "."
 	}
 	if a.flags.image == "" {
-		projectResponse, projectErr := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+		projectResponse, projectErr := getInitProject(ctx, a.azdClient)
 		if projectErr != nil || projectResponse.GetProject() == nil {
 			existing, err := findExistingAgentYaml(srcDir)
 			if err != nil {
@@ -235,7 +234,7 @@ func (a *InitFromCodeAction) ensureProject(ctx context.Context) (*azdext.Project
 	if a.projectTargetDir != "" {
 		return ensureProject(ctx, a.flags, a.azdClient, a.projectTargetDir)
 	}
-	projectResponse, err := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	projectResponse, err := getInitProject(ctx, a.azdClient)
 	if err != nil {
 		defer inittelemetry.Start(ctx, inittelemetry.ProjectScaffolding)()
 
@@ -321,7 +320,7 @@ func (a *InitFromCodeAction) validateNoPromptModelDeploymentBeforeSetup(ctx cont
 	if initACRResourceID(a.flags) != "" {
 		return validateModelDeploymentTarget(a.flags, nil)
 	}
-	projectResponse, projectErr := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	projectResponse, projectErr := getInitProject(ctx, a.azdClient)
 	if projectErr != nil || projectResponse.GetProject() == nil {
 		return validateModelDeploymentTarget(a.flags, nil)
 	}
@@ -343,7 +342,7 @@ func (a *InitFromCodeAction) resolveACREnvironment(ctx context.Context) error {
 	if !a.flags.acrResourceIDSet || a.flags.env != "" || a.projectTargetDir != "" {
 		return nil
 	}
-	if _, err := azdext.GetProjectDir(); errors.Is(err, azdext.ErrProjectNotFound) {
+	if _, err := initProjectRoot(); errors.Is(err, azdext.ErrProjectNotFound) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("resolve project before planning the environment: %w", err)
@@ -821,8 +820,7 @@ func (a *InitFromCodeAction) addToProject(
 	if a.serviceNameOverride != "" {
 		agentServiceName = a.serviceNameOverride
 	}
-	// If targetDir is ".", resolve the actual relative path from the project root to cwd.
-	// This ensures azure.yaml gets the correct "project:" value when init is run from a subdirectory.
+	// Resolve "." relative to an explicitly selected project root if needed.
 	if targetDir == "." {
 		if cwd, err := os.Getwd(); err == nil && a.projectConfig != nil && a.projectConfig.Path != "" {
 			if relPath, err := filepath.Rel(a.projectConfig.Path, cwd); err == nil && relPath != "." {

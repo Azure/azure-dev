@@ -197,15 +197,14 @@ func voiceServiceLayout(projectPath, cwd, agentName string) (string, string, err
 	if err != nil {
 		return "", "", fmt.Errorf("resolving project root: %w", err)
 	}
-	relativeCwd, err := filepath.Rel(projectRoot, cwd)
-	if err != nil || relativeCwd == ".." || strings.HasPrefix(relativeCwd, ".."+string(filepath.Separator)) {
+	if !sameInitSourceDirectory(projectRoot, cwd) {
 		return "", "", exterrors.Validation(
 			exterrors.CodeInvalidParameter,
 			"current directory is outside the resolved azd project",
-			"run the command from the project directory or one of its subdirectories",
+			"run the command from the project directory",
 		)
 	}
-	serviceRelPath := filepath.Join(relativeCwd, "src", agentName)
+	serviceRelPath := filepath.Join("src", agentName)
 	return filepath.Join(projectRoot, serviceRelPath), filepath.ToSlash(serviceRelPath), nil
 }
 

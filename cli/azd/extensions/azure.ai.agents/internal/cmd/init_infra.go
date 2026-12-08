@@ -29,6 +29,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -203,12 +205,20 @@ func parseInfraProvider(value string) (string, error) {
 	}
 }
 
-// readProjectAzureYAML reads azure.yaml from projectRoot, reporting a missing
-// file as the structured CodeInfraEjectAzureYamlMissing refusal so every eject
-// entry point surfaces the same code for the same condition.
+// projectAzureYAMLPath follows the host's preference when both names exist.
+func projectAzureYAMLPath(projectRoot string) string {
+	path := filepath.Join(projectRoot, "azure.yaml")
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		return path
+	}
+	return filepath.Join(projectRoot, "azure.yml")
+}
+
+// readProjectAzureYAML reads the project manifest, reporting a missing file as
+// CodeInfraEjectAzureYamlMissing consistently across eject entry points.
 func readProjectAzureYAML(projectRoot string) ([]byte, error) {
 	//nolint:gosec // G304: azure.yaml under the caller-supplied azd project root
-	raw, err := os.ReadFile(filepath.Join(projectRoot, "azure.yaml"))
+	raw, err := os.ReadFile(projectAzureYAMLPath(projectRoot))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, exterrors.Validation(
@@ -420,13 +430,13 @@ func ensureInfraDirAbsent(projectRoot string) error {
 }
 
 // infraGate is how `azd ai agent init --infra` should behave for the azd
-// project (if any) that contains the current directory.
+// project (if any) in the current directory.
 type infraGate struct {
 	// standaloneEject is true when an existing project already declares a
 	// Foundry service, so eject runs on its own and skips the init prompts.
 	standaloneEject bool
 	// projectRoot is the resolved azd project root. Empty when the current
-	// directory is not inside a project yet.
+	// directory has no project yet.
 	projectRoot string
 }
 
@@ -442,7 +452,7 @@ type infraGate struct {
 // Infrastructure compatibility is handled by the layer-aware eject planner.
 // The gate only decides whether init must add a Foundry service first.
 func resolveInfraGate(provider string) (infraGate, error) {
-	projectRoot, err := azdext.GetProjectDir()
+	projectRoot, err := initProjectRoot()
 	if errors.Is(err, azdext.ErrProjectNotFound) {
 		return infraGate{}, nil
 	}
@@ -468,9 +478,7 @@ func resolveInfraGate(provider string) (infraGate, error) {
 	return infraGate{projectRoot: projectRoot}, nil
 }
 
-// ejectInfraAfterInit ejects from the azd project containing the current
-// directory. Init may create or discover a project above cwd, so use the same
-// upward project resolution as the rest of azd.
+// ejectInfraAfterInit ejects from the project in the current directory.
 func ejectInfraAfterInit(ctx context.Context, provider string, clients ...*azdext.AzdClient) error {
 	var client *azdext.AzdClient
 	if len(clients) > 0 {
@@ -510,7 +518,7 @@ func ejectInfraAfterInitWithProjectLookup(
 	if provider == "" {
 		return nil
 	}
-	projectRoot, err := azdext.GetProjectDir()
+	projectRoot, err := initProjectRoot()
 	if errors.Is(err, azdext.ErrProjectNotFound) {
 		return nil
 	}
@@ -789,7 +797,7 @@ func writeInfraEject(projectRoot, provider string, prepared *infraEjectPreparati
 		return err
 	}
 	if plan.updatedYAML != nil {
-		yamlPath := filepath.Join(projectRoot, "azure.yaml")
+		yamlPath := projectAzureYAMLPath(projectRoot)
 		unchanged, err := azureYAMLUnchanged(yamlPath, prepared.rawYAML)
 		if err != nil {
 			rollback()
@@ -2378,6 +2386,10 @@ func writeExistingProjectTfvarsFile(
 func readInfraEjectEnvironment(ctx context.Context, azdClient *azdext.AzdClient) (map[string]string, error) {
 	current, err := synthesis.CurrentEnvironment(ctx, azdClient)
 	if err != nil {
+		if st, ok := status.FromError(err); os.Getenv("AZD_ENVIRONMENT") == "" && ok &&
+			st.Code() == codes.Unknown && st.Message() == "default environment not found" {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("read active azd environment for infrastructure eject: %w", err)
 	}
 	if current == nil || current.Environment == nil || current.Environment.Name == "" {

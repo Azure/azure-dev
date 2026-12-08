@@ -1,0 +1,57 @@
+# Tier 0: offline hosted Agent core defaults and repeat no-ops.
+name: "agent-add-hosted-defaults"
+command: "azd ai agent add hosted-container --file ./definitions/hosted-container.yaml --output json --no-prompt"
+cwd: "~/working/azd-agents-t0-hosted-defaults-{instance}"
+tags: ["tier:0", "cmd:add", "parallel-safe"]
+
+env:
+  AZURE_ENV_NAME: ""
+  AZURE_DEV_COLLECT_TELEMETRY: "no"
+  AZD_SKIP_UPDATE_CHECK: "true"
+  NO_COLOR: "1"
+
+pre:
+  - run: 'rm -rf -- "$HOME/working/azd-agents-t0-hosted-defaults-{instance}"'
+    cwd: "~/working"
+    name: "reset the dedicated offline directory"
+  - run: >-
+      mkdir -p -- "$HOME/working/azd-agents-t0-hosted-defaults-{instance}/definitions" &&
+      cp -- "{fixtures_dir}/agent-add/definitions/hosted-container.yaml"
+      "{fixtures_dir}/agent-add/definitions/hosted-dotnet.yaml"
+      "$HOME/working/azd-agents-t0-hosted-defaults-{instance}/definitions/" &&
+      cp -- "{fixtures_dir}/agent-add/projects/new/azure.yaml"
+      "$HOME/working/azd-agents-t0-hosted-defaults-{instance}/azure.yaml"
+    cwd: "~/working"
+    name: "seed the local project and definitions"
+
+goals:
+  - >-
+    OFFLINE CONTRACT: No product prompts are allowed. Fail without answering any prompt. Do not
+    obtain credentials, install or update extensions, fetch files, contact Azure, create cloud
+    resources, or make network calls. Never run init, provision, up, or deploy. Use only the
+    literal add commands in these goals and read-only inspection; do not repair fixtures.
+  - >-
+    Wait for the initial command to exit 0. Confirm one JSON object with name 'hosted-container',
+    host 'azure.ai.agent', mutation 'added', ref './definitions/hosted-container.yaml', project
+    'definitions', and dependencies exactly ['ai-project']. Inspect parsed azure.yaml: the new
+    service has language 'docker', docker.remoteBuild true, the same ref, project and uses.
+  - >-
+    Run exactly 'azd ai agent add hosted-container --file ./definitions/hosted-container.yaml
+    --output json --no-prompt' again. Confirm exit 0, the same JSON except mutation 'unchanged',
+    and byte-for-byte unchanged azure.yaml. Do not write a comparison snapshot in the project.
+  - >-
+    Run exactly 'azd ai agent add hosted-dotnet --file ./definitions/hosted-dotnet.yaml --output
+    json --no-prompt'. Confirm exit 0 and one JSON object with name 'hosted-dotnet', host
+    'azure.ai.agent', mutation 'added', ref './definitions/hosted-dotnet.yaml', project
+    'definitions', and dependencies exactly ['ai-project']. Inspect parsed azure.yaml: the new
+    service omits both language and docker fields, preserving noOpProject for codeConfiguration.
+    The existing services remain unchanged.
+  - >-
+    Run exactly 'azd ai agent add hosted-dotnet --file ./definitions/hosted-dotnet.yaml --output
+    json --no-prompt' again. Confirm exit 0, the same JSON except mutation 'unchanged', and
+    byte-for-byte unchanged azure.yaml. No artifacts beyond the azure.yaml change may be created,
+    including hidden files. Do not write comparison snapshots in the project.
+  - "Take best-effort screenshots of JSON results; capture failure must not block later goals."
+  - >-
+    Report a finding for unexpected prompts, JSON, defaults, mutations, project changes, artifacts,
+    or network activity. Do not retry or work around a failed goal.

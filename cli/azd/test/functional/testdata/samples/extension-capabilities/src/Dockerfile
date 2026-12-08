@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-FROM node:18-alpine
+FROM mcr.microsoft.com/azurelinux/base/nodejs:24
 
 WORKDIR /app
 

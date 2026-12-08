@@ -1,6 +1,3 @@
-# Alpha Features (moved)
+# Alpha Features
 
-This page has moved:
-
-- For how to enable, discover, and add alpha features, see [Alpha Features](../../../docs/concepts/alpha-features.md).
-- For the original alpha feature toggle design, see [Alpha feature toggle design](design/alpha-feature-toggle.md).
+See [Alpha Features](../../../docs/concepts/alpha-features.md) for how to enable, discover, and add alpha features.

@@ -5,16 +5,19 @@ package azapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
@@ -60,6 +63,7 @@ type StackDeployments struct {
 	armClientOptions    *arm.ClientOptions
 	standardDeployments *StandardDeployments
 	cloud               *cloud.Cloud
+	clock               clock.Clock
 }
 
 type deploymentStackOptions struct {
@@ -80,6 +84,7 @@ func NewStackDeployments(
 		armClientOptions:    armClientOptions,
 		standardDeployments: standardDeployments,
 		cloud:               cloud,
+		clock:               clock,
 	}
 }
 
@@ -267,6 +272,7 @@ func (d *StackDeployments) DeployToSubscription(
 		return nil, err
 	}
 
+	startedAt := d.clock.Now()
 	poller, err := client.BeginCreateOrUpdateAtSubscription(ctx, deploymentName, stack, nil)
 	if err != nil {
 		return nil, err
@@ -276,10 +282,106 @@ func (d *StackDeployments) DeployToSubscription(
 		Frequency: deployPollFrequency,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("deploying to subscription: %w", createDeploymentError(err, DeploymentOperationDeploy))
+		logStackPollingError(err)
+		err = d.reconcileSubscriptionStack(ctx, client, deploymentName, startedAt, err)
+		if err != nil {
+			return nil, fmt.Errorf("deploying to subscription: %w", createDeploymentError(err, DeploymentOperationDeploy))
+		}
 	}
 
 	return d.GetSubscriptionDeployment(ctx, subscriptionId, deploymentName)
+}
+
+func logStackPollingError(err error) {
+	responseErr, ok := errors.AsType[*azcore.ResponseError](err)
+	if !ok {
+		return
+	}
+
+	var method, requestURL, correlationID string
+	if response := responseErr.RawResponse; response != nil {
+		correlationID = response.Header.Get("x-ms-correlation-request-id")
+		if request := response.Request; request != nil {
+			method = request.Method
+			if request.URL != nil {
+				// Exclude query parameters and user information, which can contain credentials.
+				requestURL = request.URL.Scheme + "://" + request.URL.Host + request.URL.EscapedPath()
+			}
+		}
+	}
+	log.Printf("Deployment stack polling failed: method=%q url=%q status=%d code=%q correlationId=%q",
+		method, requestURL, responseErr.StatusCode, responseErr.ErrorCode, correlationID)
+}
+
+func (d *StackDeployments) reconcileSubscriptionStack(
+	ctx context.Context,
+	client *armdeploymentstacks.Client,
+	deploymentName string,
+	startedAt time.Time,
+	pollErr error,
+) error {
+	responseErr, ok := errors.AsType[*azcore.ResponseError](pollErr)
+	if !ok || (responseErr.ErrorCode != "ResourceNotFound" && responseErr.StatusCode != http.StatusNotFound) {
+		return pollErr
+	}
+
+	parentCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	recoveryStartedAt := d.clock.Now()
+	err := retry.Do(ctx, retry.NewConstant(5*time.Second), func(ctx context.Context) error {
+		if d.clock.Since(recoveryStartedAt) >= 10*time.Minute {
+			return pollErr
+		}
+		response, err := client.GetAtSubscription(ctx, deploymentName, nil)
+		if err != nil {
+			logStackPollingError(err)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if getErr, ok := errors.AsType[*azcore.ResponseError](err); ok &&
+				getErr.StatusCode == http.StatusNotFound && d.clock.Since(recoveryStartedAt) < 2*time.Minute {
+				return retry.RetryableError(pollErr)
+			}
+			return pollErr
+		}
+
+		stack := response.DeploymentStack
+		// An existing stack's previous successful operation must not hide a failed update.
+		if stack.SystemData == nil || stack.SystemData.LastModifiedAt == nil ||
+			stack.SystemData.LastModifiedAt.Before(startedAt) || stack.Properties == nil {
+			return pollErr
+		}
+		switch convert.ToValueWithDefault(stack.Properties.ProvisioningState, "") {
+		case armdeploymentstacks.DeploymentStackProvisioningStateSucceeded:
+			return nil
+		case armdeploymentstacks.DeploymentStackProvisioningStateFailed:
+			if stack.Properties.Error == nil {
+				return pollErr
+			}
+			raw, err := json.Marshal(stack.Properties.Error)
+			if err != nil {
+				return fmt.Errorf("marshalling deployment stack error: %w", err)
+			}
+			return NewAzureDeploymentError(
+				deploymentErrorTitle(DeploymentOperationDeploy), string(raw), DeploymentOperationDeploy)
+		case armdeploymentstacks.DeploymentStackProvisioningStateCreating,
+			armdeploymentstacks.DeploymentStackProvisioningStateDeploying,
+			armdeploymentstacks.DeploymentStackProvisioningStateUpdatingDenyAssignments,
+			armdeploymentstacks.DeploymentStackProvisioningStateValidating,
+			armdeploymentstacks.DeploymentStackProvisioningStateWaiting:
+			return retry.RetryableError(pollErr)
+		default:
+			return pollErr
+		}
+	})
+	if parentCtx.Err() != nil {
+		return parentCtx.Err()
+	}
+	if ctx.Err() != nil {
+		return pollErr
+	}
+	return err
 }
 
 func (d *StackDeployments) stackFromArmForResourceGroup(

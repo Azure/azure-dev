@@ -81,6 +81,15 @@ Current maturity status of Azure Developer CLI features. See [Feature Stages](..
 | Deployment Stacks | Alpha |
 | Extensions | Stable |
 
+Subscription-scoped Deployment Stacks reconcile `ResourceNotFound` or HTTP 404
+errors from deployment polling with direct stack reads for up to ten minutes,
+at five-second intervals. Missing stacks are retried only during the first two
+minutes. Recovery requires a successful stack whose last-modified timestamp is
+at or after the current deployment request; stale or missing metadata does not
+count as success. Confirmed stack failures remain errors. Debug logs include
+the failed request's method, URL without query parameters, HTTP status, error
+code, and correlation ID for service-side investigation.
+
 ## Extension gRPC Contracts
 
 | Capability | Contract stage | Stable since | Beta status |

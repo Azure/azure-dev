@@ -5,7 +5,7 @@ Link to the new location in new content.
 
 | Old path | New location |
 |---|---|
-| [alpha-features.md](alpha-features.md) | [Alpha features](../../../docs/concepts/alpha-features.md) and the [alpha feature toggle design](design/alpha-feature-toggle.md) |
+| [alpha-features.md](alpha-features.md) | [Alpha features](../../../docs/concepts/alpha-features.md) |
 | [authentication.md](authentication.md) | [Authentication](auth-and-networking/authentication.md) |
 | [azdignore.md](azdignore.md) | [.azdignore](project/azdignore.md) |
 | [bicep-parameter-substitution.md](bicep-parameter-substitution.md) | [Bicep parameter substitution](deployment/bicep-parameter-substitution.md) |

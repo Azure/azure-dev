@@ -1,6 +1,6 @@
 # Observability
 
-Implementation details for azd's tracing.
+Implementation details for tracing in azd.
 
 | Page | What you will find |
 |---|---|

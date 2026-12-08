@@ -96,5 +96,5 @@ defer span.End()
 
 This guide owns the contributor workflow for tracing. For more detail, see:
 
-- [Tracing in azd](../../cli/azd/docs/tracing-in-azd.md) — Full tracing implementation guide
+- [Tracing in azd](../../cli/azd/docs/observability/tracing-in-azd.md) — Full tracing implementation guide
 - [Telemetry schema](../specs/metrics-audit/telemetry-schema.md) — Authoritative event and field definitions

@@ -26,20 +26,23 @@ import (
 )
 
 type templatePlanResolver struct {
-	ctx                 context.Context
-	provider            *FoundryProvisioningProvider
-	evidence            *onboarding.AuthorizationEvidence
-	scopes              map[string]planScope
-	functions           map[string]any
-	references          map[*planResource]bool
-	owningSubscriptions map[string]bool
-	skipFunctions       bool
-	skippedCount        int
-	root                *planEnvironment
-	nodes               []*planResource
-	account             *planResource
-	unresolved          []string
-	err                 error
+	ctx                  context.Context
+	provider             *FoundryProvisioningProvider
+	evidence             *onboarding.AuthorizationEvidence
+	scopes               map[string]planScope
+	functions            map[string]any
+	references           map[*planResource]bool
+	owningSubscriptions  map[string]bool
+	skipFunctions        bool
+	skippedCount         int
+	root                 *planEnvironment
+	nodes                []*planResource
+	account              *planResource
+	accountHostingProven bool
+	singleAccountHosting bool
+	unresolved           []string
+	unresolvedAccounts   []string
+	err                  error
 }
 
 type planResource struct {
@@ -49,6 +52,7 @@ type planResource struct {
 	path      string
 	kind      string
 	inactive  bool
+	existing  bool
 	missing   string
 	child     *planEnvironment
 	childRead bool
@@ -164,8 +168,15 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 		return
 	}
 	env.walked = true
+	incomplete := func() {
+		reason := env.path + ": local module/resource enumeration limit reached"
+		r.unresolved = append(r.unresolved, reason)
+		if resourcesMayContainAccount(env.template["resources"], 0) {
+			r.unresolvedAccounts = append(r.unresolvedAccounts, reason)
+		}
+	}
 	if depth > 32 || len(r.nodes) > 2048 {
-		r.unresolved = append(r.unresolved, env.path+": local module/resource enumeration limit reached")
+		incomplete()
 		return
 	}
 	var entries []struct {
@@ -196,22 +207,32 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 	for _, entry := range entries {
 		count := 1
 		copyMissing := ""
-		if copy, ok := entry.raw["copy"].(map[string]any); ok {
+		copy, hasCopy := entry.raw["copy"].(map[string]any)
+		if hasCopy {
 			value := env.value(copy["count"])
 			number, ok := value.(float64)
 			if !ok || number < 0 || number > 128 || number != float64(int(number)) {
 				copyMissing = "resource copy count cannot be resolved within the local plan limit (128)"
-			} else {
-				count = int(number)
+			} else if count = int(number); count == 0 {
+				if len(r.nodes) >= 2048 {
+					incomplete()
+					return
+				}
+				r.nodes = append(r.nodes, &planResource{
+					raw: map[string]any{"copy": copy}, env: env, resolver: r, inactive: true,
+				})
 			}
 		}
 		for index := range count {
 			if len(r.nodes) >= 2048 {
-				r.unresolved = append(r.unresolved, env.path+": local module/resource enumeration limit reached")
+				incomplete()
 				return
 			}
 			local := *env
 			local.copyIndex = index
+			if copyMissing != "" {
+				local.copyIndex = -1
+			}
 			local.variables, local.active = map[string]any{}, map[string]bool{}
 			path := env.path + "/" + entry.symbol
 			if count > 1 {
@@ -233,14 +254,27 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 				}
 			}
 			if existing, _ := entry.raw["existing"].(bool); existing {
-				resource.inactive = true
+				resource.existing = true
 			}
-			if !resource.inactive && typeMissing != "" {
+			if !resource.inactive && !resource.existing && typeMissing != "" {
 				r.unresolved = append(r.unresolved, path+": resource type: "+typeMissing)
 			}
-			env.resources[entry.symbol] = resource
+			if !resource.inactive && typeMissing != "" {
+				r.unresolvedAccounts = append(r.unresolvedAccounts, path+": resource type: "+typeMissing)
+			} else if !resource.inactive && copyMissing != "" &&
+				(strings.EqualFold(resource.kind, "Microsoft.CognitiveServices/accounts") ||
+					(!resource.existing && strings.EqualFold(resource.kind, "Microsoft.Resources/deployments") &&
+						moduleMayContainAccount(entry.raw, 0))) {
+				r.unresolvedAccounts = append(r.unresolvedAccounts, path+": "+copyMissing)
+			}
+			if hasCopy && copyMissing == "" {
+				env.resources[fmt.Sprintf("%s[%d]", entry.symbol, index)] = resource
+			} else {
+				env.resources[entry.symbol] = resource
+			}
 			r.nodes = append(r.nodes, resource)
-			if !resource.inactive && strings.EqualFold(resource.kind, "Microsoft.Resources/deployments") {
+			if !resource.inactive && !resource.existing &&
+				strings.EqualFold(resource.kind, "Microsoft.Resources/deployments") {
 				modules = append(modules, resource)
 			}
 		}
@@ -253,21 +287,70 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 	}
 }
 
+func moduleMayContainAccount(raw map[string]any, depth int) bool {
+	props, ok := raw["properties"].(map[string]any)
+	if !ok || depth > 32 {
+		return true
+	}
+	tmpl, ok := props["template"].(map[string]any)
+	return !ok || resourcesMayContainAccount(tmpl["resources"], depth)
+}
+
+func resourcesMayContainAccount(raw any, depth int) bool {
+	if raw == nil {
+		return false
+	}
+	if depth > 32 {
+		return true
+	}
+	var items []any
+	switch resources := raw.(type) {
+	case map[string]any:
+		items = slices.Collect(maps.Values(resources))
+	case []any:
+		items = resources
+	default:
+		return true
+	}
+	return slices.ContainsFunc(items, func(item any) bool {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			return true
+		}
+		if cond, isBool := entry["condition"].(bool); isBool && !cond {
+			return false
+		}
+		kind, ok := entry["type"].(string)
+		if !ok || (strings.HasPrefix(kind, "[") && !strings.HasPrefix(kind, "[[")) {
+			return true
+		}
+		return strings.EqualFold(kind, "Microsoft.CognitiveServices/accounts") ||
+			(strings.EqualFold(kind, "Microsoft.Resources/deployments") && moduleMayContainAccount(entry, depth+1)) ||
+			resourcesMayContainAccount(entry["resources"], depth+1)
+	})
+}
+
 func (n *planResource) module() *planEnvironment {
 	if n.childRead {
 		return n.child
 	}
 	n.childRead = true
+	unresolved := func(reason string) *planEnvironment {
+		n.missing = reason
+		message := n.path + ": " + reason
+		n.resolver.unresolved = append(n.resolver.unresolved, message)
+		if moduleMayContainAccount(n.raw, 0) {
+			n.resolver.unresolvedAccounts = append(n.resolver.unresolvedAccounts, message)
+		}
+		return nil
+	}
 	properties, ok := n.raw["properties"].(map[string]any)
 	if !ok {
-		n.missing = "deployment module properties are not an inline object"
-		return nil
+		return unresolved("deployment module properties are not an inline object")
 	}
 	template, ok := properties["template"].(map[string]any)
 	if !ok {
-		n.missing = "linked or runtime-generated deployment template is not locally available"
-		n.resolver.unresolved = append(n.resolver.unresolved, n.path+": "+n.missing)
-		return nil
+		return unresolved("linked or runtime-generated deployment template is not locally available")
 	}
 	evaluation, hasEvaluation := properties["expressionEvaluationOptions"]
 	options, validEvaluation := evaluation.(map[string]any)
@@ -276,9 +359,7 @@ func (n *planResource) module() *planEnvironment {
 		evaluationScope = "inner"
 	}
 	if evaluationScope != "inner" {
-		n.missing = "nested template does not use supported inner expression evaluation"
-		n.resolver.unresolved = append(n.resolver.unresolved, n.path+": "+n.missing)
-		return nil
+		return unresolved("nested template does not use supported inner expression evaluation")
 	}
 	scope := n.env.scope
 	if schema, _ := template["$schema"].(string); strings.Contains(schema, "subscriptionDeploymentTemplate") {
@@ -309,7 +390,7 @@ func (n *planResource) module() *planEnvironment {
 		scope = n.resolver.scope(scope.subscriptionID, scope.group)
 		if scope.location == "" && !scope.groupExists && scope.groupARMID != "" {
 			for _, resource := range n.env.resources {
-				if resource.inactive || resource.missing != "" ||
+				if resource.inactive || resource.existing || resource.missing != "" ||
 					!strings.EqualFold(resource.kind, "Microsoft.Resources/resourceGroups") {
 					continue
 				}
@@ -333,22 +414,56 @@ func (n *planResource) module() *planEnvironment {
 }
 
 func (n *planResource) resourceScope() (string, string) {
-	if n.env.scope.missing != "" {
-		return "", n.env.scope.missing
+	sub, subMissing := n.env.scope.subscriptionID, n.env.scope.missing
+	rawRG, hasRG := planObjectField(n.raw, "resourceGroup")
+	isRG := strings.EqualFold(n.kind, "Microsoft.Resources/resourceGroups")
+	if rawSub, hasSub := planObjectField(n.raw, "subscriptionId"); hasSub {
+		var why string
+		if sub, why = planString(n.env.value(rawSub)); why != "" {
+			return "", "resource subscription: " + why
+		}
+		if hasRG || isRG {
+			subMissing = ""
+		}
+	} else if (hasRG || isRG) && sub != "" &&
+		strings.EqualFold(n.env.scope.subscriptionARMID, "/subscriptions/"+sub) &&
+		strings.HasPrefix(subMissing, "module resource group: ") {
+		subMissing = ""
+	}
+	if subMissing != "" {
+		return "", subMissing
+	}
+	if sub == "" || strings.ContainsAny(sub, "/\\?#%@:\x00 \t\r\n") {
+		return "", "resource subscription scope is not resolved"
 	}
 	if strings.EqualFold(n.kind, "Microsoft.Resources/resourceGroups") {
-		return n.env.scope.subscriptionARMID, ""
+		return "/subscriptions/" + sub, ""
 	}
-	scope := n.env.scope.groupARMID
-	if raw, present := n.raw["scope"]; present {
+	group := n.env.scope.group
+	if hasRG {
+		var why string
+		if group, why = planString(n.env.value(rawRG)); why != "" {
+			return "", "resource group: " + why
+		}
+	}
+	scope := ""
+	if group != "" {
+		if strings.ContainsAny(group, "/\\?#%@:\x00 \t\r\n") {
+			return "", "resource group scope is not resolved"
+		}
+		scope = "/subscriptions/" + sub + "/resourceGroups/" + group
+	}
+	if raw, present := planObjectField(n.raw, "scope"); present {
 		value, why := planString(n.env.value(raw))
 		if why != "" {
 			return "", "resource scope: " + why
 		}
 		if strings.HasPrefix(value, "/") {
 			scope = value
-		} else {
+		} else if scope != "" {
 			scope += "/providers/" + value
+		} else {
+			return "", "resource type or deployment resource-group scope is not resolved"
 		}
 	}
 	if scope == "" {
@@ -385,6 +500,17 @@ func (n *planResource) id() (string, string) {
 }
 
 func (n *planResource) reference(full bool) any {
+	if n.inactive {
+		return planUnknown{reason: "referenced resource/module at " + n.path + " is inactive"}
+	}
+	if n.existing && strings.EqualFold(n.kind, "Microsoft.Resources/deployments") {
+		return planUnknown{
+			reason: "existing deployment outputs at " + n.path + " are runtime values",
+		}
+	}
+	if n.missing != "" {
+		return planUnknown{reason: n.missing}
+	}
 	if n.resolver.references[n] {
 		return planUnknown{reason: "cyclic local resource/module reference at " + n.path}
 	}
@@ -484,10 +610,13 @@ func (r *templatePlanResolver) resource(value any, kind, origin string) onboardi
 	}
 	uncertain := strings.Join(r.unresolved, "; ")
 	for _, node := range r.nodes {
-		if node.inactive || !strings.EqualFold(node.kind, kind) {
+		if node.inactive || node.existing || !strings.EqualFold(node.kind, kind) {
 			continue
 		}
-		if _, override := node.raw["scope"]; !override {
+		_, hasScope := planObjectField(node.raw, "scope")
+		_, hasSub := planObjectField(node.raw, "subscriptionId")
+		_, hasRG := planObjectField(node.raw, "resourceGroup")
+		if !hasScope && !hasSub && !hasRG {
 			if node.env.scope.subscriptionID != "" &&
 				!strings.EqualFold(node.env.scope.subscriptionID, parsed.SubscriptionID) {
 				continue
@@ -535,7 +664,7 @@ func (r *templatePlanResolver) recordOwningSubscription(kind, subscription strin
 }
 
 func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
-	if env.outputs != nil {
+	if env.outputs != nil && !r.skipFunctions {
 		return env.outputs
 	}
 	beforeSkipped := r.skippedCount
@@ -548,10 +677,10 @@ func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
 		}
 		output, ok := definitions[key].(map[string]any)
 		if !ok {
-			result[name] = env.value(definitions[key])
+			result[name] = planLazyOutput{env: env, name: name, raw: definitions[key]}
 			continue
 		}
-		if condition, present := output["condition"]; present {
+		if condition, present := planObjectField(output, "condition"); present {
 			condVal := env.value(condition)
 			active, condMissing := planBool(condVal)
 			if condMissing == "" && !active {
@@ -559,16 +688,23 @@ func (r *templatePlanResolver) outputs(env *planEnvironment) map[string]any {
 			}
 			if condMissing != "" {
 				mask := planBindings(condVal) | env.scanBindings(func() any { return env.value(output) })
-				result[name] = planUnknown{
+				result[name] = planUnknownPresence{
 					reason:   "output condition cannot be resolved: " + condMissing,
-					bindings: mask,
+					bindings: mask | planBindingUnknown,
 				}
 				continue
 			}
 		}
-		result[name] = env.value(output)
+		if _, hasCopy := planObjectField(output, "copy"); hasCopy {
+			result[name] = planUnknown{
+				reason:   "output copy is not locally expanded at " + env.path + "/" + name,
+				bindings: planBindingUnknown | env.scanBindings(func() any { return env.value(output) }),
+			}
+			continue
+		}
+		result[name] = planLazyOutput{env: env, name: name, raw: output}
 	}
-	if r.skippedCount == beforeSkipped {
+	if !r.skipFunctions && r.skippedCount == beforeSkipped {
 		env.outputs = result
 	}
 	return result
@@ -585,7 +721,7 @@ func valueMeetsMinLength(value any, minLen int) bool {
 	}
 }
 
-func (e *planEnvironment) requiredChildParameterBindings() planBindingMask {
+func (e *planEnvironment) requiredParameterBindings() planBindingMask {
 	var mask planBindingMask
 	definitions, _ := e.template["parameters"].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(definitions)) {
@@ -595,16 +731,18 @@ func (e *planEnvironment) requiredChildParameterBindings() planBindingMask {
 		}
 		if minLen, ok := definition["minLength"].(float64); ok && minLen >= 1 {
 			value := e.parameter(name)
-			if valueMeetsMinLength(value, int(minLen)) {
-				continue
+			if !valueMeetsMinLength(value, int(minLen)) {
+				mask |= planBindings(value)
 			}
-			mask |= planBindings(value)
+		}
+		if _, hasAllowed := definition["allowedValues"]; hasAllowed {
+			mask |= planBindings(e.parameter(name)) & (planBindingFederationRole | planBindingUnknown)
 		}
 	}
 	return mask
 }
 
-func templateRequiresParameter(env *planEnvironment, name string) bool {
+func templateRequiresParameter(env *planEnvironment, name string, unresolvedRequired bool) bool {
 	definitions, _ := env.template["parameters"].(map[string]any)
 	for declared, raw := range definitions {
 		if strings.EqualFold(declared, name) {
@@ -627,6 +765,8 @@ func templateRequiresParameter(env *planEnvironment, name string) bool {
 					return utf8.RuneCountInString(typed) < int(minLen)
 				case []any:
 					return len(typed) < int(minLen)
+				default:
+					return unresolvedRequired
 				}
 			}
 			return false
@@ -638,10 +778,30 @@ func templateRequiresParameter(env *planEnvironment, name string) bool {
 func (r *templatePlanResolver) consumedBindings() planBindingMask {
 	r.skipFunctions = true
 	defer func() { r.skipFunctions = false }()
+	environmentBindings := func(env *planEnvironment) planBindingMask {
+		mask := planBindings(r.outputs(env))
+		// Unexpanded variable copies can hide dependencies behind property selections.
+		mask |= planBindings(env.template["variables"]) & planBindingUnknown
+		definitions, _ := env.template["outputs"].(map[string]any)
+		for key := range definitions {
+			if _, missing := planString(env.value(key)); missing != "" {
+				mask |= planBindingUnknown
+			}
+		}
+		return mask
+	}
 	var mask planBindingMask
 	for _, node := range r.nodes {
 		if node.inactive {
+			copy, _ := node.raw["copy"].(map[string]any)
+			mask |= planBindings(
+				node.env.value(node.raw["condition"]),
+				node.env.value(copy["count"]),
+			) & planBindingFederationRole
 			continue
+		}
+		if node.missing != "" || node.raw["resources"] != nil {
+			mask |= planBindingUnknown
 		}
 		if strings.EqualFold(node.kind, "Microsoft.Resources/deployments") {
 			var child *planEnvironment
@@ -664,15 +824,19 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 				}
 			}
 			if child != nil {
-				mask |= child.requiredChildParameterBindings()
-				mask |= planBindings(r.outputs(child))
+				mask |= child.requiredParameterBindings()
+				mask |= environmentBindings(child)
 			}
 			continue
 		}
 		mask |= planBindings(node.env.value(node.raw))
 	}
 	if r.root != nil {
-		mask |= planBindings(r.outputs(r.root))
+		mask |= environmentBindings(r.root)
+		mask |= r.root.requiredParameterBindings() & (planBindingFederationRole | planBindingUnknown)
+	}
+	if len(r.unresolved) > 0 || len(r.unresolvedAccounts) > 0 {
+		mask |= planBindingUnknown
 	}
 	return mask
 }
@@ -680,6 +844,14 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
 	ctx context.Context, source *templateSource, evidence *onboarding.AuthorizationEvidence,
 ) (onboarding.Plan, error) {
+	plan, _, _, err := p.identifyBYOPlan(ctx, source, evidence, automaticBYOBindings(source))
+	return plan, err
+}
+
+func (p *FoundryProvisioningProvider) identifyBYOPlan(
+	ctx context.Context, source *templateSource,
+	evidence *onboarding.AuthorizationEvidence, automaticBindings map[string]any,
+) (onboarding.Plan, bool, bool, error) {
 	if evidence == nil {
 		evidence = onboarding.NewAuthorizationEvidence(p.credential, p.armClientOptions)
 	}
@@ -689,11 +861,11 @@ func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
 	}
 	encoded, err := json.Marshal(source.parameters)
 	if err != nil {
-		return onboarding.Plan{}, fmt.Errorf("encode actual merged BYO plan parameters: %w", err)
+		return onboarding.Plan{}, false, false, fmt.Errorf("encode actual merged BYO plan parameters: %w", err)
 	}
 	var merged map[string]any
 	if err := json.Unmarshal(encoded, &merged); err != nil {
-		return onboarding.Plan{}, fmt.Errorf("decode actual merged BYO plan parameters: %w", err)
+		return onboarding.Plan{}, false, false, fmt.Errorf("decode actual merged BYO plan parameters: %w", err)
 	}
 	parameters := map[string]func() any{}
 	for key, envelope := range merged {
@@ -706,7 +878,6 @@ func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
 			return planUnknown{reason: "parameter " + key + " requires a runtime parameter reference"}
 		}
 	}
-	automaticBindings := automaticBYOBindings(source)
 	for name, binding := range automaticBindings {
 		parameters[strings.ToLower(name)] = func() any {
 			return binding
@@ -748,21 +919,32 @@ func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
 	needsScan := false
 	for _, item := range principalBindings {
 		if _, automatic := automaticBindings[item.binding]; automatic {
-			if item.resource.Supplied || templateRequiresParameter(env, item.binding) {
+			if item.resource.Supplied || templateRequiresParameter(env, item.binding, false) {
 				item.resource.PrincipalRequired = true
 			} else {
 				needsScan = true
 			}
 		}
 	}
+	_, automaticRole := automaticBindings["federatedIdentityRoleDefinitionId"]
+	var consumed planBindingMask
+	if needsScan || automaticRole {
+		consumed = resolver.consumedBindings()
+	}
 	if needsScan {
-		consumed := resolver.consumedBindings()
 		for _, item := range principalBindings {
 			if _, automatic := automaticBindings[item.binding]; automatic && !item.resource.PrincipalRequired {
 				item.resource.PrincipalRequired = consumed&item.mask != 0
 			}
 		}
 	}
+	if automaticRole && consumed&(planBindingFederationRole|planBindingUnknown) == 0 &&
+		!templateRequiresParameter(env, "federatedIdentityRoleDefinitionId", true) {
+		_, needsKeys := automaticBindings["byoAksExistingRoleAssignmentKeys"]
+		if !needsKeys || !plan.NeedsRoleAssignmentKeys() {
+			delete(automaticBindings, "federatedIdentityRoleDefinitionId")
+		}
+	}
 	plan.OwningSubscriptions = append(plan.OwningSubscriptions, slices.Sorted(maps.Keys(resolver.owningSubscriptions))...)
-	return plan, resolver.err
+	return plan, resolver.accountHostingProven, resolver.singleAccountHosting, resolver.err
 }

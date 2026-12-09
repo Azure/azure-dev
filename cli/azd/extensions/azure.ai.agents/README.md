@@ -1253,6 +1253,12 @@ Paths containing smart double quotes also use the shell-specific alternatives.
 The same applies to paths starting with a Unicode dash that PowerShell treats
 as a parameter prefix.
 
+Run command hints labeled `POSIX shell` in a shell such as Bash or Zsh. In
+`azd ai agent sample list --output json`, `initCommand` is empty if the source
+needs shell-specific quoting or cannot be displayed safely. When invoking the
+CLI without a shell, pass `manifestUrl` or `repoUrl` as one argument to the
+corresponding init command.
+
 ### Environment reference validation
 
 `azd ai agent init` validates environment references before scaffolding or

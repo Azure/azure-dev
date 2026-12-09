@@ -551,3 +551,56 @@ func agentServiceDeclarationStruct(t *testing.T, values map[string]any) *structp
 	require.NoError(t, err)
 	return result
 }
+
+func TestPlanAgentServiceDeclarationHostedDefaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, definition, language string
+		network, docker, remote    bool
+	}{
+		{"container", "kind: hosted\nname: agent\n", "docker", false, true, true},
+		{"private container", "kind: hosted\nname: agent\n", "docker", true, true, false},
+		{
+			"python",
+			"kind: hosted\nname: agent\ncodeConfiguration: {runtime: python_3_13, entryPoint: app.py}\n",
+			"", false, false, false,
+		},
+		{
+			"dotnet",
+			"kind: hosted\nname: agent\ncodeConfiguration: {runtime: ' DOTNET_10 ', entryPoint: app.dll}\n",
+			"", false, false, false,
+		},
+		{"prompt", agentServiceAddDefinition, "", false, false, false},
+		{"voice", "kind: voice\nname: voice-agent\nmodel: {id: gpt-realtime}\n", "", false, false, false},
+		{"prompt voice", "kind: prompt-voice\nname: voice-agent\nmodel: {id: gpt-realtime}\n", "", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), []byte(tc.definition), 0o600))
+			definition, err := projectpkg.LoadAgentDefinitionFile(root, "agent.yaml", "agent")
+			require.NoError(t, err)
+			plan, err := planAgentServiceDeclaration(agentServiceDeclarationInput{
+				ServiceName: "agent", ProjectRoot: root, Definition: definition,
+				Dependencies: agentDependencyPlan{Uses: []string{"ai-project"}}, ProjectHasNetwork: tc.network,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.language, plan.NewServiceConfig.GetLanguage())
+			if tc.language == "" {
+				require.NotContains(t, plan.DesiredService.AsMap(), "language")
+			} else {
+				require.Equal(t, tc.language, plan.DesiredService.AsMap()["language"])
+			}
+			if tc.docker {
+				require.NotNil(t, plan.NewServiceConfig.GetDocker())
+				require.Equal(t, tc.remote, plan.NewServiceConfig.GetDocker().GetRemoteBuild())
+			} else {
+				require.Nil(t, plan.NewServiceConfig.GetDocker())
+			}
+			if tc.remote {
+				require.Equal(t, map[string]any{"remoteBuild": true}, plan.DesiredService.AsMap()["docker"])
+			} else {
+				require.NotContains(t, plan.DesiredService.AsMap(), "docker")
+			}
+		})
+	}
+}

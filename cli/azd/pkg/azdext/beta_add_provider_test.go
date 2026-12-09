@@ -5,6 +5,7 @@ package azdext
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync/atomic"
@@ -140,6 +141,64 @@ func TestAddProviderReturnsRegistrationError(t *testing.T) {
 	require.ErrorContains(t, err, "registering add provider")
 }
 
+func TestAddProviderPreservesRegistrationErrorGuidance(t *testing.T) {
+	cause := &LocalError{
+		Message:    "add provider registration was rejected",
+		Category:   LocalErrorCategoryValidation,
+		Code:       "invalid_add_registration",
+		Suggestion: "Check the add provider configuration.",
+		Links:      []errorhandler.ErrorLink{{Title: "Configuration reference", URL: "https://example.com/config"}},
+	}
+	client := &AzdClient{connection: newAddProviderTestConnection(t, &addProviderHandshakeTestHost{
+		editRegistrationResponse: func(response *v1beta.AddProviderMessage) {
+			response.MessageType = nil
+			(&BetaAddProviderEnvelope{}).SetError(response, cause)
+		},
+	})}
+	host := NewExtensionHost(client).
+		WithBetaAddProvider("Test", nil, func(context.Context, string) error { return nil })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := host.Run(ctx)
+	require.ErrorContains(t, err, "registering add provider")
+	localErr, ok := errors.AsType[*LocalError](err)
+	require.True(t, ok, "expected a structured registration error, got %v", err)
+	require.Equal(t, cause, localErr)
+}
+
+func TestAddProviderRejectsUnrelatedRegistrationError(t *testing.T) {
+	client := &AzdClient{connection: newAddProviderTestConnection(t, &addProviderHandshakeTestHost{
+		editRegistrationResponse: func(response *v1beta.AddProviderMessage) {
+			response.RequestId = "unrelated"
+			response.MessageType = nil
+			(&BetaAddProviderEnvelope{}).SetError(response, &LocalError{Message: "unrelated registration failure"})
+		},
+	})}
+	host := NewExtensionHost(client).
+		WithBetaAddProvider("Test", nil, func(context.Context, string) error { return nil })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := host.Run(ctx)
+	require.EqualError(t, err, "registering add provider: expected a correlated add provider registration response")
+}
+
+func TestAddProviderRejectsWrongRegistrationPayload(t *testing.T) {
+	client := &AzdClient{connection: newAddProviderTestConnection(t, &addProviderHandshakeTestHost{
+		editRegistrationResponse: func(response *v1beta.AddProviderMessage) {
+			response.MessageType = &v1beta.AddProviderMessage_AddResponse{AddResponse: &v1beta.AddItemResponse{}}
+		},
+	})}
+	host := NewExtensionHost(client).
+		WithBetaAddProvider("Test", nil, func(context.Context, string) error { return nil })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := host.Run(ctx)
+	require.EqualError(t, err, "registering add provider: expected an add provider registration response payload")
+}
+
 func TestAddProviderListenerAfterRegistration(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -245,7 +304,7 @@ type addProviderTestHost struct {
 }
 
 func (h *addProviderTestHost) Stream(stream v1beta.AddProviderService_StreamServer) error {
-	if err := acknowledgeAddProviderTestRegistration(stream); err != nil {
+	if err := acknowledgeAddProviderTestRegistration(stream, nil); err != nil {
 		return err
 	}
 	broker := grpcbroker.NewMessageBroker(stream, &BetaAddProviderEnvelope{}, "host", nil)
@@ -255,21 +314,24 @@ func (h *addProviderTestHost) Stream(stream v1beta.AddProviderService_StreamServ
 
 type addProviderHandshakeTestHost struct {
 	v1beta.UnimplementedAddProviderServiceServer
-	registrationError error
-	streamError       error
+	registrationError        error
+	editRegistrationResponse func(*v1beta.AddProviderMessage)
+	streamError              error
 }
 
 func (h *addProviderHandshakeTestHost) Stream(stream v1beta.AddProviderService_StreamServer) error {
 	if h.registrationError != nil {
 		return h.registrationError
 	}
-	if err := acknowledgeAddProviderTestRegistration(stream); err != nil {
+	if err := acknowledgeAddProviderTestRegistration(stream, h.editRegistrationResponse); err != nil {
 		return err
 	}
 	return h.streamError
 }
 
-func acknowledgeAddProviderTestRegistration(stream v1beta.AddProviderService_StreamServer) error {
+func acknowledgeAddProviderTestRegistration(
+	stream v1beta.AddProviderService_StreamServer, editResponse func(*v1beta.AddProviderMessage),
+) error {
 	registration, err := stream.Recv()
 	if err != nil {
 		return err
@@ -277,12 +339,16 @@ func acknowledgeAddProviderTestRegistration(stream v1beta.AddProviderService_Str
 	if registration.GetRegisterRequest() == nil {
 		return status.Error(codes.InvalidArgument, "expected add provider registration")
 	}
-	return stream.Send(&v1beta.AddProviderMessage{
+	response := &v1beta.AddProviderMessage{
 		RequestId: registration.GetRequestId(),
 		MessageType: &v1beta.AddProviderMessage_RegisterResponse{
 			RegisterResponse: &v1beta.RegisterAddProviderResponse{},
 		},
-	})
+	}
+	if editResponse != nil {
+		editResponse(response)
+	}
+	return stream.Send(response)
 }
 
 func (h *addProviderTestHost) waitForBroker(
@@ -296,6 +362,181 @@ func (h *addProviderTestHost) waitForBroker(
 	case <-ctx.Done():
 		require.Fail(t, "waiting for add provider broker", "%v", ctx.Err())
 		return nil
+	}
+}
+
+func TestAddProviderRegistrationConnectValidation(t *testing.T) {
+	streamErr := errors.New("stream open failed")
+	receiveErr := errors.New("registration receive failed")
+	tests := []struct {
+		name         string
+		registration *addProviderRegistration
+		client       *addProviderClientStub
+		wantErr      string
+	}{
+		{
+			name:         "nil handler",
+			registration: &addProviderRegistration{},
+			wantErr:      "add provider requires a handler",
+		},
+		{
+			name: "stream open failure",
+			registration: &addProviderRegistration{
+				handler: func(context.Context, string) error { return nil },
+			},
+			client:  &addProviderClientStub{openErr: streamErr},
+			wantErr: streamErr.Error(),
+		},
+		{
+			name: "registration receive failure",
+			registration: &addProviderRegistration{
+				handler: func(context.Context, string) error { return nil },
+			},
+			client: &addProviderClientStub{stream: &addProviderClientStream{
+				ctx: t.Context(), received: make(chan *v1beta.AddProviderMessage, 1),
+				recvErr: receiveErr, sent: make(chan *v1beta.AddProviderMessage, 1),
+			}},
+			wantErr: receiveErr.Error(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.registration.connect(t.Context(), tt.client, "extension", nil)
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestAddProviderRegistrationHandler(t *testing.T) {
+	handlerErr := &LocalError{
+		Message:  "item cannot be added",
+		Category: LocalErrorCategoryValidation,
+		Code:     AddItemUnavailableCode,
+	}
+	tests := []struct {
+		name        string
+		requestID   string
+		handlerErr  error
+		wantMessage string
+		wantErr     error
+	}{
+		{name: "unknown item", requestID: "unknown", wantMessage: "unknown add item"},
+		{name: "handler error", requestID: "known", handlerErr: handlerErr, wantErr: handlerErr},
+		{name: "success", requestID: "known"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			stream := newAddProviderClientStream(t.Context())
+			registration := &addProviderRegistration{
+				items: []*v1beta.AddItem{{Id: "known"}},
+				handler: func(context.Context, string) error {
+					calls.Add(1)
+					return tt.handlerErr
+				},
+			}
+			runCtx, stop := context.WithCancel(t.Context())
+			defer stop()
+			broker, err := registration.connect(
+				runCtx, &addProviderClientStub{stream: stream}, "extension", nil,
+			)
+			require.NoError(t, err)
+			defer broker.Close()
+
+			registerRequest := <-stream.sent
+			require.NotEmpty(t, registerRequest.GetRequestId())
+			require.NotNil(t, registerRequest.GetRegisterRequest())
+
+			runDone := make(chan error, 1)
+			go func() { runDone <- broker.Run(runCtx) }()
+			require.NoError(t, broker.Ready(t.Context()))
+			stream.received <- &v1beta.AddProviderMessage{
+				RequestId: "add-request",
+				MessageType: &v1beta.AddProviderMessage_AddRequest{
+					AddRequest: &v1beta.AddItemRequest{Id: tt.requestID},
+				},
+			}
+			response := <-stream.sent
+
+			if tt.wantErr != nil {
+				responseErr := (&BetaAddProviderEnvelope{}).GetError(response)
+				var localErr *LocalError
+				require.ErrorAs(t, responseErr, &localErr)
+				require.Equal(t, tt.wantErr, localErr)
+				require.Nil(t, response.GetAddResponse())
+			} else if tt.wantMessage != "" {
+				require.ErrorContains(t, (&BetaAddProviderEnvelope{}).GetError(response), tt.wantMessage)
+				require.Nil(t, response.GetAddResponse())
+			} else {
+				require.NotNil(t, response.GetAddResponse())
+				require.Nil(t, response.GetError())
+			}
+			if tt.requestID == "known" {
+				require.EqualValues(t, 1, calls.Load())
+			} else {
+				require.Zero(t, calls.Load())
+			}
+
+			stop()
+			require.ErrorIs(t, <-runDone, context.Canceled)
+		})
+	}
+}
+
+type addProviderClientStub struct {
+	v1beta.AddProviderServiceClient
+	stream  *addProviderClientStream
+	openErr error
+}
+
+func (c *addProviderClientStub) Stream(
+	ctx context.Context, _ ...grpc.CallOption,
+) (v1beta.AddProviderService_StreamClient, error) {
+	if c.openErr != nil {
+		return nil, c.openErr
+	}
+	c.stream.ctx = ctx
+	return c.stream, nil
+}
+
+type addProviderClientStream struct {
+	v1beta.AddProviderService_StreamClient
+	ctx      context.Context
+	received chan *v1beta.AddProviderMessage
+	recvErr  error
+	sent     chan *v1beta.AddProviderMessage
+}
+
+func newAddProviderClientStream(ctx context.Context) *addProviderClientStream {
+	return &addProviderClientStream{
+		ctx: ctx, received: make(chan *v1beta.AddProviderMessage, 2), sent: make(chan *v1beta.AddProviderMessage, 2),
+	}
+}
+
+func (s *addProviderClientStream) Send(message *v1beta.AddProviderMessage) error {
+	s.sent <- message
+	if message.GetRegisterRequest() != nil {
+		s.received <- &v1beta.AddProviderMessage{
+			RequestId: message.GetRequestId(),
+			MessageType: &v1beta.AddProviderMessage_RegisterResponse{
+				RegisterResponse: &v1beta.RegisterAddProviderResponse{},
+			},
+		}
+	}
+	return nil
+}
+
+func (s *addProviderClientStream) Recv() (*v1beta.AddProviderMessage, error) {
+	if s.recvErr != nil {
+		return nil, s.recvErr
+	}
+	select {
+	case message := <-s.received:
+		return message, nil
+	case <-s.ctx.Done():
+		return nil, s.ctx.Err()
 	}
 }
 

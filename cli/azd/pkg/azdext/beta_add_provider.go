@@ -32,6 +32,7 @@ type addProviderRegistration struct {
 // WithBetaAddProvider advertises interactive add items under one menu category.
 // Run serves add items alongside the other configured capabilities. If azd returns
 // Unimplemented, Run skips Add. Other registration errors stop the listener.
+// Correlated registration errors retain structured details returned by azd.
 // The handler receives the selected item ID and a context scoped to that invocation.
 // The host receives structured details from handler errors such as [LocalError] and [ToolError].
 // An empty item list is valid. Calling this method again replaces the registration.
@@ -112,11 +113,18 @@ func (r *addProviderRegistration) connect(
 	if err != nil {
 		return nil, err
 	}
-	if response.GetRequestId() != requestID || response.GetRegisterResponse() == nil || response.GetError() != nil {
+	if response.GetRequestId() != requestID {
 		return nil, errors.New("expected a correlated add provider registration response")
 	}
+	envelope := &BetaAddProviderEnvelope{}
+	if err := envelope.GetError(response); err != nil {
+		return nil, err
+	}
+	if response.GetRegisterResponse() == nil {
+		return nil, errors.New("expected an add provider registration response payload")
+	}
 
-	broker := grpcbroker.NewMessageBroker(stream, &BetaAddProviderEnvelope{}, id, logger)
+	broker := grpcbroker.NewMessageBroker(stream, envelope, id, logger)
 	items := make(map[string]struct{}, len(r.items))
 	for _, item := range r.items {
 		items[item.GetId()] = struct{}{}

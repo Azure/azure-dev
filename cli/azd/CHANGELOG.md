@@ -1,14 +1,23 @@
 # Release History
 
-## 1.41.0-beta.1 (Unreleased)
+## 1.40.2 (2026-12-09)
 
 ### Features Added
 
+- [[#10931]](https://github.com/Azure/azure-dev/pull/10931) Add preview support for extension providers to generate infrastructure files through `azd infra generate`.
+
 ### Breaking Changes
+
+- [[#10752]](https://github.com/Azure/azure-dev/pull/10752) Preserve quotes, backslashes, and newlines when substituting environment variables in Bicep and Terraform parameters; rerun `azd pipeline config` to refresh previously escaped CI/CD variables and secrets. Thanks @akshat-lakhera for the contribution!
 
 ### Bugs Fixed
 
+- [[#11011]](https://github.com/Azure/azure-dev/pull/11011) Fix race conditions when extensions register services concurrently.
+
 ### Other Changes
+
+- [[#11071]](https://github.com/Azure/azure-dev/pull/11071) Improve telemetry device detection by reusing the same pseudonymous device ID across azd runs.
+- [[#11065]](https://github.com/Azure/azure-dev/pull/11065) Improve readability of `azd pipeline config` authentication choices with clearer hints and spacing. Thanks @hyoshis for the contribution!
 
 ## 1.40.1 (2026-12-02)
 

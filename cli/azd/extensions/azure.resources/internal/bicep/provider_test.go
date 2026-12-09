@@ -592,8 +592,8 @@ func TestDestroyPurgeGuidanceBeforeHostAccess(t *testing.T) {
 		t.Fatalf("unexpected purge error classification: %+v", local)
 	}
 	want := "Omit --purge to retain soft-deleted resources. " +
-		"Use separately authored native Bicep infrastructure if you need purge support; " +
-		"azd infra gen cannot export resources provider configuration."
+		"To switch the layer to native Bicep, run azd infra generate. " +
+		"Purge support in native Bicep depends on the resource type."
 	if local.Suggestion != want {
 		t.Fatalf("purge guidance = %q, want %q", local.Suggestion, want)
 	}

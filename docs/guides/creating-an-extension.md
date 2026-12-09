@@ -22,6 +22,7 @@ azd extensions use a gRPC-based framework to add functionality. The extension fr
 - **Framework service providers** — Add build/restore support for new languages
 - **Service target providers** — Add deployment support for new Azure hosting targets
 - **Provisioning providers** — Add custom infrastructure provisioning support
+- **Infrastructure generation providers (beta)** — Export source files through `azd infra generate`, independently of provisioning
 - **Metadata** — Provide metadata about commands and capabilities
 
 ## Prerequisites
@@ -81,6 +82,17 @@ Go extensions can return structured messages from service
 `ExtensionHost.WithServiceEventResponseHandler` (azd 1.40.0 or later). See
 [contract versioning](../../cli/azd/docs/extensions/contract-versioning.md)
 for compatibility and the deprecated beta route.
+
+For infrastructure generation, declare `infra-generation-provider` in both
+`capabilities` and the corresponding `providers[].type`, and register an
+`azdext.BetaInfraGenerationProvider` with `ExtensionHost.WithBetaInfraGenerationProvider`.
+Core includes `InfraGenerateOptions` in generation requests. Write source files
+inside `Generate`, honoring `InfraGenerateOptions.force`, and return the
+replacement provider entry after all writes succeed. Leave
+project configuration unchanged: core validates and saves the returned provider,
+path, module, and configuration while preserving hooks and dependency edges.
+See the [SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta)
+for the beta contract and host/version requirements.
 
 ### 4. Build
 

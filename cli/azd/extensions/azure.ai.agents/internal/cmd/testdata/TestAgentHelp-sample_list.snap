@@ -2,8 +2,9 @@ List available agent samples from the curated catalog.
 
 Each entry includes the manifest URL or repo URL that can be passed back into
 `azd ai agent init -t <url>` (for azure.yaml project documents) or `azd init -t <url>`
-(for full azd template repositories), and a ready-to-execute `initCommand`
-string so coding agents don't have to compose flags.
+(for full azd template repositories). The JSON field `initCommand`
+is empty if the source cannot be quoted portably. When invoking the CLI without
+a shell, pass the URL or slug directly as one argument.
 
 The catalog is fetched from the same source the interactive template picker uses.
 

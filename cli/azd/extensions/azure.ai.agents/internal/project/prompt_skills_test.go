@@ -59,8 +59,8 @@ func TestPromptSkillsNodes(t *testing.T) {
 			require.ErrorContains(t, err, "SKILL_SKILL_B_VERSION")
 			localErr, ok := errors.AsType[*azdext.LocalError](err)
 			require.True(t, ok)
-			require.Contains(t, localErr.Suggestion, `run 'azd deploy "skill-b"' or 'azd deploy --all'`)
-			require.Contains(t, localErr.Suggestion, "azd ai skill add skill-b")
+			require.Contains(t, localErr.Suggestion, "run `azd deploy skill-b` or `azd deploy --all`")
+			require.Contains(t, localErr.Suggestion, "`azd ai skill add skill-b`")
 			require.Empty(t, managed.ResolvedSkills)
 		})
 	}
@@ -165,7 +165,7 @@ func TestNewPromptGraph_ExplicitSkillsOnly(t *testing.T) {
 				)
 				localErr, ok := errors.AsType[*azdext.LocalError](err)
 				require.True(t, ok)
-				require.Contains(t, localErr.Suggestion, "azd ai skill add codereview")
+				require.Contains(t, localErr.Suggestion, "`azd ai skill add codereview`")
 				require.Contains(t, localErr.Suggestion, "uses:")
 				require.Contains(t, localErr.Suggestion, "'azd deploy --all'")
 				require.Contains(t, localErr.Suggestion, "replace")
@@ -483,4 +483,40 @@ func TestPromptGraph_WarnsOnUnreferencedSkillUses(t *testing.T) {
 		})
 		require.False(t, called)
 	})
+}
+
+func TestAddSkillHint(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "plain skill name omits ellipsis argument",
+			in:   "codereview",
+			want: "`azd ai skill add codereview`",
+		},
+		{
+			name: "portable quoted name",
+			in:   "code(review)",
+			want: "`azd ai skill add \"code(review)\"`",
+		},
+		{
+			name: "POSIX-only name is labeled without trailing ellipsis",
+			in:   "$skill",
+			want: "`azd ai skill add '$skill'` (POSIX shell)",
+		},
+		{
+			name: "unsafe control character falls back to prose",
+			in:   "skill\u202eexe",
+			want: "`azd ai skill add` and the original skill name",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, addSkillHint(tc.in))
+		})
+	}
 }

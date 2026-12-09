@@ -81,7 +81,11 @@ func configBYOHostingState(config map[string]any) (candidate, confirmed bool) {
 			if _, partial := value.(planPartialID); partial {
 				return true, true
 			}
-			candidate = true
+			if _, unknown := value.(planUnknown); unknown {
+				candidate = true
+				continue
+			}
+			return true, true
 		}
 	}
 	return candidate, false
@@ -303,7 +307,6 @@ func (r *templatePlanResolver) bindFallbackResources(plan *onboarding.Plan, root
 	}
 	var accounts []accountSelection
 	var unresolved string
-	otherUnknownAccount := false
 	for _, node := range r.nodes {
 		if node.inactive || node.existing || !strings.EqualFold(node.kind, "Microsoft.CognitiveServices/accounts") {
 			continue
@@ -311,9 +314,6 @@ func (r *templatePlanResolver) bindFallbackResources(plan *onboarding.Plan, root
 		properties := node.env.value(node.raw["properties"])
 		configs, present := accountHostingConfigs(properties)
 		if !present {
-			if _, isMap := properties.(map[string]any); !isMap && properties != nil {
-				otherUnknownAccount = true
-			}
 			continue
 		}
 		nodeConfirmed := node.missing == ""
@@ -322,35 +322,37 @@ func (r *templatePlanResolver) bindFallbackResources(plan *onboarding.Plan, root
 				if config == nil {
 					continue
 				}
-				if entry, isMap := config.(map[string]any); isMap {
-					if candidate, confirmed := configBYOHostingState(entry); candidate {
+				entry, isMap := config.(map[string]any)
+				if !isMap {
+					if unknown, isUnknown := config.(planUnknown); isUnknown {
 						r.candidateCount++
-						if nodeConfirmed && confirmed {
-							r.confirmedCount++
-						}
+						unresolved = node.path + ": " + unknown.reason
 					}
-				} else if unknown, isUnknown := config.(planUnknown); isUnknown {
-					r.candidateCount++
-					unresolved = node.path + ": " + unknown.reason
 					continue
+				}
+				candidate, confirmed := configBYOHostingState(entry)
+				if !candidate {
+					continue
+				}
+				r.candidateCount++
+				if nodeConfirmed && confirmed {
+					r.confirmedCount++
 				}
 				if r.offline && !nodeConfirmed {
 					continue
 				}
-				id, missing := planString(planField(config, "clusterResourceId"))
-				typeValue := planField(config, "hostingType")
-				hostingType, typeMissing := planString(typeValue)
-				if missing == "" && id != "" {
-					if _, unknown := typeValue.(planUnknown); !unknown &&
+				if typeValue, hasType := lookupPlanObject(entry, "hostingType"); hasType {
+					hostingType, typeMissing := planString(typeValue)
+					_, isUnknown := typeValue.(planUnknown)
+					_, isPartial := typeValue.(planPartialID)
+					if !isUnknown && !isPartial &&
 						(typeMissing != "" || !strings.EqualFold(hostingType, "ManagedCluster")) {
 						r.err = errors.Join(r.err, fmt.Errorf(
 							"resource-plan: actual Foundry hostingType must be ManagedCluster at %s", node.path))
 						continue
 					}
 				}
-				if missing == "" && id != "" || strings.EqualFold(hostingType, "ManagedCluster") {
-					accounts = append(accounts, accountSelection{node, config})
-				}
+				accounts = append(accounts, accountSelection{node, entry})
 			}
 		} else if unknown, ok := configs.(planUnknown); ok {
 			r.candidateCount++
@@ -358,11 +360,11 @@ func (r *templatePlanResolver) bindFallbackResources(plan *onboarding.Plan, root
 		}
 	}
 	if r.offline {
-		if r.confirmedCount != 1 {
+		if r.confirmedCount != 1 || r.err != nil {
 			return
 		}
 	} else {
-		if r.candidateCount == 0 {
+		if r.candidateCount == 0 || r.err != nil {
 			return
 		}
 		if r.confirmedCount > 1 {
@@ -395,7 +397,6 @@ func (r *templatePlanResolver) bindFallbackResources(plan *onboarding.Plan, root
 	}
 	r.account = account.node
 	r.accountHostingProven = true
-	r.singleAccountHosting = len(r.unresolvedAccounts) == 0 && !otherUnknownAccount
 	r.bindAccountConfigResources(plan, account.node, account.config)
 }
 

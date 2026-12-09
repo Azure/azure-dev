@@ -176,7 +176,7 @@ func (r *templatePlanResolver) environment(
 ) *planEnvironment {
 	return &planEnvironment{
 		template: template, parameters: parameters, scope: scope, path: path,
-		deployment: deployment, function: r.function, resolver: r,
+		deployment: deployment, copyIndex: -1, function: r.function, resolver: r,
 		variables: map[string]any{}, active: map[string]bool{}, resources: map[string]*planResource{},
 	}
 }
@@ -225,10 +225,8 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 	for _, entry := range entries {
 		count := 1
 		copyMissing := ""
-		copyName := ""
 		copy, hasCopy := entry.raw["copy"].(map[string]any)
 		if hasCopy {
-			name, _ := copy["name"].(string)
 			value := env.value(copy["count"])
 			number, ok := value.(float64)
 			if !ok || number < 0 || number > 128 || number != float64(int(number)) {
@@ -241,8 +239,6 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 				r.nodes = append(r.nodes, &planResource{
 					raw: map[string]any{"copy": copy}, env: env, resolver: r, inactive: true,
 				})
-			} else {
-				copyName = name
 			}
 		}
 		for index := range count {
@@ -251,16 +247,9 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 				return
 			}
 			local := *env
-			local.copyIndex = index
-			if copyMissing != "" {
-				local.copyIndex = -1
-			}
-			local.namedCopy = maps.Clone(env.namedCopy)
-			if copyName != "" {
-				if local.namedCopy == nil {
-					local.namedCopy = map[string]int{}
-				}
-				local.namedCopy[strings.ToLower(copyName)] = index
+			local.copyIndex = -1
+			if hasCopy && copyMissing == "" {
+				local.copyIndex = index
 			}
 			local.variables, local.active = map[string]any{}, map[string]bool{}
 			path := env.path + "/" + entry.symbol

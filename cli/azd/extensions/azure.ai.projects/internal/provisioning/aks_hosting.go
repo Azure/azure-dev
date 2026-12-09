@@ -69,42 +69,50 @@ type byoLocalPreparation struct {
 	explicitKubeletID     string
 }
 
-func existingProjectTemplateACRMode(source *templateSource) (string, error) {
-	if raw := parameterValue(source, "acrMode"); raw != nil || templateDeclaresParameter(source, "acrMode") {
-		mode, _ := raw.(string)
-		return mode, nil
+func existingProjectACRMode(source *templateSource) (string, bool) {
+	isLiteral := func(raw any) (string, bool) {
+		text, ok := raw.(string)
+		if !ok {
+			return "", false
+		}
+		if strings.HasPrefix(text, "[[") {
+			return text[1:], true
+		}
+		return text, !strings.HasPrefix(text, "[") || !strings.HasSuffix(text, "]")
+	}
+	if source == nil || source.armTemplate == nil {
+		return "", true
+	}
+	if templateDeclaresParameter(source, "acrMode") {
+		return isLiteral(byoParameterValue(source, "acrMode"))
 	}
 	outputs, _ := source.armTemplate["outputs"].(map[string]any)
-	for key, entry := range outputs {
-		if strings.EqualFold(key, "AZD_FOUNDRY_ACR_MODE") {
-			output, _ := entry.(map[string]any)
-			parameters, err := byoPlanParameters(source, automaticBYOBindings(source))
-			if err != nil {
-				return "", err
-			}
-			resolver := &templatePlanResolver{offline: true}
-			env := resolver.environment(source.armTemplate, parameters, planScope{}, "compiled template", "")
-			mode, _ := planString(env.value(output["value"]))
-			return mode, nil
-		}
+	entry, found := planObjectField(outputs, "AZD_FOUNDRY_ACR_MODE")
+	if !found {
+		return "", true
 	}
-	return "", nil
+	output, ok := entry.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	if cond, hasCond := planObjectField(output, "condition"); hasCond && cond != true {
+		return "", cond == false
+	}
+	value, _ := planObjectField(output, "value")
+	return isLiteral(value)
 }
 
 func (p *FoundryProvisioningProvider) rejectFallbackBYORegistry(source *templateSource) error {
 	if p != nil && p.brownfieldEndpoint != "" {
-		mode, err := existingProjectTemplateACRMode(source)
-		if err != nil {
-			return err
-		}
-		if !strings.EqualFold(mode, "create") && !strings.EqualFold(mode, "reuse-connect") {
+		mode, known := existingProjectACRMode(source)
+		if known && (mode == "" || strings.EqualFold(mode, "none") || strings.EqualFold(mode, "already-connected")) {
 			return nil
 		}
 		return exterrors.Validation(
 			exterrors.CodeInvalidParameter,
 			"existing-project container registry routing with BYO AKS hosting is not supported "+
-				"for acrMode create or reuse-connect",
-			"use an already-connected or omitted registry in existing-project mode, "+
+				"for acrMode create, reuse-connect, or non-literal registry modes",
+			"use a literal none, already-connected, or omitted registry mode in existing-project mode, "+
 				"or provision a new Foundry account with agentHosting.enabled=true",
 		)
 	}
@@ -134,11 +142,11 @@ func (p *FoundryProvisioningProvider) prepareBYOLocal(
 	confirmedCount := 0
 	if !hosting.Enabled {
 		candidateCount, confirmed, planErr := p.localBYOPlan(source)
-		if candidateCount == 0 {
-			return nil, nil
-		}
 		if planErr != nil {
 			return nil, planErr
+		}
+		if candidateCount == 0 {
+			return nil, nil
 		}
 		confirmedCount = confirmed
 	}

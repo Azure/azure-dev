@@ -24,6 +24,11 @@ or import `github.com/azure/azure-dev/cli/azd` or extension-internal packages.
   `CodeToolBlockedByPolicy`, `CodeToolboxBlockedByPolicy`) that extensions
   translate into their local `exterrors` or `azdext.LocalError` /
   `azdext.ServiceError` representation at the extension boundary.
+- **`filerefs/`**: Handle-confined (`os.Root`) project file reading and
+  recursive `$ref` YAML/JSON include resolution (`Open`, `Root`, `Document`,
+  `Resolve`, `WithPathKeys`) with shallow sibling overlays, per-file path
+  rebasing, canonical cycle detection, depth/fan-out/byte budgets, and
+  credential/path-redacted `*ferrors.Error` reporting.
 - **`policy/`**: Best-effort, fail-open Azure Policy preflight and runtime
   evaluation for Microsoft Foundry agents, hosted container images/registries,
   models/deployments (`evaluateDeploymentPolicies`), and tools across Foundry

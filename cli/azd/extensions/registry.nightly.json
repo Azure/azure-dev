@@ -321,7 +321,7 @@
       "description": "Manage Microsoft Foundry Routines from your terminal.",
       "versions": [
         {
-          "version": "1.0.0-nightly.7155999",
+          "version": "1.0.0-nightly.7161077",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -341,7 +341,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "145156d08849d9065e095430b3f1e07897d1128945e60499b19fcd65cf427cc4"
+                "value": "16a780397440d1e49cfeffc76f3804275140503a475234430095d5a5cb60f6a1"
               },
               "entryPoint": "azure-ai-routines-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-routines/nightly/azure-ai-routines-darwin-amd64.zip"
@@ -349,7 +349,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "17a51e063c20fda27b61a5a22696f014322ef868c20df90b44ebabe0054124bb"
+                "value": "eca363c57b1acd9f4a4452a2837d37c6eb980415ed465c713edc5ab75745dd91"
               },
               "entryPoint": "azure-ai-routines-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-routines/nightly/azure-ai-routines-darwin-arm64.zip"
@@ -357,7 +357,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "724aa83a7e8058fd38b9d3bdf6d76f28e489fce99dada0fa01ff97cea186e37a"
+                "value": "b3e541888d77b1168cf8ec692409470f1459bf1ed01df10a38f2f3af8817a487"
               },
               "entryPoint": "azure-ai-routines-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-routines/nightly/azure-ai-routines-linux-amd64.tar.gz"
@@ -365,7 +365,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "2dc0e7f53f0f6c25551fcfe5ccb5bc4660a1ce14d9c020df7fac690bc9855200"
+                "value": "cbc16111b3a32e50e319fc6332864b8e746c0e02a19ae36cec9455dee22d8347"
               },
               "entryPoint": "azure-ai-routines-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-routines/nightly/azure-ai-routines-linux-arm64.tar.gz"
@@ -373,7 +373,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "e657982022c9bc94409f168dd704d98b1fecbd8b2927ddd4bf3b1a9b186a4c91"
+                "value": "b50d98d81ffcd63cd2557361327d2fec4042ba6481b20822c4147dcda79c1aea"
               },
               "entryPoint": "azure-ai-routines-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-routines/nightly/azure-ai-routines-windows-amd64.zip"
@@ -381,7 +381,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "55ff25f2fcfae2a18153fdc425cc18e24e954004f994fe45db7d107e9c51ff17"
+                "value": "799a407799feb4dcf770dabd3ca539c56b68ac7923e9a2fbe037e93f1b39d0ab"
               },
               "entryPoint": "azure-ai-routines-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-routines/nightly/azure-ai-routines-windows-arm64.zip"

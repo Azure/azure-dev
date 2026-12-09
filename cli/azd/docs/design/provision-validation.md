@@ -50,14 +50,14 @@ Advantages of snapshots over manual template parsing:
 
 ### How Snapshots Are Generated
 
-1. **Determine the parameters file.** If the module path is a `.bicepparam` file, it is passed to `bicep.Cli.Snapshot`, which stages a temporary `.bicepparam` copy in the same directory so existing `<basename>.snapshot.json` files are never overwritten or deleted. Otherwise, a temporary `.bicepparam` file is generated from the resolved ARM parameters using `generateBicepParam()`. Both temporary files are placed next to the source module so that relative `using` and `loadJsonContent()` paths resolve correctly.
+1. **Determine the parameters file.** If the module path is a `.bicepparam` file, it is passed to `bicep.Cli.Snapshot` directly. Otherwise, a temporary `.bicepparam` file is generated from the resolved ARM parameters using `generateBicepParam()` next to the source `.bicep` module so that relative `using` paths resolve correctly.
 
 2. **Build snapshot options.** The deployment target (`infra.Deployment`) and `azd` environment provide scope and parameter context:
    - **Subscription-scoped deployments** → `--subscription-id` and `--location` flags.
    - **Resource-group-scoped deployments** → `--subscription-id`, `--resource-group`, and resolved `--location` flags.
    - **Environment variables** → `azd` environment values (plus a best-effort `AZURE_PRINCIPAL_ID` lookup) are forwarded to the `bicep snapshot` process so `readEnvironmentVariable(...)` expressions in `.bicepparam` files resolve properly.
 
-3. **Invoke `bicep snapshot`.** In non-`validate` modes, the Bicep CLI generates a `<temp-basename>.snapshot.json` file alongside the staged temporary `.bicepparam` file; `azd` reads it into memory and removes both temporary files before returning. In `validate` mode, `bicep snapshot` runs directly against the input `.bicepparam` file and preserves the existing `<basename>.snapshot.json` file.
+3. **Invoke `bicep snapshot`.** The Bicep CLI generates a `<basename>.snapshot.json` file, which `azd` reads into memory and removes (except in `validate` mode, which preserves the baseline snapshot). If a `<basename>.snapshot.json` file already exists in the directory in non-`validate` mode, `bicep.Cli.Snapshot` stages a temporary `.bicepparam` copy in the same directory so the existing snapshot file is never overwritten or deleted.
 
 4. **Parse the snapshot.** The JSON output contains a `predictedResources` array — each entry is a fully resolved resource with type, apiVersion, name, location, properties, and so on.
 

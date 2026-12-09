@@ -428,7 +428,7 @@ func (l *provisionValidator) validate(
 
 	// Determine the .bicepparam file to use for the snapshot.
 	// If the module path already points to a .bicepparam file, pass it directly
-	// (bicep.Cli.Snapshot stages a temporary copy so existing snapshot files are preserved).
+	// (bicep.Cli.Snapshot stages a temporary copy if a companion .snapshot.json already exists).
 	// Otherwise, create a temporary .bicepparam file next to the .bicep module with the resolved parameters.
 	var bicepParamFile string
 	if filepath.Ext(l.modulePath) == ".bicepparam" {

@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 
@@ -515,16 +514,16 @@ func (o SnapshotOptions) WithDeploymentName(deploymentName string) SnapshotOptio
 
 // WithEnv sets additional environment variables (in KEY=VALUE form) passed to the bicep CLI process.
 func (o SnapshotOptions) WithEnv(env []string) SnapshotOptions {
-	o.Env = slices.Clone(env)
+	o.Env = env
 	return o
 }
 
 // Snapshot runs `bicep snapshot <file>` and reads the resulting snapshot file.
 // The bicep CLI produces a `<basename>.snapshot.json` file next to the input .bicepparam file.
-// For non-validate modes, when `file` exists on disk, Snapshot stages a temporary .bicepparam copy in the same
-// directory so any existing `<basename>.snapshot.json` in the user's workspace is never overwritten or deleted,
-// then removes the temporary artifacts before returning. In `validate` mode, Snapshot runs against `file` directly
-// and preserves `<basename>.snapshot.json`.
+// In `validate` mode, Snapshot runs against `file` directly and preserves `<basename>.snapshot.json`.
+// Otherwise, if `<basename>.snapshot.json` already exists on disk, Snapshot stages a temporary .bicepparam
+// copy in the same directory so the existing snapshot file is never overwritten or deleted, and cleans up
+// generated temporary files before returning.
 func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions) ([]byte, error) {
 	if err := cli.ensureInstalledOnce(ctx); err != nil {
 		return nil, fmt.Errorf("ensuring bicep is installed: %w", err)
@@ -532,13 +531,18 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 
 	isValidateMode := strings.EqualFold(opts.Mode, "validate")
 	inputFile := file
+	snapshotFile := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 
 	if !isValidateMode {
-		content, readErr := os.ReadFile(file)
-		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			return nil, fmt.Errorf("reading bicepparam file %s: %w", file, readErr)
+		_, statErr := os.Lstat(snapshotFile)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("checking snapshot file %s: %w", snapshotFile, statErr)
 		}
-		if readErr == nil {
+		if statErr == nil {
+			content, readErr := os.ReadFile(file)
+			if readErr != nil {
+				return nil, fmt.Errorf("reading bicepparam file %s: %w", file, readErr)
+			}
 			tmpParamFile, createErr := os.CreateTemp(filepath.Dir(file), "bicep-snapshot-*.bicepparam")
 			if createErr != nil {
 				return nil, fmt.Errorf("creating temp bicepparam file: %w", createErr)
@@ -555,17 +559,9 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 			if closeErr := tmpParamFile.Close(); closeErr != nil {
 				return nil, fmt.Errorf("closing temp bicepparam file: %w", closeErr)
 			}
-		} else {
-			existingSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
-			if _, statErr := os.Lstat(existingSnapshot); statErr == nil {
-				return nil, fmt.Errorf("bicepparam file %s does not exist: %w", file, readErr)
-			}
+			snapshotFile = strings.TrimSuffix(inputFile, filepath.Ext(inputFile)) + ".snapshot.json"
 		}
-	}
 
-	// The snapshot output file is <inputFile-without-ext>.snapshot.json in the same directory.
-	snapshotFile := strings.TrimSuffix(inputFile, filepath.Ext(inputFile)) + ".snapshot.json"
-	if !isValidateMode {
 		defer func() {
 			//nolint:gosec // G703: temp snapshot file cleanup
 			if removeErr := os.Remove(snapshotFile); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {

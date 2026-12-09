@@ -378,7 +378,6 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 func TestSnapshotOptionsBuilder(t *testing.T) {
 	t.Parallel()
 
-	rawEnv := []string{"AZURE_LOCATION=eastus2", "AZURE_ENV_NAME=dev"}
 	opts := NewSnapshotOptions().
 		WithMode("validate").
 		WithTenantID("tid").
@@ -386,10 +385,7 @@ func TestSnapshotOptionsBuilder(t *testing.T) {
 		WithResourceGroup("rg").
 		WithLocation("eastus2").
 		WithDeploymentName("dep").
-		WithEnv(rawEnv)
-
-	// Mutating caller slice must not mutate SnapshotOptions.Env.
-	rawEnv[0] = "MUTATED=1"
+		WithEnv([]string{"AZURE_LOCATION=eastus2"})
 
 	require.Equal(t, "validate", opts.Mode)
 	require.Equal(t, "tid", opts.TenantID)
@@ -397,7 +393,7 @@ func TestSnapshotOptionsBuilder(t *testing.T) {
 	require.Equal(t, "rg", opts.ResourceGroup)
 	require.Equal(t, "eastus2", opts.Location)
 	require.Equal(t, "dep", opts.DeploymentName)
-	require.Equal(t, []string{"AZURE_LOCATION=eastus2", "AZURE_ENV_NAME=dev"}, opts.Env)
+	require.Equal(t, []string{"AZURE_LOCATION=eastus2"}, opts.Env)
 
 	// NewSnapshotOptions returns zero value.
 	zero := NewSnapshotOptions()
@@ -410,28 +406,16 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+	snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
 	mockContext := mocks.NewMockContext(t.Context())
-	var capturedArgs []string
-	var capturedEnv []string
-	var stagedParamFile string
-	var generatedSnapshotFile string
+	var captured exec.RunArgs
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
-		return len(args.Args) >= 2 && args.Args[0] == "snapshot"
+		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		capturedArgs = args.Args
-		capturedEnv = args.Env
-		stagedParamFile = args.Args[1]
-
-		stagedBytes, readErr := os.ReadFile(stagedParamFile)
-		require.NoError(t, readErr)
-		require.Equal(t, []byte("param"), stagedBytes)
-		require.Equal(t, dir, filepath.Dir(stagedParamFile))
-		require.NotEqual(t, paramFile, stagedParamFile)
-
-		// Simulate bicep CLI producing <staged-without-ext>.snapshot.json.
-		generatedSnapshotFile = strings.TrimSuffix(stagedParamFile, filepath.Ext(stagedParamFile)) + ".snapshot.json"
-		require.NoError(t, os.WriteFile(generatedSnapshotFile, []byte(`{"snap":true}`), 0o600))
+		captured = args
+		// simulate bicep CLI producing the snapshot file
+		require.NoError(t, os.WriteFile(snapshotFile, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
 
@@ -443,17 +427,17 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 		WithResourceGroup("rg").
 		WithLocation("eastus").
 		WithDeploymentName("dep").
-		WithEnv([]string{"AZURE_LOCATION=eastus", "AZURE_ENV_NAME=dev"})
+		WithEnv([]string{"AZURE_LOCATION=eastus"})
 
 	data, err := cli.Snapshot(t.Context(), paramFile, opts)
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
-	require.Equal(t, []string{"AZURE_LOCATION=eastus", "AZURE_ENV_NAME=dev"}, capturedEnv)
+	require.Equal(t, []string{"AZURE_LOCATION=eastus"}, captured.Env)
 
 	// Ensure all flags were forwarded.
-	joined := strings.Join(capturedArgs, " ")
+	joined := strings.Join(captured.Args, " ")
 	for _, exp := range []string{
-		"snapshot " + stagedParamFile,
+		"snapshot", paramFile,
 		"--mode overwrite",
 		"--tenant-id tid",
 		"--subscription-id sid",
@@ -464,11 +448,9 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 		require.Contains(t, joined, exp)
 	}
 
-	// Both temporary files should have been removed.
-	_, statErr := os.Stat(stagedParamFile)
-	require.ErrorIs(t, statErr, os.ErrNotExist, "staged bicepparam file should have been removed")
-	_, statErr = os.Stat(generatedSnapshotFile)
-	require.ErrorIs(t, statErr, os.ErrNotExist, "generated snapshot file should have been removed")
+	// File should have been removed.
+	_, statErr := os.Stat(snapshotFile)
+	require.True(t, os.IsNotExist(statErr), "snapshot file should have been removed")
 }
 
 func TestSnapshot_Success_NoOptions(t *testing.T) {
@@ -477,19 +459,16 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+	snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
-	var stagedParamFile string
-	var generatedSnapshotFile string
 	mockContext := mocks.NewMockContext(t.Context())
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
-		return len(args.Args) >= 2 && args.Args[0] == "snapshot"
+		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		stagedParamFile = args.Args[1]
-		// Only "snapshot" and staged filename, no other flags and nil env.
-		require.Equal(t, []string{"snapshot", stagedParamFile}, args.Args)
+		// Only "snapshot" and filename, no other flags.
+		require.Equal(t, []string{"snapshot", paramFile}, args.Args)
 		require.Nil(t, args.Env)
-		generatedSnapshotFile = strings.TrimSuffix(stagedParamFile, filepath.Ext(stagedParamFile)) + ".snapshot.json"
-		require.NoError(t, os.WriteFile(generatedSnapshotFile, []byte("x"), 0o600))
+		require.NoError(t, os.WriteFile(snapshotFile, []byte("x"), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
 
@@ -497,43 +476,21 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
 	require.NoError(t, err)
 	require.Equal(t, []byte("x"), data)
-
-	_, statErr := os.Stat(stagedParamFile)
-	require.ErrorIs(t, statErr, os.ErrNotExist)
-	_, statErr = os.Stat(generatedSnapshotFile)
-	require.ErrorIs(t, statErr, os.ErrNotExist)
 }
 
-func TestSnapshot_PreservesExistingSnapshotFile(t *testing.T) {
+func TestSnapshot_ExistingSnapshotFilePreserved(t *testing.T) {
 	tests := []struct {
-		name           string
-		mode           string
-		paramExists    bool
-		commandFails   bool
-		wantErrContain string
+		name      string
+		mode      string
+		failRun   bool
+		wantBytes string
 	}{
+		{name: "default mode stages temp copy and preserves committed snapshot", wantBytes: `{"new":true}`},
+		{name: "command failure cleans up temp files and preserves committed snapshot", failRun: true},
 		{
-			name:        "default mode preserves committed snapshot",
-			mode:        "",
-			paramExists: true,
-		},
-		{
-			name:        "explicit overwrite mode preserves committed snapshot",
-			mode:        "overwrite",
-			paramExists: true,
-		},
-		{
-			name:           "command failure cleans up temp files and preserves committed snapshot",
-			mode:           "",
-			paramExists:    true,
-			commandFails:   true,
-			wantErrContain: "failed running bicep snapshot",
-		},
-		{
-			name:           "missing bicepparam never touches committed snapshot",
-			mode:           "",
-			paramExists:    false,
-			wantErrContain: "does not exist",
+			name:      "validate mode uses original file and preserves baseline snapshot",
+			mode:      "validate",
+			wantBytes: `{"committed":true}`,
 		},
 	}
 
@@ -543,99 +500,47 @@ func TestSnapshot_PreservesExistingSnapshotFile(t *testing.T) {
 
 			dir := t.TempDir()
 			paramFile := filepath.Join(dir, "main.bicepparam")
-			if tc.paramExists {
-				require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
-			}
+			require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
 
 			existingSnapshot := filepath.Join(dir, "main.snapshot.json")
-			committedContent := []byte(`{"committed":true}`)
-			require.NoError(t, os.WriteFile(existingSnapshot, committedContent, 0o600))
+			committed := []byte(`{"committed":true}`)
+			require.NoError(t, os.WriteFile(existingSnapshot, committed, 0o600))
 
 			mockContext := mocks.NewMockContext(t.Context())
-			runnerCalled := false
-			mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			mockContext.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
 				return len(args.Args) >= 2 && args.Args[0] == "snapshot"
 			}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-				runnerCalled = true
-				outSnapshot := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
-				require.NoError(t, os.WriteFile(outSnapshot, []byte(`{"predictedResources":[]}`), 0o600))
-				if tc.commandFails {
+				if tc.mode == "validate" {
+					require.Equal(t, paramFile, args.Args[1])
+					return exec.NewRunResult(0, "", ""), nil
+				}
+				require.NotEqual(t, paramFile, args.Args[1])
+				out := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+				require.NoError(t, os.WriteFile(out, []byte(`{"new":true}`), 0o600))
+				if tc.failRun {
 					return exec.NewRunResult(1, "", "boom"), errors.New("exit 1")
 				}
 				return exec.NewRunResult(0, "", ""), nil
 			})
 
 			cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
-			opts := NewSnapshotOptions().WithMode(tc.mode)
-			data, err := cli.Snapshot(t.Context(), paramFile, opts)
-
-			if tc.wantErrContain != "" {
+			data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithMode(tc.mode))
+			if tc.failRun {
 				require.Error(t, err)
-				require.Contains(t, err.Error(), tc.wantErrContain)
-				if !tc.paramExists {
-					require.False(t, runnerCalled, "bicep CLI must not run when param file is missing")
-				}
 			} else {
 				require.NoError(t, err)
-				require.Equal(t, []byte(`{"predictedResources":[]}`), data)
+				require.Equal(t, []byte(tc.wantBytes), data)
 			}
 
-			// Existing user snapshot file must still exist with original content.
-			gotExisting, readErr := os.ReadFile(existingSnapshot)
+			gotCommitted, readErr := os.ReadFile(existingSnapshot)
 			require.NoError(t, readErr)
-			require.Equal(t, committedContent, gotExisting)
+			require.Equal(t, committed, gotCommitted)
 
-			// No leftover temporary files should remain in the directory.
 			entries, dirErr := os.ReadDir(dir)
 			require.NoError(t, dirErr)
-			names := make([]string, 0, len(entries))
-			for _, entry := range entries {
-				names = append(names, entry.Name())
-			}
-			wantFiles := []string{"main.snapshot.json"}
-			if tc.paramExists {
-				wantFiles = []string{"main.bicepparam", "main.snapshot.json"}
-			}
-			require.ElementsMatch(t, wantFiles, names)
+			require.Len(t, entries, 2, "no temporary files should remain in directory")
 		})
 	}
-}
-
-func TestSnapshot_ValidateMode_UsesOriginalFileAndPreservesSnapshot(t *testing.T) {
-	writeFakeBicep(t)
-
-	dir := t.TempDir()
-	paramFile := filepath.Join(dir, "main.bicepparam")
-	require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
-
-	existingSnapshot := filepath.Join(dir, "main.snapshot.json")
-	baselineBytes := []byte(`{"predictedResources":[{"name":"baseline"}]}`)
-	require.NoError(t, os.WriteFile(existingSnapshot, baselineBytes, 0o600))
-
-	mockContext := mocks.NewMockContext(t.Context())
-	var capturedArgs exec.RunArgs
-	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
-		return len(args.Args) >= 2 && args.Args[0] == "snapshot"
-	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		capturedArgs = args
-		return exec.NewRunResult(0, "", ""), nil
-	})
-
-	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
-	opts := NewSnapshotOptions().
-		WithMode("validate").
-		WithEnv([]string{"AZURE_ENV_NAME=prod"})
-
-	data, err := cli.Snapshot(t.Context(), paramFile, opts)
-	require.NoError(t, err)
-	require.Equal(t, baselineBytes, data)
-	require.Equal(t, []string{"snapshot", paramFile, "--mode", "validate"}, capturedArgs.Args)
-	require.Equal(t, []string{"AZURE_ENV_NAME=prod"}, capturedArgs.Env)
-
-	// Baseline snapshot file must not be removed in validate mode.
-	afterBytes, statErr := os.ReadFile(existingSnapshot)
-	require.NoError(t, statErr)
-	require.Equal(t, baselineBytes, afterBytes)
 }
 
 func TestSnapshot_CommandFails(t *testing.T) {

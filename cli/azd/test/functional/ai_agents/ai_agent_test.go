@@ -63,7 +63,7 @@ func Test_AIAgent_Init_NoPrompt_MissingFlags(t *testing.T) {
 	// init --no-prompt should fail with a clear error, not crash.
 	// The exact message depends on auth state:
 	// - Not logged in → "not logged in" (ensureLoggedIn runs first)
-	// - Logged in     → "template selection requires interactive mode"
+	// - Logged in     → "--runtime is required when using --deploy-mode code with --no-prompt"
 	result, err := cli.RunCommand(ctx,
 		"ai", "agent", "init", "--no-prompt",
 		"--deploy-mode", "code",
@@ -71,9 +71,9 @@ func Test_AIAgent_Init_NoPrompt_MissingFlags(t *testing.T) {
 	require.Error(t, err, "should fail without required flags: stdout=%s", result.Stdout)
 	combinedOutput := result.Stdout + result.Stderr
 	hasExpectedError := strings.Contains(combinedOutput, "not logged in") ||
-		strings.Contains(combinedOutput, "template selection requires interactive mode")
+		strings.Contains(combinedOutput, "--runtime is required when using --deploy-mode code with --no-prompt")
 	require.True(t, hasExpectedError,
-		"should fail with clear validation error (not logged in OR template selection), got: %s", combinedOutput)
+		"should fail with clear validation error (not logged in OR missing --runtime), got: %s", combinedOutput)
 }
 
 // NOTE: SampleList tests moved to ai_agent_recording_test.go (Tier 1) to avoid

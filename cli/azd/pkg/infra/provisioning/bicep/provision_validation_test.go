@@ -6,10 +6,19 @@ package bicep
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
+	"github.com/azure/azure-dev/cli/azd/pkg/environment"
+	"github.com/azure/azure-dev/cli/azd/pkg/exec"
+	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
+	"github.com/azure/azure-dev/cli/azd/pkg/tools/bicep"
+	"github.com/azure/azure-dev/cli/azd/test/mocks"
 	"github.com/stretchr/testify/require"
 )
 
@@ -326,6 +335,162 @@ func TestAnalyzeResources(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			props := analyzeResources(tt.resources)
 			require.Equal(t, tt.hasRoleAssignments, props.HasRoleAssignments)
+		})
+	}
+}
+
+func TestProvisionValidation_ForwardsAzdEnvAndPreservesExistingSnapshot(t *testing.T) {
+	tests := []struct {
+		name              string
+		envValues         map[string]string
+		curPrincipal      provisioning.CurrentPrincipalIdProvider
+		wantEnvContains   []string
+		wantEnvNotContain []string
+	}{
+		{
+			name: "injects principal id from curPrincipal when unset in env",
+			envValues: map[string]string{
+				environment.SubscriptionIdEnvVarName: "SUBSCRIPTION_ID",
+				environment.LocationEnvVarName:       "westus2",
+				environment.EnvNameEnvVarName:        "dev-env",
+				"CUSTOM_PARAM_VAR":                   "hello",
+			},
+			curPrincipal: &mockCurrentPrincipal{id: "resolved-principal-id"},
+			wantEnvContains: []string{
+				"AZURE_SUBSCRIPTION_ID=SUBSCRIPTION_ID",
+				"AZURE_LOCATION=westus2",
+				"AZURE_ENV_NAME=dev-env",
+				"CUSTOM_PARAM_VAR=hello",
+				"AZURE_PRINCIPAL_ID=resolved-principal-id",
+			},
+		},
+		{
+			name: "preserves principal id from env without overriding",
+			envValues: map[string]string{
+				environment.SubscriptionIdEnvVarName: "SUBSCRIPTION_ID",
+				environment.LocationEnvVarName:       "westus2",
+				environment.PrincipalIdEnvVarName:    "env-principal-id",
+			},
+			curPrincipal: &mockCurrentPrincipal{err: errors.New("should not be called")},
+			wantEnvContains: []string{
+				"AZURE_SUBSCRIPTION_ID=SUBSCRIPTION_ID",
+				"AZURE_LOCATION=westus2",
+				"AZURE_PRINCIPAL_ID=env-principal-id",
+			},
+		},
+		{
+			name: "tolerates nil curPrincipal",
+			envValues: map[string]string{
+				environment.SubscriptionIdEnvVarName: "SUBSCRIPTION_ID",
+				environment.LocationEnvVarName:       "westus2",
+			},
+			curPrincipal: nil,
+			wantEnvContains: []string{
+				"AZURE_SUBSCRIPTION_ID=SUBSCRIPTION_ID",
+				"AZURE_LOCATION=westus2",
+			},
+			wantEnvNotContain: []string{
+				"AZURE_PRINCIPAL_ID=",
+			},
+		},
+		{
+			name: "tolerates curPrincipal error without failing local validation",
+			envValues: map[string]string{
+				environment.SubscriptionIdEnvVarName: "SUBSCRIPTION_ID",
+				environment.LocationEnvVarName:       "westus2",
+			},
+			curPrincipal: &mockCurrentPrincipal{err: errors.New("not logged in")},
+			wantEnvContains: []string{
+				"AZURE_SUBSCRIPTION_ID=SUBSCRIPTION_ID",
+				"AZURE_LOCATION=westus2",
+			},
+			wantEnvNotContain: []string{
+				"AZURE_PRINCIPAL_ID=",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AZD_CONFIG_DIR", t.TempDir())
+			t.Setenv("AZD_BICEP_TOOL_PATH", "mock-bicep")
+
+			mockContext := mocks.NewMockContext(t.Context())
+			provider := &BicepProvider{
+				env:                 environment.NewWithValues("dev-env", tt.envValues),
+				console:             mockContext.Console,
+				bicepCli:            bicep.NewCli(mockContext.Console, mockContext.CommandRunner),
+				subscriptionManager: warningSubscriptionResolver{},
+				serviceLocator:      mockContext.Container,
+				curPrincipal:        tt.curPrincipal,
+			}
+
+			infraDir := filepath.Join(t.TempDir(), "infra")
+			require.NoError(t, os.MkdirAll(infraDir, 0o755))
+			paramFile := filepath.Join(infraDir, "main.bicepparam")
+			require.NoError(t, os.WriteFile(
+				paramFile,
+				[]byte("using './main.bicep'\nparam location = readEnvironmentVariable('AZURE_LOCATION')\n"),
+				0o600,
+			))
+			committedSnapshot := filepath.Join(infraDir, "main.snapshot.json")
+			committedBytes := []byte(`{"committed":true}`)
+			require.NoError(t, os.WriteFile(committedSnapshot, committedBytes, 0o600))
+
+			var capturedEnv []string
+			snapshotBytes, err := json.Marshal(snapshotResult{
+				PredictedResources: []armTemplateResource{
+					{
+						Type:       "Microsoft.Storage/storageAccounts",
+						Name:       "stvalidname",
+						APIVersion: "2023-01-01",
+						Location:   "westus2",
+					},
+				},
+			})
+			require.NoError(t, err)
+
+			mockContext.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
+				return len(args.Args) >= 2 && args.Args[0] == "snapshot"
+			}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				capturedEnv = args.Env
+				outFile := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+				return exec.NewRunResult(0, "", ""), os.WriteFile(outFile, snapshotBytes, 0o600)
+			})
+
+			raw := azure.RawArmTemplate(
+				`{"$schema":"x","contentVersion":"1.0",` +
+					`"resources":[{"type":"Microsoft.Storage/storageAccounts",` +
+					`"name":"stvalidname","apiVersion":"2023-01-01"}]}`,
+			)
+			valCtx, canceled, err := provider.traceLocalProvisionValidation(
+				t.Context(), nil, paramFile, raw, azure.ArmParameters{}, false,
+			)
+			require.NoError(t, err)
+			require.False(t, canceled)
+			require.NotNil(t, valCtx)
+			require.Len(t, valCtx.SnapshotResources, 1)
+
+			for _, want := range tt.wantEnvContains {
+				require.Contains(t, capturedEnv, want)
+			}
+			joinedEnv := strings.Join(capturedEnv, "\n")
+			for _, unwanted := range tt.wantEnvNotContain {
+				require.NotContains(t, joinedEnv, unwanted)
+			}
+
+			// Verify committed main.snapshot.json was never overwritten or deleted, and no temp files remain.
+			afterBytes, readErr := os.ReadFile(committedSnapshot)
+			require.NoError(t, readErr)
+			require.Equal(t, committedBytes, afterBytes)
+
+			entries, dirErr := os.ReadDir(infraDir)
+			require.NoError(t, dirErr)
+			names := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			require.ElementsMatch(t, []string{"main.bicepparam", "main.snapshot.json"}, names)
 		})
 	}
 }

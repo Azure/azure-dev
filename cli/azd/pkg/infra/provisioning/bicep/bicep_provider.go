@@ -2741,6 +2741,33 @@ func (p *BicepProvider) traceLocalProvisionValidation(
 	return p.runLocalProvisionValidation(ctx, span, target, modulePath, armTemplate, armParameters)
 }
 
+// bicepSnapshotEnv builds the KEY=VALUE environment slice passed to `bicep snapshot` during
+// local provision validation. Unlike compileBicep, resolving AZURE_PRINCIPAL_ID is best-effort
+// so offline or unauthenticated validation runs do not fail hard before skipping checks.
+func (p *BicepProvider) bicepSnapshotEnv(ctx context.Context) []string {
+	if p.env == nil {
+		return nil
+	}
+
+	azdEnv := p.env.Environ()
+	if _, exists := p.env.LookupEnv(environment.PrincipalIdEnvVarName); !exists && p.curPrincipal != nil {
+		currentPrincipalId, err := p.curPrincipal.CurrentPrincipalId(ctx)
+		if err != nil {
+			log.Printf(
+				"provision validation: skipping %s injection for bicep snapshot: %v",
+				environment.PrincipalIdEnvVarName, err,
+			)
+		} else if currentPrincipalId != "" {
+			azdEnv = append(
+				azdEnv,
+				fmt.Sprintf("%s=%s", environment.PrincipalIdEnvVarName, currentPrincipalId),
+			)
+		}
+	}
+
+	return azdEnv
+}
+
 // runLocalProvisionValidation executes azd's local (client-side) provision validation
 // pipeline and reports findings to the user. It returns the validation context and
 // (canceled, err) using the same semantics as validateProvision (canceled=true means
@@ -2762,7 +2789,7 @@ func (p *BicepProvider) runLocalProvisionValidation(
 		envLocation = strings.ToLower(p.env.GetLocation())
 	}
 	validator := newProvisionValidator(
-		modulePath, p.bicepCli, target, envLocation)
+		modulePath, p.bicepCli, target, envLocation, p.bicepSnapshotEnv(ctx))
 
 	// Register the role assignment permission check so it runs as part of the
 	// validation pipeline. The check inspects whether the template contains

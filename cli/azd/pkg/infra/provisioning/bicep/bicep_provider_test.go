@@ -3279,10 +3279,12 @@ func TestConvertIntAndJsonHelpers(t *testing.T) {
 func TestNewProvisionValidatorAndAddCheck(t *testing.T) {
 	t.Parallel()
 
-	pf := newProvisionValidator("infra/main.bicep", nil, nil, "westus2")
+	env := []string{"AZURE_LOCATION=westus2"}
+	pf := newProvisionValidator("infra/main.bicep", nil, nil, "westus2", env)
 	require.NotNil(t, pf)
 	require.Equal(t, "infra/main.bicep", pf.modulePath)
 	require.Equal(t, "westus2", pf.envLocation)
+	require.Equal(t, env, pf.env)
 	require.Nil(t, pf.target)
 	require.Empty(t, pf.checks)
 
@@ -3379,7 +3381,7 @@ func TestValidateErrors(t *testing.T) {
 		prepareBicepMocks(mockContext)
 		p := createBicepProvider(t, mockContext)
 
-		pre := newProvisionValidator("main.bicep", p.bicepCli, nil, "eastus2")
+		pre := newProvisionValidator("main.bicep", p.bicepCli, nil, "eastus2", nil)
 		// Pass invalid JSON to trigger parseTemplate error.
 		_, _, err := pre.validate(
 			t.Context(),
@@ -3411,7 +3413,7 @@ func TestValidateErrors(t *testing.T) {
 				`"resources":[{"type":"Microsoft.Resources/deployments",` +
 				`"name":"x","apiVersion":"2020-10-01"}]}`)
 
-		pre := newProvisionValidator("nonexistent.bicepparam", p.bicepCli, nil, "")
+		pre := newProvisionValidator("nonexistent.bicepparam", p.bicepCli, nil, "", nil)
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,
@@ -3446,7 +3448,7 @@ func TestValidateErrors(t *testing.T) {
 		moduleDir := t.TempDir()
 		modulePath := moduleDir + "/main.bicep"
 
-		pre := newProvisionValidator(modulePath, p.bicepCli, nil, "eastus2")
+		pre := newProvisionValidator(modulePath, p.bicepCli, nil, "eastus2", nil)
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,

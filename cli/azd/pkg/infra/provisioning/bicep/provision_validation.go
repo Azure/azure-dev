@@ -381,7 +381,10 @@ type provisionValidator struct {
 	// deployments, enabling Bicep to resolve resourceGroup().location. This is looked up from
 	// the actual resource group (when it exists) or falls back to AZURE_LOCATION.
 	envLocation string
-	checks      []ProvisionValidationCheck
+	// env holds azd environment variables (in KEY=VALUE form) passed to `bicep snapshot`
+	// so readEnvironmentVariable(...) expressions in .bicepparam files resolve properly.
+	env    []string
+	checks []ProvisionValidationCheck
 }
 
 // newProvisionValidator creates a new instance of provisionValidator.
@@ -389,14 +392,16 @@ type provisionValidator struct {
 // bicepCli is the Bicep CLI wrapper used to invoke bicep commands.
 // target is the deployment scope used to populate snapshot options; it may be nil.
 // envLocation is the resolved location for RG deployments (from RG lookup or AZURE_LOCATION).
+// env holds KEY=VALUE environment variables forwarded to `bicep snapshot`.
 func newProvisionValidator(
-	modulePath string, bicepCli *bicep.Cli, target infra.Deployment, envLocation string,
+	modulePath string, bicepCli *bicep.Cli, target infra.Deployment, envLocation string, env []string,
 ) *provisionValidator {
 	return &provisionValidator{
 		modulePath:  modulePath,
 		bicepCli:    bicepCli,
 		target:      target,
 		envLocation: envLocation,
+		env:         env,
 	}
 }
 
@@ -422,7 +427,8 @@ func (l *provisionValidator) validate(
 	}
 
 	// Determine the .bicepparam file to use for the snapshot.
-	// If the module path already points to a .bicepparam file, use it directly.
+	// If the module path already points to a .bicepparam file, pass it directly
+	// (bicep.Cli.Snapshot stages a temporary copy so existing snapshot files are preserved).
 	// Otherwise, create a temporary .bicepparam file next to the .bicep module with the resolved parameters.
 	var bicepParamFile string
 	if filepath.Ext(l.modulePath) == ".bicepparam" {
@@ -451,8 +457,11 @@ func (l *provisionValidator) validate(
 		}
 	}
 
-	// Build snapshot options from the deployment target scope.
+	// Build snapshot options from the deployment target scope and azd environment.
 	snapshotOpts := bicep.NewSnapshotOptions()
+	if len(l.env) > 0 {
+		snapshotOpts = snapshotOpts.WithEnv(l.env)
+	}
 	if l.target != nil {
 		snapshotOpts = snapshotOpts.WithSubscriptionID(l.target.SubscriptionId())
 

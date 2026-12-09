@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -467,6 +468,8 @@ type SnapshotOptions struct {
 	Location string
 	// DeploymentName is the deployment name to use.
 	DeploymentName string
+	// Env sets additional environment variables (in KEY=VALUE form) passed to the bicep CLI process.
+	Env []string
 }
 
 // NewSnapshotOptions returns a zero-valued SnapshotOptions ready for building.
@@ -510,16 +513,68 @@ func (o SnapshotOptions) WithDeploymentName(deploymentName string) SnapshotOptio
 	return o
 }
 
+// WithEnv sets additional environment variables (in KEY=VALUE form) passed to the bicep CLI process.
+func (o SnapshotOptions) WithEnv(env []string) SnapshotOptions {
+	o.Env = slices.Clone(env)
+	return o
+}
+
 // Snapshot runs `bicep snapshot <file>` and reads the resulting snapshot file.
 // The bicep CLI produces a `<basename>.snapshot.json` file next to the input .bicepparam file.
-// This method reads the snapshot content into a byte slice and removes the generated file.
-// If the snapshot file is not produced, it returns an error.
+// For non-validate modes, when `file` exists on disk, Snapshot stages a temporary .bicepparam copy in the same
+// directory so any existing `<basename>.snapshot.json` in the user's workspace is never overwritten or deleted,
+// then removes the temporary artifacts before returning. In `validate` mode, Snapshot runs against `file` directly
+// and preserves `<basename>.snapshot.json`.
 func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions) ([]byte, error) {
 	if err := cli.ensureInstalledOnce(ctx); err != nil {
 		return nil, fmt.Errorf("ensuring bicep is installed: %w", err)
 	}
 
-	args := []string{"snapshot", file}
+	isValidateMode := strings.EqualFold(opts.Mode, "validate")
+	inputFile := file
+
+	if !isValidateMode {
+		content, readErr := os.ReadFile(file)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("reading bicepparam file %s: %w", file, readErr)
+		}
+		if readErr == nil {
+			tmpParamFile, createErr := os.CreateTemp(filepath.Dir(file), "bicep-snapshot-*.bicepparam")
+			if createErr != nil {
+				return nil, fmt.Errorf("creating temp bicepparam file: %w", createErr)
+			}
+			inputFile = tmpParamFile.Name()
+			defer func() {
+				_ = os.Remove(inputFile) //nolint:gosec // G703: temp file cleanup
+			}()
+
+			if _, writeErr := tmpParamFile.Write(content); writeErr != nil {
+				_ = tmpParamFile.Close()
+				return nil, fmt.Errorf("writing temp bicepparam file: %w", writeErr)
+			}
+			if closeErr := tmpParamFile.Close(); closeErr != nil {
+				return nil, fmt.Errorf("closing temp bicepparam file: %w", closeErr)
+			}
+		} else {
+			existingSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
+			if _, statErr := os.Lstat(existingSnapshot); statErr == nil {
+				return nil, fmt.Errorf("bicepparam file %s does not exist: %w", file, readErr)
+			}
+		}
+	}
+
+	// The snapshot output file is <inputFile-without-ext>.snapshot.json in the same directory.
+	snapshotFile := strings.TrimSuffix(inputFile, filepath.Ext(inputFile)) + ".snapshot.json"
+	if !isValidateMode {
+		defer func() {
+			//nolint:gosec // G703: temp snapshot file cleanup
+			if removeErr := os.Remove(snapshotFile); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, removeErr)
+			}
+		}()
+	}
+
+	args := []string{"snapshot", inputFile}
 	if opts.Mode != "" {
 		args = append(args, "--mode", opts.Mode)
 	}
@@ -539,20 +594,13 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		args = append(args, "--deployment-name", opts.DeploymentName)
 	}
 
-	if _, err := cli.runCommand(ctx, nil, args...); err != nil {
+	if _, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
 		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
 	}
-
-	// The snapshot output file is <file-without-ext>.snapshot.json in the same directory.
-	snapshotFile := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 
 	data, err := os.ReadFile(snapshotFile)
 	if err != nil {
 		return nil, fmt.Errorf("reading snapshot file %s: %w", snapshotFile, err)
-	}
-
-	if err := os.Remove(snapshotFile); err != nil {
-		log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)
 	}
 
 	return data, nil

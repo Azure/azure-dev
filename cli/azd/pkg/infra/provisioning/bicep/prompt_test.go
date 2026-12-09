@@ -320,9 +320,18 @@ func TestPromptForParametersLocation(t *testing.T) {
 	require.Equal(t, "westus", value)
 }
 
-type mockCurrentPrincipal struct{}
+type mockCurrentPrincipal struct {
+	id  string
+	err error
+}
 
 func (m *mockCurrentPrincipal) CurrentPrincipalId(_ context.Context) (string, error) {
+	if m.err != nil {
+		return "", m.err
+	}
+	if m.id != "" {
+		return m.id, nil
+	}
 	return "11111111-1111-1111-1111-111111111111", nil
 }
 

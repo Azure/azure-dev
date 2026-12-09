@@ -77,6 +77,30 @@ func LocalClientRouteSelected(route string) foundryTelemetry.Event {
 	require.Equal(t, []string{"route"}, usageKeys(usages))
 }
 
+func TestScanValidatesSharedFoundryEventKeys(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeExtensionSource(t, root, "contoso.agent/internal/telemetry/events.go", `package telemetry
+
+import foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
+
+const routeAttribute = "route"
+
+var _ = foundryTelemetry.Event{Attributes: map[string]string{routeAttribute: "inspector"}}
+
+func report(dynamic string) foundryTelemetry.Event {
+	return foundryTelemetry.Event{Attributes: map[string]string{dynamic: "value"}}
+}
+`)
+
+	usages, diagnostics := scanExtensionTelemetry(root)
+
+	require.Equal(t, []string{"route"}, usageKeys(usages))
+	require.Len(t, diagnostics, 1)
+	require.Contains(t, diagnostics[0], "must be a string literal or same-package constant")
+}
+
 // The payload-literal approach discovers keys regardless of the file name: a
 // payload built in run.go is scanned exactly like one in telemetry.go.
 func TestScanFindsPayloadsInAnyFile(t *testing.T) {

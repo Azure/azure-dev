@@ -11,6 +11,16 @@ import (
 	"github.com/azure/azure-dev/cli/shared/foundry/ferrors"
 )
 
+type rootExtra struct{}
+
+func buildRootExtra(_, _ string) rootExtra {
+	return rootExtra{}
+}
+
+func (r *Root) relWithinOpenedRoot(_ string) (string, bool) {
+	return "", false
+}
+
 func platformSupported() bool {
 	return false
 }

@@ -12,6 +12,22 @@ import (
 	"syscall"
 )
 
+type rootExtra struct{}
+
+func buildRootExtra(_, _ string) rootExtra {
+	return rootExtra{}
+}
+
+func (r *Root) relWithinOpenedRoot(cleaned string) (string, bool) {
+	if rel, ok := relWithinRoot(r.lexicalRoot, cleaned); ok {
+		return rel, true
+	}
+	if r.realRoot != r.lexicalRoot {
+		return relWithinRoot(r.realRoot, cleaned)
+	}
+	return "", false
+}
+
 func platformSupported() bool {
 	return true
 }

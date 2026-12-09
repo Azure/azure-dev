@@ -57,6 +57,7 @@ type containedPath struct {
 type Root struct {
 	lexicalRoot string
 	realRoot    string
+	extra       rootExtra
 	osRoot      *os.Root
 
 	closeOnce sync.Once
@@ -124,6 +125,7 @@ func Open(projectRoot string) (*Root, error) {
 	return &Root{
 		lexicalRoot:       lexicalRoot,
 		realRoot:          realRoot,
+		extra:             buildRootExtra(lexicalRoot, realRoot),
 		osRoot:            osRoot,
 		maxDepth:          defaultMaxRefDepth,
 		maxFileBytes:      defaultMaxFileBytes,
@@ -315,10 +317,7 @@ func (r *Root) containPath(rawPath, baseRelDir, label string) (containedPath, er
 	var relOS string
 	if filepath.IsAbs(trimmed) {
 		cleaned := filepath.Clean(trimmed)
-		rel, ok := relWithinRoot(r.lexicalRoot, cleaned)
-		if !ok && r.realRoot != r.lexicalRoot {
-			rel, ok = relWithinRoot(r.realRoot, cleaned)
-		}
+		rel, ok := r.relWithinOpenedRoot(cleaned)
 		if !ok {
 			return containedPath{}, ferrors.InvalidFileRefValidation(
 				fmt.Sprintf("%s must stay within the project root", label),

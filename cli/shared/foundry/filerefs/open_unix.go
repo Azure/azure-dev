@@ -32,8 +32,8 @@ func platformSupported() bool {
 	return true
 }
 
-func normalizeRootInput(p string) string {
-	return p
+func normalizeRootInput(p string) (string, error) {
+	return p, nil
 }
 
 func openHandleConfinedRoot(lexicalRoot string) (*os.Root, string, error) {

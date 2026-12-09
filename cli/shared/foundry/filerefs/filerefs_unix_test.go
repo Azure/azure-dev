@@ -27,7 +27,7 @@ func TestUnix_FIFORejectedWithoutHanging(t *testing.T) {
 	require.NoError(t, err)
 	defer root.Close()
 
-	runWithTimeout := func(name string, fn func() error) {
+	runWithTimeout := func(name, wantSubstr string, fn func() error) {
 		t.Helper()
 		done := make(chan error, 1)
 		go func() {
@@ -35,7 +35,7 @@ func TestUnix_FIFORejectedWithoutHanging(t *testing.T) {
 		}()
 		select {
 		case err := <-done:
-			requireInvalidFileRef(t, err, "")
+			requireInvalidFileRef(t, err, wantSubstr)
 			assert.NotContains(t, err.Error(), dir)
 		case <-time.After(2 * time.Second):
 			t.Fatalf("%s hung opening FIFO instead of failing promptly", name)
@@ -43,36 +43,24 @@ func TestUnix_FIFORejectedWithoutHanging(t *testing.T) {
 	}
 
 	// FIFO passed as projectRoot to Open must also fail promptly as not a directory.
-	runWithTimeout("Open(FIFO)", func() error {
+	runWithTimeout("Open(FIFO)", "not a directory", func() error {
 		r, openErr := Open(fifoPath)
 		if r != nil {
 			_ = r.Close()
 		}
-		if openErr != nil {
-			assert.Contains(t, openErr.Error(), "not a directory")
-		}
 		return openErr
 	})
 
-	runWithTimeout("ReadFile", func() error {
+	runWithTimeout("ReadFile", "regular file", func() error {
 		_, _, readErr := root.ReadFile("./pipe.yaml")
-		if readErr != nil {
-			assert.Contains(t, readErr.Error(), "regular file")
-		}
 		return readErr
 	})
-	runWithTimeout("LoadDocument", func() error {
+	runWithTimeout("LoadDocument", "regular file", func() error {
 		_, loadErr := root.LoadDocument("./pipe.yaml")
-		if loadErr != nil {
-			assert.Contains(t, loadErr.Error(), "regular file")
-		}
 		return loadErr
 	})
-	runWithTimeout("Resolve", func() error {
+	runWithTimeout("Resolve", "regular file", func() error {
 		_, resErr := root.Resolve(map[string]any{"$ref": "./pipe.yaml"})
-		if resErr != nil {
-			assert.Contains(t, resErr.Error(), "regular file")
-		}
 		return resErr
 	})
 }

@@ -108,7 +108,12 @@ func Open(projectRoot string) (*Root, error) {
 		)
 	}
 
-	absRoot, err := filepath.Abs(normalizeRootInput(trimmed))
+	normalizedRoot, err := normalizeRootInput(trimmed)
+	if err != nil {
+		return nil, err
+	}
+
+	absRoot, err := filepath.Abs(normalizedRoot)
 	if err != nil {
 		return nil, ferrors.InvalidFileRefValidation(
 			"project root path is invalid",

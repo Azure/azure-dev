@@ -6,6 +6,7 @@
 package filerefs
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -170,4 +171,99 @@ func TestWindows_Short83PathEndToEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "agents/a.yaml", relPath)
 	}
+}
+
+func TestWindows_VerbatimRootPrefixValidation(t *testing.T) {
+	valid := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "DOS absolute", in: `\\?\C:\workspace\project`, want: `C:\workspace\project`},
+		{name: "lowercase drive", in: `\\?\c:\workspace\project`, want: `c:\workspace\project`},
+		{name: "DOS drive root", in: `\\?\C:\`, want: `C:\`},
+		{name: "UNC share root", in: `\\?\UNC\server\share`, want: `\\server\share`},
+		{name: "lowercase UNC subdir", in: `\\?\unc\server\share\project`, want: `\\server\share\project`},
+	}
+	for _, tc := range valid {
+		t.Run("strip/"+tc.name, func(t *testing.T) {
+			got, ok := stripWindowsVerbatimPrefix(tc.in)
+			assert.True(t, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	notStripped := []struct {
+		name string
+		in   string
+	}{
+		{name: "volume GUID", in: `\\?\Volume{12345678-1234-1234-1234-1234567890ab}\project`},
+		{name: "GLOBALROOT", in: `\\?\GLOBALROOT\Device\HarddiskVolume1\project`},
+		{name: "drive-relative under verbatim", in: `\\?\C:relative`},
+		{name: "bare drive volume device", in: `\\?\C:`},
+		{name: "forward slash after drive", in: `\\?\C:/project`},
+		{name: "empty UNC", in: `\\?\UNC\`},
+		{name: "UNC missing share", in: `\\?\UNC\server`},
+		{name: "UNC empty share", in: `\\?\UNC\server\`},
+		{name: "UNC empty server", in: `\\?\UNC\\share`},
+		{name: "UNC dot server device spoof", in: `\\?\UNC\.\PhysicalDrive0`},
+		{name: "UNC question server device spoof", in: `\\?\UNC\?\Volume{1234}`},
+		{name: "UNC slash in share", in: `\\?\UNC\server\share/sub`},
+		{name: "bare verbatim prefix", in: `\\?\`},
+		{name: "Win32 device prefix", in: `\\.\C:\project`},
+		{name: "NT namespace prefix", in: `\??\C:\project`},
+		{name: "ordinary DOS path", in: `C:\project`},
+	}
+	for _, tc := range notStripped {
+		t.Run("no-strip/"+tc.name, func(t *testing.T) {
+			got, ok := stripWindowsVerbatimPrefix(tc.in)
+			assert.False(t, ok)
+			assert.Empty(t, got)
+		})
+	}
+
+	// End-to-end: even when matching relative directories exist under the current working directory,
+	// non-DOS verbatim and device-namespace project roots must be rejected instead of resolving to cwd.
+	workDir := t.TempDir()
+	volumeRel := `Volume{12345678-1234-1234-1234-1234567890ab}\project`
+	globalRootRel := `GLOBALROOT\project`
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, volumeRel), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, globalRootRel), 0o700))
+	writeTextFixture(t, workDir, "agents/a.yaml", "name: ok\n")
+	t.Chdir(workDir)
+
+	rejectedRoots := []struct {
+		name string
+		path string
+	}{
+		{name: "verbatim volume GUID matching cwd subdir", path: `\\?\` + volumeRel},
+		{name: "verbatim GLOBALROOT matching cwd subdir", path: `\\?\` + globalRootRel},
+		{name: "verbatim drive-relative", path: `\\?\C:relative`},
+		{name: "verbatim bare drive", path: `\\?\C:`},
+		{name: "verbatim malformed UNC", path: `\\?\UNC\server`},
+		{name: "verbatim UNC device spoof", path: `\\?\UNC\.\share`},
+		{name: "Win32 device prefix", path: `\\.\` + workDir},
+		{name: "NT namespace prefix", path: `\??\` + workDir},
+		{name: "slash verbatim prefix", path: `//?/` + filepath.ToSlash(workDir)},
+	}
+	for _, tc := range rejectedRoots {
+		t.Run("open-reject/"+tc.name, func(t *testing.T) {
+			root, err := Open(tc.path)
+			if root != nil {
+				_ = root.Close()
+			}
+			requireInvalidFileRef(t, err, "Windows device")
+			assert.NotContains(t, err.Error(), workDir)
+			assert.NotContains(t, err.Error(), "Volume{")
+			assert.NotContains(t, err.Error(), "GLOBALROOT")
+		})
+	}
+
+	// Valid verbatim DOS path still opens and reads normally.
+	root, err := Open(`\\?\` + workDir)
+	require.NoError(t, err)
+	defer root.Close()
+	got, err := root.Resolve(map[string]any{"$ref": "./agents/a.yaml"})
+	require.NoError(t, err)
+	assert.Equal(t, "ok", got["name"])
 }

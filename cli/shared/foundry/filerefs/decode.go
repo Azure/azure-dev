@@ -97,7 +97,14 @@ func decodeSingleObject(
 	if remainingNodes != nil {
 		budget = *remainingNodes
 	}
-	if err := validateYAMLNode(rootNode, 0, &budget, displayPath, fileLabel); err != nil {
+	if err := validateYAMLNode(
+		rootNode,
+		0,
+		&budget,
+		make(map[*yaml.Node]struct{}),
+		displayPath,
+		fileLabel,
+	); err != nil {
 		return nil, err
 	}
 	if remainingNodes != nil {
@@ -119,12 +126,13 @@ func decodeSingleObject(
 	return out, nil
 }
 
-// validateYAMLNode bounds nesting depth, expanded node count (including aliases), and duplicate
-// scalar mapping keys in linear time before yaml/v3 decodes into Go maps.
+// validateYAMLNode bounds nesting depth, expanded node count (including aliases), cyclic YAML
+// aliases, and duplicate scalar mapping keys in linear time before yaml/v3 decodes into Go maps.
 func validateYAMLNode(
 	node *yaml.Node,
 	depth int,
 	remainingNodes *int,
+	activeAliases map[*yaml.Node]struct{},
 	displayPath string,
 	fileLabel string,
 ) error {
@@ -150,10 +158,32 @@ func validateYAMLNode(
 		)
 	}
 
+	if node.Anchor != "" {
+		if _, active := activeAliases[node]; active {
+			return cyclicYAMLAliasError(displayPath, fileLabel)
+		}
+		activeAliases[node] = struct{}{}
+		defer delete(activeAliases, node)
+	}
+
 	switch node.Kind {
 	case yaml.AliasNode:
 		if node.Alias != nil {
-			return validateYAMLNode(node.Alias, depth+1, remainingNodes, displayPath, fileLabel)
+			if _, active := activeAliases[node.Alias]; active {
+				return cyclicYAMLAliasError(displayPath, fileLabel)
+			}
+			if node.Alias.Anchor == "" {
+				activeAliases[node.Alias] = struct{}{}
+				defer delete(activeAliases, node.Alias)
+			}
+			return validateYAMLNode(
+				node.Alias,
+				depth+1,
+				remainingNodes,
+				activeAliases,
+				displayPath,
+				fileLabel,
+			)
 		}
 		return nil
 	case yaml.MappingNode:
@@ -181,17 +211,38 @@ func validateYAMLNode(
 				}
 				seen[k] = struct{}{}
 			}
-			if err := validateYAMLNode(keyNode, depth+1, remainingNodes, displayPath, fileLabel); err != nil {
+			if err := validateYAMLNode(
+				keyNode,
+				depth+1,
+				remainingNodes,
+				activeAliases,
+				displayPath,
+				fileLabel,
+			); err != nil {
 				return err
 			}
-			if err := validateYAMLNode(valNode, depth+1, remainingNodes, displayPath, fileLabel); err != nil {
+			if err := validateYAMLNode(
+				valNode,
+				depth+1,
+				remainingNodes,
+				activeAliases,
+				displayPath,
+				fileLabel,
+			); err != nil {
 				return err
 			}
 		}
 		return nil
 	case yaml.SequenceNode:
 		for _, child := range node.Content {
-			if err := validateYAMLNode(child, depth+1, remainingNodes, displayPath, fileLabel); err != nil {
+			if err := validateYAMLNode(
+				child,
+				depth+1,
+				remainingNodes,
+				activeAliases,
+				displayPath,
+				fileLabel,
+			); err != nil {
 				return err
 			}
 		}
@@ -199,6 +250,13 @@ func validateYAMLNode(
 	default:
 		return nil
 	}
+}
+
+func cyclicYAMLAliasError(displayPath, fileLabel string) *ferrors.Error {
+	return ferrors.InvalidFileRefValidation(
+		fmt.Sprintf("%s %q contains a cyclic YAML alias", fileLabel, displayPath),
+		"Remove the circular YAML alias reference in the referenced file.",
+	)
 }
 
 func formatYAMLLineSuffix(err error) string {

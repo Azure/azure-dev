@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/azure/azure-dev/cli/shared/foundry/ferrors"
 	"golang.org/x/sys/windows"
 )
 
@@ -137,7 +138,14 @@ func queryWindowsPath(
 			return "", nil
 		}
 		if int(n) < len(buf) {
-			return stripWindowsVerbatimPrefix(windows.UTF16ToString(buf[:n])), nil
+			raw := windows.UTF16ToString(buf[:n])
+			if stripped, ok := stripWindowsVerbatimPrefix(raw); ok {
+				return stripped, nil
+			}
+			if isWindowsDevicePrefix(raw) {
+				return "", nil
+			}
+			return raw, nil
 		}
 		if n > 1<<16 {
 			return "", windows.ERROR_BUFFER_OVERFLOW
@@ -167,19 +175,48 @@ func platformSupported() bool {
 	return true
 }
 
-func normalizeRootInput(p string) string {
-	return stripWindowsVerbatimPrefix(p)
+func normalizeRootInput(p string) (string, error) {
+	if stripped, ok := stripWindowsVerbatimPrefix(p); ok {
+		return stripped, nil
+	}
+	if isWindowsDevicePrefix(p) {
+		return "", ferrors.InvalidFileRefValidation(
+			"project root uses an unsupported Windows device or namespace prefix",
+			"Provide a local directory path or verbatim DOS/UNC directory path as the project root.",
+		)
+	}
+	return p, nil
 }
 
-func stripWindowsVerbatimPrefix(p string) string {
-	switch {
-	case len(p) >= len(`\\?\UNC\`) && strings.EqualFold(p[:len(`\\?\UNC\`)], `\\?\UNC\`):
-		return `\\` + p[len(`\\?\UNC\`):]
-	case strings.HasPrefix(p, `\\?\`):
-		return p[len(`\\?\`):]
-	default:
-		return p
+func stripWindowsVerbatimPrefix(p string) (string, bool) {
+	const (
+		verbatimPrefix    = `\\?\`
+		verbatimUNCPrefix = `\\?\UNC\`
+	)
+	if len(p) >= len(verbatimUNCPrefix) && strings.EqualFold(p[:len(verbatimUNCPrefix)], verbatimUNCPrefix) {
+		rest := p[len(verbatimUNCPrefix):]
+		server, afterServer, hasSep := strings.Cut(rest, `\`)
+		share, _, _ := strings.Cut(afterServer, `\`)
+		if hasSep &&
+			server != "" && server != "." && server != ".." && server != "?" &&
+			share != "" && share != "." && share != ".." &&
+			!strings.ContainsRune(server, '/') && !strings.ContainsRune(share, '/') {
+			return `\\` + rest, true
+		}
+		return "", false
 	}
+	if strings.HasPrefix(p, verbatimPrefix) {
+		rest := p[len(verbatimPrefix):]
+		if len(rest) >= 3 && isASCIILetter(rest[0]) && rest[1] == ':' && rest[2] == '\\' {
+			return rest, true
+		}
+		return "", false
+	}
+	return "", false
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 func openHandleConfinedRoot(lexicalRoot string) (*os.Root, string, error) {
@@ -250,7 +287,12 @@ func finalPathFromFile(file *os.File) (string, error) {
 				return
 			}
 			if int(n) < len(buf) {
-				resolved = stripWindowsVerbatimPrefix(windows.UTF16ToString(buf[:n]))
+				raw := windows.UTF16ToString(buf[:n])
+				if stripped, ok := stripWindowsVerbatimPrefix(raw); ok {
+					resolved = stripped
+				} else if !isWindowsDevicePrefix(raw) {
+					resolved = raw
+				}
 				return
 			}
 			if n > 1<<16 {

@@ -62,6 +62,13 @@ func requireInvalidFileRefInternal(t *testing.T, err error, substr string) *ferr
 	return ferr
 }
 
+func requireType[T any](t *testing.T, v any) T {
+	t.Helper()
+	typed, ok := v.(T)
+	require.True(t, ok, "expected %T, got %T (%#v)", *new(T), v, v)
+	return typed
+}
+
 func TestResolve_NilAndInlineWithEmptyRoot(t *testing.T) {
 	gotNil, err := Resolve(nil, "")
 	require.NoError(t, err)
@@ -101,8 +108,9 @@ agents:
 
 		// Mutating the resolved result must not alias the caller's input map.
 		got["endpoint"] = "mutated"
-		gotAgents := got["agents"].([]any)
-		gotAgents[0].(map[string]any)["name"] = "mutated"
+		gotAgents := requireType[[]any](t, got["agents"])
+		require.NotEmpty(t, gotAgents)
+		requireType[map[string]any](t, gotAgents[0])["name"] = "mutated"
 		assert.Equal(t, want, cfg)
 	}
 }
@@ -353,8 +361,9 @@ skills:
 
 	assert.Equal(t, "./stay-as-written.json", got["inlineSource"])
 
-	evals := got["evaluators"].([]any)
-	eval0 := evals[0].(map[string]any)
+	evals := requireType[[]any](t, got["evaluators"])
+	require.Len(t, evals, 1)
+	eval0 := requireType[map[string]any](t, evals[0])
 	assert.Equal(t, "src/quality", eval0["project"])
 	assert.Equal(t, "prompts/quality.TXT", eval0["instructions"])
 	assert.Equal(t, "a/b/rubric.json", eval0["source"])
@@ -362,10 +371,11 @@ skills:
 	assert.Equal(t, "../outside.md", eval0["parentOut"])
 	assert.Equal(t, "./keep-me.json", eval0["untouched"])
 
-	skills := got["skills"].([]any)
-	prose := skills[0].(map[string]any)
+	skills := requireType[[]any](t, got["skills"])
+	require.Len(t, skills, 2)
+	prose := requireType[map[string]any](t, skills[0])
 	assert.Contains(t, prose["instructions"], "Review the code carefully.")
-	oneLine := skills[1].(map[string]any)
+	oneLine := requireType[map[string]any](t, skills[1])
 	assert.Equal(t, "Keep responses brief and accurate.", oneLine["instructions"])
 }
 
@@ -406,8 +416,10 @@ project: ./src/root
 	// Mutate every container returned by Raw(), including nested map[string]any,
 	// map[any]any, and []any, and verify the Document remains unchanged.
 	raw1["name"] = "tampered"
-	raw1["nested"].(map[string]any)["$ref"] = "./tampered.yaml"
-	raw1["items"].([]any)[0].(map[string]any)["label"] = "tampered"
+	requireType[map[string]any](t, raw1["nested"])["$ref"] = "./tampered.yaml"
+	raw1Items := requireType[[]any](t, raw1["items"])
+	require.NotEmpty(t, raw1Items)
+	requireType[map[string]any](t, raw1Items[0])["label"] = "tampered"
 	switch nonStr := raw1["nonStringMap"].(type) {
 	case map[any]any:
 		nonStr[1] = "tampered"
@@ -419,19 +431,21 @@ project: ./src/root
 
 	raw2 := doc.Raw()
 	assert.Equal(t, "entry", raw2["name"])
-	assert.Equal(t, "../shared/base.yaml", raw2["nested"].(map[string]any)["$ref"])
-	assert.Equal(t, "one", raw2["items"].([]any)[0].(map[string]any)["label"])
+	assert.Equal(t, "../shared/base.yaml", requireType[map[string]any](t, raw2["nested"])["$ref"])
+	raw2Items := requireType[[]any](t, raw2["items"])
+	require.NotEmpty(t, raw2Items)
+	assert.Equal(t, "one", requireType[map[string]any](t, raw2Items[0])["label"])
 
 	resolvedDefault, err := doc.Resolve()
 	require.NoError(t, err)
 	assert.Equal(t, "src/entry", resolvedDefault["project"])
 	assert.Equal(t, "./entry.json", resolvedDefault["source"])
-	assert.Equal(t, "./base.json", resolvedDefault["nested"].(map[string]any)["source"])
+	assert.Equal(t, "./base.json", requireType[map[string]any](t, resolvedDefault["nested"])["source"])
 
 	resolvedWithSource, err := doc.Resolve(WithPathKeys("source"))
 	require.NoError(t, err)
 	assert.Equal(t, "agents/entry.json", resolvedWithSource["source"])
-	assert.Equal(t, "shared/base.json", resolvedWithSource["nested"].(map[string]any)["source"])
+	assert.Equal(t, "shared/base.json", requireType[map[string]any](t, resolvedWithSource["nested"])["source"])
 
 	// Root-level documents leave inline paths anchored at the root unchanged.
 	rootDoc, err := root.LoadDocument("root-doc.yaml")
@@ -485,7 +499,7 @@ nested:
 		},
 	}, dir, WithPathKeys("blankProject"))
 	require.NoError(t, err)
-	item := got["item"].(map[string]any)
+	item := requireType[map[string]any](t, got["item"])
 	assert.Equal(t, "overridden", item["name"])
 	assert.Equal(t, "src/base", item["project"])
 	assert.Equal(t, "  https://example.com/guide.md  ", item["instructions"])
@@ -499,10 +513,10 @@ nested:
 	// Non-$ref map[any]any resolves nested $ref children and rebases string path keys.
 	mixedGot, err := Resolve(map[string]any{"$ref": "./agents/mixed-nonref.yaml"}, dir)
 	require.NoError(t, err)
-	nested := mixedGot["nested"].(map[any]any)
+	nested := requireType[map[any]any](t, mixedGot["nested"])
 	assert.Equal(t, "alpha", nested[1])
 	assert.Equal(t, "src/from-mixed", nested["project"])
-	assert.Equal(t, "base", nested["child"].(map[string]any)["name"])
+	assert.Equal(t, "base", requireType[map[string]any](t, nested["child"])["name"])
 }
 
 func TestReadFile_PreservesRawBytesAndUTF8BOM(t *testing.T) {

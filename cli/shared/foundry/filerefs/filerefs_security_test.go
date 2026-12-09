@@ -618,6 +618,77 @@ func TestBudgets_MaxDepthDiamondFanoutFileSizeAndAggregateBytes(t *testing.T) {
 		requireInvalidFileRef(t, err, "complexity budget")
 	})
 
+	t.Run("cyclic YAML aliases fail immediately without echoing anchor names while DAG reuse succeeds", func(t *testing.T) {
+		dir := t.TempDir()
+
+		cyclicCases := []struct {
+			name        string
+			content     string
+			forbidTexts []string
+		}{
+			{
+				name:        "direct sequence self-alias",
+				content:     "a: &secret_seq_anchor [*secret_seq_anchor]\n",
+				forbidTexts: []string{"secret_seq_anchor"},
+			},
+			{
+				name:        "direct mapping self-alias",
+				content:     "a: &secret_map_anchor\n  self: *secret_map_anchor\n",
+				forbidTexts: []string{"secret_map_anchor"},
+			},
+			{
+				name:        "mutual alias cycle",
+				content:     "a: &secret_a\n  b: &secret_b\n    back: *secret_a\n",
+				forbidTexts: []string{"secret_a", "secret_b"},
+			},
+			{
+				name:        "merge key self-alias",
+				content:     "a: &secret_merge\n  <<: *secret_merge\n",
+				forbidTexts: []string{"secret_merge"},
+			},
+			{
+				name:        "root anchor self-alias",
+				content:     "&secret_root\nself: *secret_root\n",
+				forbidTexts: []string{"secret_root"},
+			},
+		}
+
+		for _, tc := range cyclicCases {
+			t.Run(tc.name, func(t *testing.T) {
+				fileName := strings.ReplaceAll(tc.name, " ", "-") + ".yaml"
+				writeTextFixture(t, dir, fileName, tc.content)
+
+				_, err := Resolve(map[string]any{"$ref": "./" + fileName}, dir)
+				requireInvalidFileRef(t, err, "cyclic YAML alias")
+				assert.NotContains(t, err.Error(), "nesting depth")
+				assert.NotContains(t, err.Error(), dir)
+				for _, forbidden := range tc.forbidTexts {
+					assert.NotContains(t, err.Error(), forbidden)
+				}
+			})
+		}
+
+		// Valid acyclic DAG reuse across sibling and nested anchors must still succeed.
+		writeTextFixture(t, dir, "dag.yaml", `
+base: &base
+  x: 1
+mid: &mid
+  p: *base
+  q: *base
+top:
+  one: *mid
+  two: *mid
+`)
+		got, err := Resolve(map[string]any{"$ref": "./dag.yaml"}, dir)
+		require.NoError(t, err)
+		top := requireType[map[string]any](t, got["top"])
+		assert.Equal(t, map[string]any{
+			"p": map[string]any{"x": 1},
+			"q": map[string]any{"x": 1},
+		}, top["one"])
+		assert.Equal(t, top["one"], top["two"])
+	})
+
 	t.Run("diamond DAG fanout stops at maxResolvedRefs", func(t *testing.T) {
 		dir := t.TempDir()
 		writeTextFixture(t, dir, "l9.yaml", "v: 1\n")

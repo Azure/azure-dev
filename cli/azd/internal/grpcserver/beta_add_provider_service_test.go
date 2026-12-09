@@ -23,6 +23,158 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 )
 
+func TestAddProviderRequiresCapability(t *testing.T) {
+	// The extension is installed and authenticated, but it only advertises infrastructure generation.
+	extension := generationExtension()
+	manager := newStreamTestExtensionManager(t, extension)
+	registry := NewAddProviderRegistry()
+	service := &addProviderService{registry: registry, getInstalled: manager.GetInstalled}
+	stream := newRegisterStream(
+		extensionClaimsContext(t.Context(), extension.Id),
+		addProviderRegistration(&v1beta.RegisterAddProviderRequest{}),
+	)
+
+	err := service.Stream(stream)
+
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	require.Nil(t, stream.response)
+	require.Empty(t, registry.providers)
+}
+
+func TestAddProviderStreamValidatesClaimsAndInitialReceive(t *testing.T) {
+	extension := generationExtension()
+	extension.Capabilities = append(extension.Capabilities, extensions.AddProviderCapability)
+	manager := newStreamTestExtensionManager(t, extension)
+	service := &addProviderService{registry: NewAddProviderRegistry(), getInstalled: manager.GetInstalled}
+
+	t.Run("missing claims", func(t *testing.T) {
+		stream := newFailingStream[v1beta.AddProviderMessage](t.Context(), io.EOF)
+
+		require.ErrorContains(t, service.Stream(stream), "no validated extension claims found in context")
+	})
+
+	t.Run("installed extension lookup failure", func(t *testing.T) {
+		service := &addProviderService{
+			registry: NewAddProviderRegistry(),
+			getInstalled: func(extensions.FilterOptions) (*extensions.Extension, error) {
+				return nil, errors.New("extension store unavailable")
+			},
+		}
+		ctx := extensionClaimsContext(t.Context(), extension.Id)
+		stream := newFailingStream[v1beta.AddProviderMessage](ctx, io.EOF)
+
+		require.Equal(t, codes.FailedPrecondition, status.Code(service.Stream(stream)))
+	})
+
+	t.Run("EOF before registration", func(t *testing.T) {
+		// An extension can close the stream cleanly without registering.
+		ctx := extensionClaimsContext(t.Context(), extension.Id)
+		stream := newFailingStream[v1beta.AddProviderMessage](ctx, io.EOF)
+
+		require.NoError(t, service.Stream(stream))
+	})
+
+	t.Run("receive failure before registration", func(t *testing.T) {
+		receiveErr := errors.New("stream receive failed")
+		ctx := extensionClaimsContext(t.Context(), extension.Id)
+		stream := newFailingStream[v1beta.AddProviderMessage](ctx, receiveErr)
+
+		require.ErrorIs(t, service.Stream(stream), receiveErr)
+	})
+}
+
+func TestAddProviderRejectsMalformedRegistration(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*v1beta.AddProviderMessage)
+	}{
+		{"missing correlation", func(message *v1beta.AddProviderMessage) {
+			message.RequestId = ""
+		}},
+		{"error in registration", func(message *v1beta.AddProviderMessage) {
+			message.Error = &v1beta.ExtensionError{}
+		}},
+		{"wrong payload", func(message *v1beta.AddProviderMessage) {
+			message.MessageType = &v1beta.AddProviderMessage_AddResponse{AddResponse: &v1beta.AddItemResponse{}}
+		}},
+		{"blank item ID", func(message *v1beta.AddProviderMessage) {
+			message.GetRegisterRequest().Items[1].Id = " \t"
+		}},
+		{"blank item display name", func(message *v1beta.AddProviderMessage) {
+			message.GetRegisterRequest().Items[1].DisplayName = " \t"
+		}},
+		{"duplicate item ID", func(message *v1beta.AddProviderMessage) {
+			items := message.GetRegisterRequest().Items
+			items[1].Id = items[0].Id
+		}},
+	}
+	extension := generationExtension()
+	extension.Capabilities = append(extension.Capabilities, extensions.AddProviderCapability)
+	manager := newStreamTestExtensionManager(t, extension)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := NewAddProviderRegistry()
+			service := &addProviderService{registry: registry, getInstalled: manager.GetInstalled}
+			// Keep the first item valid so we can catch a registration that leaves it behind
+			// after rejecting the second item.
+			message := addProviderRegistration(&v1beta.RegisterAddProviderRequest{
+				Items: []*v1beta.AddItem{
+					{Id: "first", DisplayName: "First"},
+					{Id: "second", DisplayName: "Second"},
+				},
+			})
+			tt.change(message)
+			stream := newRegisterStream(extensionClaimsContext(t.Context(), extension.Id), message)
+
+			err := service.Stream(stream)
+
+			require.Equal(t, codes.InvalidArgument, status.Code(err))
+			require.Nil(t, stream.response)
+			require.Empty(t, registry.providers)
+		})
+	}
+}
+
+func TestAddProviderDefaultsBlankCategoryToOther(t *testing.T) {
+	extension := generationExtension()
+	extension.Capabilities = append(extension.Capabilities, extensions.AddProviderCapability)
+	manager := newStreamTestExtensionManager(t, extension)
+	registry := NewAddProviderRegistry()
+	service := &addProviderService{registry: registry, getInstalled: manager.GetInstalled}
+	stream := &addProviderRegistrationStream{
+		registerStream: newRegisterStream(
+			extensionClaimsContext(t.Context(), extension.Id),
+			addProviderRegistration(&v1beta.RegisterAddProviderRequest{
+				Category: " \t",
+				Items:    []*v1beta.AddItem{{Id: "resource", DisplayName: "Resource"}},
+			}),
+		),
+		registry: registry,
+	}
+
+	require.NoError(t, service.Stream(stream))
+
+	require.NotNil(t, stream.response.GetRegisterResponse())
+	require.Len(t, stream.itemsAtAck, 1)
+	require.Equal(t, "Other", stream.itemsAtAck[0].Category)
+}
+
+// addProviderRegistrationStream lets the test see what azd put in the registry
+// before the stream closes and the server unregisters the provider.
+type addProviderRegistrationStream struct {
+	// registerStream supplies the registration request and records the acknowledgment.
+	*registerStream[v1beta.AddProviderMessage]
+	// registry is the same registry the server writes to.
+	registry *AddProviderRegistry
+	// itemsAtAck holds the menu items just before the acknowledgment is sent.
+	itemsAtAck []AddProviderItem
+}
+
+func (s *addProviderRegistrationStream) Send(response *v1beta.AddProviderMessage) error {
+	s.itemsAtAck = s.registry.Items()
+	return s.registerStream.Send(response)
+}
+
 func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -156,10 +308,14 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 
 func sendRegistration(t *testing.T, stream v1beta.AddProviderService_StreamClient) {
 	t.Helper()
-	require.NoError(t, stream.Send(&v1beta.AddProviderMessage{
+	require.NoError(t, stream.Send(addProviderRegistration(&v1beta.RegisterAddProviderRequest{})))
+}
+
+func addProviderRegistration(request *v1beta.RegisterAddProviderRequest) *v1beta.AddProviderMessage {
+	return &v1beta.AddProviderMessage{
 		RequestId: "registration",
 		MessageType: &v1beta.AddProviderMessage_RegisterRequest{
-			RegisterRequest: &v1beta.RegisterAddProviderRequest{},
+			RegisterRequest: request,
 		},
-	}))
+	}
 }

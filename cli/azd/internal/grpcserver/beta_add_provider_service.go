@@ -252,6 +252,9 @@ func (p *addProvider) run(ctx context.Context, request *v1beta.AddItemRequest) e
 	})
 	if err != nil {
 		if grpcbroker.IsCancellationUnacknowledged(err) {
+			// Without a cancellation acknowledgment, the extension's Add handler may still be running.
+			// azd closes the Add stream and doesn't expect the extension to reopen it and register
+			// again during this command. azd cleans up the extension listener when the command ends.
 			p.abort()
 		}
 		return extensions.WrapInvocationError(err, p.extension.Id, p.extension.Version, "")

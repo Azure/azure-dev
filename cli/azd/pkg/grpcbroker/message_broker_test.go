@@ -448,6 +448,47 @@ func TestSendAndWait_PreCanceledContextDoesNotSend(t *testing.T) {
 	}
 }
 
+func TestSendRequest_CloseBeforeQueuedSendSkipsDispatch(t *testing.T) {
+	tests := []struct {
+		name        string
+		closeBroker bool
+		wantErr     error
+	}{
+		{name: "broker closed", closeBroker: true, wantErr: errMessageBrokerClosed},
+		{name: "context canceled", wantErr: context.Canceled},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sim := NewSimulatedBidiStream()
+			defer sim.Close()
+			broker := NewMessageBroker(sim.ClientStream(), &SimpleMessageEnvelope{}, "client", nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			request := &TestMessage{RequestId: "request", InnerMsg: &TestRequest{Value: "queued"}}
+
+			// Block the send until cancellation or broker closure has taken effect.
+			broker.sendMu.Lock()
+			started := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				close(started)
+				done <- broker.sendRequest(ctx, request)
+			}()
+			<-started
+			if tt.closeBroker {
+				broker.Close()
+			} else {
+				cancel()
+			}
+			broker.sendMu.Unlock()
+
+			require.ErrorIs(t, <-done, tt.wantErr)
+			require.Empty(t, sim.clientToServer)
+		})
+	}
+}
+
 // TestEndToEnd_ClientSendsServerResponds tests full bidirectional flow
 func TestEndToEnd_ClientSendsServerResponds(t *testing.T) {
 	sim := NewSimulatedBidiStream()

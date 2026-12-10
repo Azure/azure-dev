@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/syncmap"
@@ -283,7 +284,7 @@ type MessageBroker[TMessage any] struct {
 	sendMu          sync.Mutex                                     // Protects concurrent stream.Send() calls
 	stateMu         sync.Mutex                                     // Protects active requests and broker closure
 	active          map[string]map[*activeRequest]struct{}
-	closed          bool
+	closed          atomic.Bool // Set under stateMu, read lock-free by the send path
 	closeOnce       sync.Once
 	closedCh        chan struct{}
 
@@ -351,7 +352,7 @@ func (mb *MessageBroker[TMessage]) registerResponseWaiter(
 ) error {
 	for {
 		mb.stateMu.Lock()
-		if mb.closed {
+		if mb.closed.Load() {
 			mb.stateMu.Unlock()
 			return errMessageBrokerClosed
 		}
@@ -525,9 +526,7 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 	// Send request in goroutine to ensure we're waiting before response arrives
 	errCh := make(chan error, 1)
 	go func() {
-		mb.sendMu.Lock()
-		defer mb.sendMu.Unlock()
-		errCh <- mb.stream.Send(msg)
+		errCh <- mb.sendRequest(ctx, msg)
 	}()
 
 	requestSent := false
@@ -664,9 +663,7 @@ func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 	mb.logger.Printf("[%s] [RequestId=%s] Sending request, MessageType=%v", mb.name, requestId, msgType)
 	errCh := make(chan error, 1)
 	go func() {
-		mb.sendMu.Lock()
-		defer mb.sendMu.Unlock()
-		errCh <- mb.stream.Send(msg)
+		errCh <- mb.sendRequest(ctx, msg)
 	}()
 
 	requestSent := false
@@ -873,6 +870,23 @@ func (mb *MessageBroker[TMessage]) sendCancellationMessage(
 	return nil
 }
 
+func (mb *MessageBroker[TMessage]) sendRequest(ctx context.Context, msg *TMessage) error {
+	mb.sendMu.Lock()
+	defer mb.sendMu.Unlock()
+
+	// Recheck after acquiring sendMu so a request that queued behind another send
+	// doesn't go out after the caller canceled or the broker closed.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if mb.closed.Load() {
+		return errMessageBrokerClosed
+	}
+
+	return mb.stream.Send(msg)
+}
+
 func (mb *MessageBroker[TMessage]) createCancellationMessage(
 	ctx context.Context,
 	request *TMessage,
@@ -1063,7 +1077,7 @@ func (mb *MessageBroker[TMessage]) startHandlerRequest(
 	msgType reflect.Type,
 ) {
 	mb.stateMu.Lock()
-	if mb.closed {
+	if mb.closed.Load() {
 		mb.stateMu.Unlock()
 		return
 	}
@@ -1308,7 +1322,7 @@ func (mb *MessageBroker[TMessage]) Done() <-chan struct{} {
 func (mb *MessageBroker[TMessage]) Close() {
 	mb.closeOnce.Do(func() {
 		mb.stateMu.Lock()
-		mb.closed = true
+		mb.closed.Store(true)
 
 		var activeRequests []*activeRequest
 		for requestId, requests := range mb.active {

@@ -1,4 +1,4 @@
-# Azure AI Search (Preview)
+# Azure AI Search (preview)
 
 Development scaffold for `azure.ai.search`.
 

@@ -1,4 +1,4 @@
-# Azure Developer CLI Documentation
+# Azure Developer CLI documentation
 
 > Documentation for contributors and coding agents working on the Azure Developer CLI (`azd`).
 

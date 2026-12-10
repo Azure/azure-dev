@@ -1,8 +1,8 @@
-# Building and Publishing Extensions
+# Building and publishing extensions
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-## Developer Extension
+## Developer extension
 
 The easiest way to get started building extensions is to install the `azd` Developer extension.
 
@@ -114,7 +114,7 @@ Usage: `azd x publish --repo {owner}/{name}`
 
 ---
 
-## Extension Structure Overview
+## Extension structure overview
 
 When you create a new extension using `azd x init`, it generates a directory structure with several important files:
 
@@ -137,7 +137,7 @@ Key files in the extension structure:
 
 Each supported language has a slightly different structure:
 
-### Go Extension Structure
+### Go extension structure
 ```
 ├── go.mod                  # Go module definition
 ├── go.sum                  # Go dependency checksums
@@ -145,14 +145,14 @@ Each supported language has a slightly different structure:
 └── internal/               # Internal implementation code
 ```
 
-### .NET Extension Structure
+### .NET extension structure
 ```
 ├── <ExtensionName>.csproj  # .NET project file
 ├── Program.cs              # Entry point for the extension
 └── Commands/               # Command implementations
 ```
 
-### Python Extension Structure
+### Python extension structure
 ```
 ├── pyproject.toml          # Python project configuration
 ├── requirements.txt        # Python dependencies
@@ -161,7 +161,7 @@ Each supported language has a slightly different structure:
 └── src/                    # Source code directory
 ```
 
-### JavaScript Extension Structure
+### JavaScript extension structure
 ```
 ├── package.json            # NPM package configuration
 ├── package-lock.json       # NPM dependency locks
@@ -169,7 +169,7 @@ Each supported language has a slightly different structure:
 └── src/                    # Source code directory
 ```
 
-## Version Upgrade Path
+## Version upgrade path
 
 Managing versions of your extension is an important part of the development process. Here's how to properly upgrade your extension version:
 
@@ -197,7 +197,7 @@ Managing versions of your extension is an important part of the development proc
    azd x publish --repo <owner>/<repo>
    ```
 
-### Version Compatibility
+### Version compatibility
 
 - **Major Version Changes (1.0.0 → 2.0.0)**: Indicates breaking changes
 - **Minor Version Changes (1.0.0 → 1.1.0)**: Adds new features while maintaining backward compatibility
@@ -205,7 +205,7 @@ Managing versions of your extension is an important part of the development proc
 
 When upgrading across major versions, users may need to adapt to API changes. Document these changes clearly in your `CHANGELOG.md`.
 
-## GitHub Authentication Requirements
+## GitHub authentication requirements
 
 When using the `release` and `publish` commands that interact with GitHub repositories, you'll need proper authentication:
 
@@ -227,7 +227,7 @@ export GITHUB_TOKEN=your_personal_access_token
 > [!NOTE]
 > Releases and publishing will fail without proper GitHub authentication.
 
-## Publishing Workflow
+## Publishing workflow
 
 The publishing process for `azd` extensions involves multiple steps:
 
@@ -246,7 +246,7 @@ azd x release --repo owner/repo
 azd x publish --repo owner/repo
 ```
 
-### Cross-Platform Support
+### Cross-platform support
 
 When publishing an extension, the system automatically generates binaries and packages for multiple platforms:
 - Windows (AMD64, ARM64)
@@ -259,25 +259,25 @@ This ensures your extension can be used across different operating systems and a
 
 Common issues you might encounter when developing and publishing extensions:
 
-### Build Issues
+### Build issues
 
 - **Language-Specific Dependencies**: Ensure all required dependencies for your language are installed
 - **Platform Compatibility**: Test on the platforms you're targeting
 - **Build Times**: Python extensions take significantly longer to build (~4 minutes) compared to Go (~15 seconds)
 
-### Release Issues
+### Release issues
 
 - **GitHub Authentication**: Verify your GitHub token has proper permissions
 - **Version Conflicts**: Ensure you're not trying to release a version that already exists
 - **Release Asset Size**: Large extensions may take longer to upload
 
-### Publishing Issues
+### Publishing issues
 
 - **Registry Conflicts**: Check if the extension ID already exists in the registry
 - **Permission Denied**: Verify your GitHub token has proper permissions
 - **Registry Schema Validation**: Ensure your extension manifest follows the schema
 
-## Snapshot Testing for Extensions
+## Snapshot testing for extensions
 
 Extension commands are included in CLI snapshot tests (`TestUsage` and `TestFigSpec`) to ensure they appear in help output and VS Code IntelliSense. Tests run in an **isolated environment** (temporary `AZD_CONFIG_DIR`) that installs all extensions from `registry.json`, generates snapshots, then cleans up.
 
@@ -291,21 +291,21 @@ UPDATE_SNAPSHOTS=true go test ./cmd -run TestFigSpec
 
 The [ext-registry-ci workflow](/.github/workflows/ext-registry-ci.yml) runs these tests automatically when `registry.json` is modified in a PR.
 
-## Developer Workflow
+## Developer workflow
 
 The following are the most common developer workflow for developing extensions.
 
-### Creating a new Extension
+### Creating a new extension
 
 1. Run `azd x init` to start a new extension
 
-### Developing an Extension
+### Developing an extension
 
 1. Navigate to the extension folder `azd/cli/extensions/{EXTENSION_ID}`
 1. Run `azd x watch` during development to automatically build and install local updates
 1. Run `azd x build` incrementally build & install local version
 
-### Validate, Release and Publish development extension
+### Validate, release and publish development extension
 
 1. Create a new feature branch for the extension `git checkout -b <branch-name>`
 1. Modify the extension code as needed
@@ -317,7 +317,7 @@ The following are the most common developer workflow for developing extensions.
 
 To share the forked registry with others just provide the raw github link to the `azd/cli/extensions/registry.json` file.
 
-### Validate, Release and Publish official extension
+### Validate, release and publish official extension
 
 1. Follow above steps for validating, releasing & publishing development extension
 1. Push the local changes `git push <remote> <branch-name> -u`

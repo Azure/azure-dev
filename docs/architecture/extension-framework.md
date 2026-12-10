@@ -1,4 +1,4 @@
-# Extension Framework
+# Extension framework
 
 <!-- cspell:ignore azdext -->
 
@@ -92,7 +92,7 @@ Extensions declare their capabilities in `extension.yaml`:
 | `infra-generation-provider` (beta) | Write infrastructure sources and return a replacement provider entry for core to validate and save |
 | `metadata` | Provide metadata about commands and capabilities |
 
-## Available gRPC Services
+## Available gRPC services
 
 Extensions can access these azd services via gRPC:
 
@@ -119,7 +119,7 @@ later. Go extensions return them with
 [contract versioning](../../cli/azd/docs/extensions/contract-versioning.md)
 for routing and compatibility behavior.
 
-## Error Handling
+## Error handling
 
 Extensions use two structured error types:
 
@@ -198,7 +198,7 @@ Completion acknowledgments exist only on the typed beta API.
 Stable callers receive ordinary errors and retain uncertain
 scaffolds for manual recovery, without trusting custom metadata or trailers.
 
-## Deployment Preview
+## Deployment preview
 
 `azd deploy --preview` calls an optional `Preview` on each selected service target
 instead of packaging, publishing, and deploying. Service targets are not initialized
@@ -228,7 +228,7 @@ for registration and provider requirements.
 
 Microsoft-authored extensions live in `cli/azd/extensions/` and are published through the dev or main registry. Community-authored and organization-internal extensions use their own registry; see [creating an extension](../guides/creating-an-extension.md#5-publish-and-share).
 
-## Detailed Reference
+## Detailed reference
 
 - [Extension Framework Guide](../../cli/azd/docs/extensions/extension-framework.md) — Developer detail: managing extensions, capabilities, gRPC services, and publishing
 - [Custom Language Frameworks](../../cli/azd/docs/extensions/custom-language-frameworks.md) — Adding language support

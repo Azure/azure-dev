@@ -1,10 +1,10 @@
-# Extension Management Commands
+# Extension management commands
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-## Managing Extensions
+## Managing extensions
 
-### Extension Sources
+### Extension sources
 
 Extension sources are file or URL based manifests that provide a registry of available `azd` extensions.
 Users can add custom extension sources that connect to private, local, or public registries.
@@ -12,7 +12,7 @@ Extension sources are an equivalent concept to Nuget or NPM feeds.
 
 Extension registries must adhere to the [official extension registry schema](https://github.com/Azure/azure-dev/blob/main/cli/azd/extensions/registry.schema.json).
 
-#### Official Registry
+#### Official registry
 
 The official extension source registry is pre-configured in `azd` and is hosted at [https://aka.ms/azd/extensions/registry](https://aka.ms/azd/extensions/registry).
 
@@ -26,7 +26,7 @@ azd extension source add -n azd -t url -l "https://aka.ms/azd/extensions/registr
 
 > **Note:** When the `registry.json` file is modified, CI automatically runs snapshot tests to ensure extension commands are properly documented in CLI help output and VS Code IntelliSense. See [Snapshot Testing for Extensions](extension-developer-workflow.md#snapshot-testing-for-extensions) for details.
 
-#### Dev (Experimental) Registry
+#### Dev (experimental) registry
 
 > [!CAUTION]
 > Extensions hosted in the dev registry are unsigned. They come with **no stability guarantees** and are **not covered by Azure support**. Expect breaking changes, rough edges, and possible removal without notice.
@@ -69,7 +69,7 @@ Adds a new named extension source to the global `azd` configuration.
 
 Removes an extension source with the specified named argument
 
-### Extension Management
+### Extension management
 
 Extensions are a collection of executable artifacts that extend or enhance functionality within `azd`.
 

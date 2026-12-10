@@ -1,4 +1,4 @@
-# Extension SDK Reference
+# Extension SDK reference
 
 This document is the API reference for the `azdext` SDK helpers introduced in [PR #6856](https://github.com/Azure/azure-dev/pull/6856). These helpers eliminate boilerplate that every azd extension must otherwise implement manually, covering command scaffolding, MCP server construction, typed argument parsing, security policy, and service-target base implementations.
 
@@ -6,7 +6,7 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
 
 ---
 
-## Table of Contents
+## Table of contents
 
 - [Entry Point & Lifecycle](#entry-point--lifecycle)
   - [Run](#run)
@@ -64,7 +64,7 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
 
 ---
 
-## Entry Point & Lifecycle
+## Entry point & lifecycle
 
 ### Run
 
@@ -174,7 +174,7 @@ func main() {
 
 ---
 
-## Command Scaffolding
+## Command scaffolding
 
 ### NewExtensionRootCommand
 
@@ -379,7 +379,7 @@ string so JSON output is supported when `--output json` is used.
 
 ---
 
-## MCP Server Builder
+## MCP server builder
 
 ### NewMCPServerBuilder
 
@@ -391,7 +391,7 @@ Creates a new builder for an MCP (Model Context Protocol) server. The builder
 provides a fluent API to configure tools, resources, rate limiting, security
 policies, and instructions.
 
-### MCPServerBuilder Methods
+### MCPServerBuilder methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -458,7 +458,7 @@ type MCPToolOptions struct {
 
 ---
 
-## Typed Argument Parsing
+## Typed argument parsing
 
 ### ToolArgs
 
@@ -504,7 +504,7 @@ func listHandler(ctx context.Context, args azdext.ToolArgs) (*mcp.CallToolResult
 
 ---
 
-## MCP Result Helpers
+## MCP result helpers
 
 ### MCPTextResult
 
@@ -533,7 +533,7 @@ Creates an error `CallToolResult` with `IsError` set to `true`.
 
 ---
 
-## MCP Security Policy
+## MCP security policy
 
 The `MCPSecurityPolicy` validates URLs and file paths used by MCP tool calls to
 help mitigate SSRF, directory traversal, and data exfiltration. Handlers must
@@ -562,7 +562,7 @@ Returns a policy with recommended defaults:
 - Common sensitive header names marked for callers to block or redact
   (`Authorization`, `Cookie`, `X-Api-Key`, etc.); the policy does not modify requests.
 
-### MCPSecurityPolicy Methods
+### MCPSecurityPolicy methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -630,9 +630,9 @@ transport boundary described above, including on every redirect.
 
 ---
 
-## Service Target Providers
+## Service target providers
 
-### ServiceTargetProvider Interface
+### ServiceTargetProvider interface
 
 ```go
 type ServiceTargetProvider interface {
@@ -675,7 +675,7 @@ func (p *MyProvider) Package(ctx context.Context, sc *azdext.ServiceConfig,
 
 ---
 
-## Extension Host
+## Extension host
 
 ### NewExtensionHost
 
@@ -687,7 +687,7 @@ Creates an `ExtensionHost` that manages service targets, framework services,
 and event handlers. The host starts a gRPC listener and blocks until azd shuts
 down the connection.
 
-### ExtensionHost Methods
+### ExtensionHost methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -758,7 +758,7 @@ The SDK's host starts the stream before registration, registers handlers, and
 waits for registration acknowledgment before signaling readiness. Core enforces
 the installed extension's capability and declared provider ownership.
 
-## Client & Utilities
+## Client & utilities
 
 ### AzdClient
 
@@ -1033,11 +1033,11 @@ Format-aware output (text or JSON):
 | `JSON(data)` | Marshal and print JSON. |
 | `Table(headers, rows)` | Print a formatted table. |
 
-### Runtime Utilities
+### Runtime utilities
 
 These helpers are intended to remove common extension boilerplate for shell execution, tool checks, TTY detection, and safe file writes.
 
-#### Shell Helpers
+#### Shell helpers
 
 | API | Description |
 |-----|-------------|
@@ -1046,7 +1046,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `ShellCommandWith(ctx, info, script)` | Same as `ShellCommand` but uses explicit `ShellInfo` for deterministic behavior/testing. |
 | `IsInteractiveTerminal(f)` / `IsStdinTerminal()` / `IsStdoutTerminal()` | Terminal detection helpers. |
 
-#### Tool Discovery Helpers
+#### Tool discovery helpers
 
 | API | Description |
 |-----|-------------|
@@ -1055,7 +1055,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `RequireTools(names...)` | Returns a typed error when required tools are missing. |
 | `PrependPATH` / `AppendPATH` / `PATHContains` | Cross-platform `PATH` mutation and detection helpers. |
 
-#### Interactive/TUI Helpers
+#### Interactive/TUI helpers
 
 | API | Description |
 |-----|-------------|
@@ -1063,7 +1063,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `InteractiveInfo.CanPrompt()` | Safe prompt gate (`stdin/stdout tty`, not no-prompt, not CI). Agent detection is informational and does not disable prompts in an interactive terminal. |
 | `InteractiveInfo.CanColorize()` | Color output gate honoring `FORCE_COLOR` and `NO_COLOR`. |
 
-#### Atomic File Helpers
+#### Atomic file helpers
 
 | API | Description |
 |-----|-------------|
@@ -1074,7 +1074,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 
 ---
 
-## Error Handling
+## Error handling
 
 ### LocalError
 
@@ -1172,7 +1172,7 @@ guidance. Use `WrapError(err)` to convert a `LocalError`, `ServiceError`, or
 
 ---
 
-## See Also
+## See also
 
 - [Extension Framework](./extension-framework.md) — Landing page for focused extension guides.
 - [gRPC Services Reference](./extension-grpc-services.md) — Host service operations, messages, and examples.

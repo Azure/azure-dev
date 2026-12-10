@@ -214,7 +214,7 @@ to `>=1.35.0` for the current release line. See the
 for host compatibility, subscription errors, and how contributions from
 multiple handlers and workflow steps are resolved.
 
-## Extension Design Guidelines
+## Extension design guidelines
 
 - **Extend existing command categories** — Use verb-first structure (e.g., `azd add <resource>`)
 - **Reuse parameter patterns** — Use established flags like `--subscription`, `--name`, `--type`
@@ -232,7 +232,7 @@ multiple handlers and workflow steps are resolved.
   A preview runs on a fresh provider without `Initialize` and must not build,
   deploy, or persist deployment state.
 
-## Detailed Reference
+## Detailed reference
 
 Commands that do not need the selected azd environment can emit
 `"launch": {"noAzdEnvironment": true}` on their command metadata. These launch

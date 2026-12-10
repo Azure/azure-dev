@@ -1,10 +1,10 @@
-# Extension Framework
+# Extension framework
 
 Use this page to find extension development guidance without loading the entire
 framework reference. For the system's design and boundaries, start with the
 [architecture overview](../../../../docs/architecture/extension-framework.md).
 
-## Getting Started
+## Getting started
 
 The `azd` extension framework is generally available (GA). See the [Azure Developer CLI extension framework is GA](https://devblogs.microsoft.com/azure-sdk/azd-extension-framework-ga/) announcement for release context. Individual extensions or capabilities might have their own preview status.
 
@@ -15,7 +15,7 @@ Start with [Creating an extension](../../../../docs/guides/creating-an-extension
 for the scaffold, build, and publishing path, or the
 [end-to-end walkthrough](extension-e2e-walkthrough.md) for a complete worked example.
 
-### Related Guides
+### Related guides
 
 | Page | Use it for |
 |------|------------|

@@ -1,4 +1,4 @@
-# Custom Language Frameworks: Moved Guide
+# Custom language frameworks: moved guide
 
 The guide formerly named `extension-framework-services.md` is now
 [Adding Custom Language Frameworks with Extensions](custom-language-frameworks.md).

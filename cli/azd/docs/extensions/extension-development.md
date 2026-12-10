@@ -1,8 +1,8 @@
-# Extension Development
+# Extension development
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-## Developing Extensions
+## Developing extensions
 
 The following guide will help you develop and ship extensions for `azd`.
 
@@ -13,7 +13,7 @@ The following guide will help you develop and ship extensions for `azd`.
 3. Navigate to the `cli/azd/extensions` directory in your favorite terminal.
 4. Install the `azd` [Developer Extension](extension-developer-workflow.md#developer-extension)
 
-### Supported Languages
+### Supported languages
 
 `azd` extensions can be built in any programming language but starter templates are included for the following:
 
@@ -40,7 +40,7 @@ The build process automatically creates binaries for multiple platforms and arch
 > [!NOTE]
 > Build times may vary depending on your hardware and extension complexity.
 
-### Building a Root Command
+### Building a root command
 
 Go extensions should build their cobra root command using `azdext.NewExtensionRootCommand`. The helper registers the flags and environment-variable handling that `azd` standardizes across all extensions, so extension authors do not need to declare them manually (and avoid name collisions with `azd`'s reserved global flags).
 
@@ -97,7 +97,7 @@ func newShowCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 }
 ```
 
-#### Per-Subcommand Flag Options
+#### Per-subcommand flag options
 
 The persistent `-o/--output` flag is shared across the whole command tree, but different subcommands often support different output formats (for example a `list` subcommand may support `json` and `table`, while a `version` subcommand only supports `json`). Use `azdext.RegisterFlagOptions` to declare the allowed values and per-command default for any inherited persistent flag without redeclaring it:
 
@@ -123,7 +123,7 @@ A single `RegisterFlagOptions` declaration drives all of the following:
 
 Sibling and parent commands continue to render the SDK default help text and behavior. The helper generalizes to any inherited persistent flag (passing the flag name as the second argument); it is most commonly used for `--output`.
 
-### Distributed Tracing
+### Distributed tracing
 
 `azd` uses OpenTelemetry and W3C Trace Context for distributed tracing. `azd` sets `TRACEPARENT` in the environment when it launches the extension process.
 
@@ -153,7 +153,7 @@ clientOptions := &policy.ClientOptions{
 }
 ```
 
-### Invoking Extension Commands
+### Invoking extension commands
 
 When `azd` invokes an extension command, the following steps occur:
 
@@ -174,7 +174,7 @@ To enable interaction with `azd` from within the extension, the extension must l
 
 The gRPC client must also include an `authorization` parameter with the value from `AZD_ACCESS_TOKEN`; otherwise, requests will fail due to invalid authorization. Extensions must declare their supported capabilities within the extension registry otherwise certain service operations may fail with a permission denied error.
 
-### Structured Error Reporting (Custom Commands)
+### Structured error reporting (custom commands)
 
 For custom command execution, extensions can provide richer telemetry by reporting a structured error to
 the azd host via the `ExtensionService.ReportError` gRPC call before exiting with a non-zero status code.
@@ -241,7 +241,7 @@ Current telemetry result code conventions:
 
 For extensions built using Go, the `azdext` package provides an `AzdClient` which acts as the gRPC client.
 
-#### Other Languages
+#### Other languages
 
 For extensions authored in other programming languages, use the
 [stable or beta gRPC proto files](contract-versioning.md) to generate clients
@@ -376,7 +376,7 @@ if err := host.Run(ctx); err != nil {
 
 ```
 
-## Developer Artifacts
+## Developer artifacts
 
 `azd` uses versioned gRPC contracts for communication between core and
 extensions. See [Extension contract versioning](contract-versioning.md) for

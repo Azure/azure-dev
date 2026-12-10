@@ -1,4 +1,4 @@
-# Extension End-to-End Walkthrough
+# Extension end-to-end walkthrough
 
 Build a complete azd extension from scratch using the `azdext` SDK helpers. This
 walkthrough creates a **resource-tagging** extension that:
@@ -20,7 +20,7 @@ walkthrough creates a **resource-tagging** extension that:
 
 ---
 
-## Table of Contents
+## Table of contents
 
 - [Step 1: Scaffold the Extension](#step-1-scaffold-the-extension)
 - [Step 2: Define the Root Command](#step-2-define-the-root-command)
@@ -34,7 +34,7 @@ walkthrough creates a **resource-tagging** extension that:
 
 ---
 
-## Step 1: Scaffold the Extension
+## Step 1: scaffold the extension
 
 ```bash
 cd cli/azd/extensions
@@ -67,7 +67,7 @@ capabilities:
 
 ---
 
-## Step 2: Define the Root Command
+## Step 2: define the root command
 
 Replace `main.go` with the SDK-helper entry point:
 
@@ -129,7 +129,7 @@ func NewRootCommand() *cobra.Command {
 
 ---
 
-## Step 3: Add a Custom Command
+## Step 3: add a custom command
 
 Create `internal/cmd/tag.go`:
 
@@ -210,7 +210,7 @@ func newTagCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 
 ---
 
-## Step 4: Build an MCP Server with Tools
+## Step 4: build an MCP server with tools
 
 Create `internal/cmd/mcp.go`:
 
@@ -409,7 +409,7 @@ func newSetTagHandler(builder *azdext.MCPServerBuilder) azdext.MCPToolHandler {
 
 ---
 
-## Step 5: Register Lifecycle Event Handlers
+## Step 5: register lifecycle event handlers
 
 Create `internal/cmd/listen.go`:
 
@@ -461,7 +461,7 @@ func handlePostProvision(ctx context.Context, args *azdext.ProjectEventArgs) err
 
 ---
 
-## Step 6: Wire It All Together
+## Step 6: wire it all together
 
 Your final `main.go`:
 
@@ -488,7 +488,7 @@ That is the **entire** entry point. `azdext.Run` handles:
 
 ---
 
-## Step 7: Build, Install, and Test
+## Step 7: build, install, and test
 
 ```bash
 # Build for current platform
@@ -509,7 +509,7 @@ azd provision  # postprovision handler fires
 
 ---
 
-## Project Structure Summary
+## Project structure summary
 
 ```
 contoso.azd.tagger/
@@ -530,7 +530,7 @@ contoso.azd.tagger/
 
 ---
 
-## What You Have Built
+## What you have built
 
 | Capability | SDK Helper Used | Lines Saved |
 |------------|----------------|-------------|
@@ -546,7 +546,7 @@ contoso.azd.tagger/
 
 ---
 
-## See Also
+## See also
 
 - [Extension SDK Reference](./extension-sdk-reference.md) — Full API reference for all helpers.
 - [Extension Migration Guide](./extension-migration-guide.md) — Migrate existing extensions from legacy patterns.

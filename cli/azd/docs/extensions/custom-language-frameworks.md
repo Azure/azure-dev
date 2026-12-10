@@ -1,4 +1,4 @@
-# Adding Custom Language Frameworks with Extensions
+# Adding custom language frameworks with extensions
 
 Azure Developer CLI (azd) extensions can provide custom language framework support beyond the built-in languages (Python, JavaScript, TypeScript, Java, .NET, etc.). This allows you to extend azd to support any programming language or build system that isn't natively supported.
 
@@ -18,9 +18,9 @@ Framework service extensions enable you to:
 - Go programming knowledge (extensions are written in Go)
 - Familiarity with your target language's build tools and ecosystem
 
-## Creating a Framework Service Extension
+## Creating a framework service extension
 
-### 1. Extension Structure
+### 1. Extension structure
 
 Your extension needs to declare the `framework-service-provider` capability in its `extension.yaml`:
 
@@ -37,7 +37,7 @@ capabilities:
   - lifecycle-events  # Optional: for additional lifecycle hooks
 ```
 
-### 2. Implement the FrameworkServiceProvider Interface
+### 2. Implement the FrameworkServiceProvider interface
 
 Create a Go struct that implements the `azdext.FrameworkServiceProvider` interface:
 
@@ -67,9 +67,9 @@ func NewRustFrameworkServiceProvider(azdClient *azdext.AzdClient) azdext.Framewo
 }
 ```
 
-### 3. Implement Required Methods
+### 3. Implement required methods
 
-#### Initialize Method
+#### Initialize method
 
 Called when the framework service is first set up for a service:
 
@@ -87,7 +87,7 @@ func (p *RustFrameworkServiceProvider) Initialize(ctx context.Context, serviceCo
 }
 ```
 
-#### RequiredExternalTools Method
+#### RequiredExternalTools method
 
 Specify which external tools your language requires:
 
@@ -109,7 +109,7 @@ func (p *RustFrameworkServiceProvider) RequiredExternalTools(
 }
 ```
 
-#### Requirements Method
+#### Requirements method
 
 Define what build phases your language needs:
 
@@ -124,7 +124,7 @@ func (p *RustFrameworkServiceProvider) Requirements() (*azdext.FrameworkRequirem
 }
 ```
 
-#### Restore Method
+#### Restore method
 
 Handle dependency restoration (equivalent to `npm install`, `pip install`, etc.):
 
@@ -163,7 +163,7 @@ func (p *RustFrameworkServiceProvider) Restore(
 }
 ```
 
-#### Build Method
+#### Build method
 
 Handle the compilation/build process:
 
@@ -206,7 +206,7 @@ func (p *RustFrameworkServiceProvider) Build(
 }
 ```
 
-#### Package Method
+#### Package method
 
 Handle creating deployable artifacts:
 
@@ -249,7 +249,7 @@ func (p *RustFrameworkServiceProvider) Package(
 }
 ```
 
-### 4. Register the Framework Service
+### 4. Register the framework service
 
 In your extension's `listen` command, register the framework service provider:
 
@@ -282,9 +282,9 @@ func newListenCommand() *cobra.Command {
 }
 ```
 
-## Using Your Custom Language Framework
+## Using your custom language framework
 
-### 1. Project Configuration
+### 1. Project configuration
 
 In your `azure.yaml` file, specify your custom language:
 
@@ -298,7 +298,7 @@ services:
     host: containerapp
 ```
 
-### 2. Service Configuration
+### 2. Service configuration
 
 Your service directory should contain the necessary files for your language:
 
@@ -311,7 +311,7 @@ api/
 └── Dockerfile          # Optional: custom container image
 ```
 
-### 3. azd Commands
+### 3. azd commands
 
 Once configured, standard azd commands will use your custom framework:
 
@@ -326,9 +326,9 @@ azd package
 azd deploy
 ```
 
-## Best Practices
+## Best practices
 
-### Error Handling
+### Error handling
 
 Always provide meaningful error messages and handle common failure scenarios:
 
@@ -352,7 +352,7 @@ func (p *RustFrameworkServiceProvider) Build(ctx context.Context, serviceConfig 
 }
 ```
 
-### Progress Reporting
+### Progress reporting
 
 Use the progress reporter to keep users informed of long-running operations:
 
@@ -369,7 +369,7 @@ func (p *RustFrameworkServiceProvider) Restore(ctx context.Context, serviceConfi
 }
 ```
 
-### Configuration Support
+### Configuration support
 
 Support common configuration patterns for your language:
 
@@ -389,7 +389,7 @@ func (p *RustFrameworkServiceProvider) Initialize(ctx context.Context, serviceCo
 }
 ```
 
-## Example: Complete Rust Framework Service
+## Example: complete Rust framework service
 
 You can find a complete working example in the azd demo extension:
 
@@ -399,7 +399,7 @@ You can find a complete working example in the azd demo extension:
 
 ## Troubleshooting
 
-### Common Issues
+### Common issues
 
 1. **Extension not recognized**: Ensure `framework-service-provider` capability is declared in `extension.yaml`
 
@@ -418,7 +418,7 @@ azd config set extension.debug true
 azd restore --debug
 ```
 
-## Related Documentation
+## Related documentation
 
 - [Extension Framework Overview](./extension-framework.md)
 - [Service Target Extensions](./extension-capabilities.md#service-target-providers)

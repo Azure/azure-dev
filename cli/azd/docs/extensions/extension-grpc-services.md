@@ -1,8 +1,8 @@
-# Extension gRPC Services Reference
+# Extension gRPC services reference
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-## gRPC Services
+## gRPC services
 
 The following are a list of available gRPC services for extension developer to integrate with `azd` core.
 
@@ -23,7 +23,7 @@ literal dollar is intended; and when editing templates, read them through the co
 writing values taken from `ServiceConfig.environment` back through a config RPC would persist
 the expanded results in place of the original `${VAR}` references.
 
-### Table of Contents
+### Table of contents
 
 - [Project Service](#project-service)
 - [Environment Service](#environment-service)
@@ -42,7 +42,7 @@ the expanded results in place of the original `${VAR}` references.
 
 ---
 
-### Project Service
+### Project service
 
 This service manages project configuration retrieval and related operations, including project and service-level configuration management.
 
@@ -174,7 +174,7 @@ Removes a service configuration value or section at the specified path from serv
 
 ---
 
-### Environment Service
+### Environment service
 
 This service handles environment management including retrieval, selection, and key-value operations.
 
@@ -296,7 +296,7 @@ Removes a config value at a given path.
 
 ---
 
-### User Config Service
+### User config service
 
 This service manages user-specific configuration retrieval and updates.
 
@@ -358,7 +358,7 @@ Removes a user configuration value.
 
 ---
 
-### Deployment Service
+### Deployment service
 
 This service provides operations for deployment retrieval and context management.
 
@@ -396,7 +396,7 @@ Retrieves the current deployment context.
 
 ---
 
-### Prompt Service
+### Prompt service
 
 This service manages user prompt interactions for subscriptions, locations, resources, and confirmations.
 
@@ -623,7 +623,7 @@ Prompts the user to select a location for a specific model and shows quota avail
 
 ---
 
-### AI Model Service
+### AI model service
 
 This service provides non-interactive AI catalog, deployment resolution, and quota usage primitives.
 
@@ -710,7 +710,7 @@ Returns locations where a model has sufficient quota, with per-location availabl
   - `locations` (repeated _ModelLocationQuota_)
     - each entry includes `location` (_Location_) and `max_remaining_quota` (double, maximum quota available)
 
-#### AI Error Reasons
+#### AI error reasons
 
 AI model and AI prompt APIs return structured gRPC errors with `ErrorInfo`:
 
@@ -780,7 +780,7 @@ fmt.Printf("Selected deployment: %s %s %s\n",
 
 ---
 
-### Event Service
+### Event service
 
 This service defines methods for event subscription, invocation, and status updates.\
 Clients can subscribe to events and receive notifications via a bidirectional stream.
@@ -801,7 +801,7 @@ acknowledgements. Its `InvokeProjectHandler` includes an `invocation_id`
 used with the beta
 [CommandResultService](../../grpc/proto/azd/extensions/v1beta/command_result.proto).
 
-#### Message Types
+#### Message types
 
 - **EventMessage**
   Encapsulates a single event payload among several possible types.
@@ -878,7 +878,7 @@ See [contract versioning](contract-versioning.md#november-2026-third-graduation-
 for the graduation record and the [SDK reference](extension-sdk-reference.md#structured-deploy-messages)
 for registration details.
 
-#### ServiceContext and Service Event Arguments
+#### ServiceContext and service event arguments
 
 When service events are invoked, extensions receive a `ServiceEventArgs` structure that includes:
 
@@ -948,7 +948,7 @@ host := azdext.NewExtensionHost(azdClient).
 
 ---
 
-### Container Service
+### Container service
 
 This service provides container build, package, and publish operations for extensions that need to work with containers but don't want to implement the full complexity of Docker CLI integration, registry authentication, etc.
 
@@ -1062,13 +1062,13 @@ fmt.Printf("Container published successfully with %d artifacts\n", len(publishRe
 
 ---
 
-### Framework Service
+### Framework service
 
 This service handles language and framework-specific operations like restore, build, and package for services. Extensions can register framework service providers to handle custom languages or override default behavior.
 
 > See [framework_service.proto](../../grpc/proto/azd/extensions/v1/framework_service.proto) for more details.
 
-#### Provider Interface
+#### Provider interface
 
 Framework service providers implement the `FrameworkServiceProvider` interface:
 
@@ -1184,13 +1184,13 @@ func main() {
 
 ---
 
-### Service Target Service
+### Service target service
 
 This service handles the full deployment lifecycle for services, including packaging, publishing, and deploying to Azure resources. Extensions can register service target providers for custom deployment scenarios.
 
 > See [service_target.proto](../../grpc/proto/azd/extensions/v1/service_target.proto) for more details.
 
-#### Provider Interface
+#### Provider interface
 
 Service target providers implement the `azdext.ServiceTargetProvider` interface. See [ServiceTargetProvider Interface](extension-sdk-reference.md#servicetargetprovider-interface) for the current method signatures and [Service Target Providers](extension-capabilities.md#service-target-providers) for registration with `ExtensionHost`.
 
@@ -1213,7 +1213,7 @@ and [factory registration](../../extensions/microsoft.azd.demo/internal/cmd/list
 
 ---
 
-### Compose Service
+### Compose service
 
 This service manages composability resources in an azd project.
 
@@ -1270,7 +1270,7 @@ Adds a new composability resource to the project.
 
 ---
 
-### Workflow Service
+### Workflow service
 
 This service executes workflows defined within the project.
 
@@ -1295,7 +1295,7 @@ step error.
 
 ---
 
-### Account Service
+### Account service
 
 This service provides information about the currently logged-in user or identity.
 
@@ -1468,7 +1468,7 @@ This method and its request, response, and enum types are available in [`v1`](..
 
 ---
 
-### Copilot Service
+### Copilot service
 
 This service provides Copilot agent capabilities to extensions. Sessions are created lazily on the first `SendMessage` call and can be reused across multiple calls. Sessions run in headless/autopilot mode by default when invoked via gRPC, suppressing all console output.
 

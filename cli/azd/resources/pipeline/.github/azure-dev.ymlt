@@ -11,9 +11,11 @@ on:
 {{ if .FedCredLogIn -}}
 # Set up permissions for deploying with secretless Azure federated credentials
 # https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure?tabs=azure-portal%2Clinux#set-up-azure-login-with-openid-connect-authentication
+{{block "github-federated-permissions" . -}}
 permissions:
   id-token: write
   contents: read
+{{- end}}
 {{ end }}
 
 jobs:
@@ -64,7 +66,8 @@ jobs:
             9.x
             10.x
 {{ end }}
-{{- if .FedCredLogIn }}
+{{- if .FedCredLogIn -}}
+{{block "github-federated-login" .}}
       - name: Log in with Azure (Federated Credentials)
         run: |
           azd auth login `
@@ -72,6 +75,7 @@ jobs:
             --federated-credential-provider "github" `
             --tenant-id "$Env:AZURE_TENANT_ID"
         shell: pwsh
+{{- end}}
 {{ end }}
 
 {{- if .AlphaFeatures }}
@@ -83,7 +87,8 @@ jobs:
         shell: pwsh
 {{ end }}
 
-{{- if not .FedCredLogIn }}
+{{- if not .FedCredLogIn -}}
+{{block "github-client-credentials-login" .}}
       - name: Log in with Azure (Client Credentials)
         run: |
           $info = $Env:AZURE_CREDENTIALS | ConvertFrom-Json -AsHashtable;
@@ -96,6 +101,7 @@ jobs:
         shell: pwsh
         env:
           AZURE_CREDENTIALS: ${{ "{{" }} secrets.AZURE_CREDENTIALS {{ "}}" }}
+{{- end}}
 {{ end }}
 
       - name: Provision Infrastructure

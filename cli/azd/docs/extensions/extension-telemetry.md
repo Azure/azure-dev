@@ -98,6 +98,10 @@ extension should keep its approved event builders and bounded value types in
 the extension that owns those product semantics, and declare each attribute in
 the shared field inventory.
 
+The first-party governance scanner recognizes `Event` literals from both the
+azd SDK reporter and `cli/shared/foundry/telemetry`. Both must use the same
+inline attribute maps and static keys described below.
+
 Other extension families can call the generated client directly until they
 have an appropriate shared package:
 

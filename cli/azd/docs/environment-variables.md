@@ -213,7 +213,7 @@ Metadata requests are unauthenticated when no matching token is set.
 
 | Variable | Description |
 | --- | --- |
-| `AZD_EXT_TIMEOUT` | Timeout for extension operations, parsed as an integer number of seconds (for example, `10`). Defaults to `5` seconds; this is not a duration string, so values like `10m` are not valid. |
+| `AZD_EXT_TIMEOUT` | How long azd waits for an extension to become ready at startup, parsed as an integer number of seconds (for example, `30`). Defaults to `15` seconds; this is not a duration string, so values like `10m` are not valid. An extension that isn't ready in time is stopped, and what happens next depends on how it was started. Commands such as `azd provision`, `azd deploy`, and `azd up` automatically start every installed extension that handles lifecycle events or provides services such as provisioning or deployment targets, whether or not the project uses it. If one of these extensions times out, the command continues without it. Some other commands start only the extensions that provide what they need, such as an infrastructure generator for `azd infra generate` or a provisioning provider for `azd env refresh`. If one of these extensions times out, the command fails. |
 | `AZD_EXT_DEBUG` | If true, enables debug output for extensions: azd drops the extension startup timeout so a paused process is not cancelled, and the extension host logs gRPC broker traffic to stderr, falling back to `AZD_DEBUG` when this is unset. Extensions served by `azdext.ExtensionHost`, or that call `azdext.WaitForDebugger` themselves, additionally prompt to attach a debugger before running. |
 | `AZD_EXTENSION_CACHE_TTL` | Time-to-live for extension cache entries, parsed with Go's `time.ParseDuration` format (for example, `30m`, `4h`). Defaults to `4h`. |
 
@@ -289,6 +289,12 @@ attributes; declared span attributes are unchanged.
 ## CI/CD Variables
 
 These variables are read by `azd` to detect and integrate with CI/CD systems.
+
+### Pipeline Configuration
+
+| Variable | Description |
+| --- | --- |
+| `AZURE_PIPELINE_AUTH_TYPE` | The saved service-principal authentication method for `azd pipeline config`: `federated` or `client-credentials`. Read only from the selected environment's `.env` file (shell and CI process environment variables are ignored). `--auth-type` takes precedence over this value; other non-empty values fail on rerun until overridden with `--auth-type`. Cleared when configuring a managed identity. |
 
 ### Azure Pipelines
 

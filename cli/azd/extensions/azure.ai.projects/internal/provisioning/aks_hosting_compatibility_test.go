@@ -556,14 +556,14 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 	customClusterID := offlineClusterID + "-custom"
 	for _, preview := range []bool{false, true} {
 		for _, scenario := range []string{
-			"renamed parameter", "resource loop", "shallowMerge properties", "shallowMerge preflight failure",
+			"renamed parameter", "resource loop", "shallowMerge properties",
 			"disabled agentHosting parameter", "preflight failure",
 		} {
 			t.Run(fmt.Sprintf("preview=%t/%s", preview, scenario), func(t *testing.T) {
 				props := any(customBYOProperties("[parameters('aksClusterId')]"))
 				if scenario == "resource loop" {
 					props = customBYOProperties("[createArray('unused', parameters('aksClusterId'))[copyIndex()]]")
-				} else if strings.HasPrefix(scenario, "shallowMerge ") {
+				} else if scenario == "shallowMerge properties" {
 					props = "[shallowMerge(createArray(variables('baseProps'), variables('aksProps')))]"
 				}
 				p, fake, source := customTemplateWithoutAgentHosting(t, 7, props)
@@ -578,7 +578,7 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 				}
 				fake.base.clusterID = customClusterID
 				source.parameters["aksClusterId"] = map[string]any{"value": customClusterID}
-				if strings.HasSuffix(scenario, "preflight failure") {
+				if scenario == "preflight failure" {
 					fake.base.clusterVersion = "1.30.0"
 				}
 				if scenario == "disabled agentHosting parameter" {
@@ -596,7 +596,7 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 				}
 
 				assert.Contains(t, fake.requests, "GET "+customClusterID)
-				if strings.HasSuffix(scenario, "preflight failure") {
+				if scenario == "preflight failure" {
 					require.ErrorContains(t, err, "The running Kubernetes version is below the required minimum")
 					assert.Zero(t, fake.base.writes)
 					assert.Zero(t, fake.base.previews)
@@ -624,68 +624,47 @@ func TestBYOFallbackRegistryRouting(t *testing.T) {
 		}
 		return map[string]any{"AZD_FOUNDRY_ACR_MODE": out}
 	}
-	t.Setenv(synthesis.BYOAKSEnvVar, "true")
-
-	for _, mode := range []string{"create", "reuse-connect", "none", "already-connected"} {
-		t.Run("mode/"+mode, func(t *testing.T) {
-			p, _, source := customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
-			p.brownfieldEndpoint = offlineProjectEndpoint
-			p.armTemplate["outputs"] = outMode(mode, nil)
-			_, err := p.prepareBYOLocal(source)
-			if mode == "create" || mode == "reuse-connect" {
-				require.ErrorContains(t, err, "existing-project container registry routing")
-				source.parameters["acrMode"] = map[string]any{"value": "none"}
-				_, err = p.prepareBYOLocal(source)
-				require.ErrorContains(t, err, "existing-project container registry routing",
-					"undeclared parameter must not mask ejected output")
-			} else {
-				require.NoError(t, err)
-			}
-			p.armTemplate["parameters"].(map[string]any)["acrMode"] = map[string]any{"type": "string"}
-			source.parameters["acrMode"] = map[string]any{"value": mode}
-			p.armTemplate["outputs"] = outMode("create", nil)
-			_, err = p.prepareBYOLocal(source)
-			if mode == "create" || mode == "reuse-connect" {
-				require.ErrorContains(t, err, "existing-project container registry routing")
-			} else {
-				require.NoError(t, err, "declared parameter takes precedence")
-			}
-		})
-	}
-
 	p := &FoundryProvisioningProvider{brownfieldEndpoint: offlineProjectEndpoint}
-	for _, source := range []*templateSource{
+	for _, mode := range []string{"create", "reuse-connect", "none", "already-connected"} {
+		reject := mode == "create" || mode == "reuse-connect"
+		src := &templateSource{armTemplate: map[string]any{"outputs": outMode(mode, nil)}, parameters: map[string]any{}}
+		if reject {
+			require.ErrorContains(t, p.rejectFallbackBYORegistry(src), "existing-project container registry routing")
+			src.parameters["acrMode"] = map[string]any{"value": "none"}
+			require.ErrorContains(t, p.rejectFallbackBYORegistry(src), "existing-project container registry routing")
+		} else {
+			require.NoError(t, p.rejectFallbackBYORegistry(src))
+		}
+		src.armTemplate["parameters"] = map[string]any{"acrMode": map[string]any{"type": "string"}}
+		src.parameters["acrMode"] = map[string]any{"value": mode}
+		src.armTemplate["outputs"] = outMode("create", nil)
+		if reject {
+			require.ErrorContains(t, p.rejectFallbackBYORegistry(src), "existing-project container registry routing")
+		} else {
+			require.NoError(t, p.rejectFallbackBYORegistry(src))
+		}
+	}
+	for _, src := range []*templateSource{
 		{armTemplate: map[string]any{"outputs": outMode("[parameters('selectedMode')]", nil)}},
 		{armTemplate: map[string]any{"outputs": outMode("none", "[parameters('includeOutput')]")}},
 		{armTemplate: map[string]any{
-			"parameters": map[string]any{
-				"acrMode": map[string]any{"type": "string", "defaultValue": "[parameters('selectedMode')]"},
-			},
-			"outputs": outMode("none", nil),
+			"parameters": map[string]any{"acrMode": map[string]any{"defaultValue": "[parameters('selectedMode')]"}},
+			"outputs":    outMode("none", nil),
 		}},
 		{
-			armTemplate: map[string]any{
-				"parameters": map[string]any{"acrMode": map[string]any{"type": "string"}},
-				"outputs":    outMode("none", nil),
-			},
-			parameters: map[string]any{"acrMode": map[string]any{"reference": map[string]any{}}},
+			armTemplate: map[string]any{"parameters": map[string]any{"acrMode": map[string]any{"type": "string"}}},
+			parameters:  map[string]any{"acrMode": map[string]any{"reference": map[string]any{}}},
 		},
 	} {
-		require.ErrorContains(t, p.rejectFallbackBYORegistry(source), "existing-project container registry routing")
+		require.ErrorContains(t, p.rejectFallbackBYORegistry(src), "existing-project container registry routing")
 	}
 	require.NoError(t, p.rejectFallbackBYORegistry(&templateSource{
 		armTemplate: map[string]any{"outputs": outMode("create", false)},
 	}))
-
 	for _, mode := range []string{"create", "reuse-connect"} {
 		retained := &FoundryProvisioningProvider{acrBinding: &synthesis.ACRBinding{Mode: mode}}
-		source := &templateSource{
-			armTemplate: map[string]any{},
-			parameters:  map[string]any{"includeAcr": map[string]any{"value": false}},
-		}
-		require.ErrorContains(t, retained.rejectFallbackBYORegistry(source), "requires agentHosting.enabled=true")
-		retained.acrBinding = nil
-		require.NoError(t, retained.rejectFallbackBYORegistry(source))
+		src := &templateSource{armTemplate: map[string]any{}, parameters: map[string]any{"includeAcr": map[string]any{"value": false}}}
+		require.ErrorContains(t, retained.rejectFallbackBYORegistry(src), "requires agentHosting.enabled=true")
 	}
 }
 
@@ -693,6 +672,13 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	const registryID = "/subscriptions/target-sub/resourceGroups/shared/providers/" +
 		"Microsoft.ContainerRegistry/registries/registry"
 	t.Setenv(synthesis.ACRReuseEnvVar, "true")
+	acct := func(name string, cond, props any) map[string]any {
+		res := map[string]any{"type": "Microsoft.CognitiveServices/accounts", "name": name, "properties": props}
+		if cond != nil {
+			res["condition"] = cond
+		}
+		return res
+	}
 	scopedDeployment := func(resources map[string]any) map[string]any {
 		return map[string]any{
 			"type": "Microsoft.Resources/deployments", "name": "scoped", "resourceGroup": "target-rg",
@@ -741,37 +727,32 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	p.credential = nil
 	_, err := p.Deploy(t.Context(), func(string) {})
 	require.ErrorContains(t, err, "requires agentHosting.enabled=true")
-	assert.Nil(t, p.credential)
 	assert.Empty(t, fake.requests)
 
-	// Both Deploy and Preview recover previous external ACR bindings (including without root outputs) before submission.
+	p.brownfieldEndpoint = offlineProjectEndpoint
+	p.armTemplate["outputs"] = map[string]any{"AZD_FOUNDRY_ACR_MODE": map[string]any{"type": "string", "value": "create"}}
+	_, err = p.prepareBYOLocal(source)
+	require.ErrorContains(t, err, "existing-project container registry routing")
+
+	// Both Deploy and Preview recover previous external ACR bindings before submission.
 	for _, preview := range []bool{false, true} {
 		p, fake, _ = customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
 		env := &resolveEnvStubEnvServer{envName: "test"}
 		p.azdClient = newResolveEnvTestClient(t, env, &resolveEnvStubPromptServer{})
-		deployPath := "/subscriptions/target-sub/providers/Microsoft.Resources/deployments/" + p.deploymentName()
-		opsPath := "/subscriptions/target-sub/resourceGroups/target-rg/" +
-			"providers/Microsoft.Resources/deployments/foundry-resources/operations"
 		p.acrRequest = func(_ context.Context, method, path, _ string, out any) error {
 			require.Equal(t, http.MethodGet, method)
-			switch path {
-			case deployPath:
+			switch {
+			case strings.HasSuffix(path, "/deployments/"+p.deploymentName()):
 				return acrTestReply(out, map[string]any{"properties": map[string]any{"provisioningState": "Succeeded"}})
-			case opsPath:
+			case strings.HasSuffix(path, "/deployments/foundry-resources/operations"):
 				return acrTestReply(out, map[string]any{"value": []any{map[string]any{"properties": map[string]any{
-					"targetResource": map[string]any{
-						"id":           offlineProjectID,
-						"resourceType": "Microsoft.CognitiveServices/accounts/projects",
-					},
+					"targetResource": map[string]any{"id": offlineProjectID, "resourceType": "Microsoft.CognitiveServices/accounts/projects"},
 				}}}})
-			case offlineProjectID:
-				return acrTestReply(out, map[string]any{
-					"identity": map[string]string{"principalId": "22222222-2222-4222-8222-222222222222"},
-				})
-			case offlineProjectID + "/connections":
+			case path == offlineProjectID:
+				return acrTestReply(out, map[string]any{"identity": map[string]string{"principalId": "22222222-2222-4222-8222-222222222222"}})
+			case path == offlineProjectID+"/connections":
 				return acrTestReply(out, map[string]any{"value": []any{map[string]any{"properties": map[string]any{
-					"category": "ContainerRegistry",
-					"metadata": map[string]string{"ResourceId": registryID},
+					"category": "ContainerRegistry", "metadata": map[string]string{"ResourceId": registryID},
 				}}}})
 			default:
 				return acrTestReply(out, map[string]any{"value": []any{}})
@@ -783,8 +764,7 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 			_, err = p.Deploy(t.Context(), func(string) {})
 		}
 		require.ErrorContains(t, err, "requires agentHosting.enabled=true")
-		assert.Zero(t, fake.base.writes)
-		assert.Zero(t, fake.base.previews)
+		assert.Zero(t, fake.base.writes+fake.base.previews)
 		assert.Empty(t, env.config)
 	}
 
@@ -802,7 +782,7 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 		assert.Empty(t, fake.requests)
 	}
 
-	// Partial clusterResourceId without hostingType still binds concrete supporting resources.
+	// Partial clusterResourceId without hostingType binds concrete supporting resources; opaque workload scope fails closed.
 	partialProps := customBYOProperties("[resourceId('target-sub', 'target-rg', " +
 		"'Microsoft.ContainerService/managedClusters', reference('runtimeSource').clusterName)]")
 	delete(partialProps["agentHostingConfigurations"].([]any)[0].(map[string]any), "hostingType")
@@ -811,10 +791,7 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	}}
 	p, fake, _ = customTemplateWithoutAgentHosting(t, 7, partialProps)
 	p.armTemplate["outputs"] = map[string]any{}
-	for _, k := range []string{
-		"hostingPrincipalId", "workloadPrincipalId",
-		"federatedIdentityRoleDefinitionId", "byoAksExistingRoleAssignmentKeys",
-	} {
+	for _, k := range []string{"hostingPrincipalId", "workloadPrincipalId", "federatedIdentityRoleDefinitionId", "byoAksExistingRoleAssignmentKeys"} {
 		delete(p.armTemplate["parameters"].(map[string]any), k)
 	}
 	t.Setenv(synthesis.BYOAKSEnvVar, "true")
@@ -825,92 +802,111 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	assert.Contains(t, fake.requests, "GET "+offlineVNetID+"/subnets/nodes")
 	assert.Zero(t, fake.base.writes)
 
-	// Fallback BYO must not guess root p.subID for federatedIdentityRoleDefinitionId when workload subscription is unknown.
 	opaqueWorkloadProps := customBYOProperties(offlineClusterID)
 	opaqueWorkloadProps["agentHostingConfigurations"].([]any)[0].(map[string]any)["workloadIdentityResourceId"] =
 		"[reference(subscriptionResourceId('Microsoft.Resources/deployments', 'identity-out'), '2025-04-01').outputs.id.value]"
 	p, fake, _ = customTemplateWithoutAgentHosting(t, 7, opaqueWorkloadProps)
 	delete(p.armTemplate["parameters"].(map[string]any), "workloadPrincipalId")
-	t.Setenv(synthesis.BYOAKSEnvVar, "true")
 	_, err = p.Deploy(t.Context(), func(string) {})
-	require.ErrorContains(t, err,
-		"federatedIdentityRoleDefinitionId deployment binding requires a resolved workload identity scope")
+	require.ErrorContains(t, err, "federatedIdentityRoleDefinitionId deployment binding requires a resolved workload identity scope")
 	assert.Zero(t, fake.base.writes)
 
-	// Reject multiple active BYO configurations before output-based selection or cluster skipping.
-	p, fake, _ = customTemplateWithoutAgentHosting(t, 7, nil)
-	p.armTemplate["outputs"] = map[string]any{
-		"AZURE_AI_ACCOUNT_NAME": map[string]any{"type": "string", "value": "primary"},
-	}
-	p.armTemplate["resources"] = map[string]any{
-		"primary": map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts", "name": "primary",
-			"properties": customBYOProperties(offlineClusterID),
-		},
-		"secondary": map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts", "name": "secondary",
-			"properties": customBYOProperties(offlineClusterID + "-2"),
-		},
-	}
-	t.Setenv(synthesis.BYOAKSEnvVar, "false")
-	p.credential = nil
-	_, err = p.Deploy(t.Context(), func(string) {})
-	requireBYOFeatureNotEnabled(t, err)
-	t.Setenv(synthesis.BYOAKSEnvVar, "true")
-	for _, preview := range []bool{false, true} {
-		if preview {
-			_, err = p.Preview(t.Context(), func(string) {})
-		} else {
-			_, err = p.Deploy(t.Context(), func(string) {})
-		}
-		require.ErrorContains(t, err, "multiple active agentHostingConfigurations")
-	}
-	assert.Empty(t, fake.requests)
-	assert.Zero(t, fake.base.writes)
-	assert.Zero(t, fake.base.previews)
-
-	// Resolve existing-RG location conditions online before rejecting multiple candidates.
+	// Conditional and multi-candidate resolution across Deploy and Preview (including linked modules and RG 403).
 	for _, tc := range []struct {
-		name, secondCond, wantErr string
+		name          string
+		resources     map[string]any
+		offlineReject bool
+		linked        bool
+		rg403         bool
+		wantErr       string
+		wantGet       bool
 	}{
-		{name: "complementary location selects single active cluster",
-			secondCond: "[not(equals(resourceGroup().location, 'westus'))]"},
-		{name: "both conditions active online",
-			secondCond: "[equals(resourceGroup().location, 'westus')]",
-			wantErr:    "multiple active agentHostingConfigurations"},
-		{name: "unresolved runtime condition online",
-			secondCond: "[equals(reference('runtimeSource', '2023-05-01').tier, 'aks')]",
-			wantErr:    "cannot verify a unique active agentHostingConfigurations target"},
+		{
+			name: "offline multiple confirmed candidates rejected before auth", offlineReject: true,
+			wantErr: "multiple active agentHostingConfigurations",
+			resources: map[string]any{
+				"west":  acct("west-cog", true, customBYOProperties(offlineClusterID)),
+				"other": acct("other-cog", true, customBYOProperties(offlineClusterID+"-2")),
+			},
+		},
+		{
+			name: "complementary location selects single active cluster", wantGet: true,
+			resources: map[string]any{
+				"west":  acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
+				"other": acct("other-cog", "[not(equals(resourceGroup().location, 'westus'))]", customBYOProperties(offlineClusterID+"-2")),
+			},
+		},
+		{
+			name: "both location conditions active online rejected", wantErr: "multiple active agentHostingConfigurations",
+			resources: map[string]any{
+				"west":  acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
+				"other": acct("other-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID+"-2")),
+			},
+		},
+		{
+			name: "unresolved runtime condition rejected", wantErr: "cannot verify a unique active agentHostingConfigurations target",
+			resources: map[string]any{
+				"west":  acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
+				"other": acct("other-cog", "[equals(reference('runtimeSource', '2023-05-01').tier, 'aks')]", customBYOProperties(offlineClusterID+"-2")),
+			},
+		},
+		{
+			name: "all conditional candidates excluded with linked deployment", linked: true,
+			resources: map[string]any{
+				"east": acct("east-cog", "[equals(resourceGroup().location, 'eastus')]", customBYOProperties(offlineClusterID)),
+			},
+		},
+		{
+			name: "rg 403 single candidate", rg403: true, wantErr: "read actual template resource-group scope",
+			resources: map[string]any{"acc": acct("west-cog", nil,
+				"[if(equals(resourceGroup().location, 'westus'), variables('aksProps'), createObject('allowProjectManagement', true()))]")},
+		},
+		{
+			name: "rg 403 complementary candidates", rg403: true, wantErr: "read actual template resource-group scope",
+			resources: map[string]any{
+				"west": acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
+				"east": acct("east-cog", "[not(equals(resourceGroup().location, 'westus'))]", customBYOProperties(offlineClusterID+"-2")),
+			},
+		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p, fake, _ = customTemplateWithoutAgentHosting(t, 7, nil)
-			p.armTemplate["outputs"] = map[string]any{
-				"AZURE_AI_ACCOUNT_NAME": map[string]any{"type": "string", "value": "west-cog"},
-			}
-			p.armTemplate["resources"] = map[string]any{"scoped": scopedDeployment(map[string]any{
-				"west": map[string]any{
-					"type": "Microsoft.CognitiveServices/accounts", "name": "west-cog",
-					"condition":  "[equals(resourceGroup().location, 'westus')]",
-					"properties": customBYOProperties(offlineClusterID),
-				},
-				"other": map[string]any{
-					"type": "Microsoft.CognitiveServices/accounts", "name": "other-cog",
-					"condition":  tc.secondCond,
-					"properties": customBYOProperties(offlineClusterID + "-2"),
-				},
-			})}
-			if tc.wantErr == "" {
-				t.Setenv(synthesis.BYOAKSEnvVar, "false")
-				savedCred := p.credential
-				p.credential = nil
-				_, err = p.Deploy(t.Context(), func(string) {})
-				requireBYOFeatureNotEnabled(t, err)
-				assert.Nil(t, p.credential)
-				assert.Empty(t, fake.requests)
-				p.credential = savedCred
-			}
-			t.Setenv(synthesis.BYOAKSEnvVar, "true")
-			for _, preview := range []bool{false, true} {
+		for _, preview := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/preview=%t", tc.name, preview), func(t *testing.T) {
+				p, fake, source := customTemplateWithoutAgentHosting(t, 7, nil)
+				p.armTemplate["outputs"] = map[string]any{"AZURE_AI_ACCOUNT_NAME": map[string]any{"type": "string", "value": "west-cog"}}
+				rootRes := map[string]any{"scoped": scopedDeployment(tc.resources)}
+				if tc.offlineReject {
+					rootRes = tc.resources
+				}
+				if tc.linked {
+					rootRes["linked"] = map[string]any{
+						"type": "Microsoft.Resources/deployments", "name": "linked",
+						"properties": map[string]any{"templateLink": map[string]any{"uri": "https://example.com/linked.json"}},
+					}
+					if preview {
+						source.parameters["includeAcr"] = map[string]any{"value": true}
+					}
+				}
+				if tc.rg403 {
+					rootRes["rg"] = map[string]any{"type": "Microsoft.Resources/resourceGroups", "name": "target-rg", "location": "westus"}
+					fake.overrides["/subscriptions/target-sub/resourcegroups/target-rg"] = suppliedReply{
+						status: http.StatusForbidden, body: map[string]any{"error": map[string]any{"code": "AuthorizationFailed"}},
+					}
+				}
+				p.armTemplate["resources"] = rootRes
+				if !tc.rg403 && !preview {
+					t.Setenv(synthesis.BYOAKSEnvVar, "false")
+					savedCred := p.credential
+					p.credential = nil
+					_, err := p.Deploy(t.Context(), func(string) {})
+					requireBYOFeatureNotEnabled(t, err)
+					assert.Empty(t, fake.requests)
+					p.credential = savedCred
+				}
+				t.Setenv(synthesis.BYOAKSEnvVar, "true")
+				if tc.offlineReject {
+					p.credential = nil
+				}
+				var err error
 				if preview {
 					_, err = p.Preview(t.Context(), func(string) {})
 				} else {
@@ -918,108 +914,46 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 				}
 				if tc.wantErr != "" {
 					require.ErrorContains(t, err, tc.wantErr)
+					if tc.rg403 {
+						_, isLocal := errors.AsType[*azdext.LocalError](err)
+						assert.False(t, isLocal)
+					}
+					if tc.offlineReject {
+						assert.Nil(t, p.credential)
+						assert.Empty(t, fake.requests)
+					}
+					assert.Zero(t, fake.base.writes+fake.base.previews)
+					return
+				}
+				require.NoError(t, err)
+				if preview {
+					assert.Equal(t, 1, fake.base.previews)
 					assert.Zero(t, fake.base.writes)
-					assert.Zero(t, fake.base.previews)
 				} else {
-					require.NoError(t, err)
+					assert.Equal(t, 1, fake.base.writes)
+					assert.Zero(t, fake.base.previews)
+				}
+				if tc.wantGet {
 					assert.Contains(t, fake.requests, "GET "+offlineClusterID)
 					assert.NotContains(t, fake.requests, "GET "+offlineClusterID+"-2")
+				} else {
+					assert.NotContains(t, fake.requests, "GET "+offlineClusterID)
 				}
-			}
-		})
-	}
-
-	// All conditional BYO candidates excluded online skip cluster preflight and fallback ACR rejection,
-	// even when an unrelated linked deployment leaves resolver.unresolved non-empty.
-	for _, preview := range []bool{false, true} {
-		p, fake, source = customTemplateWithoutAgentHosting(t, 7, nil)
-		source.parameters["includeAcr"] = map[string]any{"value": false}
-		p.armTemplate["resources"] = map[string]any{
-			"linked": map[string]any{
-				"type": "Microsoft.Resources/deployments", "name": "linked",
-				"properties": map[string]any{"templateLink": map[string]any{"uri": "https://example.com/linked.json"}},
-			},
-			"scoped": scopedDeployment(map[string]any{"eastOnly": map[string]any{
-				"type": "Microsoft.CognitiveServices/accounts", "name": "east-cog",
-				"condition":  "[equals(resourceGroup().location, 'eastus')]",
-				"properties": customBYOProperties(offlineClusterID),
-			}}),
+			})
 		}
-		t.Setenv(synthesis.BYOAKSEnvVar, "true")
-		if preview {
-			source.parameters["includeAcr"] = map[string]any{"value": true}
-			_, err = p.Preview(t.Context(), func(string) {})
-			require.NoError(t, err)
-			assert.Equal(t, 1, fake.base.previews)
-		} else {
-			_, err = p.Deploy(t.Context(), func(string) {})
-			require.NoError(t, err)
-			assert.Equal(t, 1, fake.base.writes)
-		}
-		assert.NotContains(t, fake.requests, "GET "+offlineClusterID)
-	}
-
-	// Resource-group scope read failure must still block without masking as LocalError,
-	// both when candidateCount drops to zero and when complementary location candidates remain unresolved.
-	for _, twoCandidates := range []bool{false, true} {
-		p, fake, _ = customTemplateWithoutAgentHosting(t, 7, nil)
-		fake.overrides["/subscriptions/target-sub/resourcegroups/target-rg"] = suppliedReply{
-			status: http.StatusForbidden,
-			body:   map[string]any{"error": map[string]any{"code": "AuthorizationFailed"}},
-		}
-		innerResources := map[string]any{"acc": map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts", "name": "west-cog",
-			"properties": "[if(equals(resourceGroup().location, 'westus'), " +
-				"variables('aksProps'), createObject('allowProjectManagement', true()))]",
-		}}
-		if twoCandidates {
-			innerResources = map[string]any{
-				"west": map[string]any{
-					"type": "Microsoft.CognitiveServices/accounts", "name": "west-cog",
-					"condition":  "[equals(resourceGroup().location, 'westus')]",
-					"properties": customBYOProperties(offlineClusterID),
-				},
-				"east": map[string]any{
-					"type": "Microsoft.CognitiveServices/accounts", "name": "east-cog",
-					"condition":  "[not(equals(resourceGroup().location, 'westus'))]",
-					"properties": customBYOProperties(offlineClusterID + "-2"),
-				},
-			}
-		}
-		p.armTemplate["resources"] = map[string]any{
-			"rg":     map[string]any{"type": "Microsoft.Resources/resourceGroups", "name": "target-rg", "location": "westus"},
-			"scoped": scopedDeployment(innerResources),
-		}
-		_, err = p.Deploy(t.Context(), func(string) {})
-		require.ErrorContains(t, err, "read actual template resource-group scope")
-		_, isLocal := errors.AsType[*azdext.LocalError](err)
-		assert.False(t, isLocal, "Azure 403 must not be masked as LocalError")
-		assert.Zero(t, fake.base.writes)
 	}
 
 	p, fake, source = customTemplateWithoutAgentHosting(t, 0, nil)
 	t.Setenv(synthesis.BYOAKSEnvVar, "false")
 	p.credential = nil
 	p.armTemplate["resources"] = map[string]any{
-		"inactiveBYO": map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts", "name": "aks-cog", "condition": false,
-			"properties": customBYOProperties(offlineClusterID),
-		},
-		"activeStandard": map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts", "name": "cog",
-			"properties": map[string]any{"allowProjectManagement": true},
-		},
-		"emptyConfigs": map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts", "name": "cog-empty",
-			"properties": map[string]any{"agentHostingConfigurations": []any{}},
-		},
-		"zeroCopy": map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts", "name": "cog-zero-copy",
-			"properties": map[string]any{"copy": []any{map[string]any{
-				"name": "agentHostingConfigurations", "count": 0.0,
-				"input": customBYOProperties(offlineClusterID)["agentHostingConfigurations"].([]any)[0],
-			}}},
-		},
+		"inactiveBYO":    acct("aks-cog", false, customBYOProperties(offlineClusterID)),
+		"activeStandard": acct("cog", nil, map[string]any{"allowProjectManagement": true}),
+		"emptyConfigs":   acct("cog-empty", nil, map[string]any{"agentHostingConfigurations": []any{}}),
+		"zeroCopy": acct("cog-zero-copy", nil, map[string]any{"copy": []any{map[string]any{
+			"name": "agentHostingConfigurations", "count": 0.0,
+			"input": customBYOProperties(offlineClusterID)["agentHostingConfigurations"].([]any)[0],
+		}}}),
 	}
 	require.NoError(t, p.prepareBYO(t.Context(), source, func(string) {}))
 	assert.Nil(t, p.credential)

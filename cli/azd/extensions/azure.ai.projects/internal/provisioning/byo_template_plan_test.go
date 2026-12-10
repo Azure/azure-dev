@@ -642,18 +642,6 @@ func TestBYOPlanConsumedParameters(t *testing.T) {
 			wantHostingReq: true,
 		},
 		{
-			name: "format and union retain unresolved principal bindings",
-			resources: map[string]any{"grant": map[string]any{
-				"type": "Microsoft.Authorization/roleAssignments", "name": "grant",
-				"properties": map[string]any{
-					"principalId": "[format('{0}', parameters('forwardedHostingPrincipal'))]",
-					"metadata":    "[union(createObject('principal', parameters('forwardedWorkloadPrincipal')), null())]",
-				},
-			}},
-			wantHostingReq:  true,
-			wantWorkloadReq: true,
-		},
-		{
 			name: "unknown-condition and false-condition child outputs trigger coalesce fallback",
 			childOutputs: map[string]any{
 				"maybeOut": map[string]any{

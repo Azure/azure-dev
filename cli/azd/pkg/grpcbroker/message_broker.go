@@ -182,12 +182,11 @@ func newResponseWaiter[T any](progressCapacity int) *responseWaiter[T] {
 
 func (w *responseWaiter[T]) close() {
 	w.closeOnce.Do(func() {
+		// we don't clear out the queue state fields (w.queue, w.pendingProgress, w.finalQueued)
+		// because the user can still read from this waiter. close()'ing just makes it so no new
+		// messages will arrive.
 		w.mu.Lock()
 		w.closed = true
-		clear(w.queue)
-		w.queue = nil
-		w.pendingProgress = 0
-		w.finalQueued = false
 		w.mu.Unlock()
 		close(w.done)
 	})
@@ -538,13 +537,8 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 			mb.logger.Printf("[%s] [RequestId=%s] Context cancelled, MessageType=%v", mb.name, requestId, msgType)
 			return nil, mb.cancelPendingRequest(ctx, msg, requestId, msgType, waiter, errCh, requestSent)
 		case <-waiter.done:
-			// Before making a queued response take precedence over shutdown, establish
-			// which caller needs that result and what it should do with it.
 			mb.logger.Printf("[%s] [RequestId=%s] Waiter closed (broker stopped)", mb.name, requestId)
-			if ctxErr := contextError(ctx); ctxErr != nil {
-				return nil, ctxErr
-			}
-			return nil, errMessageBrokerClosed
+			return mb.receiveQueuedOrClosed(ctx, waiter)
 		case err := <-errCh:
 			if err != nil {
 				err = wrapResourceExhausted(err, "SendAndWait")
@@ -569,11 +563,7 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 			mb.logger.Printf("[%s] [RequestId=%s] Received response, MessageType=%v", mb.name, requestId, respType)
 			responseErr := mb.envelope.GetError(resp)
 			if ctxErr := contextError(ctx); ctxErr != nil {
-				if responseErr != nil && !errors.Is(responseErr, context.Canceled) &&
-					!errors.Is(responseErr, context.DeadlineExceeded) {
-					return nil, errors.Join(responseErr, ctxErr)
-				}
-				return nil, ctxErr
+				return nil, mergeResponseError(ctxErr, responseErr)
 			}
 			if responseErr != nil {
 				mb.logger.Printf(
@@ -588,6 +578,42 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 			return resp, nil
 		}
 	}
+}
+
+// receiveQueuedOrClosed gets the next non-progress message from our in-memory queue.
+func (mb *MessageBroker[TMessage]) receiveQueuedOrClosed(ctx context.Context,
+	waiter *responseWaiter[TMessage]) (*TMessage, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+
+	for {
+		resp, hasMessage := waiter.receive()
+
+		if !hasMessage {
+			return nil, errMessageBrokerClosed
+		}
+
+		if !mb.envelope.IsProgressMessage(resp) {
+			if err := mb.envelope.GetError(resp); err != nil {
+				return nil, err
+			}
+
+			return resp, nil
+		}
+	}
+}
+
+// mergeResponseError creates a single error from the context.Err() and a response
+// error. It's main purpose is just to avoid doubling-up context based errors
+// and making it ambiguous when checking for whether you got a context.DeadlineExceeded
+// or a context.Canceled.
+func mergeResponseError(ctxErr, responseErr error) error {
+	if ctxErr != nil && (errors.Is(responseErr, context.Canceled) || errors.Is(responseErr, context.DeadlineExceeded)) {
+		responseErr = nil
+	}
+
+	return errors.Join(responseErr, ctxErr)
 }
 
 // Send sends a message without waiting for a response.
@@ -682,10 +708,7 @@ func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 			return nil, mb.cancelPendingRequest(ctx, msg, requestId, msgType, waiter, errCh, requestSent)
 		case <-waiter.done:
 			mb.logger.Printf("[%s] [RequestId=%s] Waiter closed (dispatcher stopped)", mb.name, requestId)
-			if ctxErr := contextError(ctx); ctxErr != nil {
-				return nil, ctxErr
-			}
-			return nil, errMessageBrokerClosed
+			return mb.receiveQueuedOrClosed(ctx, waiter)
 		case err := <-errCh:
 			if err != nil {
 				err = wrapResourceExhausted(err, "SendAndWaitWithProgress")
@@ -731,11 +754,7 @@ func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 			mb.logger.Printf("[%s] [RequestId=%s] Received final response, MessageType=%v", mb.name, requestId, respType)
 			responseErr := mb.envelope.GetError(resp)
 			if ctxErr := contextError(ctx); ctxErr != nil {
-				if responseErr != nil && !errors.Is(responseErr, context.Canceled) &&
-					!errors.Is(responseErr, context.DeadlineExceeded) {
-					return nil, errors.Join(responseErr, ctxErr)
-				}
-				return nil, ctxErr
+				return nil, mergeResponseError(ctxErr, responseErr)
 			}
 			if responseErr != nil {
 				mb.logger.Printf(
@@ -820,14 +839,7 @@ func (mb *MessageBroker[TMessage]) cancelPendingRequest(
 				continue
 			}
 			deferPendingCancellationCleanup()
-			if responseErr := mb.envelope.GetError(response); responseErr != nil {
-				if errors.Is(responseErr, context.Canceled) ||
-					errors.Is(responseErr, context.DeadlineExceeded) {
-					return cause
-				}
-				return errors.Join(responseErr, cause)
-			}
-			return cause
+			return mergeResponseError(cause, mb.envelope.GetError(response))
 		case sendErr := <-cancelSendErrCh:
 			if sendErr != nil {
 				return markCancellationUnacknowledged(errors.Join(cause, sendErr))

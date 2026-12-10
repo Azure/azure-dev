@@ -56,15 +56,59 @@ type betaAddProviderManager struct {
 	cancel      context.CancelFunc
 }
 
-func (m *betaAddProviderManager) connect(ctx context.Context, reg *addProviderRegistration) error {
+func (m *betaAddProviderManager) Register(ctx context.Context, reg *addProviderRegistration) error {
+	if reg.handler == nil {
+		return errors.New("add provider requires a handler")
+	}
 	streamCtx, cancel := context.WithCancel(ctx)
-	broker, err := reg.connect(streamCtx, m.client, m.extensionID, m.logger)
+	stream, err := m.client.Stream(streamCtx)
 	if err != nil {
 		cancel()
 		return err
 	}
+	if err := reg.registerOnStream(stream); err != nil {
+		cancel()
+		return err
+	}
+
+	broker := grpcbroker.NewMessageBroker(stream, &BetaAddProviderEnvelope{}, m.extensionID, m.logger)
+	if err := reg.installHandler(broker); err != nil {
+		cancel()
+		broker.Close()
+		return fmt.Errorf("installing add provider handler: %w", err)
+	}
+
 	m.broker = broker
 	m.cancel = cancel
+	return nil
+}
+
+// registerOnStream completes the handshake before the broker takes over reads.
+func (r *addProviderRegistration) registerOnStream(stream v1beta.AddProviderService_StreamClient) error {
+	requestID := uuid.NewString()
+	err := stream.Send(&v1beta.AddProviderMessage{
+		RequestId: requestID,
+		MessageType: &v1beta.AddProviderMessage_RegisterRequest{
+			RegisterRequest: &v1beta.RegisterAddProviderRequest{Items: r.items, Category: r.category},
+		},
+	})
+	// A client Send can return EOF when the server rejected the RPC. Recv has the status.
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	response, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	if response.GetRequestId() != requestID {
+		return errors.New("expected a correlated add provider registration response")
+	}
+	if err := (&BetaAddProviderEnvelope{}).GetError(response); err != nil {
+		return err
+	}
+	if response.GetRegisterResponse() == nil {
+		return errors.New("expected an add provider registration response payload")
+	}
 	return nil
 }
 
@@ -85,51 +129,12 @@ func (m *betaAddProviderManager) Close() error {
 	return nil
 }
 
-func (r *addProviderRegistration) connect(
-	ctx context.Context,
-	client v1beta.AddProviderServiceClient,
-	id string,
-	logger *log.Logger,
-) (*grpcbroker.MessageBroker[v1beta.AddProviderMessage], error) {
-	if r.handler == nil {
-		return nil, errors.New("add provider requires a handler")
-	}
-	stream, err := client.Stream(ctx)
-	if err != nil {
-		return nil, err
-	}
-	requestID := uuid.NewString()
-	err = stream.Send(&v1beta.AddProviderMessage{
-		RequestId: requestID,
-		MessageType: &v1beta.AddProviderMessage_RegisterRequest{
-			RegisterRequest: &v1beta.RegisterAddProviderRequest{Items: r.items, Category: r.category},
-		},
-	})
-	// Recv exposes the server status even if Send got EOF due to a rejected stream.
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
-	}
-	response, err := stream.Recv()
-	if err != nil {
-		return nil, err
-	}
-	if response.GetRequestId() != requestID {
-		return nil, errors.New("expected a correlated add provider registration response")
-	}
-	envelope := &BetaAddProviderEnvelope{}
-	if err := envelope.GetError(response); err != nil {
-		return nil, err
-	}
-	if response.GetRegisterResponse() == nil {
-		return nil, errors.New("expected an add provider registration response payload")
-	}
-
-	broker := grpcbroker.NewMessageBroker(stream, envelope, id, logger)
+func (r *addProviderRegistration) installHandler(broker *grpcbroker.MessageBroker[v1beta.AddProviderMessage]) error {
 	items := make(map[string]struct{}, len(r.items))
 	for _, item := range r.items {
 		items[item.GetId()] = struct{}{}
 	}
-	err = broker.On(func(ctx context.Context, request *v1beta.AddItemRequest) (*v1beta.AddProviderMessage, error) {
+	return broker.On(func(ctx context.Context, request *v1beta.AddItemRequest) (*v1beta.AddProviderMessage, error) {
 		if _, found := items[request.GetId()]; !found {
 			return nil, status.Errorf(codes.InvalidArgument, "unknown add item %q", request.GetId())
 		}
@@ -141,11 +146,6 @@ func (r *addProviderRegistration) connect(
 			MessageType: &v1beta.AddProviderMessage_AddResponse{AddResponse: &v1beta.AddItemResponse{}},
 		}, nil
 	})
-	if err != nil {
-		broker.Close()
-		return nil, fmt.Errorf("installing add provider handler: %w", err)
-	}
-	return broker, nil
 }
 
 // BetaAddProviderEnvelope adapts the beta add protocol to the shared stream broker.

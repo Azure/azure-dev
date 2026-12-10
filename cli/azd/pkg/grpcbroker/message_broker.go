@@ -534,6 +534,8 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 			mb.logger.Printf("[%s] [RequestId=%s] Context cancelled, MessageType=%v", mb.name, requestId, msgType)
 			return nil, mb.cancelPendingRequest(ctx, msg, requestId, msgType, waiter, errCh, requestSent)
 		case <-waiter.done:
+			// Before making a queued response take precedence over shutdown, establish
+			// which caller needs that result and what it should do with it.
 			mb.logger.Printf("[%s] [RequestId=%s] Waiter closed (broker stopped)", mb.name, requestId)
 			if ctxErr := contextError(ctx); ctxErr != nil {
 				return nil, ctxErr

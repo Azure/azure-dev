@@ -448,7 +448,8 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 		manager := &betaAddProviderManager{
 			client: er.client.AddProviderBeta(), extensionID: extensionId, logger: brokerLogger,
 		}
-		err := manager.connect(ctx, er.addProvider)
+		// Probe Add support before including its receiver in the host's lifecycle.
+		err := manager.Register(ctx, er.addProvider)
 		switch status.Code(err) {
 		case codes.OK:
 			receivers = append(receivers, manager)
@@ -460,7 +461,7 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 		}
 	}
 
-	// Start or monitor each receiver before the remaining registrations call SendAndWait.
+	// Start each receiver before the remaining registrations call SendAndWait.
 	receiverResults := make(chan error, len(receivers))
 
 	for _, receiver := range receivers {

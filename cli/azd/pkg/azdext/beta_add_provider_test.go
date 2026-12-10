@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -365,7 +366,7 @@ func (h *addProviderTestHost) waitForBroker(
 	}
 }
 
-func TestAddProviderRegistrationConnectValidation(t *testing.T) {
+func TestAddProviderRegistrationValidation(t *testing.T) {
 	streamErr := errors.New("stream open failed")
 	receiveErr := errors.New("registration receive failed")
 	tests := []struct {
@@ -398,11 +399,21 @@ func TestAddProviderRegistrationConnectValidation(t *testing.T) {
 			}},
 			wantErr: receiveErr.Error(),
 		},
+		{
+			name:         "receive status after send EOF",
+			registration: &addProviderRegistration{handler: func(context.Context, string) error { return nil }},
+			client: &addProviderClientStub{stream: &addProviderClientStream{
+				sendErr: io.EOF,
+				recvErr: status.Error(codes.Unimplemented, "Add is not supported"),
+			}},
+			wantErr: "Add is not supported",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := tt.registration.connect(t.Context(), tt.client, "extension", nil)
+			manager := &betaAddProviderManager{client: tt.client, extensionID: "extension"}
+			err := manager.Register(t.Context(), tt.registration)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
@@ -439,19 +450,19 @@ func TestAddProviderRegistrationHandler(t *testing.T) {
 			}
 			runCtx, stop := context.WithCancel(t.Context())
 			defer stop()
-			broker, err := registration.connect(
-				runCtx, &addProviderClientStub{stream: stream}, "extension", nil,
-			)
-			require.NoError(t, err)
-			defer broker.Close()
+			manager := &betaAddProviderManager{
+				client: &addProviderClientStub{stream: stream}, extensionID: "extension",
+			}
+			require.NoError(t, manager.Register(runCtx, registration))
+			defer func() { require.NoError(t, manager.Close()) }()
 
 			registerRequest := <-stream.sent
 			require.NotEmpty(t, registerRequest.GetRequestId())
 			require.NotNil(t, registerRequest.GetRegisterRequest())
 
 			runDone := make(chan error, 1)
-			go func() { runDone <- broker.Run(runCtx) }()
-			require.NoError(t, broker.Ready(t.Context()))
+			go func() { runDone <- manager.Receive(runCtx) }()
+			require.NoError(t, manager.Ready(t.Context()))
 			stream.received <- &v1beta.AddProviderMessage{
 				RequestId: "add-request",
 				MessageType: &v1beta.AddProviderMessage_AddRequest{
@@ -507,6 +518,7 @@ type addProviderClientStream struct {
 	received chan *v1beta.AddProviderMessage
 	recvErr  error
 	sent     chan *v1beta.AddProviderMessage
+	sendErr  error
 }
 
 func newAddProviderClientStream(ctx context.Context) *addProviderClientStream {
@@ -516,6 +528,9 @@ func newAddProviderClientStream(ctx context.Context) *addProviderClientStream {
 }
 
 func (s *addProviderClientStream) Send(message *v1beta.AddProviderMessage) error {
+	if s.sendErr != nil {
+		return s.sendErr
+	}
 	s.sent <- message
 	if message.GetRegisterRequest() != nil {
 		s.received <- &v1beta.AddProviderMessage{

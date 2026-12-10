@@ -15,6 +15,7 @@ import (
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
 )
 
@@ -84,21 +85,57 @@ func TestTokenProtectionRejectsNoncanonicalPolicyKeys(t *testing.T) {
 }
 
 func TestTokenProtectionSchema(t *testing.T) {
-	schema := loadDocSchema(t, filepath.Join("..", ".."))
-	for _, kind := range []string{"hosted", "prompt", "voice"} {
-		value := map[string]any{
-			"kind": kind, "name": "test-agent", "model": "gpt-4.1", "instructions": "Help",
-			"egressPolicy": map[string]any{"credentialRules": []any{
-				map[string]any{"name": "storage", "type": "entra", "identity": "agent",
-					"mode": "real", "resource": "https://storage.azure.com"},
-			}},
-		}
-		if kind == "hosted" {
-			require.NoError(t, schema.validate(value))
-		} else {
-			require.Error(t, schema.validate(value))
-		}
+	for schemaName, schema := range tokenProtectionSchemas(t) {
+		t.Run(schemaName, func(t *testing.T) {
+			for _, kind := range []string{"hosted", "prompt", "voice"} {
+				if kind == "voice" && schemaName == "Agent.json" {
+					continue // This schema has no Voice definition; runtime guards are tested separately.
+				}
+				value := map[string]any{"kind": kind, "name": "test-agent"}
+				if kind == "prompt" {
+					value["instructions"] = "Help"
+					if schemaName == "azure.ai.agent.json" {
+						value["model"] = "gpt-4.1"
+					}
+				}
+				if kind == "voice" {
+					value["modelType"] = "managed"
+					value["model"] = map[string]any{"id": "gpt-realtime"}
+				}
+				require.NoError(t, schema.Validate(value), "baseline %s/%s", schemaName, kind)
+				value["egressPolicy"] = map[string]any{"credentialRules": []any{
+					map[string]any{"name": "storage", "type": "entra", "identity": "agent",
+						"mode": "real", "resource": "https://storage.azure.com"},
+				}}
+				if kind == "hosted" {
+					require.NoError(t, schema.Validate(value))
+				} else {
+					require.Error(t, schema.Validate(value))
+				}
+			}
+		})
 	}
+}
+
+func tokenProtectionSchemas(t *testing.T) map[string]*jsonschema.Schema {
+	t.Helper()
+	compiler := jsonschema.NewCompiler()
+	const base = "https://raw.githubusercontent.com/Azure/azure-dev/main/" +
+		"cli/azd/extensions/azure.ai.agents/schemas/"
+	for _, name := range []string{"Agent.json", "FileRef.json", "azure.ai.agent.json"} {
+		raw, err := os.ReadFile(filepath.Join(extensionRoot(t), "schemas", name))
+		require.NoError(t, err)
+		var resource map[string]any
+		require.NoError(t, json.Unmarshal(raw, &resource))
+		require.NoError(t, compiler.AddResource(base+name, resource))
+	}
+	result := map[string]*jsonschema.Schema{}
+	for _, name := range []string{"Agent.json", "azure.ai.agent.json"} {
+		schema, err := compiler.Compile(base + name)
+		require.NoError(t, err)
+		result[name] = schema
+	}
+	return result
 }
 
 func TestTokenProtectionStructuredValidation(t *testing.T) {
@@ -121,7 +158,7 @@ func TestTokenProtectionStructuredValidation(t *testing.T) {
 }
 
 func TestTokenProtectionSchemaCombinations(t *testing.T) {
-	schema := loadDocSchema(t, filepath.Join("..", ".."))
+	schemas := tokenProtectionSchemas(t)
 	for _, test := range []struct {
 		policy string
 		valid  bool
@@ -149,11 +186,14 @@ func TestTokenProtectionSchemaCombinations(t *testing.T) {
 		var policy any
 		require.NoError(t, json.Unmarshal([]byte(test.policy), &policy))
 		value := map[string]any{"kind": "hosted", "name": "test-agent", "egressPolicy": policy}
-		err := schema.validate(value)
-		if test.valid {
-			require.NoError(t, err)
-		} else {
-			require.Error(t, err)
+		for name, schema := range schemas {
+			require.NoError(t, schema.Validate(map[string]any{"kind": "hosted", "name": "test-agent"}))
+			err := schema.Validate(value)
+			if test.valid {
+				require.NoError(t, err, "%s: %s", name, test.policy)
+			} else {
+				require.Error(t, err, "%s: %s", name, test.policy)
+			}
 		}
 	}
 }

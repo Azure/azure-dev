@@ -28,14 +28,7 @@ func (e *BetaInfraGenerationEnvelope) SetRequestId(_ context.Context, msg *v1bet
 
 // GetError decodes a structured generation error.
 func (e *BetaInfraGenerationEnvelope) GetError(msg *v1beta.InfraGenerationMessage) error {
-	if msg.Error == nil {
-		return nil
-	}
-	stable := &ExtensionError{}
-	if err := transcodeServiceTargetMessage(msg.Error, stable); err != nil {
-		return fmt.Errorf("decoding generation error: %w", err)
-	}
-	return UnwrapError(stable)
+	return decodeBetaExtensionError(msg.Error, "generation")
 }
 
 // SetError encodes a structured generation error.

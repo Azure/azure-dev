@@ -160,15 +160,7 @@ func (*BetaAddProviderEnvelope) SetRequestId(_ context.Context, msg *v1beta.AddP
 }
 
 func (*BetaAddProviderEnvelope) GetError(msg *v1beta.AddProviderMessage) error {
-	wireErr := msg.GetError()
-	if wireErr == nil {
-		return nil
-	}
-	stable := &ExtensionError{}
-	if err := transcodeServiceTargetMessage(wireErr, stable); err != nil {
-		return fmt.Errorf("decoding add provider error: %w", err)
-	}
-	return UnwrapError(stable)
+	return decodeBetaExtensionError(msg.GetError(), "add provider")
 }
 
 func (*BetaAddProviderEnvelope) SetError(msg *v1beta.AddProviderMessage, err error) {

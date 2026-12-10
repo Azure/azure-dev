@@ -2461,6 +2461,8 @@ type compileBicepResult struct {
 	Template       azure.ArmTemplate
 	// Parameters are populated either by compiling a .bicepparam (automatically) or by azd after compiling a .bicep file.
 	Parameters azure.ArmParameters
+	// bicepParamEnv holds the environment slice used when compiling a .bicepparam file, including any resolved principal ID.
+	bicepParamEnv []string
 }
 
 // compileBicep compiles the bicep module at the given path and returns the compiled ARM template and parameters.
@@ -2472,6 +2474,7 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 
 	var compiled string
 	var parameters azure.ArmParameters
+	var bicepParamEnv []string
 
 	if p.mode == bicepparamMode {
 		azdEnv := p.env.Environ()
@@ -2484,7 +2487,8 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 			}
 			azdEnv = append(azdEnv, fmt.Sprintf("%s=%s", environment.PrincipalIdEnvVarName, currentPrincipalId))
 		}
-		compiledResult, err := p.bicepCli.BuildBicepParam(ctx, p.path, azdEnv)
+		bicepParamEnv = azdEnv
+		compiledResult, err := p.bicepCli.BuildBicepParam(ctx, p.path, bicepParamEnv)
 		if err != nil {
 			return nil, fmt.Errorf("failed to compile bicepparam template: %w", err)
 		}
@@ -2572,6 +2576,7 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 		RawArmTemplate: rawTemplate,
 		Template:       template,
 		Parameters:     parameters,
+		bicepParamEnv:  bicepParamEnv,
 	}
 
 	return p.compileBicepMemoryCache, nil
@@ -2741,13 +2746,20 @@ func (p *BicepProvider) traceLocalProvisionValidation(
 	return p.runLocalProvisionValidation(ctx, span, target, modulePath, armTemplate, armParameters)
 }
 
-// bicepSnapshotEnv builds the KEY=VALUE environment slice passed to `bicep snapshot` during
-// local provision validation in bicepparamMode. For .bicep modules, temporary parameter files
-// contain already-resolved literals and do not read environment variables. Unlike compileBicep,
-// resolving AZURE_PRINCIPAL_ID is best-effort so offline or unauthenticated validation runs do
-// not fail hard before skipping checks.
+// bicepSnapshotEnv returns the KEY=VALUE environment slice passed to `bicep snapshot` during
+// local provision validation in bicepparamMode, reusing the environment already resolved during
+// plan compilation when available. For .bicep modules, temporary parameter files contain
+// already-resolved literals and do not read environment variables. Unlike compileBicep, fallback
+// resolution of AZURE_PRINCIPAL_ID is best-effort so offline or unauthenticated validation runs
+// do not fail hard before skipping checks.
 func (p *BicepProvider) bicepSnapshotEnv(ctx context.Context) []string {
-	if p.env == nil || p.mode != bicepparamMode {
+	if p.mode != bicepparamMode {
+		return nil
+	}
+	if p.compileBicepMemoryCache != nil && p.compileBicepMemoryCache.bicepParamEnv != nil {
+		return p.compileBicepMemoryCache.bicepParamEnv
+	}
+	if p.env == nil {
 		return nil
 	}
 

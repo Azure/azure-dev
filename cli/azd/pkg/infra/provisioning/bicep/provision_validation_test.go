@@ -346,6 +346,7 @@ func TestBicepSnapshotEnv(t *testing.T) {
 	tests := []struct {
 		name         string
 		mode         bicepFileMode
+		cachedEnv    []string
 		envValues    map[string]string
 		curPrincipal provisioning.CurrentPrincipalIdProvider
 		want         []string
@@ -356,6 +357,14 @@ func TestBicepSnapshotEnv(t *testing.T) {
 			envValues:    map[string]string{"AZURE_LOCATION": "westus2"},
 			curPrincipal: &mockCurrentPrincipal{id: "unexpected-id"},
 			want:         nil,
+		},
+		{
+			name:         "reuses cached compileBicep env without calling curPrincipal",
+			mode:         bicepparamMode,
+			cachedEnv:    []string{"AZURE_LOCATION=eastus2", "AZURE_PRINCIPAL_ID=cached-id"},
+			envValues:    map[string]string{"AZURE_LOCATION": "westus2"},
+			curPrincipal: &mockCurrentPrincipal{id: "unexpected-id"},
+			want:         []string{"AZURE_LOCATION=eastus2", "AZURE_PRINCIPAL_ID=cached-id"},
 		},
 		{
 			name:         "injects principal id when unset in env",
@@ -389,10 +398,15 @@ func TestBicepSnapshotEnv(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var cache *compileBicepResult
+			if tt.cachedEnv != nil {
+				cache = &compileBicepResult{bicepParamEnv: tt.cachedEnv}
+			}
 			p := &BicepProvider{
-				mode:         tt.mode,
-				env:          environment.NewWithValues("dev", tt.envValues),
-				curPrincipal: tt.curPrincipal,
+				mode:                    tt.mode,
+				compileBicepMemoryCache: cache,
+				env:                     environment.NewWithValues("dev", tt.envValues),
+				curPrincipal:            tt.curPrincipal,
 			}
 			require.ElementsMatch(t, tt.want, p.bicepSnapshotEnv(t.Context()))
 		})

@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -409,6 +410,42 @@ func TestSendAndWait_NoRequestId(t *testing.T) {
 	_, err := clientBroker.SendAndWait(ctx, requestMsg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "message must have a RequestId")
+}
+
+func TestSendAndWait_PreCanceledContextDoesNotSend(t *testing.T) {
+	for _, withProgress := range []bool{false, true} {
+		name := "without progress"
+		if withProgress {
+			name = "with progress"
+		}
+		t.Run(name, func(t *testing.T) {
+			// synctest is super cool :)
+			//
+			// It advances when all remaining goroutines are durably blocked, meaning they
+			// can only be woken from within the bubble. Once that happens it auto-advances
+			// the "clock", which triggers our timer that normally we'd be blocked on, saving
+			// time and money.
+			synctest.Test(t, func(t *testing.T) {
+				sim := NewSimulatedBidiStream()
+				defer sim.Close()
+				broker := NewMessageBroker(sim.ClientStream(), &SimpleMessageEnvelope{}, "client", nil)
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				request := &TestMessage{RequestId: "request", InnerMsg: &TestRequest{}}
+
+				var err error
+				if withProgress {
+					_, err = broker.SendAndWaitWithProgress(ctx, request, nil)
+				} else {
+					_, err = broker.SendAndWait(ctx, request)
+				}
+
+				synctest.Wait()
+				require.Empty(t, sim.clientToServer)
+				require.ErrorIs(t, err, context.Canceled)
+			})
+		})
+	}
 }
 
 // TestEndToEnd_ClientSendsServerResponds tests full bidirectional flow

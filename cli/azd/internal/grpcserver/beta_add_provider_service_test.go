@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -186,6 +187,42 @@ func registeredAddItems(registry *AddProviderRegistry) []AddProviderItem {
 		items = append(items, provider.items...)
 	}
 	return items
+}
+
+func TestAddProviderPreCanceledInvocationDoesNotDispatch(t *testing.T) {
+	extension := generationExtension()
+	stream := &MockBidiStreamingServer[*v1beta.AddProviderMessage, *v1beta.AddProviderMessage]{}
+	// Fail any unexpected send immediately so the test can report the call without waiting for a reply.
+	stream.On("Send", mock.Anything).Return(errors.New("unexpected Add dispatch"))
+
+	broker := grpcbroker.NewMessageBroker(stream, &azdext.BetaAddProviderEnvelope{}, extension.Id, nil)
+	t.Cleanup(broker.Close)
+
+	provider := &addProvider{
+		streamCtx: t.Context(),
+		broker:    broker,
+		readyCh:   make(chan struct{}),
+		extension: extension,
+	}
+	registry := NewAddProviderRegistry()
+	service := &addProviderService{registry: registry}
+	require.NoError(t, service.register(provider, &v1beta.RegisterAddProviderRequest{
+		Items: []*v1beta.AddItem{{Id: "resource", DisplayName: "Resource"}},
+	}))
+
+	// Simulate a completed registration so readiness and cancellation are both selectable.
+	close(provider.readyCh)
+
+	items := registeredAddItems(registry)
+	require.Len(t, items, 1)
+
+	precancelledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := items[0].Run(precancelledCtx)
+
+	stream.AssertNotCalled(t, "Send", mock.Anything)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {

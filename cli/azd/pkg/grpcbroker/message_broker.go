@@ -495,7 +495,8 @@ func (mb *MessageBroker[TMessage]) On(handler any) error {
 	return nil
 }
 
-// SendAndWait sends a message and waits for the response
+// SendAndWait sends a message and waits for the response.
+// If ctx is already canceled before starting the send, no message is sent.
 func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessage) (*TMessage, error) {
 	requestId := mb.envelope.GetRequestId(ctx, msg)
 	if requestId == "" {
@@ -516,6 +517,10 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 	defer func() {
 		mb.unregisterResponseWaiter(requestId, waiter)
 	}()
+
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
 
 	// Send request in goroutine to ensure we're waiting before response arrives
 	errCh := make(chan error, 1)
@@ -622,7 +627,8 @@ func (mb *MessageBroker[TMessage]) Send(ctx context.Context, msg *TMessage) erro
 	return nil
 }
 
-// SendAndWaitWithProgress sends a message and waits for the response, handling progress updates
+// SendAndWaitWithProgress sends a message and waits for the response, handling progress updates.
+// If ctx is already canceled before starting the send, no message is sent.
 func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 	ctx context.Context,
 	msg *TMessage,
@@ -649,6 +655,10 @@ func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 		mb.logger.Printf("[%s] [RequestId=%s] Cleaning up waiter", mb.name, requestId)
 		mb.unregisterResponseWaiter(requestId, waiter)
 	}()
+
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
 
 	// Send request in goroutine to ensure we're waiting before response arrives
 	mb.logger.Printf("[%s] [RequestId=%s] Sending request, MessageType=%v", mb.name, requestId, msgType)

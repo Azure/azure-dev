@@ -349,7 +349,9 @@ WithServiceEventHandler("prepackage", handler, &azdext.ServiceEventOptions{
 })
 ```
 
-## Capabilities
+<a id="capabilities-1"></a>
+
+## Capability Reference
 
 ### Current Capabilities
 

@@ -104,7 +104,7 @@ its historical section URLs.
 
 <a id="capabilities-1"></a><a id="current-capabilities"></a><a id="extension-commands-custom-commands"></a><a id="lifecycle-events-lifecycle-events"></a><a id="service-target-providers-service-target-provider"></a><a id="framework-service-providers-framework-service-provider"></a><a id="provisioning-providers-provisioning-provider"></a><a id="model-context-protocol-server-mcp-server"></a><a id="validation-provider-validation-provider"></a><a id="future-considerations"></a>
 
-[Capabilities](extension-capabilities.md#capabilities-1)
+[Capability Reference](extension-capabilities.md#capability-reference)
 
 <a id="snapshot-testing-for-extensions"></a>
 

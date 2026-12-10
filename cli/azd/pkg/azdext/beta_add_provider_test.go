@@ -59,7 +59,7 @@ func TestAddProviderEnvelopeLocalErrorRoundTrip(t *testing.T) {
 	msg := &v1beta.AddProviderMessage{}
 	localErr := &LocalError{
 		Message:    "this item is unavailable",
-		Code:       AddItemUnavailableCode,
+		Code:       BetaAddItemUnavailableCode,
 		Category:   LocalErrorCategoryValidation,
 		Suggestion: "Select a different item.",
 	}
@@ -423,7 +423,7 @@ func TestAddProviderRegistrationHandler(t *testing.T) {
 	handlerErr := &LocalError{
 		Message:  "item cannot be added",
 		Category: LocalErrorCategoryValidation,
-		Code:     AddItemUnavailableCode,
+		Code:     BetaAddItemUnavailableCode,
 	}
 	tests := []struct {
 		name        string

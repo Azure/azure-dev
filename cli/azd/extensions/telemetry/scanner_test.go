@@ -20,7 +20,7 @@ import (
 // enforces three strict rules on extension code:
 //
 //   - Attributes and GetAttributes may not be read or assigned through a selector
-//     outside a payload literal (rule 1).
+//     except when the shared reporter forwards attributes directly (rule 1).
 //   - A type-elided composite literal may not carry an Attributes entry (rule 2).
 //   - A telemetry payload type may not be aliased; the alias is rejected at its
 //     declaration (rule 3).
@@ -75,6 +75,61 @@ func LocalClientRouteSelected(route string) foundryTelemetry.Event {
 
 	require.Empty(t, diagnostics)
 	require.Equal(t, []string{"route"}, usageKeys(usages))
+}
+
+func TestScanSharedFoundryTransportForwarding(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name       string
+		attributes string
+		extra      string
+		wantError  string
+	}{
+		{name: "direct forwarding", attributes: "event.Attributes"},
+		{name: "name in diagnostic", attributes: "event.Attributes", extra: `debug("event", event.Name)`},
+		{name: "renamed event", attributes: "event.Attributes", extra: `event.Name = "other.event"`,
+			wantError: "inline map literal"},
+		{name: "rewritten attributes", attributes: "rewrite(event.Attributes)", wantError: "inline map literal"},
+		{name: "different event", attributes: "other.Attributes", wantError: "inline map literal"},
+		{name: "replaced event", attributes: "event.Attributes", extra: "event = other",
+			wantError: "inline map literal"},
+		{name: "escaped event", attributes: "event.Attributes", extra: "consume(&event)",
+			wantError: "inline map literal"},
+		{name: "attribute mutation", attributes: "event.Attributes", extra: `event.Attributes["extra"] = "value"`,
+			wantError: "reading or assigning .Attributes"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeExtensionSource(t, root, "contoso.agent/telemetry.go", `package agent
+
+import (
+	"context"
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	shared "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
+)
+
+func report(ctx context.Context, client azdext.TelemetryServiceClient, other shared.Event) {
+	reporter := shared.NewReporter(func(sendCtx context.Context, event shared.Event) error {
+		`+test.extra+`
+		_, err := client.ReportUsage(sendCtx, &azdext.ReportUsageRequest{
+			EventName: event.Name, Attributes: `+test.attributes+`,
+		})
+		return err
+	}, nil)
+	reporter.Report(ctx, shared.Event{Name: "resource.created", Attributes: map[string]string{"route": "local"}})
+}
+`)
+
+			usages, diagnostics := scanExtensionTelemetry(root)
+			require.Equal(t, []string{"route"}, usageKeys(usages))
+			if test.wantError == "" {
+				require.Empty(t, diagnostics)
+			} else {
+				require.Contains(t, strings.Join(diagnostics, "\n"), test.wantError)
+			}
+		})
+	}
 }
 
 func TestScanValidatesSharedFoundryEventKeys(t *testing.T) {

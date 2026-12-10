@@ -132,11 +132,15 @@ func scanExtensionTelemetry(extensionRoot string) ([]telemetryUsage, []string) {
 	var usages []telemetryUsage
 	for _, pkg := range packages {
 		for _, source := range pkg.files {
+			forwardedAttributes := map[ast.Expr]bool{}
 			ast.Inspect(source.file, func(node ast.Node) bool {
 				switch value := node.(type) {
 				case *ast.CompositeLit:
 					switch {
 					case isTelemetryPayloadType(value.Type, source):
+						if attributes, ok := payloadAttributeMap(value); ok && forwardedAttributes[attributes] {
+							break
+						}
 						payloadUsages, payloadDiagnostics := scanPayloadAttributes(
 							fset, extensionRoot, source, pkg, value)
 						usages = append(usages, payloadUsages...)
@@ -163,6 +167,7 @@ func scanExtensionTelemetry(extensionRoot string) ([]telemetryUsage, []string) {
 					diagnostics = append(diagnostics, scanPayloadTypeDeclarations(
 						fset, extensionRoot, source, pkg, value)...)
 				case *ast.CallExpr:
+					markForwardedAttributes(value, source, forwardedAttributes)
 					if isTelemetryPayloadType(value.Fun, source) {
 						diagnostics = append(diagnostics, fmt.Sprintf(
 							"%s:%d: construct telemetry payloads as concrete keyed literals, "+
@@ -178,7 +183,7 @@ func scanExtensionTelemetry(extensionRoot string) ([]telemetryUsage, []string) {
 							fset.Position(value.Pos()).Line))
 					}
 				case *ast.SelectorExpr:
-					if value.Sel.Name == "Attributes" || value.Sel.Name == "GetAttributes" {
+					if !forwardedAttributes[value] && (value.Sel.Name == "Attributes" || value.Sel.Name == "GetAttributes") {
 						diagnostics = append(diagnostics, fmt.Sprintf(
 							"%s:%d: set telemetry attribute keys only inside the payload literal; "+
 								"reading or assigning .%s in extension code hides keys from "+
@@ -330,6 +335,111 @@ func telemetryPayloadName(importPath, typeName string) bool {
 		return importPath == azdextPackagePath || importPath == azdextV1BetaPackagePath
 	}
 	return false
+}
+
+func markForwardedAttributes(call *ast.CallExpr, source *sourceFile, allowed map[ast.Expr]bool) {
+	constructor, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || constructor.Sel.Name != "NewReporter" || len(call.Args) != 2 {
+		return
+	}
+	alias, ok := constructor.X.(*ast.Ident)
+	if !ok || alias.Obj != nil || source.imports[alias.Name] != sharedFoundryTelemetryPackagePath {
+		return
+	}
+	callback, ok := call.Args[0].(*ast.FuncLit)
+	if !ok || len(callback.Type.Params.List) != 2 {
+		return
+	}
+	parameter := callback.Type.Params.List[1]
+	eventType, ok := parameter.Type.(*ast.SelectorExpr)
+	if !ok || len(parameter.Names) != 1 || eventType.Sel.Name != "Event" {
+		return
+	}
+	typeAlias, ok := eventType.X.(*ast.Ident)
+	if !ok || typeAlias.Obj != nil || source.imports[typeAlias.Name] != sharedFoundryTelemetryPackagePath {
+		return
+	}
+	event := parameter.Names[0].Obj
+	if event == nil {
+		return
+	}
+	var eventName, attribute ast.Expr
+	ast.Inspect(callback.Body, func(node ast.Node) bool {
+		if _, nested := node.(*ast.FuncLit); nested {
+			return false
+		}
+		sink, ok := node.(*ast.CallExpr)
+		if !ok || !isTelemetrySinkCall(sink, source) || len(sink.Args) != 2 {
+			return true
+		}
+		address, ok := sink.Args[1].(*ast.UnaryExpr)
+		if !ok || address.Op != token.AND {
+			return true
+		}
+		request, ok := address.X.(*ast.CompositeLit)
+		if !ok || !isTelemetryPayloadType(request.Type, source) || len(request.Elts) != 2 {
+			return true
+		}
+		requestType, ok := request.Type.(*ast.SelectorExpr)
+		if !ok || requestType.Sel.Name != "ReportUsageRequest" {
+			return true
+		}
+		var name, attributes ast.Expr
+		for _, element := range request.Elts {
+			field, ok := element.(*ast.KeyValueExpr)
+			if !ok {
+				return true
+			}
+			key, ok := field.Key.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			switch key.Name {
+			case "EventName":
+				name = field.Value
+			case "Attributes":
+				attributes = field.Value
+			}
+		}
+		if isEventField(name, event, "Name") && isEventField(attributes, event, "Attributes") {
+			eventName = name
+			attribute = attributes
+		}
+		return true
+	})
+	if attribute == nil {
+		return
+	}
+	nameReads := map[ast.Node]bool{eventName: true}
+	uses := 0
+	ast.Inspect(callback.Body, func(node ast.Node) bool {
+		if node == attribute || nameReads[node] {
+			return false
+		}
+		if call, ok := node.(*ast.CallExpr); ok {
+			for _, argument := range call.Args {
+				if isEventField(argument, event, "Name") {
+					nameReads[argument] = true
+				}
+			}
+		}
+		if identifier, ok := node.(*ast.Ident); ok && identifier.Obj == event {
+			uses++
+		}
+		return true
+	})
+	if uses == 0 {
+		allowed[attribute] = true
+	}
+}
+
+func isEventField(expression ast.Expr, event *parserObject, field string) bool {
+	selector, ok := expression.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != field {
+		return false
+	}
+	identifier, ok := selector.X.(*ast.Ident)
+	return ok && identifier.Obj == event
 }
 
 // isTelemetrySinkCall reports whether a call is the azd telemetry sink,

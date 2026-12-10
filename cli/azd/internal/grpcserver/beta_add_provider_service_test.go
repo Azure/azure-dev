@@ -19,6 +19,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
+	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
 	"github.com/azure/azure-dev/cli/azd/pkg/ioc"
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 )
@@ -175,6 +176,8 @@ func (s *addProviderRegistrationStream) Send(response *v1beta.AddProviderMessage
 	return s.registerStream.Send(response)
 }
 
+// registeredAddItems snapshots the registry for test assertions without exposing a production API.
+// Items from each provider retain their registration order. Provider order is unspecified.
 func registeredAddItems(registry *AddProviderRegistry) []AddProviderItem {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
@@ -218,6 +221,8 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(client.Close)
 	entered := make(chan string, 1)
+	releaseHandler := make(chan struct{})
+	defer close(releaseHandler)
 	host := azdext.NewExtensionHost(client).
 		WithBetaInfraGenerationProvider("resources", &recordingInfrastructureGenerator{}).
 		WithBetaAddProvider(
@@ -226,6 +231,7 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 				{Id: "wait", DisplayName: "Wait"}, {Id: "fail", DisplayName: "Fail"},
 				{Id: "success", DisplayName: "Success"},
 				{Id: "blocked", DisplayName: "Blocked", DisabledReason: "This layer already has one."},
+				{Id: "unresponsive", DisplayName: "Unresponsive"},
 			},
 			func(ctx context.Context, itemID string) error {
 				entered <- itemID
@@ -235,6 +241,9 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 					return ctx.Err()
 				case "fail":
 					return errors.New("provider failure")
+				case "unresponsive":
+					<-releaseHandler
+					return ctx.Err()
 				default:
 					return nil
 				}
@@ -248,8 +257,10 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	var generator project.InfrastructureGenerator
 	require.NoError(t, container.ResolveNamed(project.InfraGenerationProviderKey("resources"), &generator))
 	items := registeredAddItems(registry)
-	require.Len(t, items, 4)
+	require.Len(t, items, 5)
+	// All five items come from one provider, so their order matches the registration above.
 	wait, fail, success, blocked := items[0], items[1], items[2], items[3]
+	unresponsive := items[4]
 	require.Equal(t, "wait", wait.ID())
 	require.Equal(t, "Wait", wait.DisplayName)
 	require.Equal(t, "Resources", wait.Category)
@@ -291,6 +302,25 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	require.NoError(t, success.Run(ctx))
 	require.Equal(t, "success", <-entered)
 
+	unresponsiveCtx, cancelUnresponsive := context.WithCancel(ctx)
+	defer cancelUnresponsive()
+	go func() { invoked <- unresponsive.Run(unresponsiveCtx) }()
+	select {
+	case itemID := <-entered:
+		require.Equal(t, "unresponsive", itemID)
+	case <-ctx.Done():
+		t.Fatal("add invocation did not reach provider")
+	}
+	cancelUnresponsive()
+	select {
+	case err := <-invoked:
+		require.True(t, grpcbroker.IsCancellationUnacknowledged(err), "unexpected invocation result: %v", err)
+	case <-ctx.Done():
+		t.Fatal("add invocation did not return after the cancellation grace period")
+	}
+	require.Equal(t, codes.Unavailable, status.Code(success.Run(ctx)))
+	require.NoError(t, success.owner.streamCtx.Err())
+
 	stopHost()
 	select {
 	case err := <-done:
@@ -316,6 +346,21 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	require.NoError(t, empty.CloseSend())
 	_, err = empty.Recv()
 	require.ErrorIs(t, err, io.EOF)
+
+	repeated, err := rpc.Stream(auth)
+	require.NoError(t, err)
+	sendRegistration(t, repeated)
+	ack, err = repeated.Recv()
+	require.NoError(t, err)
+	require.NotNil(t, ack.GetRegisterResponse())
+
+	sendRegistration(t, repeated)
+	_, err = repeated.Recv()
+	require.Equal(t, codes.AlreadyExists, status.Code(err))
+	registry.mu.RLock()
+	_, registered := registry.providers[extension.Id]
+	registry.mu.RUnlock()
+	require.False(t, registered)
 }
 
 func sendRegistration(t *testing.T, stream v1beta.AddProviderService_StreamClient) {

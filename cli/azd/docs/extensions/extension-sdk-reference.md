@@ -789,14 +789,19 @@ func listen(ctx context.Context, host *azdext.ExtensionHost) error {
 }
 ```
 
-`host.Run` first asks azd to register the Add provider. If azd accepts, the
-listener serves Add items alongside its other configured capabilities, such as
-lifecycle event handlers or deployment targets. For example, a request for
-`storage` calls `addStorage(ctx, "storage")`.
+`host.Run` registers the Add provider once on its stream. After azd acknowledges
+registration, the listener serves Add items on that same stream alongside its
+other configured capabilities, such as lifecycle event handlers or deployment
+targets. For example, a request for `storage` calls `addStorage(ctx, "storage")`.
 
 If azd returns gRPC `Unimplemented`, for example because the azd version does
 not support the Add provider protocol, `host.Run` skips Add and continues with
 its other configured capabilities. Any other registration error stops the listener.
+
+An Add handler should return promptly when its context is canceled. If azd
+does not receive an acknowledgment within the cancellation grace period, it
+stops invoking that provider's Add items. The stream closes through normal RPC
+teardown.
 
 ## Client & Utilities
 

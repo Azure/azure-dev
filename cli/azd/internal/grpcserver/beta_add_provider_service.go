@@ -22,8 +22,8 @@ import (
 
 // AddProviderRegistry tracks add items on live extension streams.
 type AddProviderRegistry struct {
-	mu        sync.RWMutex // protects providers, keyed by authenticated extension ID
-	providers map[string]*addProvider
+	mu        sync.RWMutex            // protects providers
+	providers map[string]*addProvider // keyed by authenticated extension ID (ex: azure.ai.agents)
 }
 
 // NewAddProviderRegistry creates an empty registry.
@@ -33,13 +33,13 @@ func NewAddProviderRegistry() *AddProviderRegistry {
 
 // AddProviderItem is an add action offered by an extension.
 type AddProviderItem struct {
-	DisplayName string
-	Provider    string
-	Category    string
+	DisplayName string // label shown in the Add menu
+	Provider    string // ID of the extension that advertised this item
+	Category    string // menu group, defaulting to "Other"
 
-	owner          *addProvider
-	id             string
-	disabledReason string
+	owner          *addProvider // stream that advertised and can invoke this item
+	id             string       // item ID within the provider
+	disabledReason string       // reason the item can't run, or empty when enabled
 }
 
 // ID returns the item ID advertised by the provider.
@@ -64,36 +64,41 @@ func (i AddProviderItem) Run(ctx context.Context) error {
 }
 
 type addProvider struct {
-	items     []AddProviderItem
-	ctx       context.Context
-	broker    *grpcbroker.MessageBroker[v1beta.AddProviderMessage]
-	abort     context.CancelFunc
-	ready     chan struct{}
-	extension *extensions.Extension
+	items     []AddProviderItem                                    // validated before publication and unchanged afterward
+	streamCtx context.Context                                      // tracks the RPC lifetime, not an invocation
+	broker    *grpcbroker.MessageBroker[v1beta.AddProviderMessage] // routes Add invocation messages
+	readyCh   chan struct{}                                        // closed after the registration acknowledgment is sent
+	extension *extensions.Extension                                // identity for registration and error reporting
 }
 
-func (p *addProvider) live() bool {
-	if p.ctx.Err() != nil {
-		return false
+// streamErr reports why the Add stream is no longer usable, or nil if it is live.
+func (p *addProvider) streamErr() error {
+	if err := p.streamCtx.Err(); err != nil {
+		return err
 	}
 	select {
 	case <-p.broker.Done():
-		return false
 	default:
-		return true
+		return nil
 	}
+	return status.Error(codes.Unavailable, "add provider stream closed")
 }
 
+// register publishes a live provider if the extension has no live registration.
 func (r *AddProviderRegistry) register(extensionID string, provider *addProvider) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if current := r.providers[extensionID]; current != nil && current.live() {
+	if err := provider.streamErr(); err != nil {
+		return err
+	}
+	if current := r.providers[extensionID]; current != nil && current.streamErr() == nil {
 		return status.Error(codes.AlreadyExists, "extension already has an add provider")
 	}
 	r.providers[extensionID] = provider
 	return nil
 }
 
+// release removes the provider only if it still owns the registry entry.
 func (r *AddProviderRegistry) release(extensionID string, provider *addProvider) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -103,11 +108,15 @@ func (r *AddProviderRegistry) release(extensionID string, provider *addProvider)
 }
 
 type addProviderService struct {
+	// Supplies the generated gRPC defaults.
 	v1beta.UnimplementedAddProviderServiceServer
-	registry     *AddProviderRegistry
+	registry *AddProviderRegistry // publishes providers for discovery
+
+	// Looks up the authenticated extension's capabilities.
 	getInstalled func(extensions.FilterOptions) (*extensions.Extension, error)
 }
 
+// Stream registers an extension's Add provider and serves invocations on the same RPC.
 func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServer) error {
 	ctx := stream.Context()
 	claims, err := extensions.GetClaimsFromContext(ctx)
@@ -122,6 +131,7 @@ func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServe
 		return status.Error(codes.PermissionDenied, "extension lacks the add-provider capability")
 	}
 
+	// Finish registration before the broker can read another message or EOF.
 	message, err := stream.Recv()
 	if errors.Is(err, io.EOF) {
 		return nil
@@ -131,17 +141,46 @@ func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServe
 	}
 	request := message.GetRegisterRequest()
 	if message.GetRequestId() == "" || message.GetError() != nil || request == nil {
-		return status.Error(codes.InvalidArgument, "the first add provider message must be a correlated registration")
+		return status.Error(
+			codes.InvalidArgument, "the first add provider message must be a correlated registration",
+		)
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	broker := grpcbroker.NewMessageBroker(stream, &azdext.BetaAddProviderEnvelope{}, extension.Id, nil)
-	defer broker.Close()
+	broker := grpcbroker.NewMessageBroker(
+		&registeredAddProviderStream{AddProviderService_StreamServer: stream},
+		&azdext.BetaAddProviderEnvelope{}, extension.Id, nil,
+	)
+
 	provider := &addProvider{
-		ctx: ctx, broker: broker, abort: cancel, ready: make(chan struct{}),
+		streamCtx: ctx,
+		broker:    broker,
+		readyCh:   make(chan struct{}),
 		extension: extension,
 	}
+
+	defer func() {
+		broker.Close()
+		s.registry.release(extension.Id, provider)
+	}()
+
+	if err := s.register(provider, request); err != nil {
+		return err
+	}
+	if err := stream.Send(&v1beta.AddProviderMessage{
+		RequestId: message.GetRequestId(),
+		MessageType: &v1beta.AddProviderMessage_RegisterResponse{
+			RegisterResponse: &v1beta.RegisterAddProviderResponse{},
+		},
+	}); err != nil {
+		return err
+	}
+	close(provider.readyCh)
+
+	return broker.Run(ctx)
+}
+
+// register validates the advertised items before publishing the provider.
+func (s *addProviderService) register(provider *addProvider, request *v1beta.RegisterAddProviderRequest) error {
 	category := strings.TrimSpace(request.GetCategory())
 	if category == "" {
 		category = "Other"
@@ -157,47 +196,41 @@ func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServe
 		}
 		seen[id] = struct{}{}
 		provider.items = append(provider.items, AddProviderItem{
-			id: id, DisplayName: displayName, Provider: extension.Id, owner: provider,
+			id: id, DisplayName: displayName, Provider: provider.extension.Id, owner: provider,
 			Category:       category,
 			disabledReason: strings.TrimSpace(item.GetDisabledReason()),
 		})
 	}
-	if err := s.registry.register(extension.Id, provider); err != nil {
-		return err
-	}
-	defer s.registry.release(extension.Id, provider)
-	err = stream.Send(&v1beta.AddProviderMessage{
-		RequestId: message.GetRequestId(),
-		MessageType: &v1beta.AddProviderMessage_RegisterResponse{
-			RegisterResponse: &v1beta.RegisterAddProviderResponse{},
-		},
-	})
-	if err != nil {
-		return err
-	}
-	close(provider.ready)
-
-	// Returning the RPC cancels transport reads if a remote invocation fails to drain.
-	streamDone := make(chan error, 1)
-	go func() { streamDone <- broker.Run(ctx) }()
-	select {
-	case err := <-streamDone:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return s.registry.register(provider.extension.Id, provider)
 }
 
+type registeredAddProviderStream struct {
+	// Carries messages between azd and the extension.
+	v1beta.AddProviderService_StreamServer
+}
+
+// Recv rejects another registration request after the handshake.
+func (s *registeredAddProviderStream) Recv() (*v1beta.AddProviderMessage, error) {
+	message, err := s.AddProviderService_StreamServer.Recv()
+	if err != nil {
+		return nil, err
+	}
+	if message.GetRegisterRequest() != nil {
+		return nil, status.Error(codes.AlreadyExists, "extension already registered on this add provider stream")
+	}
+	return message, nil
+}
+
+// run waits for registration to finish, then invokes the item on the provider's stream.
 func (p *addProvider) run(ctx context.Context, request *v1beta.AddItemRequest) error {
 	// Keep the acknowledgement ahead of any invocation.
 	select {
-	case <-p.ready:
-	case <-p.ctx.Done():
-		return status.Error(codes.Unavailable, "add provider stream closed")
+	case <-p.readyCh:
+	case <-p.streamCtx.Done():
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if !p.live() {
+	if p.streamErr() != nil {
 		return status.Error(codes.Unavailable, "add provider stream closed")
 	}
 	response, err := p.broker.SendAndWait(ctx, &v1beta.AddProviderMessage{
@@ -208,10 +241,9 @@ func (p *addProvider) run(ctx context.Context, request *v1beta.AddItemRequest) e
 	})
 	if err != nil {
 		if grpcbroker.IsCancellationUnacknowledged(err) {
-			// Without a cancellation acknowledgment, the extension's Add handler may still be running.
-			// azd closes the Add stream and doesn't expect the extension to reopen it and register
-			// again during this command. azd cleans up the extension listener when the command ends.
-			p.abort()
+			// The extension's Add handler may still be running. Retire the broker so azd
+			// sends no more invocations, and let normal RPC teardown close the stream.
+			p.broker.Close()
 		}
 		return extensions.WrapInvocationError(err, p.extension.Id, p.extension.Version, "")
 	}

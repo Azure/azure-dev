@@ -288,7 +288,7 @@ func (m *Manager) Update(ctx context.Context, target *VersionInfo, writer io.Wri
 	case installer.InstallTypeBrew:
 		return m.updateViaBrew(ctx, target, writer)
 	case installer.InstallTypeWinget:
-		return m.updateViaPackageManager(ctx, "winget", []string{"upgrade", "Microsoft.Azd"}, writer)
+		return m.updateViaWinget(ctx, writer)
 	case installer.InstallTypeChoco:
 		return m.updateViaPackageManager(ctx, "choco", []string{"upgrade", "azd"}, writer)
 	case installer.InstallTypeSh:

@@ -296,6 +296,58 @@ func (m *Manager) updateViaMSI(ctx context.Context, target *VersionInfo, writer 
 	return m.updateMSI(ctx, target, install, writer)
 }
 
+func (m *Manager) updateViaWinget(ctx context.Context, writer io.Writer) error {
+	exePath, err := currentExePath()
+	if err != nil {
+		return newUpdateError(CodeReplaceFailed, err)
+	}
+	return m.updateWinget(ctx, exePath, writer)
+}
+
+func (m *Manager) updateWinget(ctx context.Context, exePath string, writer io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return newUpdateError(CodeReplaceFailed, err)
+	}
+	installDir := filepath.Dir(exePath)
+	unlock, err := lockMSIInstallation(installDir)
+	if err != nil {
+		return newUpdateError(CodeReplaceFailed, err)
+	}
+	defer unlock()
+
+	// Release the installed image before winget starts MSI, otherwise Restart Manager
+	// interrupts the updater to replace it. Keep the backup on the same volume and ACL.
+	backupPath, err := backupExe(exePath, installDir)
+	if err != nil {
+		return newWingetBackupError(err, windows.GetCurrentProcessToken().IsElevated())
+	}
+
+	if err := m.updateViaPackageManager(ctx, "winget", []string{"upgrade", "Microsoft.Azd"}, writer); err != nil {
+		// Leave rollback to the package manager. Its installer may have committed or
+		// still be running even when the winget process fails or is interrupted.
+		fmt.Fprintf(writer, "Original executable retained at %s.\n", backupPath)
+		fmt.Fprintf(writer,
+			"After the installer finishes and azd exits, copy the backup to %s if azd is missing.\n", exePath)
+		fmt.Fprintf(writer, "If azd version works, remove the backup directory at %s.\n", filepath.Dir(backupPath))
+		return err
+	}
+
+	cleanMSIBackup(backupPath, writer)
+	return nil
+}
+
+func newWingetBackupError(err error, elevated bool) *UpdateError {
+	if errors.Is(err, os.ErrPermission) && !elevated {
+		return &UpdateError{Code: CodeElevationRequired, Err: &internal.ErrorWithSuggestion{
+			Err: err,
+			Suggestion: fmt.Sprintf(
+				"Open a terminal with 'Run as administrator' and run %s, or contact your administrator.",
+				output.WithHighLightFormat("azd update")),
+		}}
+	}
+	return newUpdateError(CodeReplaceFailed, err)
+}
+
 // updateMSI replaces install with target. Per-user installations run install-azd.ps1, which
 // downloads and installs the pinned MSI. Machine-wide installations download and verify the
 // pinned MSI here and run it with ALLUSERS=1 against the existing installation directory.

@@ -680,3 +680,111 @@ func TestUpdateMSIPerUser(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateWinget(t *testing.T) {
+	commandErr := errors.New("winget failed")
+	tests := []struct {
+		name       string
+		exitCode   int
+		runErr     error
+		newContent string
+	}{
+		{name: "success", newContent: "updated executable"},
+		{name: "command failure", exitCode: 1, runErr: commandErr},
+		{name: "error after replacement", exitCode: 1, runErr: commandErr, newContent: "updated executable"},
+		{name: "nonzero result", exitCode: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			installDir := t.TempDir()
+			exePath := filepath.Join(installDir, "azd.exe")
+			require.NoError(t, os.WriteFile(exePath, []byte("old executable"), 0600))
+
+			var writer bytes.Buffer
+			var backupPath string
+			runner := mockexec.NewMockCommandRunner()
+			runner.When(func(args exec.RunArgs, command string) bool {
+				return args.Cmd == "winget"
+			}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				require.Equal(t, []string{"upgrade", "Microsoft.Azd"}, args.Args)
+				require.True(t, args.Interactive)
+				backups, err := filepath.Glob(filepath.Join(installDir, "azd-update-backup*", "azd.exe"))
+				require.NoError(t, err)
+				require.Len(t, backups, 1)
+				backupPath = backups[0]
+				backup, err := os.ReadFile(backupPath)
+				require.NoError(t, err)
+				require.Equal(t, "old executable", string(backup))
+				content, err := os.ReadFile(exePath)
+				require.NoError(t, err)
+				require.Equal(t, "old executable", string(content), "leave an unlocked safety copy before starting winget")
+				if tt.newContent != "" {
+					require.NoError(t, os.WriteFile(exePath, []byte(tt.newContent), 0600))
+				}
+				return exec.RunResult{ExitCode: tt.exitCode}, tt.runErr
+			})
+
+			err := NewManager(runner, nil).updateWinget(t.Context(), exePath, &writer)
+			if tt.exitCode == 0 {
+				require.NoError(t, err)
+				require.NoDirExists(t, filepath.Dir(backupPath))
+			} else {
+				updateErr, ok := errors.AsType[*UpdateError](err)
+				require.True(t, ok)
+				require.Equal(t, CodePackageManagerFailed, updateErr.Code)
+				if tt.runErr != nil {
+					require.ErrorIs(t, err, commandErr)
+				}
+				backup, err := os.ReadFile(backupPath)
+				require.NoError(t, err)
+				require.Equal(t, "old executable", string(backup))
+				require.Contains(t, writer.String(), backupPath)
+			}
+			content, err := os.ReadFile(exePath)
+			require.NoError(t, err)
+			want := "old executable"
+			if tt.newContent != "" {
+				want = tt.newContent
+			}
+			require.Equal(t, want, string(content), "do not roll back an installation managed by winget")
+		})
+	}
+}
+
+func TestUpdateWingetBackupFailure(t *testing.T) {
+	exePath := filepath.Join(t.TempDir(), "missing.exe")
+	var writer bytes.Buffer
+	err := NewManager(mockexec.NewMockCommandRunner(), nil).updateWinget(t.Context(), exePath, &writer)
+	updateErr, ok := errors.AsType[*UpdateError](err)
+	require.True(t, ok)
+	require.Equal(t, CodeReplaceFailed, updateErr.Code)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestNewWingetBackupError(t *testing.T) {
+	permissionErr := fmt.Errorf("failed to create backup: %w",
+		&os.PathError{Op: "mkdir", Path: "backup", Err: windows.ERROR_ACCESS_DENIED})
+	tests := []struct {
+		name     string
+		err      error
+		elevated bool
+		wantCode string
+	}{
+		{"unelevated permission failure", permissionErr, false, CodeElevationRequired},
+		{"elevated permission failure", permissionErr, true, CodeReplaceFailed},
+		{"unrelated failure", os.ErrNotExist, false, CodeReplaceFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := newWingetBackupError(tt.err, tt.elevated)
+			require.ErrorIs(t, err, tt.err)
+			require.Equal(t, tt.wantCode, err.Code)
+			if tt.wantCode == CodeElevationRequired {
+				suggestion, ok := errors.AsType[*internal.ErrorWithSuggestion](err)
+				require.True(t, ok)
+				require.Contains(t, suggestion.Suggestion, "Run as administrator")
+				require.Contains(t, suggestion.Suggestion, output.WithHighLightFormat("azd update"))
+			}
+		})
+	}
+}

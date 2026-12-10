@@ -176,7 +176,7 @@ All flags persist their values to config, which can also be set directly via `az
 | Install Method | Strategy |
 |----------------|----------|
 | `brew` | Homebrew cask: trust azd's source (`brew trust azure/azd`), then `brew install/upgrade --cask azure/azd/azd` (stable) or `azure/azd/azd@daily` (daily). Handles channel switching by uninstalling the current formula or cask and installing the target. |
-| `winget` | Shell out: `winget upgrade Microsoft.Azd` |
+| `winget` | Move the running executable aside, leave an unlocked safety copy, then run `winget upgrade Microsoft.Azd`. |
 | `choco` | Shell out: `choco upgrade azd` |
 | `install-azd.ps1`, `msi` (Windows per-user) | Shell out: `install-azd.ps1` with backup/restore of running executable, pinned to the resolved version on stable |
 | MSI registered for all users, including script installs | Require an elevated terminal and a stable x64 installation. Download and verify the pinned stable MSI, then run it with `ALLUSERS=1` and the existing installation directory. |
@@ -239,6 +239,8 @@ rolling `release/stable/` folder would silently reintroduce the drift pinning ex
 prevent, so the update fails instead of installing a version other than the one reported.
 
 #### Windows update flow
+
+Winget updates use the existing installation lock and executable backup helpers before starting the package manager. The backup stays in the installation directory to preserve its volume and inherited ACL. This prevents MSI Restart Manager from interrupting the running updater and leaving spinner artifacts during an otherwise successful installation. If backup creation fails with a permission error in an unelevated terminal, azd directs the user to run it as administrator. Successful updates clean up the backup after azd exits. On failure, azd retains the backup and gives manual recovery and cleanup guidance rather than overwriting a potentially committed or still-running installation.
 
 Windows updates preserve MSI ownership. The default per-user installation continues to use the official PowerShell install script. Machine-wide installations use the signed MSI directly.
 

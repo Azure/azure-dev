@@ -108,11 +108,6 @@ func NewServer(
 	return server
 }
 
-// SetAddProviderRegistry enables add providers with the given registry before the server starts.
-func (s *Server) SetAddProviderRegistry(registry *AddProviderRegistry) {
-	s.addProviderRegistry = registry
-}
-
 // WithOptions applies optional beta service configuration before the server starts.
 func (s *Server) WithOptions(options ...ServerOption) *Server {
 	for _, option := range options {

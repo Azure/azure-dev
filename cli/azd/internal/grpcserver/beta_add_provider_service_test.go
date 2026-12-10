@@ -171,8 +171,18 @@ type addProviderRegistrationStream struct {
 }
 
 func (s *addProviderRegistrationStream) Send(response *v1beta.AddProviderMessage) error {
-	s.itemsAtAck = s.registry.Items()
+	s.itemsAtAck = registeredAddItems(s.registry)
 	return s.registerStream.Send(response)
+}
+
+func registeredAddItems(registry *AddProviderRegistry) []AddProviderItem {
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	var items []AddProviderItem
+	for _, provider := range registry.providers {
+		items = append(items, provider.items...)
+	}
+	return items
 }
 
 func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
@@ -187,7 +197,7 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	container := ioc.NewNestedContainer(nil)
 	server.infraGenerationService = NewInfraGenerationService(container, manager)
 	registry := NewAddProviderRegistry()
-	server.SetAddProviderRegistry(registry)
+	server.addProviderRegistry = registry
 	info, err := server.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, server.Stop()) })
@@ -235,12 +245,11 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- host.Run(hostCtx) }()
 	require.NoError(t, installed.WaitUntilReady(ctx))
-	require.True(t, registry.HasProvider(extension.Id))
 	var generator project.InfrastructureGenerator
 	require.NoError(t, container.ResolveNamed(project.InfraGenerationProviderKey("resources"), &generator))
-	items := registry.Items()
+	items := registeredAddItems(registry)
 	require.Len(t, items, 4)
-	blocked, fail, success, wait := items[0], items[1], items[2], items[3]
+	wait, fail, success, blocked := items[0], items[1], items[2], items[3]
 	require.Equal(t, "wait", wait.ID())
 	require.Equal(t, "Wait", wait.DisplayName)
 	require.Equal(t, "Resources", wait.Category)
@@ -282,8 +291,6 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	require.NoError(t, success.Run(ctx))
 	require.Equal(t, "success", <-entered)
 
-	registry.CloseStreams()
-	require.False(t, registry.HasProvider(extension.Id))
 	stopHost()
 	select {
 	case err := <-done:
@@ -291,17 +298,22 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("add provider host did not exit while the gRPC server was still running")
 	}
+	// Stopping the local host does not wait for the server to release its registration.
+	require.Eventually(t, func() bool {
+		registry.mu.RLock()
+		defer registry.mu.RUnlock()
+		return registry.providers[extension.Id] == nil
+	}, time.Second, time.Millisecond)
+
 	empty, err := rpc.Stream(auth)
 	require.NoError(t, err)
 	sendRegistration(t, empty)
 	ack, err := empty.Recv()
 	require.NoError(t, err)
 	require.NotNil(t, ack.GetRegisterResponse())
-	require.True(t, registry.HasProvider(extension.Id))
-	require.Empty(t, registry.Items())
 	err = fail.Run(ctx)
 	require.Equal(t, codes.Unavailable, status.Code(err))
-	registry.CloseStreams()
+	require.NoError(t, empty.CloseSend())
 	_, err = empty.Recv()
 	require.ErrorIs(t, err, io.EOF)
 }

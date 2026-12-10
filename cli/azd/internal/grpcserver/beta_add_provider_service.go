@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 	"sync"
 
@@ -65,14 +64,12 @@ func (i AddProviderItem) Run(ctx context.Context) error {
 }
 
 type addProvider struct {
-	items      []AddProviderItem
-	ctx        context.Context
-	broker     *grpcbroker.MessageBroker[v1beta.AddProviderMessage]
-	abort      context.CancelFunc
-	ready      chan struct{}
-	finish     chan struct{}
-	finishOnce sync.Once
-	extension  *extensions.Extension
+	items     []AddProviderItem
+	ctx       context.Context
+	broker    *grpcbroker.MessageBroker[v1beta.AddProviderMessage]
+	abort     context.CancelFunc
+	ready     chan struct{}
+	extension *extensions.Extension
 }
 
 func (p *addProvider) live() bool {
@@ -82,47 +79,8 @@ func (p *addProvider) live() bool {
 	select {
 	case <-p.broker.Done():
 		return false
-	case <-p.finish:
-		return false
 	default:
 		return true
-	}
-}
-
-// Items returns a snapshot of the add items on live streams.
-func (r *AddProviderRegistry) Items() []AddProviderItem {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	var items []AddProviderItem
-	for _, provider := range r.providers {
-		if provider.live() {
-			items = append(items, provider.items...)
-		}
-	}
-	slices.SortFunc(items, func(a, b AddProviderItem) int {
-		if c := strings.Compare(a.Provider, b.Provider); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID(), b.ID())
-	})
-	return items
-}
-
-// HasProvider reports whether the extension registered a live stream, even with no items.
-func (r *AddProviderRegistry) HasProvider(extensionID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	provider := r.providers[extensionID]
-	return provider != nil && provider.live()
-}
-
-// CloseStreams asks each registered Add RPC to finish successfully.
-func (r *AddProviderRegistry) CloseStreams() {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for _, provider := range r.providers {
-		provider.finishOnce.Do(func() { close(provider.finish) })
 	}
 }
 
@@ -182,7 +140,7 @@ func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServe
 	defer broker.Close()
 	provider := &addProvider{
 		ctx: ctx, broker: broker, abort: cancel, ready: make(chan struct{}),
-		finish: make(chan struct{}), extension: extension,
+		extension: extension,
 	}
 	category := strings.TrimSpace(request.GetCategory())
 	if category == "" {
@@ -225,8 +183,6 @@ func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServe
 	select {
 	case err := <-streamDone:
 		return err
-	case <-provider.finish:
-		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}

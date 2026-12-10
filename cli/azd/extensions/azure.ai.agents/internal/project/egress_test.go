@@ -4,10 +4,13 @@
 package project
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 
@@ -94,6 +97,63 @@ func TestTokenProtectionSchema(t *testing.T) {
 			require.NoError(t, schema.validate(value))
 		} else {
 			require.Error(t, schema.validate(value))
+		}
+	}
+}
+
+func TestTokenProtectionStructuredValidation(t *testing.T) {
+	for _, ref := range []bool{false, true} {
+		root := t.TempDir()
+		props := mustStruct(t, map[string]any{"kind": "hosted", "name": "invalid", "egressPolicy": map[string]any{"mode": ""}})
+		if ref {
+			require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"),
+				[]byte("kind: hosted\nname: invalid\negressPolicy:\n  mode: ''\n"), 0o600))
+			props = mustStruct(t, map[string]any{"$ref": "./agent.yaml"})
+		}
+		_, _, _, err := LoadHostedAgentDefinition(&azdext.ServiceConfig{
+			Name: "invalid", Host: "azure.ai.agent", AdditionalProperties: props,
+		}, root)
+		var local *azdext.LocalError
+		require.True(t, errors.As(err, &local))
+		require.Equal(t, exterrors.CodeInvalidAgentManifest, local.Code)
+		require.NotEmpty(t, local.Suggestion)
+	}
+}
+
+func TestTokenProtectionSchemaCombinations(t *testing.T) {
+	schema := loadDocSchema(t, filepath.Join("..", ".."))
+	for _, test := range []struct {
+		policy string
+		valid  bool
+	}{
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"real",
+		"destinations":[{"match":[{"host":"example.com"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"real",
+		"destinations":[{"inject":true,"match":[{"host":"example.com"}]}]}]}`, true},
+		{`{"credentialRules":[{"name":"test","type":"entra_wildcard","identity":"agent","mode":"mask",
+		"destinations":[{"inject":true,"match":[{"host":"example.com"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra_wildcard","identity":"agent","mode":"real",
+		"destinations":[{"inject":true,"match":[{"host":"example.com"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"type":"bearer","format":"{0}"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"name":"authorization","format":"{0}"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"name":"x-token","format":"{0}"}]}]}]}`, true},
+	} {
+		var policy any
+		require.NoError(t, json.Unmarshal([]byte(test.policy), &policy))
+		value := map[string]any{"kind": "hosted", "name": "test-agent", "egressPolicy": policy}
+		err := schema.validate(value)
+		if test.valid {
+			require.NoError(t, err)
+		} else {
+			require.Error(t, err)
 		}
 	}
 }

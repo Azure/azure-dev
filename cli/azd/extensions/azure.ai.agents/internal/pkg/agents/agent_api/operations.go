@@ -168,6 +168,48 @@ func setCredentialRulesPreview(req *policy.Request, payload []byte) {
 	}
 }
 
+// marshalAgentWrite removes only modeless policies with absent/empty rules.
+// Keep raw JSON fields intact so map-backed read/modify/write flows do not lose
+// forward-compatible definition properties or numeric precision.
+func marshalAgentWrite(value any) ([]byte, error) {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(payload, &envelope) != nil {
+		return payload, nil
+	}
+	var definition map[string]json.RawMessage
+	if json.Unmarshal(envelope["definition"], &definition) != nil || string(definition["kind"]) != `"hosted"` {
+		return payload, nil
+	}
+	var egress map[string]json.RawMessage
+	if json.Unmarshal(definition["egress_policy"], &egress) != nil || egress == nil {
+		return payload, nil
+	}
+	if _, exists := egress["mode"]; exists {
+		return payload, nil
+	}
+	for key := range egress {
+		if key != "credential_rules" {
+			return payload, nil
+		}
+	}
+	if rules, exists := egress["credential_rules"]; exists {
+		var items []json.RawMessage
+		if json.Unmarshal(rules, &items) != nil || len(items) != 0 {
+			return payload, nil
+		}
+	}
+	delete(definition, "egress_policy")
+	envelope["definition"], err = json.Marshal(definition)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(envelope)
+}
+
 func hasDigitalWorkerType(request any) bool {
 	switch request := request.(type) {
 	case *CreateAgentRequest:
@@ -256,7 +298,7 @@ func (c *AgentClient) CreateAgentWithHeaders(
 ) (*AgentObject, error) {
 	url := fmt.Sprintf("%s/agents?api-version=%s", c.endpoint, apiVersion)
 
-	payload, err := json.Marshal(request)
+	payload, err := marshalAgentWrite(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
@@ -528,7 +570,7 @@ func (c *AgentClient) UpdateAgentWithHeaders(
 ) (*AgentObject, error) {
 	url := fmt.Sprintf("%s/agents/%s?api-version=%s", c.endpoint, agentName, apiVersion)
 
-	payload, err := json.Marshal(request)
+	payload, err := marshalAgentWrite(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
@@ -722,7 +764,7 @@ func (c *AgentClient) CreateAgentVersion(
 ) (*AgentVersionObject, error) {
 	url := fmt.Sprintf("%s/agents/%s/versions?api-version=%s", c.endpoint, agentName, apiVersion)
 
-	payload, err := json.Marshal(request)
+	payload, err := marshalAgentWrite(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
@@ -813,7 +855,7 @@ func (c *AgentClient) zipDeployRequest(
 	writer := multipart.NewWriter(&body)
 
 	// Part 1: metadata (JSON)
-	metadataJSON, err := json.Marshal(metadata)
+	metadataJSON, err := marshalAgentWrite(metadata)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal metadata: %w", err)
 	}

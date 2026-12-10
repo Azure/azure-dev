@@ -42,6 +42,21 @@
         {
           "if": { "properties": { "mode": { "const": "mask" } } },
           "then": { "required": ["destinations"], "properties": { "destinations": { "minItems": 1 } } }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "real" } } },
+          "then": { "properties": { "destinations": { "items": {
+            "required": ["inject"], "properties": { "inject": { "const": true } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "entra_wildcard" } } },
+          "then": { "properties": { "destinations": { "items": {
+            "properties": { "inject": { "const": false } }
+          } } }, "allOf": [{
+            "if": { "properties": { "mode": { "const": "real" } } },
+            "then": { "properties": { "destinations": { "maxItems": 0 } } }
+          }] }
         }
       ]
     },
@@ -61,7 +76,17 @@
               "name": { "type": "string", "minLength": 1 },
               "type": { "enum": ["bearer", "raw"] },
               "format": { "type": "string", "minLength": 1 }
-            }
+            },
+            "allOf": [{
+              "if": { "anyOf": [
+                { "required": ["type"], "properties": { "type": { "const": "bearer" } } },
+                { "not": { "required": ["type"] }, "anyOf": [
+                  { "not": { "required": ["name"] } },
+                  { "required": ["name"], "properties": { "name": { "pattern": "^[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]$" } } }
+                ] }
+              ] },
+              "then": { "not": { "required": ["format"] } }
+            }]
           }
         }
       }

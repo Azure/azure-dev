@@ -845,7 +845,9 @@ func normalizedServiceProps(
 	serviceName string,
 ) (*structpb.Struct, error) {
 	if err := agent_yaml.ValidateEgressProperties(values); err != nil {
-		return nil, err
+		return nil, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+			fmt.Sprintf("agent service %q has invalid egressPolicy: %s", serviceName, err),
+			"correct egressPolicy in the hosted agent definition and retry")
 	}
 	if err := projectconfig.NormalizeEnvironment(values); err != nil {
 		return nil, fmt.Errorf(
@@ -1017,7 +1019,9 @@ func agentDefinitionFromStruct(
 	environment map[string]string,
 ) (agent_yaml.ContainerAgent, bool, error) {
 	if err := agent_yaml.ValidateEgressProperties(s.AsMap()); err != nil {
-		return agent_yaml.ContainerAgent{}, false, err
+		return agent_yaml.ContainerAgent{}, false, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+			fmt.Sprintf("agent %q has invalid egressPolicy: %s", s.GetFields()["name"].GetStringValue(), err),
+			"correct egressPolicy in the hosted agent definition and retry")
 	}
 	if err := validateMemorySnapshotSetting(s); err != nil {
 		return agent_yaml.ContainerAgent{}, false, err

@@ -53,7 +53,7 @@ func rejectNullCredentialSetting(value any, path string) error {
 	case map[string]any:
 		for key, child := range value {
 			// An explicit empty path must not become an omitted (all paths) match.
-			if (key == "path" || key == "name" || key == "type" || key == "format") && child == "" {
+			if (key == "path" || key == "name" || key == "type" || key == "format" || key == "mode") && child == "" {
 				return fmt.Errorf("%s.%s must not be empty; omit optional settings to use defaults", path, key)
 			}
 			if err := rejectNullCredentialSetting(child, path+"."+key); err != nil {

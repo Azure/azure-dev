@@ -117,3 +117,34 @@ func TestTokenProtectionModeOnlyOptsIn(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, transport.requests[0].Header.Get("Foundry-Features"), "EgressCredentialRules=V1Preview")
 }
+
+func TestTokenProtectionMapEmptyPolicyNormalization(t *testing.T) {
+	for _, operation := range []string{"version", "zip"} {
+		for _, policy := range []string{`{}`, `{"credential_rules":[]}`, `{"mode":"audit","credential_rules":[]}`} {
+			t.Run(operation+policy, func(t *testing.T) {
+				var definition map[string]any
+				require.NoError(t, json.Unmarshal([]byte(
+					`{"kind":"hosted","image":"example:v1","future_field":"keep","egress_policy":`+policy+`}`),
+					&definition))
+				transport := &capturingTransport{statusCode: http.StatusOK, respBody: `{"name":"agent","version":"1"}`}
+				client := newTestClient("https://example.com/api/projects/test", transport)
+				request := &CreateAgentVersionRequest{Definition: definition}
+				var err error
+				if operation == "zip" {
+					_, err = client.CreateAgentFromZip(t.Context(), "agent", request, []byte("zip"), "hash", "v1")
+				} else {
+					_, err = client.CreateAgentVersion(t.Context(), "agent", request, "v1")
+				}
+				require.NoError(t, err)
+				require.Contains(t, string(transport.lastBody), `"future_field":"keep"`)
+				if strings.Contains(policy, "mode") {
+					require.Contains(t, string(transport.lastBody), "egress_policy")
+					require.Contains(t, transport.lastReq.Header.Get("Foundry-Features"), "EgressCredentialRules=V1Preview")
+				} else {
+					require.NotContains(t, string(transport.lastBody), "egress_policy")
+					require.Empty(t, transport.lastReq.Header.Get("Foundry-Features"))
+				}
+			})
+		}
+	}
+}

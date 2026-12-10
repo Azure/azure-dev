@@ -189,6 +189,8 @@ func TestTokenProtectionRejectsUnknownFields(t *testing.T) {
 	require.ErrorContains(t, json.Unmarshal([]byte(
 		`{"credentialRules":[{"destinations":[{"match":[{"host":"example.com","path":""}]}]}]}`),
 		&emptyPath), "path must not be empty")
+	var emptyMode HostedEgressPolicy
+	require.ErrorContains(t, json.Unmarshal([]byte(`{"mode":""}`), &emptyMode), "mode must not be empty")
 	for _, kind := range []string{"prompt", "voice", "workflow"} {
 		raw := "kind: " + kind + "\nname: test-agent\negressPolicy:\n  credentialRules: []\n"
 		require.ErrorContains(t, ValidateAgentDefinition([]byte(raw)), "only supported on hosted")

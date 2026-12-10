@@ -30,7 +30,7 @@ func TestValidateInitLocation(t *testing.T) {
 		"eastus", "francecentral", "germanywestcentral", "italynorth", "japaneast", " JapanEast ",
 		"koreacentral", "northcentralus", "norwayeast", "polandcentral",
 		"southeastasia", "southindia", "spaincentral", "swedencentral",
-		"uksouth", "westeurope", "westus", "westus3",
+		"uaenorth", "uksouth", "westeurope", "westus", "westus3",
 	} {
 		require.NoError(t, validateInitLocation(t.Context(), location, allowed))
 	}
@@ -98,6 +98,7 @@ func TestSelectPromptFoundryProject_Regions(t *testing.T) {
 		{name: "explicit westus accepted", explicitID: true, restricted: true, location: "westus"},
 		{name: "explicit centralus accepted", explicitID: true, restricted: true, location: "centralus"},
 		{name: "explicit eastus accepted", explicitID: true, restricted: true, location: "eastus"},
+		{name: "explicit uaenorth accepted", explicitID: true, restricted: true, location: "uaenorth"},
 		{name: "explicit westus3 accepted", explicitID: true, restricted: true, location: "westus3"},
 		{name: "explicit internal accepted", explicitID: true, restricted: true, location: "eastus2euap"},
 		{name: "explicit westus2 internal accepted", explicitID: true, restricted: true, location: "westus2"},

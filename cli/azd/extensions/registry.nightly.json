@@ -1101,7 +1101,7 @@
       "description": "Manage Search service from your terminal. (Preview)",
       "versions": [
         {
-          "version": "0.0.1-nightly.7161042",
+          "version": "0.0.1-nightly.7166800",
           "requiredAzdVersion": ">=1.33.0",
           "capabilities": [
             "custom-commands",
@@ -1113,7 +1113,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "3b8f31323d6fbff06d3588347cf0bd9aa9efc90b2095300a52e703208595ddb0"
+                "value": "474a6784de4af21c1e414a8160552a125be3b3e88215158c0a6c981804f44be4"
               },
               "entryPoint": "azure-ai-search-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-search/nightly/azure-ai-search-darwin-amd64.zip"
@@ -1121,7 +1121,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "36c0a7365b07a609301b1c7709d9488444dcd7ea3660fbb1033309bf4695e180"
+                "value": "fee4173b26ebcfb8bdc177e6637808ac55b448234706724e67be12ad281c7ee3"
               },
               "entryPoint": "azure-ai-search-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-search/nightly/azure-ai-search-darwin-arm64.zip"
@@ -1129,7 +1129,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "dce4308216c05461076025ffc57722d6bd9f55d673d9a9633958217623122acd"
+                "value": "fcced0c37c1ed8e1a75c6fe49d5b6c6e84286a901e6db10ccdd6da19015121ae"
               },
               "entryPoint": "azure-ai-search-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-search/nightly/azure-ai-search-linux-amd64.tar.gz"
@@ -1137,7 +1137,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "4688d8467c57e6a8e3fb932760df2f57ac51f48c8251ac19b10a9d5486bb3fc6"
+                "value": "77248cbf50c467f5105a1351d977c4f7ec64604c5495c7c4e00ce0fbc33b2738"
               },
               "entryPoint": "azure-ai-search-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-search/nightly/azure-ai-search-linux-arm64.tar.gz"
@@ -1145,7 +1145,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "d89661cd7f301f8948cf3dcbdc1d7d0ef00c628a4d913def7878f5fc33f7f5b3"
+                "value": "bc267004f7e9ef427e263fc149760b9334ea9971a4ff302babfe8efb2deff1af"
               },
               "entryPoint": "azure-ai-search-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-search/nightly/azure-ai-search-windows-amd64.zip"
@@ -1153,7 +1153,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "208ab5023ee206dd42cdbe9b5b3ef45036d87c7a69467b08e1051892891306cf"
+                "value": "b35bfba497850c95b8b54e7793e6258f75d337c8f34bd6049997e57086624d1f"
               },
               "entryPoint": "azure-ai-search-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-search/nightly/azure-ai-search-windows-arm64.zip"

@@ -21,6 +21,7 @@ import (
 // payload composite literal.
 const (
 	azdextPackagePath                 = "github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	azdextV1PackagePath               = "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1"
 	azdextV1BetaPackagePath           = "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
 	foundryTelemetryPackagePath       = "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
 	sharedFoundryTelemetryPackagePath = "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
@@ -332,9 +333,13 @@ func telemetryPayloadName(importPath, typeName string) bool {
 	case "Event":
 		return importPath == foundryTelemetryPackagePath || importPath == sharedFoundryTelemetryPackagePath
 	case "ReportUsageRequest":
-		return importPath == azdextPackagePath || importPath == azdextV1BetaPackagePath
+		return isAzdTelemetryPackage(importPath)
 	}
 	return false
+}
+
+func isAzdTelemetryPackage(importPath string) bool {
+	return importPath == azdextPackagePath || importPath == azdextV1PackagePath || importPath == azdextV1BetaPackagePath
 }
 
 func markForwardedAttributes(call *ast.CallExpr, source *sourceFile, allowed map[ast.Expr]bool) {
@@ -369,7 +374,7 @@ func markForwardedAttributes(call *ast.CallExpr, source *sourceFile, allowed map
 			return false
 		}
 		sink, ok := node.(*ast.CallExpr)
-		if !ok || !isTelemetrySinkCall(sink, source) || len(sink.Args) != 2 {
+		if !ok || !isTelemetrySinkCall(sink, source) || len(sink.Args) < 2 {
 			return true
 		}
 		address, ok := sink.Args[1].(*ast.UnaryExpr)
@@ -458,12 +463,12 @@ func isTelemetrySinkCall(call *ast.CallExpr, source *sourceFile) bool {
 // through a dot import, so a ReportUsage call can be recognized as the sink.
 func fileImportsAzdext(source *sourceFile) bool {
 	for _, importPath := range source.imports {
-		if importPath == azdextPackagePath || importPath == azdextV1BetaPackagePath {
+		if isAzdTelemetryPackage(importPath) {
 			return true
 		}
 	}
 	for importPath := range source.dotImports {
-		if importPath == azdextPackagePath || importPath == azdextV1BetaPackagePath {
+		if isAzdTelemetryPackage(importPath) {
 			return true
 		}
 	}

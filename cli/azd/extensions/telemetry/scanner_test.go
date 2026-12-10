@@ -81,12 +81,18 @@ func TestScanSharedFoundryTransportForwarding(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		name       string
-		attributes string
-		extra      string
-		wantError  string
+		name            string
+		attributes      string
+		contractsSuffix string
+		callOptions     string
+		extra           string
+		wantError       string
 	}{
 		{name: "direct forwarding", attributes: "event.Attributes"},
+		{name: "stable contracts", attributes: "event.Attributes", contractsSuffix: "/contracts/v1"},
+		{name: "gRPC call option", attributes: "event.Attributes", callOptions: ", grpc.WaitForReady(true)"},
+		{name: "rewritten attributes with call options", attributes: "rewrite(event.Attributes)",
+			callOptions: ", options...", wantError: "inline map literal"},
 		{name: "name in diagnostic", attributes: "event.Attributes", extra: `debug("event", event.Name)`},
 		{name: "renamed event", attributes: "event.Attributes", extra: `event.Name = "other.event"`,
 			wantError: "inline map literal"},
@@ -105,16 +111,17 @@ func TestScanSharedFoundryTransportForwarding(t *testing.T) {
 
 import (
 	"context"
-	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	wire "github.com/azure/azure-dev/cli/azd/pkg/azdext`+test.contractsSuffix+`"
 	shared "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
+	"google.golang.org/grpc"
 )
 
-func report(ctx context.Context, client azdext.TelemetryServiceClient, other shared.Event) {
+func report(ctx context.Context, client wire.TelemetryServiceClient, other shared.Event, options ...grpc.CallOption) {
 	reporter := shared.NewReporter(func(sendCtx context.Context, event shared.Event) error {
 		`+test.extra+`
-		_, err := client.ReportUsage(sendCtx, &azdext.ReportUsageRequest{
+		_, err := client.ReportUsage(sendCtx, &wire.ReportUsageRequest{
 			EventName: event.Name, Attributes: `+test.attributes+`,
-		})
+		}`+test.callOptions+`)
 		return err
 	}, nil)
 	reporter.Report(ctx, shared.Event{Name: "resource.created", Attributes: map[string]string{"route": "local"}})

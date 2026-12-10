@@ -1,11 +1,5 @@
 # Release History
 
-## 1.3.1 (2026-12-10)
-
-### Other Changes
-
-- Update bundled extensions to `azure.ai.agents` `~1.3.1`, `azure.ai.connections` `~1.0.3`, and `azure.ai.projects` `~1.1.3`.
-
 ## 1.3.0 (2026-12-03)
 
 ### Features Added

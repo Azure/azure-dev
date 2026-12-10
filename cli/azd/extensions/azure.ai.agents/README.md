@@ -84,7 +84,9 @@ sessions are not rewritten. User Blueprint-token invocation and downstream OBO
 are separate from this preview and are not enabled by these settings.
 
 Omitted or empty `credentialRules` preserve the existing token-delivery behavior
-and do not enable token protection or add the preview header.
+and do not enable token protection. An otherwise empty `egressPolicy` is omitted
+from the deployment request. Explicit `egressPolicy.mode` is still sent, with the
+preview header, even without credential rules.
 
 ### Other preview capabilities
 

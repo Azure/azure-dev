@@ -72,11 +72,13 @@ func TestTokenProtectionEmptyRulesPreserveBaseline(t *testing.T) {
 			require.NoError(t, err)
 			definition, ok := request.Definition.(agent_api.HostedAgentDefinition)
 			require.True(t, ok)
-			require.Equal(t, policy.CredentialRules, definition.EgressPolicy.CredentialRules)
-			wire, err := json.Marshal(definition.EgressPolicy)
-			require.NoError(t, err)
-			if strings.Contains(raw, "credentialRules") {
-				require.JSONEq(t, `{"credential_rules":[]}`, string(wire))
+			if policy.Mode == "" {
+				require.Nil(t, definition.EgressPolicy)
+			} else {
+				require.NotNil(t, definition.EgressPolicy)
+				wire, err := json.Marshal(definition.EgressPolicy)
+				require.NoError(t, err)
+				require.JSONEq(t, `{"mode":"audit"}`, string(wire))
 			}
 		})
 	}
@@ -165,6 +167,8 @@ func TestTokenProtectionValidation(t *testing.T) {
 func TestTokenProtectionRejectsUnknownFields(t *testing.T) {
 	for _, raw := range []string{
 		`{"credential_rules":[]}`,
+		`{"credentialRules":[],"credentialrules":[]}`,
+		`{"credentialRules":[{"destinations":[{"match":[{"Path":""}]}]}]}`,
 		`{"credentialRules":[{"name":"a","scopes":["User.Read"]}]}`,
 		`{"credentialRules":[{"destinations":[{"injet":true}]}]}`,
 		`{"credentialRules":[{"destinations":[{"match":[{"hosts":"example.com"}]}]}]}`,
@@ -188,6 +192,10 @@ func TestTokenProtectionRejectsUnknownFields(t *testing.T) {
 	for _, kind := range []string{"prompt", "voice", "workflow"} {
 		raw := "kind: " + kind + "\nname: test-agent\negressPolicy:\n  credentialRules: []\n"
 		require.ErrorContains(t, ValidateAgentDefinition([]byte(raw)), "only supported on hosted")
+		for _, key := range []string{"EgressPolicy", "egresspolicy", "EGRESS_POLICY"} {
+			require.ErrorContains(t, ValidateAgentDefinition([]byte(
+				"kind: "+kind+"\nname: test-agent\n"+key+": {}\n")), "use egressPolicy")
+		}
 	}
 	raw := "kind: hosted\nname: test-agent\negress_policy: {}\n"
 	require.ErrorContains(t, ValidateAgentDefinition([]byte(raw)), "use egressPolicy")

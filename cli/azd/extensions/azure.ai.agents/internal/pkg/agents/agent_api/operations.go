@@ -158,14 +158,12 @@ func addPreviewFeature(req *policy.Request, feature string) {
 func setCredentialRulesPreview(req *policy.Request, payload []byte) {
 	var envelope struct {
 		Definition struct {
-			Kind         string `json:"kind"`
-			EgressPolicy *struct {
-				CredentialRules []json.RawMessage `json:"credential_rules"`
-			} `json:"egress_policy"`
+			Kind         string                     `json:"kind"`
+			EgressPolicy map[string]json.RawMessage `json:"egress_policy"`
 		} `json:"definition"`
 	}
 	if json.Unmarshal(payload, &envelope) == nil && envelope.Definition.Kind == "hosted" &&
-		envelope.Definition.EgressPolicy != nil && len(envelope.Definition.EgressPolicy.CredentialRules) > 0 {
+		envelope.Definition.EgressPolicy != nil {
 		addPreviewFeature(req, "EgressCredentialRules=V1Preview")
 	}
 }

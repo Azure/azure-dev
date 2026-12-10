@@ -105,3 +105,15 @@ func TestTokenProtectionPreviewHeaderDeduplicates(t *testing.T) {
 	require.Equal(t, "Other=V1Preview,EgressCredentialRules=V1Preview",
 		transport.requests[0].Header.Get("Foundry-Features"))
 }
+
+func TestTokenProtectionModeOnlyOptsIn(t *testing.T) {
+	client, transport := newCaptureClient(http.StatusOK, `{"name":"agent","version":"1"}`)
+	_, err := client.CreateAgentVersion(t.Context(), "agent", &CreateAgentVersionRequest{
+		Definition: HostedAgentDefinition{
+			AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
+			EgressPolicy:    &HostedEgressPolicy{Mode: "audit"},
+		},
+	}, "v1")
+	require.NoError(t, err)
+	require.Contains(t, transport.requests[0].Header.Get("Foundry-Features"), "EgressCredentialRules=V1Preview")
+}

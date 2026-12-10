@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"azureaiagent/internal/pkg/agents/agent_api"
@@ -29,6 +30,9 @@ func (p *HostedEgressPolicy) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if err := rejectNullCredentialSetting(raw, "egressPolicy"); err != nil {
+		return err
+	}
+	if err := validateCredentialKeys(raw, "egressPolicy", "egressPolicy"); err != nil {
 		return err
 	}
 	type fields HostedEgressPolicy
@@ -68,20 +72,63 @@ func rejectNullCredentialSetting(value any, path string) error {
 
 // UnmarshalYAML applies the same sealed configuration boundary for direct parsing.
 func (p *HostedEgressPolicy) UnmarshalYAML(node *yaml.Node) error {
-	type fields HostedEgressPolicy
-	var value fields
-	if err := decodeStrict(node, &value); err != nil {
+	var value map[string]any
+	if err := node.Decode(&value); err != nil {
 		return fmt.Errorf("egressPolicy: %w", err)
 	}
-	*p = HostedEgressPolicy(value)
+	data, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("egressPolicy: %w", err)
+	}
+	return p.UnmarshalJSON(data)
+}
+
+// encoding/json accepts case-insensitive struct keys, even with
+// DisallowUnknownFields. Security settings require exact authoring spellings.
+func validateCredentialKeys(value any, field, path string) error {
+	if items, ok := value.([]any); ok {
+		for i, item := range items {
+			if err := validateCredentialKeys(item, field, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil // Typed decoding checks scalar and object types.
+	}
+	var allowed []string
+	switch field {
+	case "egressPolicy":
+		allowed = []string{"mode", "credentialRules"}
+	case "credentialRules":
+		allowed = []string{"name", "type", "resource", "identity", "mode", "destinations"}
+	case "destinations":
+		allowed = []string{"match", "headers", "inject"}
+	case "match":
+		allowed = []string{"host", "path", "methods"}
+	case "headers":
+		allowed = []string{"name", "type", "format"}
+	}
+	for key, child := range object {
+		if !slices.Contains(allowed, key) {
+			return fmt.Errorf("%s: unknown field %q; credential settings require exact field names", path, key)
+		}
+		if err := validateCredentialKeys(child, key, path+"."+key); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // ValidateEgressProperties runs before kind-specific decoding can discard an
 // unsupported policy. Destination reachability, matching, and RBAC are service-owned.
 func ValidateEgressProperties(values map[string]any) error {
-	if _, exists := values["egress_policy"]; exists {
-		return fmt.Errorf("use egressPolicy, not egress_policy, in the agent definition")
+	for key := range values {
+		if (strings.EqualFold(key, "egressPolicy") || strings.EqualFold(key, "egress_policy")) && key != "egressPolicy" {
+			return fmt.Errorf("use egressPolicy, not %s, in the agent definition", key)
+		}
 	}
 	value, exists := values["egressPolicy"]
 	if !exists {
@@ -220,7 +267,7 @@ func mapEgressPolicy(agent ContainerAgent) (*agent_api.HostedEgressPolicy, error
 	if err := validateEgressPolicy(agent.EgressPolicy, agent.Protocols); err != nil {
 		return nil, err
 	}
-	if agent.EgressPolicy == nil {
+	if agent.EgressPolicy == nil || (len(agent.EgressPolicy.CredentialRules) == 0 && agent.EgressPolicy.Mode == "") {
 		return nil, nil
 	}
 	return &agent_api.HostedEgressPolicy{

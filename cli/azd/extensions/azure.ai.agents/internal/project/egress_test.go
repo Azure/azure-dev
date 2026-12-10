@@ -66,6 +66,20 @@ func TestTokenProtectionUnsupportedKinds(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionRejectsNoncanonicalPolicyKeys(t *testing.T) {
+	for _, kind := range []string{"hosted", "prompt", "voice"} {
+		for _, key := range []string{"EgressPolicy", "egresspolicy", "EGRESS_POLICY"} {
+			svc := &azdext.ServiceConfig{Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, map[string]any{
+				"kind": kind, "name": "test-agent", key: map[string]any{},
+			})}
+			_, _, _, _, err := AgentDefinitionFromService(svc)
+			require.ErrorContains(t, err, "use egressPolicy")
+			_, _, err = PromptAgentFromResolvedService(svc, t.TempDir())
+			require.ErrorContains(t, err, "use egressPolicy")
+		}
+	}
+}
+
 func TestTokenProtectionSchema(t *testing.T) {
 	schema := loadDocSchema(t, filepath.Join("..", ".."))
 	for _, kind := range []string{"hosted", "prompt", "voice"} {

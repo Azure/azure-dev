@@ -71,7 +71,7 @@ Edit the generated `extension.yaml` manifest to reflect your extension's metadat
 
 ### 3. Implement the extension
 
-Implement the required interfaces for your declared capabilities. See the [gRPC services reference](../../cli/azd/docs/extensions/extension-grpc-services.md) for interface details.
+Implement the required interfaces for your declared capabilities. See [capabilities and providers](../../cli/azd/docs/extensions/extension-capabilities.md) for registration guidance, the [SDK service target interface](../../cli/azd/docs/extensions/extension-sdk-reference.md#servicetargetprovider-interface) for current service target method signatures, and the [gRPC services reference](../../cli/azd/docs/extensions/extension-grpc-services.md) for host services your extension can call.
 
 If your extension creates role assignments, use the stable [`Account().GetCurrentPrincipal`](../../cli/azd/docs/extensions/extension-grpc-services.md#getcurrentprincipal) method with the target subscription ID and request types from `azdext` or `contracts/v1`. The host resolves the resource-tenant object ID and principal type without returning an access token. Pin the published azd SDK to v1.36.0 or later and set `requiredAzdVersion: ">=1.36.0"` before replacing an existing lookup. The equivalent beta API is deprecated.
 

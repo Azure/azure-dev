@@ -127,6 +127,7 @@ func orphanedConfigEnvNames(svc *azdext.ServiceConfig) []string {
 // The embedded [agent_yaml.AgentDefinition] promotes kind, name, description, and
 // the schema fields to the top level.
 type AgentDefinitionInline struct {
+	EgressPolicy               *agent_yaml.HostedEgressPolicy `json:"egressPolicy,omitempty"`
 	agent_yaml.AgentDefinition `json:",inline"`
 	Language                   string                             `json:"language,omitempty"`
 	Protocols                  []agent_yaml.ProtocolVersionRecord `json:"protocols,omitempty"`
@@ -244,6 +245,7 @@ func agentDefinitionToInline(ca agent_yaml.ContainerAgent) (AgentDefinitionInlin
 		RegistryConnectionID: ca.RegistryConnectionID,
 		SessionConfiguration: ca.SessionConfiguration,
 		EnableMemorySnapshot: ca.EnableMemorySnapshot,
+		EgressPolicy:         ca.EgressPolicy,
 	}
 
 	var container *ContainerSettings
@@ -289,6 +291,7 @@ func (d AgentDefinitionInline) toContainerAgent(
 		Policies:             d.Policies,
 		SessionConfiguration: d.SessionConfiguration,
 		EnableMemorySnapshot: d.EnableMemorySnapshot,
+		EgressPolicy:         d.EgressPolicy,
 	}
 
 	if container != nil && container.Resources != nil {
@@ -841,6 +844,9 @@ func normalizedServiceProps(
 	values map[string]any,
 	serviceName string,
 ) (*structpb.Struct, error) {
+	if err := agent_yaml.ValidateEgressProperties(values); err != nil {
+		return nil, err
+	}
 	if err := projectconfig.NormalizeEnvironment(values); err != nil {
 		return nil, fmt.Errorf(
 			"normalizing service %q environment: %w",
@@ -1010,6 +1016,9 @@ func agentDefinitionFromStruct(
 	coreImage string,
 	environment map[string]string,
 ) (agent_yaml.ContainerAgent, bool, error) {
+	if err := agent_yaml.ValidateEgressProperties(s.AsMap()); err != nil {
+		return agent_yaml.ContainerAgent{}, false, err
+	}
 	if err := validateMemorySnapshotSetting(s); err != nil {
 		return agent_yaml.ContainerAgent{}, false, err
 	}

@@ -137,7 +137,37 @@ const MicrosoftCopilotPreviewFeature = "MicrosoftCopilot=V1Preview"
 const SkillsPreviewFeature = "Skills=V1Preview"
 
 func setDigitalWorkerPreviewFeature(req *policy.Request) {
-	req.Raw().Header.Set("Foundry-Features", DigitalWorkerPreviewFeature)
+	addPreviewFeature(req, DigitalWorkerPreviewFeature)
+}
+
+func addPreviewFeature(req *policy.Request, feature string) {
+	current := req.Raw().Header.Get("Foundry-Features")
+	for value := range strings.SplitSeq(current, ",") {
+		if strings.TrimSpace(value) == feature {
+			return
+		}
+	}
+	if current != "" {
+		feature = current + "," + feature
+	}
+	req.Raw().Header.Set("Foundry-Features", feature)
+}
+
+// Set the opt-in from the wire payload so typed, map, and ZIP metadata follow
+// exactly the same rule, without changing ordinary requests.
+func setCredentialRulesPreview(req *policy.Request, payload []byte) {
+	var envelope struct {
+		Definition struct {
+			Kind         string `json:"kind"`
+			EgressPolicy *struct {
+				CredentialRules []json.RawMessage `json:"credential_rules"`
+			} `json:"egress_policy"`
+		} `json:"definition"`
+	}
+	if json.Unmarshal(payload, &envelope) == nil && envelope.Definition.Kind == "hosted" &&
+		envelope.Definition.EgressPolicy != nil && len(envelope.Definition.EgressPolicy.CredentialRules) > 0 {
+		addPreviewFeature(req, "EgressCredentialRules=V1Preview")
+	}
 }
 
 func hasDigitalWorkerType(request any) bool {
@@ -243,6 +273,7 @@ func (c *AgentClient) CreateAgentWithHeaders(
 	if hasDigitalWorkerType(request) {
 		setDigitalWorkerPreviewFeature(req)
 	}
+	setCredentialRulesPreview(req, payload)
 
 	if err := req.SetBody(streaming.NopCloser(bytes.NewReader(payload)), "application/json"); err != nil {
 		return nil, fmt.Errorf("failed to set request body: %w", err)
@@ -511,6 +542,7 @@ func (c *AgentClient) UpdateAgentWithHeaders(
 	for key, value := range headers {
 		req.Raw().Header.Set(key, value)
 	}
+	setCredentialRulesPreview(req, payload)
 
 	if err := req.SetBody(streaming.NopCloser(bytes.NewReader(payload)), "application/json"); err != nil {
 		return nil, fmt.Errorf("failed to set request body: %w", err)
@@ -704,6 +736,7 @@ func (c *AgentClient) CreateAgentVersion(
 	if hasDigitalWorkerType(request) {
 		setDigitalWorkerPreviewFeature(req)
 	}
+	setCredentialRulesPreview(req, payload)
 
 	if err := req.SetBody(streaming.NopCloser(bytes.NewReader(payload)), "application/json"); err != nil {
 		return nil, fmt.Errorf("failed to set request body: %w", err)
@@ -825,6 +858,7 @@ func (c *AgentClient) zipDeployRequest(
 	if agentName != "" && hasDigitalWorkerType(metadata) {
 		setDigitalWorkerPreviewFeature(req)
 	}
+	setCredentialRulesPreview(req, metadataJSON)
 	if agentName != "" {
 		req.Raw().Header.Set("x-ms-agent-name", agentName)
 	}

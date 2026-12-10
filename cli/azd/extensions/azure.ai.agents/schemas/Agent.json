@@ -9,6 +9,74 @@
     { "$ref": "FileRef.json" }
   ],
   "definitions": {
+    "HostedEgressPolicy": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["audit", "enforced"] },
+        "credentialRules": {
+          "type": "array", "maxItems": 50,
+          "items": { "$ref": "#/definitions/CredentialRule" }
+        }
+      }
+    },
+    "CredentialRule": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "type", "identity", "mode"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
+        "type": { "enum": ["entra", "entra_wildcard"] },
+        "resource": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "identity": { "const": "agent" },
+        "mode": { "enum": ["mask", "real"] },
+        "destinations": {
+          "type": "array", "maxItems": 5,
+          "items": { "$ref": "#/definitions/CredentialDestination" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "entra" } } },
+          "then": { "required": ["resource"] },
+          "else": { "not": { "required": ["resource"] } }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "mask" } } },
+          "then": { "required": ["destinations"], "properties": { "destinations": { "minItems": 1 } } }
+        }
+      ]
+    },
+    "CredentialDestination": {
+      "type": "object", "additionalProperties": false, "required": ["match"],
+      "properties": {
+        "inject": { "type": "boolean" },
+        "match": {
+          "type": "array", "minItems": 1, "maxItems": 10,
+          "items": { "$ref": "#/definitions/CredentialMatch" }
+        },
+        "headers": {
+          "type": "array", "minItems": 1, "maxItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "type": { "enum": ["bearer", "raw"] },
+              "format": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "CredentialMatch": {
+      "type": "object", "additionalProperties": false, "required": ["host"],
+      "properties": {
+        "host": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "path": { "type": "string", "maxLength": 2048 },
+        "methods": {
+          "type": "array", "minItems": 1, "maxItems": 16,
+          "items": { "type": "string", "minLength": 1, "maxLength": 32 }
+        }
+      }
+    },
     "CommonProps": {
       "type": "object",
       "properties": {
@@ -155,7 +223,8 @@
                   "maximum": 14400
                 }
               }
-            }
+            },
+            "egressPolicy": { "$ref": "#/definitions/HostedEgressPolicy" }
           }
         }
       ]

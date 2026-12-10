@@ -1,0 +1,107 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package agent_api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestTokenProtectionRequests(t *testing.T) {
+	for _, operation := range []string{"create", "version", "update", "zip create", "zip update"} {
+		for _, enabled := range []bool{false, true} {
+			t.Run(operation+map[bool]string{false: "/legacy", true: "/protected"}[enabled], func(t *testing.T) {
+				transport := &capturingTransport{statusCode: http.StatusOK, respBody: `{"name":"agent","version":"1"}`}
+				client := newTestClient("https://example.com/api/projects/test", transport)
+				definition := HostedAgentDefinition{AgentDefinition: AgentDefinition{Kind: AgentKindHosted}}
+				if enabled {
+					definition.EgressPolicy = &HostedEgressPolicy{Mode: "audit", CredentialRules: []CredentialRule{
+						{Name: "storage", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://storage.azure.com"},
+					}}
+				}
+				request := &CreateAgentVersionRequest{Definition: definition}
+				var err error
+				switch operation {
+				case "create":
+					request.DigitalWorkerType = DigitalWorkerTypeM365
+					_, err = client.CreateAgentWithHeaders(t.Context(),
+						&CreateAgentRequest{Name: "agent", CreateAgentVersionRequest: *request}, "v1",
+						map[string]string{"Foundry-Features": "Other=V1Preview"})
+				case "version":
+					_, err = client.CreateAgentVersion(t.Context(), "agent", request, "v1")
+				case "update":
+					_, err = client.UpdateAgent(t.Context(), "agent", &UpdateAgentRequest{Definition: definition}, "v1")
+				case "zip create":
+					_, err = client.CreateAgentFromZip(t.Context(), "agent", request, []byte("zip"), "hash", "v1")
+				case "zip update":
+					_, err = client.UpdateAgentFromZip(t.Context(), "agent", request, []byte("zip"), "hash", "v1")
+				}
+				require.NoError(t, err)
+				require.Equal(t, 1, transport.requestCount)
+				features := transport.lastReq.Header.Get("Foundry-Features")
+				require.Equal(t, enabled, strings.Contains(features, "EgressCredentialRules=V1Preview"))
+				if operation == "create" {
+					require.Contains(t, features, "Other=V1Preview")
+					require.Contains(t, features, DigitalWorkerPreviewFeature)
+				}
+				body := transport.lastBody
+				if strings.HasPrefix(operation, "zip") {
+					_, params, parseErr := mime.ParseMediaType(transport.lastReq.Header.Get("Content-Type"))
+					require.NoError(t, parseErr)
+					part, parseErr := multipart.NewReader(bytes.NewReader(body), params["boundary"]).NextPart()
+					require.NoError(t, parseErr)
+					body, parseErr = io.ReadAll(part)
+					require.NoError(t, parseErr)
+				}
+				var payload struct {
+					Definition HostedAgentDefinition `json:"definition"`
+				}
+				require.NoError(t, json.Unmarshal(body, &payload))
+				require.Equal(t, definition.EgressPolicy, payload.Definition.EgressPolicy)
+			})
+		}
+	}
+}
+
+func TestTokenProtectionRejectedByService(t *testing.T) {
+	transport := &capturingTransport{
+		statusCode: http.StatusForbidden,
+		respBody:   `{"error":{"code":"preview_feature_required","message":"not enabled"}}`,
+	}
+	client := newTestClient("https://example.com/api/projects/test", transport)
+	_, err := client.CreateAgentVersion(t.Context(), "agent", &CreateAgentVersionRequest{
+		Definition: HostedAgentDefinition{
+			AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
+			EgressPolicy: &HostedEgressPolicy{CredentialRules: []CredentialRule{
+				{Name: "storage", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://storage.azure.com"},
+			}},
+		},
+	}, "v1")
+	require.ErrorContains(t, err, "preview_feature_required")
+	require.Equal(t, 1, transport.requestCount) // Never retry without the security configuration.
+	require.Contains(t, string(transport.lastBody), "credential_rules")
+}
+
+func TestTokenProtectionPreviewHeaderDeduplicates(t *testing.T) {
+	client, transport := newCaptureClient(http.StatusOK, `{"name":"agent"}`)
+	_, err := client.CreateAgentWithHeaders(t.Context(), &CreateAgentRequest{
+		Name: "agent",
+		CreateAgentVersionRequest: CreateAgentVersionRequest{Definition: map[string]any{
+			"kind": "hosted", "egress_policy": map[string]any{"credential_rules": []any{
+				map[string]any{"name": "storage", "type": "entra", "identity": "agent", "mode": "real"},
+			}},
+		}},
+	}, "v1", map[string]string{"Foundry-Features": "Other=V1Preview,EgressCredentialRules=V1Preview"})
+	require.NoError(t, err)
+	require.Equal(t, "Other=V1Preview,EgressCredentialRules=V1Preview",
+		transport.requests[0].Header.Get("Foundry-Features"))
+}

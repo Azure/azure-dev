@@ -587,6 +587,7 @@ type Policy struct {
 //   - Non-interactive mode (`--no-prompt`): the default selection (build from
 //     Dockerfile) is used automatically.
 type ContainerAgent struct {
+	EgressPolicy         *HostedEgressPolicy `json:"egressPolicy,omitempty" yaml:"egressPolicy,omitempty"`
 	AgentDefinition      `json:",inline" yaml:",inline"`
 	Language             string                  `json:"language,omitempty" yaml:"language,omitempty"`
 	Image                string                  `json:"image,omitempty" yaml:"image,omitempty"`

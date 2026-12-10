@@ -2,11 +2,11 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-### Capabilities
+## Capabilities
 
 Extensions can provide different types of capabilities:
 
-#### Event Handlers
+### Event Handlers
 
 Extensions can register handlers for project and service lifecycle events (e.g., `preprovision`, `prepackage`, `predeploy`). These handlers execute custom logic at specific points in the `azd` workflow. The `ExtensionHost` is the preferred way to wire handlers and manage the long-lived connection.
 
@@ -34,7 +34,7 @@ if err := host.Run(ctx); err != nil {
 }
 ```
 
-##### Command-level follow-up text
+#### Command-level follow-up text
 
 Successful beta project `post*` handlers may provide command-level guidance
 by calling `CommandResult().SetFollowUp` with the invocation ID from
@@ -47,7 +47,7 @@ line. See [Project lifecycle follow-up](extension-sdk-reference.md#project-lifec
 for beta stream subscription and host compatibility requirements, clearing contributions,
 and how multiple handlers and workflow steps are resolved.
 
-#### Service Target Providers
+### Service Target Providers
 
 Extensions can implement custom service targets that handle the full deployment lifecycle (package, publish, deploy) for specialized Azure services or custom deployment patterns. `ExtensionHost` handles registration and readiness by default.
 
@@ -103,7 +103,7 @@ type ServiceTargetProvider interface {
 }
 ```
 
-#### Metadata
+### Metadata
 
 Extensions with the `metadata` capability provide comprehensive metadata about their commands and configuration schemas. This enables:
 
@@ -238,7 +238,7 @@ Extensions can include a pre-packaged `metadata.json` file in their distribution
 - Extensions in languages that have slower startup times
 - Ensuring consistent metadata across installations
 
-#### Complete Extension Host Builder Pattern
+### Complete Extension Host Builder Pattern
 
 The `ExtensionHost` provides a fluent builder API that allows you to register all extension capabilities in a single, unified pattern. This is the **recommended approach** for extension development as it handles all service registration, readiness signaling, and lifecycle management automatically.
 
@@ -349,20 +349,20 @@ WithServiceEventHandler("prepackage", handler, &azdext.ServiceEventOptions{
 })
 ```
 
-### Capabilities
+## Capabilities
 
-#### Current Capabilities
+### Current Capabilities
 
 The following lists the current capabilities available to `azd` extensions:
 
-##### Extension Commands (`custom-commands`)
+#### Extension Commands (`custom-commands`)
 
 > Extensions must declare the `custom-commands` capability in their `extension.yaml` file.
 
 Extensions can register commands under a namespace or command group within `azd`.
 For example, installing the AI extension adds a new `ai` command group.
 
-##### Lifecycle Events (`lifecycle-events`)
+#### Lifecycle Events (`lifecycle-events`)
 
 > Extensions must declare the `lifecycle-events` capability in their `extension.yaml` file.
 
@@ -380,7 +380,7 @@ Your extension _**must**_ include a `listen` command to subscribe to these event
 > [!NOTE]
 > Provision lifecycle events (`preprovision`, `postprovision`) are **not** fired when running `azd provision --preview`.
 
-##### Service Target Providers (`service-target-provider`)
+#### Service Target Providers (`service-target-provider`)
 
 > Extensions must declare the `service-target-provider` capability in their `extension.yaml` file.
 
@@ -391,7 +391,7 @@ Extensions can provide custom service targets that handle the full deployment li
 - Edge computing platforms
 - Custom cloud providers
 
-##### Framework Service Providers (`framework-service-provider`)
+#### Framework Service Providers (`framework-service-provider`)
 
 > Extensions must declare the `framework-service-provider` capability in their `extension.yaml` file.
 
@@ -402,7 +402,7 @@ Extensions can provide custom language and framework support for build, restore,
 - Custom package managers
 - Specialized build toolchains
 
-##### Provisioning Providers (`provisioning-provider`)
+#### Provisioning Providers (`provisioning-provider`)
 
 > Extensions must declare the `provisioning-provider` capability in their `extension.yaml` file.
 
@@ -420,7 +420,7 @@ A provisioning provider implements the full lifecycle (`Initialize`, `State`, `D
 > [!NOTE]
 > Commands such as `azd env refresh` do not run the full extension lifecycle. When a project's `infra.provider` names an extension-provided provider, `azd` starts only that extension on demand to resolve the provider, then stops it once the operation completes.
 
-##### Model Context Protocol Server (`mcp-server`)
+#### Model Context Protocol Server (`mcp-server`)
 
 > Extensions must declare the `mcp-server` capability in their `extension.yaml` file.
 
@@ -431,7 +431,7 @@ Extensions can provide AI agent tools through the Model Context Protocol, enabli
 - Azure service automation for AI agents
 - Custom development workflows for AI-assisted development
 
-##### Validation Provider (`validation-provider`)
+#### Validation Provider (`validation-provider`)
 
 > Extensions must declare the `validation-provider` capability in their `extension.yaml` file.
 
@@ -467,7 +467,7 @@ host := azdext.NewExtensionHost(azdClient).
 See [`provision-validation.md`](../design/provision-validation.md#extension-provided-checks)
 for full details on the check interface and context keys.
 
-#### Future Considerations
+### Future Considerations
 
 Future ideas include:
 

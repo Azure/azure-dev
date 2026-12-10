@@ -1192,18 +1192,7 @@ This service handles the full deployment lifecycle for services, including packa
 
 #### Provider Interface
 
-Service target providers implement the `ServiceTargetProvider` interface:
-
-```go
-type ServiceTargetProvider interface {
-    Initialize(ctx context.Context, serviceConfig *ServiceConfig) error
-    GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *ServiceConfig) (*TargetResource, error)
-    Package(ctx context.Context, serviceConfig *ServiceConfig, frameworkPackage *ServicePackageResult, progress ProgressReporter) (*ServicePackageResult, error)
-    Publish(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, targetResource *TargetResource, progress ProgressReporter) (*ServicePublishResult, error)
-    Deploy(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, servicePublish *ServicePublishResult, targetResource *TargetResource, progress ProgressReporter) (*ServiceDeployResult, error)
-    Endpoints(ctx context.Context, serviceConfig *ServiceConfig, targetResource *TargetResource) ([]string, error)
-}
-```
+Service target providers implement the `azdext.ServiceTargetProvider` interface. See [ServiceTargetProvider Interface](extension-sdk-reference.md#servicetargetprovider-interface) for the current method signatures and [Service Target Providers](extension-capabilities.md#service-target-providers) for registration with `ExtensionHost`.
 
 #### Stream
 
@@ -1230,52 +1219,84 @@ func (v *VMServiceTargetProvider) Initialize(ctx context.Context, serviceConfig 
     return nil
 }
 
-func (v *VMServiceTargetProvider) GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *azdext.ServiceConfig) (*azdext.TargetResource, error) {
+func (v *VMServiceTargetProvider) Endpoints(
+    ctx context.Context,
+    serviceConfig *azdext.ServiceConfig,
+    targetResource *azdext.TargetResource,
+) ([]string, error) {
+    // Return VM endpoints
+    return []string{"https://myvm.azure.com:8080"}, nil
+}
+
+func (v *VMServiceTargetProvider) GetTargetResource(
+    ctx context.Context,
+    subscriptionId string,
+    serviceConfig *azdext.ServiceConfig,
+    defaultResolver func() (*azdext.TargetResource, error),
+) (*azdext.TargetResource, error) {
     return &azdext.TargetResource{
-        ResourceId: fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/virtualMachines/%s",
-            subscriptionId, serviceConfig.ResourceGroupName, serviceConfig.ResourceName),
+        SubscriptionId:    subscriptionId,
+        ResourceGroupName: serviceConfig.ResourceGroupName,
+        ResourceName:      serviceConfig.ResourceName,
+        ResourceType:      "Microsoft.Compute/virtualMachines",
     }, nil
 }
 
-func (v *VMServiceTargetProvider) Package(ctx context.Context, serviceConfig *azdext.ServiceConfig, frameworkPackage *azdext.ServicePackageResult, progress azdext.ProgressReporter) (*azdext.ServicePackageResult, error) {
+func (v *VMServiceTargetProvider) Package(
+    ctx context.Context,
+    serviceConfig *azdext.ServiceConfig,
+    serviceContext *azdext.ServiceContext,
+    progress azdext.ProgressReporter,
+) (*azdext.ServicePackageResult, error) {
     // Create deployment package for VM
     return &azdext.ServicePackageResult{
         Artifacts: []*azdext.Artifact{
             {
-                Kind: azdext.ARTIFACT_KIND_ARCHIVE,
-                Path: "vm-deploy.zip",
+                Kind:         azdext.ArtifactKind_ARTIFACT_KIND_ARCHIVE,
+                Location:     "vm-deploy.zip",
+                LocationKind: azdext.LocationKind_LOCATION_KIND_LOCAL,
             },
         },
     }, nil
 }
 
-func (v *VMServiceTargetProvider) Publish(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServicePublishResult, error) {
+func (v *VMServiceTargetProvider) Publish(
+    ctx context.Context,
+    serviceConfig *azdext.ServiceConfig,
+    serviceContext *azdext.ServiceContext,
+    targetResource *azdext.TargetResource,
+    publishOptions *azdext.PublishOptions,
+    progress azdext.ProgressReporter,
+) (*azdext.ServicePublishResult, error) {
     // Upload package to storage or registry
     return &azdext.ServicePublishResult{
         Artifacts: []*azdext.Artifact{
             {
-                Kind: azdext.ARTIFACT_KIND_ENDPOINT,
-                Path: "https://storage.azure.com/packages/vm-deploy.zip",
+                Kind:         azdext.ArtifactKind_ARTIFACT_KIND_ENDPOINT,
+                Location:     "https://storage.azure.com/packages/vm-deploy.zip",
+                LocationKind: azdext.LocationKind_LOCATION_KIND_REMOTE,
             },
         },
     }, nil
 }
 
-func (v *VMServiceTargetProvider) Deploy(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, servicePublish *azdext.ServicePublishResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServiceDeployResult, error) {
+func (v *VMServiceTargetProvider) Deploy(
+    ctx context.Context,
+    serviceConfig *azdext.ServiceConfig,
+    serviceContext *azdext.ServiceContext,
+    targetResource *azdext.TargetResource,
+    progress azdext.ProgressReporter,
+) (*azdext.ServiceDeployResult, error) {
     // Deploy to VM using scripts or ARM templates
     return &azdext.ServiceDeployResult{
         Artifacts: []*azdext.Artifact{
             {
-                Kind: azdext.ARTIFACT_KIND_DEPLOYMENT,
-                Path: "deployment-12345",
+                Kind:         azdext.ArtifactKind_ARTIFACT_KIND_DEPLOYMENT,
+                Location:     "deployment-12345",
+                LocationKind: azdext.LocationKind_LOCATION_KIND_REMOTE,
             },
         },
     }, nil
-}
-
-func (v *VMServiceTargetProvider) Endpoints(ctx context.Context, serviceConfig *azdext.ServiceConfig, targetResource *azdext.TargetResource) ([]string, error) {
-    // Return VM endpoints
-    return []string{"https://myvm.azure.com:8080"}, nil
 }
 
 // Register the service target provider

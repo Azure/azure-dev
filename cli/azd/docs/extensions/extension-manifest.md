@@ -2,13 +2,13 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-### Extension Manifest
+## Extension Manifest
 
 Each extension must declare an `extension.yaml` file that describes the metadata for the extension and the capabilities that it supports. This metadata is used within the extension registry to provide details to developers when searching for and installing extensions.
 
 A [JSON schema](../../extensions/extension.schema.json) is available to support authoring extension manifests.
 
-#### Schema Properties
+### Schema Properties
 
 **Required Properties:**
 - `id`: Unique identifier for the extension
@@ -32,7 +32,7 @@ when they declare `dependencies` instead and have no executable.
 - `mcp`: Model Context Protocol server configuration
 - `requiredAzdVersion`: Semver constraint on the azd CLI version required to use this extension (e.g. `>= 1.24.0`, `^1.23.4`, `< 2.0.0`). When set, azd filters out incompatible versions during install/upgrade and warns when the latest version cannot be used.
 
-#### Extension Capabilities
+### Extension Capabilities
 
 Extensions can declare the following capabilities in their manifest:
 
@@ -55,7 +55,7 @@ see [Extension Telemetry](./extension-telemetry.md). Published versions that
 depend on the stable service should set `requiredAzdVersion: ">=1.36.0"`
 and consume the published azd SDK v1.36.0 or later.
 
-#### Complete Extension Manifest Example
+### Complete Extension Manifest Example
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/refs/heads/main/cli/azd/extensions/extension.schema.json
@@ -119,7 +119,7 @@ mcp:
     env: ["DEMO_CONFIG=production"]
 ```
 
-#### Extension Dependencies
+### Extension Dependencies
 
 Extensions can declare dependencies on other extensions using the `dependencies` array:
 
@@ -140,7 +140,7 @@ azd installs or upgrades to the highest published version that satisfies the dep
 Pre-release versions follow standard semver constraint rules: a constraint must include a pre-release comparator to match pre-release versions.
 For example, `>=0.1.0` does not match `0.1.31-preview`; use `>=0.1.0-0` or a pre-release range such as `~0.1.0-preview` when preview versions should be eligible.
 
-#### Extension Packs
+### Extension Packs
 
 An extension pack is an extension manifest that groups related extensions so users can install them with one command. Packs declare `dependencies` but do not provide an executable, command namespace, or runtime capabilities of their own. Use a pack when you want to publish a curated set of extensions, such as a product family or scenario bundle, without asking users to install each extension separately.
 
@@ -165,7 +165,7 @@ Updating a pack updates the pack and, by default, reconciles installed dependenc
 
 Uninstalling a pack also removes its unused dependency installs after confirmation. Explicit and shared installations stay. See [uninstall flow](./extension-resolution-and-versioning.md#uninstall-flow) for ownership, confirmation, and protection rules.
 
-#### Provider Registration
+### Provider Registration
 
 When your extension provides custom service targets or framework services, declare them in the `providers` section:
 
@@ -181,7 +181,7 @@ providers:
 
 This metadata helps azd understand what providers your extension offers and enables proper capability validation.
 
-#### Model Context Protocol (MCP) Configuration
+### Model Context Protocol (MCP) Configuration
 
 For extensions that provide AI agent tools, configure the MCP server:
 
@@ -199,7 +199,7 @@ mcp:
 
 The `mcp.serve.args` specifies the command arguments to start your MCP server, while `env` sets additional environment variables.
 
-#### Platform-Specific Configuration
+### Platform-Specific Configuration
 
 Extensions can provide platform-specific metadata for different operating systems:
 
@@ -216,7 +216,7 @@ platforms:
     installScript: install.sh
 ```
 
-#### Basic Extension Manifest Example
+### Basic Extension Manifest Example
 
 Here's a simple extension manifest for getting started:
 

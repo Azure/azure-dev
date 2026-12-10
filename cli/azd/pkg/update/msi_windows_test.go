@@ -683,16 +683,21 @@ func TestUpdateMSIPerUser(t *testing.T) {
 
 func TestUpdateWinget(t *testing.T) {
 	commandErr := errors.New("winget failed")
+	noUpgradeCode := uint32(0x8A15002B)
 	tests := []struct {
-		name       string
-		exitCode   int
-		runErr     error
-		newContent string
+		name        string
+		exitCode    int
+		runErr      error
+		newContent  string
+		cleanBackup bool
 	}{
-		{name: "success", newContent: "updated executable"},
+		{name: "success", newContent: "updated executable", cleanBackup: true},
+		{name: "no applicable upgrade", exitCode: int(noUpgradeCode),
+			runErr: &exec.ExitError{ExitCode: int(noUpgradeCode)}, cleanBackup: true},
 		{name: "command failure", exitCode: 1, runErr: commandErr},
 		{name: "error after replacement", exitCode: 1, runErr: commandErr, newContent: "updated executable"},
 		{name: "nonzero result", exitCode: 1},
+		{name: "canceled update", exitCode: 1, runErr: context.Canceled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -727,18 +732,23 @@ func TestUpdateWinget(t *testing.T) {
 			err := NewManager(runner, nil).updateWinget(t.Context(), exePath, &writer)
 			if tt.exitCode == 0 {
 				require.NoError(t, err)
-				require.NoDirExists(t, filepath.Dir(backupPath))
 			} else {
 				updateErr, ok := errors.AsType[*UpdateError](err)
 				require.True(t, ok)
 				require.Equal(t, CodePackageManagerFailed, updateErr.Code)
 				if tt.runErr != nil {
-					require.ErrorIs(t, err, commandErr)
+					require.ErrorIs(t, err, tt.runErr)
 				}
+			}
+			if tt.cleanBackup {
+				require.NoDirExists(t, filepath.Dir(backupPath))
+			} else {
 				backup, err := os.ReadFile(backupPath)
 				require.NoError(t, err)
 				require.Equal(t, "old executable", string(backup))
 				require.Contains(t, writer.String(), backupPath)
+				require.Contains(t, writer.String(), "winget install --id Microsoft.Azd --exact")
+				require.Contains(t, writer.String(), "does not restore MSI registration or PATH")
 			}
 			content, err := os.ReadFile(exePath)
 			require.NoError(t, err)

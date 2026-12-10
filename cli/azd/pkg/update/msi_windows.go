@@ -31,6 +31,9 @@ const installScriptURL = "https://aka.ms/install-azd.ps1"
 // msiConfigurationURL documents the MSI properties that control install scope and location.
 const msiConfigurationURL = "https://github.com/Azure/azure-dev/blob/main/cli/installer/README.md#msi-configuration"
 
+// wingetUpdateNotApplicable is winget's no-applicable-upgrade exit code, returned before installer startup.
+const wingetUpdateNotApplicable uint32 = 0x8A15002B
+
 // expectedPerUserInstallDir is the default per-user MSI install directory (ALLUSERS=2).
 func expectedPerUserInstallDir() string {
 	localAppData := os.Getenv("LOCALAPPDATA")
@@ -323,12 +326,26 @@ func (m *Manager) updateWinget(ctx context.Context, exePath string, writer io.Wr
 	}
 
 	if err := m.updateViaPackageManager(ctx, "winget", []string{"upgrade", "Microsoft.Azd"}, writer); err != nil {
+		//nolint:gosec // Preserve the Windows exit code's 32-bit pattern, including signed int values.
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok &&
+			uint32(exitErr.ExitCode) == wingetUpdateNotApplicable {
+			cleanMSIBackup(backupPath, writer)
+			return err
+		}
+
 		// Leave rollback to the package manager. Its installer may have committed or
 		// still be running even when the winget process fails or is interrupted.
-		fmt.Fprintf(writer, "Original executable retained at %s.\n", backupPath)
+		fmt.Fprintf(writer, "Original executable retained at \"%s\" for temporary access only.\n", backupPath)
 		fmt.Fprintf(writer,
-			"After the installer finishes and azd exits, copy the backup to %s if azd is missing.\n", exePath)
-		fmt.Fprintf(writer, "If azd version works, remove the backup directory at %s.\n", filepath.Dir(backupPath))
+			"After the installer finishes and azd exits, if azd is missing or unavailable in a new terminal, "+
+				"reinstall with winget install --id Microsoft.Azd --exact.\n")
+		fmt.Fprintf(writer,
+			"Preserve the original directory and scope: --scope user, "+
+				"or --scope machine from an administrator terminal.\n")
+		fmt.Fprintf(writer, "Copying the backup does not restore MSI registration or PATH.\n")
+		fmt.Fprintf(writer,
+			"After recovery, confirm azd version works in a new terminal before removing the backup directory at \"%s\".\n",
+			filepath.Dir(backupPath))
 		return err
 	}
 

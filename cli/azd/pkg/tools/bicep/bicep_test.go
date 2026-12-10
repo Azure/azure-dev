@@ -325,8 +325,13 @@ func TestBuild_EnsureInstalledError(t *testing.T) {
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
 	_, err := cli.Build(t.Context(), "main.bicep")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "ensuring bicep is installed")
+	require.ErrorContains(t, err, "ensuring bicep is installed")
+
+	_, err = cli.BuildBicepParam(t.Context(), "main.bicepparam", nil)
+	require.ErrorContains(t, err, "ensuring bicep is installed")
+
+	_, err = cli.Snapshot(t.Context(), "main.bicepparam", NewSnapshotOptions())
+	require.ErrorContains(t, err, "ensuring bicep is installed")
 }
 
 func TestBuildBicepParam_SuccessAndError(t *testing.T) {
@@ -565,6 +570,15 @@ func TestSnapshot_CommandFails(t *testing.T) {
 	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed running bicep snapshot")
+}
+
+func TestSnapshot_MissingParamFile(t *testing.T) {
+	writeFakeBicep(t)
+
+	mockContext := mocks.NewMockContext(t.Context())
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.Snapshot(t.Context(), filepath.Join(t.TempDir(), "missing.bicepparam"), NewSnapshotOptions())
+	require.ErrorContains(t, err, "reading bicepparam file")
 }
 
 func TestSnapshot_MissingSnapshotFile(t *testing.T) {

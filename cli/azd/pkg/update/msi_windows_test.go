@@ -742,13 +742,19 @@ func TestUpdateWinget(t *testing.T) {
 			}
 			if tt.cleanBackup {
 				require.NoDirExists(t, filepath.Dir(backupPath))
+				_, hasSuggestion := errors.AsType[*internal.ErrorWithSuggestion](err)
+				require.False(t, hasSuggestion)
 			} else {
-				backup, err := os.ReadFile(backupPath)
-				require.NoError(t, err)
+				backup, errRead := os.ReadFile(backupPath)
+				require.NoError(t, errRead)
 				require.Equal(t, "old executable", string(backup))
-				require.Contains(t, writer.String(), backupPath)
-				require.Contains(t, writer.String(), "winget install --id Microsoft.Azd --exact")
-				require.Contains(t, writer.String(), "does not restore MSI registration or PATH")
+				suggestion, ok := errors.AsType[*internal.ErrorWithSuggestion](err)
+				require.True(t, ok)
+				require.Equal(t, "Failed to update azd via winget.", suggestion.Message)
+				require.Contains(t, suggestion.Suggestion, filepath.Dir(backupPath))
+				require.Contains(t, suggestion.Suggestion,
+					output.WithHighLightFormat("winget install --id Microsoft.Azd --exact"))
+				require.Contains(t, suggestion.Suggestion, output.WithHighLightFormat("azd version"))
 			}
 			content, err := os.ReadFile(exePath)
 			require.NoError(t, err)
@@ -772,6 +778,7 @@ func TestUpdateWingetBackupFailure(t *testing.T) {
 }
 
 func TestNewWingetBackupError(t *testing.T) {
+	installDir := `C:\Program Files\Azure Dev CLI`
 	permissionErr := fmt.Errorf("failed to create backup: %w",
 		&os.PathError{Op: "mkdir", Path: "backup", Err: windows.ERROR_ACCESS_DENIED})
 	tests := []struct {
@@ -786,12 +793,13 @@ func TestNewWingetBackupError(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := newWingetBackupError(tt.err, tt.elevated)
+			err := newWingetBackupError(tt.err, installDir, tt.elevated)
 			require.ErrorIs(t, err, tt.err)
 			require.Equal(t, tt.wantCode, err.Code)
 			if tt.wantCode == CodeElevationRequired {
 				suggestion, ok := errors.AsType[*internal.ErrorWithSuggestion](err)
 				require.True(t, ok)
+				require.Contains(t, suggestion.Message, installDir)
 				require.Contains(t, suggestion.Suggestion, "Run as administrator")
 				require.Contains(t, suggestion.Suggestion, output.WithHighLightFormat("azd update"))
 			}

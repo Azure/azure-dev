@@ -322,7 +322,7 @@ func (m *Manager) updateWinget(ctx context.Context, exePath string, writer io.Wr
 	// interrupts the updater to replace it. Keep the backup on the same volume and ACL.
 	backupPath, err := backupExe(exePath, installDir)
 	if err != nil {
-		return newWingetBackupError(err, windows.GetCurrentProcessToken().IsElevated())
+		return newWingetBackupError(err, installDir, windows.GetCurrentProcessToken().IsElevated())
 	}
 
 	if err := m.updateViaPackageManager(ctx, "winget", []string{"upgrade", "Microsoft.Azd"}, writer); err != nil {
@@ -335,28 +335,38 @@ func (m *Manager) updateWinget(ctx context.Context, exePath string, writer io.Wr
 
 		// Leave rollback to the package manager. Its installer may have committed or
 		// still be running even when the winget process fails or is interrupted.
-		fmt.Fprintf(writer, "Original executable retained at \"%s\" for temporary access only.\n", backupPath)
-		fmt.Fprintf(writer,
-			"After the installer finishes and azd exits, if azd is missing or unavailable in a new terminal, "+
-				"reinstall with winget install --id Microsoft.Azd --exact.\n")
-		fmt.Fprintf(writer,
-			"Preserve the original directory and scope: --scope user, "+
-				"or --scope machine from an administrator terminal.\n")
-		fmt.Fprintf(writer, "Copying the backup does not restore MSI registration or PATH.\n")
-		fmt.Fprintf(writer,
-			"After recovery, confirm azd version works in a new terminal before removing the backup directory at \"%s\".\n",
-			filepath.Dir(backupPath))
-		return err
+		// Copying azd.exe back does not restore MSI registration or PATH, so direct
+		// recovery to winget reinstall while keeping the backup for temporary access.
+		code := CodePackageManagerFailed
+		innerErr := err
+		if updateErr, ok := errors.AsType[*UpdateError](err); ok {
+			code = updateErr.Code
+			innerErr = updateErr.Err
+		}
+		return newUpdateError(code, &internal.ErrorWithSuggestion{
+			Err:     innerErr,
+			Message: "Failed to update azd via winget.",
+			Suggestion: fmt.Sprintf(
+				"Original executable backup retained in \"%s\" for temporary access only. "+
+					"After the installer finishes, if azd is missing in a new terminal, reinstall with %s "+
+					"using your original scope (--scope user, or --scope machine from an administrator terminal). "+
+					"Confirm %s works in a new terminal before removing that directory.",
+				filepath.Dir(backupPath),
+				output.WithHighLightFormat("winget install --id Microsoft.Azd --exact"),
+				output.WithHighLightFormat("azd version"),
+			),
+		})
 	}
 
 	cleanMSIBackup(backupPath, writer)
 	return nil
 }
 
-func newWingetBackupError(err error, elevated bool) *UpdateError {
+func newWingetBackupError(err error, installDir string, elevated bool) *UpdateError {
 	if errors.Is(err, os.ErrPermission) && !elevated {
 		return &UpdateError{Code: CodeElevationRequired, Err: &internal.ErrorWithSuggestion{
-			Err: err,
+			Err:     err,
+			Message: fmt.Sprintf("Permission denied while preparing %s for update.", installDir),
 			Suggestion: fmt.Sprintf(
 				"Open a terminal with 'Run as administrator' and run %s, or contact your administrator.",
 				output.WithHighLightFormat("azd update")),

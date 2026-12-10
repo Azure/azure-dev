@@ -3397,13 +3397,11 @@ func TestValidateErrors(t *testing.T) {
 		mockContext := mocks.NewMockContext(t.Context())
 		prepareBicepMocks(mockContext)
 		// Mock bicep snapshot to fail; validate should treat it as a skip.
-		snapshotCalled := false
 		mockContext.CommandRunner.
 			When(func(args exec.RunArgs, command string) bool {
 				return len(args.Args) > 0 && args.Args[0] == "snapshot"
 			}).
 			RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-				snapshotCalled = true
 				return exec.RunResult{ExitCode: 1, Stderr: "snapshot not supported"},
 					errors.New("snapshot not supported")
 			})
@@ -3415,10 +3413,7 @@ func TestValidateErrors(t *testing.T) {
 				`"resources":[{"type":"Microsoft.Resources/deployments",` +
 				`"name":"x","apiVersion":"2020-10-01"}]}`)
 
-		paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
-		require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
-
-		pre := newProvisionValidator(paramFile, p.bicepCli, nil, "", nil)
+		pre := newProvisionValidator("nonexistent.bicepparam", p.bicepCli, nil, "", nil)
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,
@@ -3427,7 +3422,6 @@ func TestValidateErrors(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Nil(t, results)
-		require.True(t, snapshotCalled)
 	})
 
 	t.Run("bicepModulePathCreatesTempParam", func(t *testing.T) {

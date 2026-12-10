@@ -427,12 +427,11 @@ func TestProvisionValidator_ForwardsEnvToSnapshot(t *testing.T) {
 		return exec.NewRunResult(0, "", ""), os.WriteFile(out, []byte(`{"predictedResources":[]}`), 0o600)
 	})
 
-	paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
-	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
-
 	bicepCli := bicep.NewCli(mockContext.Console, mockContext.CommandRunner)
 	wantEnv := []string{"AZURE_LOCATION=westus2", "AZURE_ENV_NAME=dev"}
-	validator := newProvisionValidator(paramFile, bicepCli, nil, "westus2", wantEnv)
+	validator := newProvisionValidator(
+		filepath.Join(t.TempDir(), "main.bicepparam"), bicepCli, nil, "westus2", wantEnv,
+	)
 
 	raw := azure.RawArmTemplate(
 		`{"$schema":"x","contentVersion":"1.0",` +

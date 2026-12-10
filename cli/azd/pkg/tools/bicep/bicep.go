@@ -521,9 +521,9 @@ func (o SnapshotOptions) WithEnv(env []string) SnapshotOptions {
 // Snapshot runs `bicep snapshot <file>` and reads the resulting snapshot file.
 // The bicep CLI produces a `<basename>.snapshot.json` file next to the input .bicepparam file.
 // In `validate` mode, Snapshot runs against `file` directly and preserves `<basename>.snapshot.json`.
-// Otherwise, if `<basename>.snapshot.json` already exists on disk, Snapshot stages a temporary .bicepparam
-// copy in the same directory so the existing snapshot file is never overwritten or deleted, and cleans up
-// generated temporary files before returning.
+// Otherwise, Snapshot stages an invocation-specific temporary .bicepparam copy in the same directory
+// so existing or concurrently created snapshot files are never overwritten or deleted, and removes
+// only its own temporary files before returning.
 func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions) ([]byte, error) {
 	if err := cli.ensureInstalledOnce(ctx); err != nil {
 		return nil, fmt.Errorf("ensuring bicep is installed: %w", err)
@@ -534,40 +534,32 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	snapshotFile := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 
 	if !isValidateMode {
-		_, statErr := os.Lstat(snapshotFile)
-		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return nil, fmt.Errorf("checking snapshot file %s: %w", snapshotFile, statErr)
-		}
-		if statErr == nil {
-			content, readErr := os.ReadFile(file)
-			if readErr != nil {
-				return nil, fmt.Errorf("reading bicepparam file %s: %w", file, readErr)
-			}
-			tmpParamFile, createErr := os.CreateTemp(filepath.Dir(file), "bicep-snapshot-*.bicepparam")
-			if createErr != nil {
-				return nil, fmt.Errorf("creating temp bicepparam file: %w", createErr)
-			}
-			inputFile = tmpParamFile.Name()
-			defer func() {
-				_ = os.Remove(inputFile) //nolint:gosec // G703: temp file cleanup
-			}()
-
-			if _, writeErr := tmpParamFile.Write(content); writeErr != nil {
-				_ = tmpParamFile.Close()
-				return nil, fmt.Errorf("writing temp bicepparam file: %w", writeErr)
-			}
-			if closeErr := tmpParamFile.Close(); closeErr != nil {
-				return nil, fmt.Errorf("closing temp bicepparam file: %w", closeErr)
-			}
-			snapshotFile = strings.TrimSuffix(inputFile, filepath.Ext(inputFile)) + ".snapshot.json"
+		content, readErr := os.ReadFile(file)
+		if readErr != nil {
+			return nil, fmt.Errorf("reading bicepparam file %s: %w", file, readErr)
 		}
 
+		tmpParamFile, createErr := os.CreateTemp(filepath.Dir(file), "bicep-snapshot-*.bicepparam")
+		if createErr != nil {
+			return nil, fmt.Errorf("creating temp bicepparam file: %w", createErr)
+		}
+		inputFile = tmpParamFile.Name()
+		snapshotFile = strings.TrimSuffix(inputFile, filepath.Ext(inputFile)) + ".snapshot.json"
 		defer func() {
+			_ = os.Remove(inputFile) //nolint:gosec // G703: temp file cleanup
 			//nolint:gosec // G703: temp snapshot file cleanup
 			if removeErr := os.Remove(snapshotFile); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, removeErr)
 			}
 		}()
+
+		if _, writeErr := tmpParamFile.Write(content); writeErr != nil {
+			_ = tmpParamFile.Close()
+			return nil, fmt.Errorf("writing temp bicepparam file: %w", writeErr)
+		}
+		if closeErr := tmpParamFile.Close(); closeErr != nil {
+			return nil, fmt.Errorf("closing temp bicepparam file: %w", closeErr)
+		}
 	}
 
 	args := []string{"snapshot", inputFile}

@@ -340,34 +340,47 @@ func TestAnalyzeResources(t *testing.T) {
 }
 
 func TestBicepSnapshotEnv(t *testing.T) {
-	t.Parallel()
+	t.Setenv(environment.PrincipalIdEnvVarName, "")
+	require.NoError(t, os.Unsetenv(environment.PrincipalIdEnvVarName))
 
 	tests := []struct {
 		name         string
+		mode         bicepFileMode
 		envValues    map[string]string
 		curPrincipal provisioning.CurrentPrincipalIdProvider
 		want         []string
 	}{
 		{
+			name:         "returns nil in bicepMode without calling curPrincipal",
+			mode:         bicepMode,
+			envValues:    map[string]string{"AZURE_LOCATION": "westus2"},
+			curPrincipal: &mockCurrentPrincipal{id: "unexpected-id"},
+			want:         nil,
+		},
+		{
 			name:         "injects principal id when unset in env",
+			mode:         bicepparamMode,
 			envValues:    map[string]string{"AZURE_LOCATION": "westus2"},
 			curPrincipal: &mockCurrentPrincipal{id: "resolved-id"},
 			want:         []string{"AZURE_LOCATION=westus2", "AZURE_PRINCIPAL_ID=resolved-id"},
 		},
 		{
 			name:         "preserves existing principal id without calling curPrincipal",
+			mode:         bicepparamMode,
 			envValues:    map[string]string{"AZURE_PRINCIPAL_ID": "env-id"},
-			curPrincipal: &mockCurrentPrincipal{err: errors.New("should not be called")},
+			curPrincipal: &mockCurrentPrincipal{id: "unexpected-id"},
 			want:         []string{"AZURE_PRINCIPAL_ID=env-id"},
 		},
 		{
 			name:         "tolerates nil curPrincipal",
+			mode:         bicepparamMode,
 			envValues:    map[string]string{"AZURE_LOCATION": "westus2"},
 			curPrincipal: nil,
 			want:         []string{"AZURE_LOCATION=westus2"},
 		},
 		{
 			name:         "tolerates curPrincipal error",
+			mode:         bicepparamMode,
 			envValues:    map[string]string{"AZURE_LOCATION": "westus2"},
 			curPrincipal: &mockCurrentPrincipal{err: errors.New("not logged in")},
 			want:         []string{"AZURE_LOCATION=westus2"},
@@ -376,8 +389,8 @@ func TestBicepSnapshotEnv(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			p := &BicepProvider{
+				mode:         tt.mode,
 				env:          environment.NewWithValues("dev", tt.envValues),
 				curPrincipal: tt.curPrincipal,
 			}
@@ -400,11 +413,12 @@ func TestProvisionValidator_ForwardsEnvToSnapshot(t *testing.T) {
 		return exec.NewRunResult(0, "", ""), os.WriteFile(out, []byte(`{"predictedResources":[]}`), 0o600)
 	})
 
+	paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+
 	bicepCli := bicep.NewCli(mockContext.Console, mockContext.CommandRunner)
 	wantEnv := []string{"AZURE_LOCATION=westus2", "AZURE_ENV_NAME=dev"}
-	validator := newProvisionValidator(
-		filepath.Join(t.TempDir(), "main.bicepparam"), bicepCli, nil, "westus2", wantEnv,
-	)
+	validator := newProvisionValidator(paramFile, bicepCli, nil, "westus2", wantEnv)
 
 	raw := azure.RawArmTemplate(
 		`{"$schema":"x","contentVersion":"1.0",` +

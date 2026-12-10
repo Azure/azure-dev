@@ -2742,10 +2742,12 @@ func (p *BicepProvider) traceLocalProvisionValidation(
 }
 
 // bicepSnapshotEnv builds the KEY=VALUE environment slice passed to `bicep snapshot` during
-// local provision validation. Unlike compileBicep, resolving AZURE_PRINCIPAL_ID is best-effort
-// so offline or unauthenticated validation runs do not fail hard before skipping checks.
+// local provision validation in bicepparamMode. For .bicep modules, temporary parameter files
+// contain already-resolved literals and do not read environment variables. Unlike compileBicep,
+// resolving AZURE_PRINCIPAL_ID is best-effort so offline or unauthenticated validation runs do
+// not fail hard before skipping checks.
 func (p *BicepProvider) bicepSnapshotEnv(ctx context.Context) []string {
-	if p.env == nil {
+	if p.env == nil || p.mode != bicepparamMode {
 		return nil
 	}
 

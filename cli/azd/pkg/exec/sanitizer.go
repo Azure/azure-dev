@@ -69,3 +69,12 @@ func RedactSensitiveData(msg string) string {
 	}
 	return msg
 }
+
+// redactEnvEntry masks the entire value portion of a KEY=VALUE environment entry
+// so values containing '=' or whitespace are never partially exposed in debug logs.
+func redactEnvEntry(kv string) string {
+	if key, _, ok := strings.Cut(kv, "="); ok {
+		return key + "=" + redactedReplacement
+	}
+	return redactedReplacement
+}

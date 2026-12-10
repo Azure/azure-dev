@@ -406,14 +406,15 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
-	snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
 	mockContext := mocks.NewMockContext(t.Context())
 	var captured exec.RunArgs
+	var snapshotFile string
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
-		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
+		return len(args.Args) >= 2 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		captured = args
+		snapshotFile = strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		// simulate bicep CLI producing the snapshot file
 		require.NoError(t, os.WriteFile(snapshotFile, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
@@ -433,11 +434,12 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
 	require.Equal(t, []string{"AZURE_LOCATION=eastus"}, captured.Env)
+	require.Equal(t, dir, filepath.Dir(captured.Args[1]))
 
 	// Ensure all flags were forwarded.
 	joined := strings.Join(captured.Args, " ")
 	for _, exp := range []string{
-		"snapshot", paramFile,
+		"snapshot " + captured.Args[1],
 		"--mode overwrite",
 		"--tenant-id tid",
 		"--subscription-id sid",
@@ -448,9 +450,11 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 		require.Contains(t, joined, exp)
 	}
 
-	// File should have been removed.
-	_, statErr := os.Stat(snapshotFile)
-	require.True(t, os.IsNotExist(statErr), "snapshot file should have been removed")
+	// Temporary files should have been removed.
+	_, statErr := os.Stat(captured.Args[1])
+	require.ErrorIs(t, statErr, os.ErrNotExist)
+	_, statErr = os.Stat(snapshotFile)
+	require.ErrorIs(t, statErr, os.ErrNotExist, "snapshot file should have been removed")
 }
 
 func TestSnapshot_Success_NoOptions(t *testing.T) {
@@ -459,15 +463,16 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
-	snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
 	mockContext := mocks.NewMockContext(t.Context())
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
-		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
+		return len(args.Args) >= 2 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		// Only "snapshot" and filename, no other flags.
-		require.Equal(t, []string{"snapshot", paramFile}, args.Args)
+		// Only "snapshot" and staged filename, no other flags.
+		require.Len(t, args.Args, 2)
+		require.Equal(t, dir, filepath.Dir(args.Args[1]))
 		require.Nil(t, args.Env)
+		snapshotFile := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		require.NoError(t, os.WriteFile(snapshotFile, []byte("x"), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})

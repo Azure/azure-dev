@@ -301,7 +301,7 @@ func (l *logBuilder) Write(debug bool, sensitiveArgsData []string) {
 	if debug && len(l.env) > 0 {
 		msg.WriteString("Additional env:\n")
 		for _, kv := range l.env {
-			msg.WriteString(fmt.Sprintf("   %s\n", RedactSensitiveData(kv)))
+			msg.WriteString(fmt.Sprintf("   %s\n", redactEnvEntry(kv)))
 		}
 	}
 

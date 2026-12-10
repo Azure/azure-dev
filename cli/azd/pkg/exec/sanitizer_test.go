@@ -173,3 +173,41 @@ func TestRedactSensitiveData_TokenPattern(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactEnvEntry(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "SimpleKeyValue",
+			input:    "AZURE_LOCATION=eastus2",
+			expected: "AZURE_LOCATION=<redacted>",
+		},
+		{
+			name:     "ValueWithMultipleEquals",
+			input:    "CONN_STR=Server=myhost;Password=secret123;SslMode=Require",
+			expected: "CONN_STR=<redacted>",
+		},
+		{
+			name:     "ValueWithWhitespace",
+			input:    "MY_SECRET=part1 part2",
+			expected: "MY_SECRET=<redacted>",
+		},
+		{
+			name:     "EntryWithoutEquals",
+			input:    "raw-secret",
+			expected: "<redacted>",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.expected, redactEnvEntry(tt.input))
+		})
+	}
+}

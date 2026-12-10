@@ -168,7 +168,7 @@ func setCredentialRulesPreview(req *policy.Request, payload []byte) {
 	}
 }
 
-// marshalAgentWrite removes only modeless policies with absent/empty rules.
+// marshalAgentWrite removes policies with no explicit mode and absent/empty rules.
 // Keep raw JSON fields intact so map-backed read/modify/write flows do not lose
 // forward-compatible definition properties or numeric precision.
 func marshalAgentWrite(value any) ([]byte, error) {

@@ -47,7 +47,7 @@ func TestDispatchActionReturnsToMenuAfterUnavailableItem(t *testing.T) {
 			//nolint:lll
 			{Provider: "azure.resources", Category: "Resources", DisplayName: "Event Hubs", Run: func(context.Context) error {
 				return azdext.UnwrapError(azdext.WrapError(&azdext.LocalError{
-					Category: azdext.LocalErrorCategoryValidation, Code: azdext.AddItemUnavailableCode,
+					Category: azdext.LocalErrorCategoryValidation, Code: azdext.BetaAddItemUnavailableCode,
 					Message: "this layer already manages an Event Hubs namespace",
 				}))
 			}},

@@ -120,7 +120,9 @@ func (a *dispatchAction) runProvider(ctx context.Context) (bool, error) {
 		err = items[idx].Run(ctx)
 		localErr, ok := errors.AsType[*azdext.LocalError](err)
 		//nolint:lll
-		if !ok || localErr.Category != azdext.LocalErrorCategoryValidation || localErr.Code != azdext.AddItemUnavailableCode {
+		if !ok ||
+			localErr.Category != azdext.LocalErrorCategoryValidation ||
+			localErr.Code != azdext.BetaAddItemUnavailableCode {
 			return true, err
 		}
 

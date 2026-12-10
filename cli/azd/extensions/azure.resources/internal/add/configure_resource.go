@@ -24,7 +24,7 @@ func (w *Wizard) configureResource(
 		if other.Type == resourceType && !other.Existing {
 			return "", definition, &azdext.LocalError{
 				Category: azdext.LocalErrorCategoryValidation,
-				Code:     azdext.AddItemUnavailableCode,
+				Code:     azdext.BetaAddItemUnavailableCode,
 				Message:  resources.DuplicateManagedResourceError(resourceType).Error(),
 			}
 		}

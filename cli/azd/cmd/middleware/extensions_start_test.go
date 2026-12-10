@@ -303,7 +303,7 @@ func TestExtensionsMiddleware_NestedAddPreservesParentProviders(t *testing.T) {
 	require.NoError(t, err)
 	addServer := newExtensionsMiddlewareTestServerWithProviders(extensionService, provisioningService, generatorService)
 	registry := grpcserver.NewAddProviderRegistry()
-	addServer.SetAddProviderRegistry(registry)
+	addServer.WithOptions(grpcserver.WithAddProviderRegistry(registry))
 	ioc.RegisterInstance(addContainer, addServer)
 
 	var started atomic.Int32

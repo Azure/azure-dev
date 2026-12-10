@@ -102,9 +102,9 @@ func (a *ExtensionActivator) StartAddProviders(
 	}
 
 	failed := make(map[string]bool)
-	if grpcserver.ExtensionListenerScopeFromContext(ctx).ProvisioningProviders == nil {
-		ctx = grpcserver.WithExtensionListenerScope(ctx, grpcserver.ExtensionListenerScope{AddOnly: true})
-	}
+	scope := grpcserver.ExtensionListenerScopeFromContext(ctx)
+	scope.AddOnly = true
+	ctx = grpcserver.WithExtensionListenerScope(ctx, scope)
 	cleanup, err := a.startExtensions(ctx, toStart, extensions.AddProviderCapability, environmentName,
 		func(ext *extensions.Extension, startErr error) error {
 			if startErr == nil && !registry.HasProvider(ext.Id) {

@@ -73,7 +73,7 @@ type extensionInvocationKey struct{}
 
 // ExtensionListenerScope describes the listener coverage inherited by an extension workflow.
 type ExtensionListenerScope struct {
-	// AddOnly means the listener was started for add and no ancestor started full listeners.
+	// AddOnly means the listener was started for azd add.
 	AddOnly bool
 	// ProvisioningProviders resolves the provisioning providers registered by an ancestor's full listeners.
 	ProvisioningProviders ioc.ServiceLocator

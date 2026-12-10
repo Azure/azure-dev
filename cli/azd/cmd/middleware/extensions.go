@@ -78,14 +78,17 @@ func NewExtensionsMiddleware(
 }
 
 func (m *ExtensionsMiddleware) Run(ctx context.Context, next NextFn) (*actions.ActionResult, error) {
-	// Most workflow children reuse the parent's listeners. An add-only listener does not
-	// provide capabilities like provisioning, so those children must start their own.
+	// Workflow children reuse inherited providers. Add-only listeners without inherited providers
+	// must start their own listeners to fulfill the workflow.
 	scope := grpcserver.ExtensionListenerScopeFromContext(ctx)
-	if IsChildAction(ctx) && !scope.AddOnly {
+	if IsChildAction(ctx) {
 		if scope.ProvisioningProviders != nil {
 			ctx = provisioning.WithInheritedProviders(ctx, scope.ProvisioningProviders)
+			return next(ctx)
 		}
-		return next(ctx)
+		if !scope.AddOnly {
+			return next(ctx)
+		}
 	}
 
 	installedExtensions, err := m.extensionManager.ListInstalled()

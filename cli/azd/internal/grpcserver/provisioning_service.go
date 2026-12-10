@@ -126,6 +126,15 @@ func (s *ProvisioningService) onRegisterRequest(
 		)
 	}
 
+	response := &azdext.ProvisioningMessage{
+		MessageType: &azdext.ProvisioningMessage_RegisterProvisioningProviderResponse{
+			RegisterProvisioningProviderResponse: &azdext.RegisterProvisioningProviderResponse{},
+		},
+	}
+	if ExtensionListenerScopeFromContext(ctx).AddOnly {
+		return response, nil
+	}
+
 	s.providerMapMu.Lock()
 	defer s.providerMapMu.Unlock()
 
@@ -160,9 +169,5 @@ func (s *ProvisioningService) onRegisterRequest(
 	log.Printf("Registered provisioning provider: %s", providerName)
 
 	// Return response envelope
-	return &azdext.ProvisioningMessage{
-		MessageType: &azdext.ProvisioningMessage_RegisterProvisioningProviderResponse{
-			RegisterProvisioningProviderResponse: &azdext.RegisterProvisioningProviderResponse{},
-		},
-	}, nil
+	return response, nil
 }

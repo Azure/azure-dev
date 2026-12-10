@@ -343,7 +343,7 @@ func TestWizardRejectsDuplicateManagedResourceBeforePrompting(t *testing.T) {
 			require.ErrorContains(t, err, "this layer already manages "+tt.want)
 			localErr, ok := errors.AsType[*azdext.LocalError](err)
 			require.True(t, ok)
-			require.Equal(t, azdext.AddItemUnavailableCode, localErr.Code)
+			require.Equal(t, azdext.BetaAddItemUnavailableCode, localErr.Code)
 		})
 	}
 }

@@ -204,7 +204,7 @@ func newExtensionHost(
 		commandResultService, infraGenerationService,
 	)
 	if cmd.Name() == "add" && cmd.Parent() == cmd.Root() {
-		host.SetAddProviderRegistry(addProviders)
+		host.WithOptions(grpcserver.WithAddProviderRegistry(addProviders))
 	}
 	return host
 }

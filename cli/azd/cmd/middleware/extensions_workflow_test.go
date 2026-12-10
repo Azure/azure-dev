@@ -118,7 +118,7 @@ func TestExtensionsMiddleware_AddProviderWorkflowStartsOrReusesProvisioningListe
 			var addServer *grpcserver.Server
 			require.NoError(t, addScope.Resolve(&addServer))
 			registry := grpcserver.NewAddProviderRegistry()
-			addServer.SetAddProviderRegistry(registry)
+			addServer.WithOptions(grpcserver.WithAddProviderRegistry(registry))
 
 			runAdd := func(ctx context.Context) (*actions.ActionResult, error) {
 				activator := NewExtensionActivator(addScope, manager, runner, options)

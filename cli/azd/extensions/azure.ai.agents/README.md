@@ -48,7 +48,7 @@ services:
           mode: mask
           destinations:
             - match:
-                - host: contosoagentdata.blob.core.windows.net
+                - host: example.blob.core.windows.net
                   path: /reports/*
                   methods: [GET]
 ```

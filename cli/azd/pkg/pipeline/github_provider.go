@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"text/template"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/account"
 	"github.com/azure/azure-dev/cli/azd/pkg/entraid"
@@ -28,6 +29,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/tools"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/git"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/github"
+	"github.com/azure/azure-dev/cli/azd/resources"
 )
 
 // GitHubScmProvider implements ScmProvider using GitHub as the provider
@@ -454,6 +456,83 @@ func (p *GitHubCiProvider) credentialOptions(
 		EnableClientCredentials:    false,
 		EnableFederatedCredentials: false,
 	}, nil
+}
+
+const (
+	gitHubWorkflowTemplatePath   = "pipeline/.github/azure-dev.ymlt"
+	gitHubFederatedLoginTemplate = "github-federated-login"
+	//nolint:gosec // G101: template block name, not a credential
+	gitHubClientCredentialsLoginTemplate = "github-client-credentials-login"
+	gitHubFederatedPermissionsTemplate   = "github-federated-permissions"
+)
+
+func renderGitHubWorkflowBlock(tmpl *template.Template, name string) (string, error) {
+	var buf strings.Builder
+	if err := tmpl.ExecuteTemplate(&buf, name, nil); err != nil {
+		return "", fmt.Errorf("rendering GitHub workflow template block %q: %w", name, err)
+	}
+	return strings.Trim(strings.ReplaceAll(buf.String(), "\r\n", "\n"), "\n"), nil
+}
+
+// gitHubWorkflowAuthReminder tells the user how to update an existing azd-generated workflow after the pipeline
+// switches to authType, since azd doesn't rewrite existing workflows. When previousUnknown is true, the lead-in
+// notes that azd couldn't tell which method the workflow already uses.
+func gitHubWorkflowAuthReminder(authType PipelineAuthType, isTerraform bool, previousUnknown bool) (string, error) {
+	tmpl, err := template.
+		New("azure-dev.yml").
+		Option("missingkey=error").
+		ParseFS(resources.PipelineFiles, gitHubWorkflowTemplatePath)
+	if err != nil {
+		return "", fmt.Errorf("parsing GitHub workflow template: %w", err)
+	}
+
+	lead := "azd didn't change your existing workflow. " +
+		"If azd generated it, replace its Azure login step with:"
+	if previousUnknown {
+		lead = "azd didn't change your existing workflow, and couldn't tell which method it uses. " +
+			"If azd generated it and it doesn't already match, replace its Azure login step with:"
+	}
+
+	lines := []string{
+		output.WithWarningFormat(lead),
+	}
+	if authType == AuthTypeClientCredentials {
+		loginStep, err := renderGitHubWorkflowBlock(tmpl, gitHubClientCredentialsLoginTemplate)
+		if err != nil {
+			return "", err
+		}
+		lines = append(
+			lines,
+			loginStep,
+			"Also remove `id-token: write` from `permissions` if no other step needs OIDC.",
+		)
+		if isTerraform {
+			lines = append(lines, "For Terraform, also remove `ARM_USE_OIDC` and add "+
+				"`ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}` to the provision and deploy step env.")
+		}
+	} else {
+		loginStep, err := renderGitHubWorkflowBlock(tmpl, gitHubFederatedLoginTemplate)
+		if err != nil {
+			return "", err
+		}
+		permissions, err := renderGitHubWorkflowBlock(tmpl, gitHubFederatedPermissionsTemplate)
+		if err != nil {
+			return "", err
+		}
+		lines = append(
+			lines,
+			loginStep,
+			"Also ensure your workflow (or job, if it defines `permissions`) includes "+
+				"these permissions alongside any others it needs:",
+			permissions,
+		)
+		if isTerraform {
+			lines = append(lines, "For Terraform, also add `ARM_USE_OIDC: \"true\"` to the job env and remove "+
+				"`ARM_CLIENT_SECRET` from the provision and deploy step env. You can keep the repository secret.")
+		}
+	}
+	lines = append(lines, "For custom workflows, such as ones using azure/login, make the equivalent change.")
+	return strings.Join(lines, "\n"), nil
 }
 
 // ***  ciProvider implementation ******

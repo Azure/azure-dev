@@ -2,6 +2,41 @@
 
 Quickstart for the `azd ai rle` preview extension. The extension manages an OpenEnv-style RLE environment lifecycle: init, build and run the environment container, test it through a playground UI or shell, and publish the environment image to the RLE service through your Foundry project endpoint.
 
+## 0.8.63-preview: breaking release
+
+The public RLE registry marks this release `breakingChanges: true`. Once merged
+into `rle-releases`, installations checking that source must update before
+running affected lifecycle commands. Help and version inspection remain available.
+
+Register the public source if necessary, then update:
+
+```powershell
+azd extension source add --name rle --type url --location https://raw.githubusercontent.com/Azure/azure-dev/rle-releases/cli/azd/extensions/registry.rle.json
+azd extension update azure.ai.rle --source rle
+azd ai rle version
+```
+
+This release preserves optional Gym/OpenEnv episode-step configuration when
+publishing an environment or submitting a managed-training snapshot:
+
+```toml
+[rollout]
+max_episode_steps = 64
+```
+
+Omission stays omitted; there is no client-side insertion of 32. The service
+resolves a per-rollout override, then the published default, then 32, and rejects
+values above its operator-owned ceiling (default 120). Use an episode-step-aware
+SDK (`azure-ai-projects` 2.7.19b1) and matching backend and managed-training
+support. Existing training images must be rebuilt and explicitly selected.
+Harbor agent timeouts and grading are unchanged.
+
+All six packages are built from merged source
+`387f56ab8f2d8d100f7567e89eaa11987ef87bf1` with release-version metadata updated.
+The release preserves the existing evaluation dashboard and renderer catalog.
+Previous registry entries and package bytes remain unchanged. Publishing these
+artifacts does not deploy services or rebuild training images.
+
 ## Prerequisites
 
 Install:

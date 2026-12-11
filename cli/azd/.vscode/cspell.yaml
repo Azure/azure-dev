@@ -364,7 +364,7 @@ overrides:
   - filename: pkg/apphost/generate.go
     words:
       - alue
-  - filename: docs/extensions/extension-framework.md
+  - filename: "docs/extensions/{extension-framework,extension-development,extension-capabilities,extension-developer-workflow,extension-manifest,extension-grpc-services}.md"
     words:
       - getenv
       - errorf
@@ -429,7 +429,7 @@ overrides:
       - Logf
       - Getenv
       - httptest
-  - filename: docs/extensions/extension-framework.md
+  - filename: docs/extensions/extension-capabilities.md
     words:
       - invopop
   - filename: docs/style-guidelines/azd-style-guide.md

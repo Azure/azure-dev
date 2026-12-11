@@ -1,4 +1,4 @@
-# Extension Framework
+# Extension framework
 
 <!-- cspell:ignore azdext -->
 
@@ -92,7 +92,7 @@ Extensions declare their capabilities in `extension.yaml`:
 | `infra-generation-provider` (beta) | Write infrastructure sources and return a replacement provider entry for core to validate and save |
 | `metadata` | Provide metadata about commands and capabilities |
 
-## Available gRPC Services
+## Available gRPC services
 
 Extensions can access these azd services via gRPC:
 
@@ -100,7 +100,7 @@ Extensions can access these azd services via gRPC:
 - **Environment** — Read/write environment values and secrets
 - **User Config** — Read user-level azd configuration
 - **Deployment** — Access deployment information
-- **Account**. List subscriptions and resolve access tenants. Since azd 1.36.0, stable `Account().GetCurrentPrincipal` retrieves the current principal's resource-tenant object ID and type for role assignments. The equivalent beta API is deprecated. See [GetCurrentPrincipal](../../cli/azd/docs/extensions/extension-framework.md#getcurrentprincipal).
+- **Account**. List subscriptions and resolve access tenants. Since azd 1.36.0, stable `Account().GetCurrentPrincipal` retrieves the current principal's resource-tenant object ID and type for role assignments. The equivalent beta API is deprecated. See [GetCurrentPrincipal](../../cli/azd/docs/extensions/extension-grpc-services.md#getcurrentprincipal).
 - **Telemetry**. Since azd 1.36.0, stable `Telemetry().ReportUsage` records eligible extension usage events. Its deprecated beta wire route remains available to released binaries. See [contract graduation and SDK migration](../../cli/azd/docs/extensions/contract-versioning.md#october-2026-graduation-azd-1360).
 - **Prompt** — Display prompts and collect user input
 - **AI Model** — Query AI model availability and quotas
@@ -119,7 +119,7 @@ later. Go extensions return them with
 [contract versioning](../../cli/azd/docs/extensions/contract-versioning.md)
 for routing and compatibility behavior.
 
-## Error Handling
+## Error handling
 
 Extensions use two structured error types:
 
@@ -128,7 +128,7 @@ Extensions use two structured error types:
 
 Error precedence: ServiceError → LocalError → azcore.ResponseError → gRPC auth → fallback
 
-For directly invoked extension commands, the host preserves the extension process's exit code, including when a structured error is reported. Invocation failures without an available exit code remain code `1`. See [Invoking Extension Commands](../../cli/azd/docs/extensions/extension-framework.md#invoking-extension-commands).
+For directly invoked extension commands, the host preserves the extension process's exit code, including when a structured error is reported. Invocation failures without an available exit code remain code `1`. See [Invoking Extension Commands](../../cli/azd/docs/extensions/extension-development.md#invoking-extension-commands).
 
 ### Service configuration persistence
 
@@ -198,7 +198,7 @@ Completion acknowledgments exist only on the typed beta API.
 Stable callers receive ordinary errors and retain uncertain
 scaffolds for manual recovery, without trusting custom metadata or trailers.
 
-## Deployment Preview
+## Deployment preview
 
 `azd deploy --preview` calls an optional `Preview` on each selected service target
 instead of packaging, publishing, and deploying. Service targets are not initialized
@@ -219,7 +219,7 @@ same stable host implementation; the frozen unversioned bridge is not extended.
 The [second graduation audit](https://github.com/Azure/azure-dev/issues/10625)
 tracks actual release completion, and [consumer migration](https://github.com/Azure/azure-dev/issues/10626)
 waits for the published SDK before updating the Foundry extensions.
-See [Deployment Preview](../../cli/azd/docs/extensions/extension-framework.md#deployment-preview)
+See [Deployment Preview](../../cli/azd/docs/extensions/extension-capabilities.md#deployment-preview)
 for registration and provider requirements.
 
 <a id="first-party-extensions"></a>
@@ -228,9 +228,9 @@ for registration and provider requirements.
 
 Microsoft-authored extensions live in `cli/azd/extensions/` and are published through the dev or main registry. Community-authored and organization-internal extensions use their own registry; see [creating an extension](../guides/creating-an-extension.md#5-publish-and-share).
 
-## Detailed Reference
+## Detailed reference
 
 - [Extension Framework Guide](../../cli/azd/docs/extensions/extension-framework.md) — Developer detail: managing extensions, capabilities, gRPC services, and publishing
-- [Extension Framework Services](../../cli/azd/docs/extensions/extension-framework-services.md) — Adding language support
+- [Custom Language Frameworks](../../cli/azd/docs/extensions/custom-language-frameworks.md) — Adding language support
 - [Extensions Style Guide](../../cli/azd/docs/extensions/extensions-style-guide.md) — Design guidelines
 - [Creating an Extension](../guides/creating-an-extension.md) — Step-by-step guide

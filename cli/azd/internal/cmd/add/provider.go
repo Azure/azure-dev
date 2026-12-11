@@ -103,6 +103,7 @@ func (a *dispatchAction) runProvider(ctx context.Context) (bool, error) {
 		DisabledReasons: disabledReasons,
 		FitToTerminal:   true,
 	}
+
 	for {
 		idx, err := a.console.Select(ctx, options)
 		if err != nil {
@@ -117,6 +118,7 @@ func (a *dispatchAction) runProvider(ctx context.Context) (bool, error) {
 			a.console.Message(ctx, message)
 			continue
 		}
+
 		err = items[idx].Run(ctx)
 		localErr, ok := errors.AsType[*azdext.LocalError](err)
 		//nolint:lll

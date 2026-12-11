@@ -155,18 +155,15 @@ func newTagCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
             }
             defer client.Close()
 
-            // Use the ConfigHelper to read environment config
-            configHelper, err := azdext.NewConfigHelper(client)
-            if err != nil {
-                return fmt.Errorf("creating config helper: %w", err)
-            }
-
-            // Read the resource group from env config
-            rg, found, err := configHelper.GetEnvString(ctx, "AZURE_RESOURCE_GROUP")
+            response, err := client.Environment().GetValue(ctx, &azdext.GetEnvRequest{
+                EnvName: extCtx.Environment,
+                Key:     "AZURE_RESOURCE_GROUP",
+            })
             if err != nil {
                 return fmt.Errorf("reading resource group: %w", err)
             }
-            if !found {
+            rg := response.GetValue()
+            if rg == "" {
                 return &azdext.LocalError{
                     Message:    "no resource group configured",
                     Category:   azdext.LocalErrorCategoryValidation,
@@ -202,7 +199,7 @@ func newTagCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 **Key patterns demonstrated:**
 
 - `extCtx.Context()` for a trace-aware, token-injected context.
-- `ConfigHelper` for reading azd environment configuration.
+- `Environment().GetValue` for reading a variable from the selected azd environment.
 - `LocalError` with category and suggestion for structured error reporting.
 - `Output` for format-aware display (text or JSON).
 - `Logger` for structured logging.

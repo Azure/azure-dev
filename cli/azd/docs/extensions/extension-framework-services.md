@@ -421,8 +421,8 @@ azd restore --debug
 ## Related Documentation
 
 - [Extension Framework Overview](./extension-framework.md)
-- [Service Target Extensions](./extension-service-targets.md)
-- [Extension Development Guide](./new-azd-command.md)
+- [Service Target Extensions](./extension-framework.md#service-target-providers)
+- [Add a Command to Your Extension](./extension-e2e-walkthrough.md#step-3-add-a-custom-command)
 
 ## Support
 

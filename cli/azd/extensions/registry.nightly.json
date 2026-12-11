@@ -756,7 +756,7 @@
       "description": "Manage RLE resources from your terminal. Commands are hidden by default; set AZD_AI_RLE_ENABLE=true to enable them. (Preview)",
       "versions": [
         {
-          "version": "0.4.0-preview.nightly.7166732",
+          "version": "0.4.0-preview.nightly.7171628",
           "capabilities": [
             "custom-commands",
             "metadata"
@@ -798,7 +798,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "62cdae844df847b7f0eceb3909757ef0863e0e0749d92e5fc83f8503d8b9f7d3"
+                "value": "65d8a53fbb1353652166b181109b22e5d3491aa09e39fa8046d4610493bcae5a"
               },
               "entryPoint": "azure-ai-rle-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-rle/nightly/azure-ai-rle-darwin-amd64.zip"
@@ -806,7 +806,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "aa4174ee351fdb5572df3a6e58c7186fe807af0434249cb733bd2e4bbf7f8e77"
+                "value": "11a1fb165ab3bd5dcfd7a97c1bbd5dc0710709ad7ea39e84d31911a9d44f2067"
               },
               "entryPoint": "azure-ai-rle-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-rle/nightly/azure-ai-rle-darwin-arm64.zip"
@@ -814,7 +814,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "d11ff5b27f7e3699e08fda6f46f6519ea9c608c98cd342f04dd4a11ee0317031"
+                "value": "d6c00b7624cfbfcbac0a32d22cc144b7d9533893205d4ca86e581c10115345ad"
               },
               "entryPoint": "azure-ai-rle-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-rle/nightly/azure-ai-rle-linux-amd64.tar.gz"
@@ -822,7 +822,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "82b92774fbdd6bb64d141d85dc7e0f6f465b9a55518eabca391d302d1f2ee205"
+                "value": "68b77fbe5288f2868725c2be5e773f7fc83f75da36017485d73fe7dcd6c4d04f"
               },
               "entryPoint": "azure-ai-rle-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-rle/nightly/azure-ai-rle-linux-arm64.tar.gz"
@@ -830,7 +830,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "3bfe84cf6ef4d9dd25c9985e9e807f472e737b2f5d3d4d922c08b332901ce82d"
+                "value": "5b905214aaa6d96ced2bab8da1b782fd052a0d4ee986b02d3f9f9ebaaae3709e"
               },
               "entryPoint": "azure-ai-rle-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-rle/nightly/azure-ai-rle-windows-amd64.zip"
@@ -838,7 +838,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "d90988644f97377d90378f2a68fb621ffbf5f993f8ba8070c7dc0c5dce948c4e"
+                "value": "5d2b805451c63db2abea769f52c03e76d5c9e6536ad6884d7c7ef0d8b7c990f1"
               },
               "entryPoint": "azure-ai-rle-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-rle/nightly/azure-ai-rle-windows-arm64.zip"

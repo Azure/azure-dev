@@ -415,11 +415,13 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedArgs []string
 	var capturedEnv []string
+	var capturedDebugLogging *bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedArgs = args.Args
 		capturedEnv = args.Env
+		capturedDebugLogging = args.DebugLogging
 		// simulate bicep CLI producing the snapshot file
 		require.NoError(t, os.WriteFile(snapshotFile, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
@@ -439,6 +441,8 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
 	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"}, capturedEnv)
+	require.NotNil(t, capturedDebugLogging)
+	require.False(t, *capturedDebugLogging, "debug logging must be disabled when environment overrides may contain secrets")
 
 	// Ensure all flags were forwarded.
 	joined := strings.Join(capturedArgs, " ")

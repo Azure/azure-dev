@@ -2461,6 +2461,8 @@ type compileBicepResult struct {
 	Template       azure.ArmTemplate
 	// Parameters are populated either by compiling a .bicepparam (automatically) or by azd after compiling a .bicep file.
 	Parameters azure.ArmParameters
+	// BicepparamEnv is the exact environment used by build-params, reused by snapshot validation.
+	BicepparamEnv []string
 }
 
 // compileBicep compiles the bicep module at the given path and returns the compiled ARM template and parameters.
@@ -2472,12 +2474,14 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 
 	var compiled string
 	var parameters azure.ArmParameters
+	var bicepparamEnv []string
 
 	if p.mode == bicepparamMode {
 		azdEnv, err := p.bicepparamEnv(ctx)
 		if err != nil {
 			return nil, err
 		}
+		bicepparamEnv = slices.Clone(azdEnv)
 		compiledResult, err := p.bicepCli.BuildBicepParam(ctx, p.path, azdEnv)
 		if err != nil {
 			return nil, fmt.Errorf("failed to compile bicepparam template: %w", err)
@@ -2566,6 +2570,7 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 		RawArmTemplate: rawTemplate,
 		Template:       template,
 		Parameters:     parameters,
+		BicepparamEnv:  bicepparamEnv,
 	}
 
 	return p.compileBicepMemoryCache, nil
@@ -2778,19 +2783,10 @@ func (p *BicepProvider) runLocalProvisionValidation(
 		envLocation = strings.ToLower(p.env.GetLocation())
 	}
 	var snapshotEnv []string
-	if p.mode == bicepparamMode || filepath.Ext(modulePath) == ".bicepparam" {
-		var envErr error
-		snapshotEnv, envErr = p.bicepparamEnv(ctx)
-		if envErr != nil {
-			// Don't block deployment on principal ID lookup during optional local validation;
-			// still forward whatever variables exist in p.env.
-			log.Printf("provision validation: %v", envErr)
-			if p.env != nil {
-				snapshotEnv = p.env.Environ()
-			}
-		}
-	} else if p.env != nil {
-		snapshotEnv = p.env.Environ()
+	if filepath.Ext(modulePath) == ".bicepparam" && p.compileBicepMemoryCache != nil {
+		// Reuse the environment from the successful build-params call. Resolving the
+		// principal again could fail or produce a different identity than deployment.
+		snapshotEnv = slices.Clone(p.compileBicepMemoryCache.BicepparamEnv)
 	}
 
 	validator := newProvisionValidator(

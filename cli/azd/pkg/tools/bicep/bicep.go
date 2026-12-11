@@ -570,7 +570,9 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {
 	runArgs := exec.NewRunArgs(cli.path, args...)
 	if env != nil {
-		runArgs = runArgs.WithEnv(env)
+		// Environment overrides may contain connection strings and other secrets.
+		// Do not let the command runner include their values in debug logs.
+		runArgs = runArgs.WithEnv(env).WithDebugLogging(false)
 	}
 	return cli.runner.Run(ctx, runArgs)
 }

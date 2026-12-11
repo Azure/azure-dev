@@ -51,6 +51,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockazapi"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockenv"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mocktracing"
+	"github.com/azure/azure-dev/cli/azd/test/ostest"
 )
 
 func TestBicepPlan(t *testing.T) {
@@ -3477,6 +3478,7 @@ func (e *errCurrentPrincipal) CurrentPrincipalType(_ context.Context) (provision
 // evaluate against the azd environment instead of falling back or failing.
 func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 	t.Setenv("AZD_BICEP_TOOL_PATH", "mock-bicep")
+	ostest.Unsetenv(t, environment.PrincipalIdEnvVarName)
 
 	baseTemplate := azure.ArmTemplate{
 		Schema:         "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
@@ -3510,6 +3512,19 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		))
 		snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
+		compiledParamOutput, err := json.Marshal(compiledBicepParamResult{
+			TemplateJson:   string(rawTemplate),
+			ParametersJson: `{"parameters":{}}`,
+		})
+		require.NoError(t, err)
+		var capturedBuildParamsEnv []string
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "build-params"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			capturedBuildParamsEnv = args.Env
+			return exec.NewRunResult(0, string(compiledParamOutput), ""), nil
+		})
+
 		var capturedSnapshotEnv []string
 		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 			return len(args.Args) > 0 && args.Args[0] == "snapshot"
@@ -3537,6 +3552,14 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		})
 		p.path = paramFile
 		p.mode = bicepparamMode
+		p.compileBicepMemoryCache = nil
+		compiled, err := p.compileBicep(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, compiled)
+		require.Equal(t, capturedBuildParamsEnv, compiled.BicepparamEnv)
+		require.Contains(t, compiled.BicepparamEnv, "CUSTOM_SITE_NAME=login-demo")
+		require.Contains(t, compiled.BicepparamEnv,
+			"AZURE_PRINCIPAL_ID=11111111-1111-1111-1111-111111111111")
 
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(),
@@ -3590,6 +3613,10 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		p.path = paramFile
 		p.mode = bicepparamMode
 		p.curPrincipal = &errCurrentPrincipal{}
+		p.compileBicepMemoryCache = &compileBicepResult{BicepparamEnv: []string{
+			"CUSTOM_SITE_NAME=ok-site",
+			"AZURE_PRINCIPAL_ID=explicit-principal-id",
+		}}
 
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(),
@@ -3611,7 +3638,7 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		require.Equal(t, "ok-site", envMap["CUSTOM_SITE_NAME"])
 	})
 
-	t.Run("stillForwardsEnvWhenPrincipalIdLookupFails", func(t *testing.T) {
+	t.Run("reusesCompiledEnvWhenPrincipalLookupWouldFail", func(t *testing.T) {
 		mockContext := mocks.NewMockContext(t.Context())
 		prepareBicepMocks(mockContext)
 
@@ -3640,6 +3667,10 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		p.path = paramFile
 		p.mode = bicepparamMode
 		p.curPrincipal = &errCurrentPrincipal{}
+		p.compileBicepMemoryCache = &compileBicepResult{BicepparamEnv: []string{
+			"CUSTOM_SITE_NAME=ok-site",
+			"AZURE_PRINCIPAL_ID=principal-resolved-during-build-params",
+		}}
 
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(),
@@ -3658,8 +3689,7 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 
 		envMap := envFromSlice(capturedSnapshotEnv)
 		require.Equal(t, "ok-site", envMap["CUSTOM_SITE_NAME"])
-		_, hasPrincipal := envMap[environment.PrincipalIdEnvVarName]
-		require.False(t, hasPrincipal)
+		require.Equal(t, "principal-resolved-during-build-params", envMap[environment.PrincipalIdEnvVarName])
 	})
 }
 

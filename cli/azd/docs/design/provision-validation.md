@@ -55,6 +55,7 @@ Advantages of snapshots over manual template parsing:
 2. **Build snapshot options.** The deployment target (`infra.Deployment`) provides scope information:
    - **Subscription-scoped deployments** → `--subscription-id` and `--location` flags.
    - **Resource-group-scoped deployments** → `--subscription-id` and `--resource-group` flags.
+   - For an existing `.bicepparam` file, snapshot receives the same azd environment used by the successful `bicep build-params` invocation, so `readEnvironmentVariable(...)` resolves consistently. `AZURE_PRINCIPAL_ID` is injected during that compilation when it is not already present; snapshot reuses that exact environment rather than resolving the principal again. Environment overrides are not forwarded for generated parameter files from `.bicep` inputs.
 
 3. **Invoke `bicep snapshot`.** The Bicep CLI generates a `<basename>.snapshot.json` file. azd reads it into memory and deletes the temporary file.
 

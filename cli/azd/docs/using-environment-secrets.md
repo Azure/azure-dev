@@ -4,6 +4,12 @@ The Azure Developer CLI has introduced the capability to reference Azure Key Vau
 
 To set a Key Vault secret, execute the command `azd env set-secret <name>`, where the `name` argument represents the key in the environment that references the Key Vault secret. Subsequently, the Azure Developer CLI will automatically retrieve the value from the Key Vault secret in the specified use cases.
 
+When this command creates a new Key Vault, it assigns the current principal the Key Vault Administrator role.
+If secret creation returns HTTP 403 while that assignment propagates, azd retries every 10 seconds for up to
+30 retries (about five minutes of waiting), showing "Waiting for Key Vault role assignment to take effect".
+Existing vaults retain a shorter limit of three retries, five seconds apart. Other errors are returned without
+additional command-level retries.
+
 ## Bicep Parameters
 
 To associate a Bicep parameter with the value of an Azure Key Vault secret, please follow these steps:

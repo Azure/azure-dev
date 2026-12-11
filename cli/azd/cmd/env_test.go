@@ -19,6 +19,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Masterminds/semver/v3"
+	"github.com/sethvargo/go-retry"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -1697,6 +1698,13 @@ func Test_EnvSetSecretAction_UsesResourceTenantForKeyVaultAndPrincipalId(t *test
 		"kv-name",
 		"my-secret-kv",
 		"secret-value",
+	).Return(&azcore.ResponseError{StatusCode: http.StatusForbidden}).Times(4)
+	kvSvc.On("CreateKeyVaultSecret",
+		mock.Anything,
+		"sub-123",
+		"kv-name",
+		"my-secret-kv",
+		"secret-value",
 	).Return(nil)
 
 	mockContext := mocks.NewMockContext(t.Context())
@@ -1743,6 +1751,7 @@ func Test_EnvSetSecretAction_UsesResourceTenantForKeyVaultAndPrincipalId(t *test
 		projectConfig: &project.ProjectConfig{
 			Resources: map[string]*project.ResourceConfig{},
 		},
+		secretRetryBackoff: retry.BackoffFunc(func() (time.Duration, bool) { return 0, false }),
 	}
 
 	_, err := action.Run(t.Context())
@@ -2110,7 +2119,7 @@ func Test_CreateNewKeyVaultSecret_PromptError(t *testing.T) {
 	action := &envSetSecretAction{
 		console: console,
 	}
-	_, err := action.createNewKeyVaultSecret(t.Context(), "secret1", "sub1", "vault1")
+	_, err := action.createNewKeyVaultSecret(t.Context(), "secret1", "sub1", "vault1", false)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "prompting for Key Vault secret name")
 }
@@ -2145,9 +2154,97 @@ func Test_CreateNewKeyVaultSecret_InvalidNameThenValid(t *testing.T) {
 		console:   console,
 		kvService: kvSvc,
 	}
-	name, err := action.createNewKeyVaultSecret(t.Context(), "MY_SECRET", "sub1", "vault1")
+	name, err := action.createNewKeyVaultSecret(t.Context(), "MY_SECRET", "sub1", "vault1", false)
 	require.NoError(t, err)
 	require.Equal(t, "valid-secret-name", name)
+}
+
+func Test_CreateNewKeyVaultSecret_Retry(t *testing.T) {
+	t.Parallel()
+	forbidden := fmt.Errorf("data plane: %w", &azcore.ResponseError{StatusCode: http.StatusForbidden})
+	badRequest := &azcore.ResponseError{StatusCode: http.StatusBadRequest}
+	tests := []struct {
+		name        string
+		newVault    bool
+		failures    int
+		createErr   error
+		wantCalls   int
+		wantErr     bool
+		wantSpinner bool
+	}{
+		{"new vault propagation", true, 2, forbidden, 3, false, true},
+		{"new vault immediate success", true, 0, nil, 1, false, false},
+		{"new vault exhausted", true, 40, forbidden, 31, true, true},
+		{"existing vault short retry", false, 40, forbidden, 4, true, false},
+		{"new vault bad request", true, 2, badRequest, 1, true, false},
+		{"existing vault bad request", false, 2, badRequest, 1, true, false},
+		{"non response error", true, 2, errors.New("connection failed"), 1, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			console := mockinput.NewMockConsole()
+			console.WhenPrompt(func(options input.ConsoleOptions) bool { return !options.IsPassword }).
+				Respond("my-secret")
+			console.WhenPrompt(func(options input.ConsoleOptions) bool { return options.IsPassword }).
+				Respond("secret-value")
+			kvSvc := &mockKeyVaultService{}
+			calls := 0
+			if tt.failures > 0 {
+				kvSvc.On("CreateKeyVaultSecret", mock.Anything, "sub1", "vault1", "my-secret", "secret-value").
+					Run(func(mock.Arguments) { calls++ }).Return(tt.createErr).Times(tt.failures)
+			}
+			kvSvc.On("CreateKeyVaultSecret", mock.Anything, "sub1", "vault1", "my-secret", "secret-value").
+				Run(func(mock.Arguments) { calls++ }).Return(nil)
+			action := &envSetSecretAction{
+				console: console, kvService: kvSvc,
+				secretRetryBackoff: retry.BackoffFunc(func() (time.Duration, bool) { return 0, false }),
+			}
+			name, err := action.createNewKeyVaultSecret(t.Context(), "MY_SECRET", "sub1", "vault1", tt.newVault)
+			if tt.wantErr {
+				require.ErrorIs(t, err, tt.createErr)
+				require.Empty(t, name)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "my-secret", name)
+			}
+			require.Equal(t, tt.wantCalls, calls)
+			if tt.wantSpinner {
+				require.Equal(t, []mockinput.SpinnerOp{
+					{Op: mockinput.SpinnerOpShow,
+						Message: "Waiting for Key Vault role assignment to take effect", Format: input.Step},
+					{Op: mockinput.SpinnerOpStop, Format: input.Step},
+				}, console.SpinnerOps())
+			} else {
+				require.Empty(t, console.SpinnerOps())
+			}
+		})
+	}
+}
+
+func Test_CreateNewKeyVaultSecret_RetryCanceled(t *testing.T) {
+	t.Parallel()
+	console := mockinput.NewMockConsole()
+	console.WhenPrompt(func(options input.ConsoleOptions) bool { return !options.IsPassword }).Respond("my-secret")
+	console.WhenPrompt(func(options input.ConsoleOptions) bool { return options.IsPassword }).Respond("secret-value")
+	kvSvc := &mockKeyVaultService{}
+	kvSvc.On("CreateKeyVaultSecret", mock.Anything, "sub1", "vault1", "my-secret", "secret-value").
+		Return(&azcore.ResponseError{StatusCode: http.StatusForbidden}).Once()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	action := &envSetSecretAction{
+		console: console, kvService: kvSvc,
+		secretRetryBackoff: retry.BackoffFunc(func() (time.Duration, bool) {
+			cancel()
+			return time.Hour, false
+		}),
+	}
+
+	name, err := action.createNewKeyVaultSecret(ctx, "MY_SECRET", "sub1", "vault1", true)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Empty(t, name)
+	require.False(t, console.IsSpinnerRunning(ctx), "cancellation must stop the propagation spinner")
+	kvSvc.AssertExpectations(t)
 }
 
 // mockKvSvcForCreate is a minimal mock for createNewKeyVaultSecret test.

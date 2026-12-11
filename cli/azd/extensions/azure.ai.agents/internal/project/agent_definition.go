@@ -534,15 +534,18 @@ func AgentDefinitionUsesFileRef(
 	refOnly := &structpb.Struct{Fields: map[string]*structpb.Value{
 		"$ref": props.GetFields()["$ref"],
 	}}
-	resolved, err := resolveRawServiceProps(
-		refOnly,
-		svc.GetName(),
-		projectRoot,
-	)
+	if err := validateRootRefCoreFields(refOnly, projectRoot); err != nil {
+		return false, err
+	}
+	// This is a provenance query, not effective-definition validation. A root
+	// reference may supply only settings while inline siblings supply kind.
+	// Validate the full definition only after those siblings have been merged.
+	resolved, err := foundry.ResolveFileRefs(refOnly.AsMap(), projectRoot)
 	if err != nil {
 		return false, err
 	}
-	return structHasKind(resolved), nil
+	kind, _ := resolved["kind"].(string)
+	return kind != "", nil
 }
 
 // AgentDefinitionFromService returns the direct agent definition carried on the

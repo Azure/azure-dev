@@ -54,6 +54,39 @@ egressPolicy:
 	require.Equal(t, agent.EgressPolicy, actual.EgressPolicy)
 }
 
+func TestTokenProtectionReferencedFragment(t *testing.T) {
+	root := t.TempDir()
+	fragment := []byte(`egressPolicy:
+  credentialRules:
+    - name: storage
+      type: entra
+      identity: agent
+      mode: real
+      resource: https://storage.azure.com
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "settings.yaml"), fragment, 0o600))
+	for _, kind := range []string{"hosted", "prompt", "voice"} {
+		t.Run(kind, func(t *testing.T) {
+			svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+				map[string]any{"kind": kind, "name": "test-agent", "$ref": "./settings.yaml"})}
+			usesRef, err := AgentDefinitionUsesFileRef(svc, root)
+			require.NoError(t, err) // Provenance is not effective-definition validation.
+			require.False(t, usesRef)
+			agent, hosted, _, err := LoadHostedAgentDefinition(svc, root)
+			if kind == "hosted" {
+				require.NoError(t, err)
+				require.True(t, hosted)
+				require.Equal(t, "storage", agent.EgressPolicy.CredentialRules[0].Name)
+			} else {
+				require.ErrorContains(t, err, "only supported on hosted")
+			}
+		})
+	}
+	actual, err := os.ReadFile(filepath.Join(root, "settings.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, fragment, actual)
+}
+
 func TestTokenProtectionUnsupportedKinds(t *testing.T) {
 	for _, kind := range []string{"prompt", "voice", "workflow"} {
 		t.Run(kind, func(t *testing.T) {

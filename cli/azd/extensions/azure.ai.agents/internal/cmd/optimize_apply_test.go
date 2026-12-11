@@ -574,6 +574,7 @@ func TestOptimizeApply_PersistsCandidateByAgentKind(t *testing.T) {
 		{name: "hosted", kind: "hosted"},
 		{name: "voice", kind: "prompt-voice"},
 		{name: "hosted with baseline tools", kind: "hosted", inheritTools: true},
+		{name: "hosted with credential settings ref", kind: "hosted"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -592,6 +593,14 @@ func TestOptimizeApply_PersistsCandidateByAgentKind(t *testing.T) {
 			}
 			svc.Environment = map[string]string{"CUSTOM_SETTING": "keep"}
 			root := t.TempDir()
+			var settings []byte
+			if tt.name == "hosted with credential settings ref" {
+				settings = []byte("egressPolicy:\n  credentialRules:\n" +
+					"    - name: storage\n      type: entra\n      identity: agent\n" +
+					"      mode: real\n      resource: https://storage.azure.com\n")
+				require.NoError(t, os.WriteFile(filepath.Join(root, "settings.yaml"), settings, 0o600))
+				svc.AdditionalProperties.Fields["$ref"] = structpb.NewStringValue("./settings.yaml")
+			}
 			projectServer, path := newPromptCandidateTestServer(t, svc, false)
 			projectServer.rawEnv = map[string]map[string]any{svc.Name: {"CUSTOM_SETTING": "${CUSTOM_SETTING}"}}
 			expected := projectServer.rawSections[svc.Name][path].AsMap()
@@ -674,6 +683,12 @@ func TestOptimizeApply_PersistsCandidateByAgentKind(t *testing.T) {
 			require.JSONEq(t, string(expectedTools), string(toolsData))
 			require.Equal(t, "candidate-1", envServer.values["dev"]["AGENT_PROMPT_AGENT_OPTIMIZATION_CANDIDATE_ID"])
 			require.Contains(t, out.String(), "applied to")
+			if settings != nil {
+				actual, err := os.ReadFile(filepath.Join(root, "settings.yaml"))
+				require.NoError(t, err)
+				require.Equal(t, settings, actual)
+				require.Equal(t, "./settings.yaml", svc.AdditionalProperties.Fields["$ref"].GetStringValue())
+			}
 			require.Equal(t, map[string]string{"CUSTOM_SETTING": "keep"}, svc.Environment)
 			projectServer.mu.Lock()
 			defer projectServer.mu.Unlock()

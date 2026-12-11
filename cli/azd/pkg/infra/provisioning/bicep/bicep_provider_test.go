@@ -3413,7 +3413,9 @@ func TestValidateErrors(t *testing.T) {
 				`"resources":[{"type":"Microsoft.Resources/deployments",` +
 				`"name":"x","apiVersion":"2020-10-01"}]}`)
 
-		pre := newProvisionValidator("nonexistent.bicepparam", p.bicepCli, nil, "", nil)
+		paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
+		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+		pre := newProvisionValidator(paramFile, p.bicepCli, nil, "", nil)
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,
@@ -3510,7 +3512,6 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 			[]byte("using './main.bicep'\nparam siteName = readEnvironmentVariable('CUSTOM_SITE_NAME', 'safe-fallback')\n"),
 			0o600,
 		))
-		snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
 		compiledParamOutput, err := json.Marshal(compiledBicepParamResult{
 			TemplateJson:   string(rawTemplate),
@@ -3532,6 +3533,9 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 			capturedSnapshotEnv = args.Env
 			envMap := envFromSlice(args.Env)
 			siteName := "safe-fallback"
+			paramContent, readErr := os.ReadFile(args.Args[1])
+			require.NoError(t, readErr)
+			require.Contains(t, string(paramContent), "readEnvironmentVariable('CUSTOM_SITE_NAME'")
 			if v, ok := envMap["CUSTOM_SITE_NAME"]; ok && v != "" {
 				siteName = v
 			}
@@ -3539,6 +3543,7 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 				`{"predictedResources":[{"type":"Microsoft.Web/sites","apiVersion":"2023-01-01","name":%q}]}`,
 				siteName,
 			)
+			snapshotFile := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 			require.NoError(t, os.WriteFile(snapshotFile, []byte(snapshotJSON), 0o600))
 			return exec.NewRunResult(0, "", ""), nil
 		})
@@ -3566,7 +3571,7 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 			nil,
 			paramFile,
 			rawTemplate,
-			azure.ArmParameters{},
+			compiled.Parameters,
 			nil,
 			nil,
 			false,
@@ -3583,6 +3588,54 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		require.Equal(t, "11111111-1111-1111-1111-111111111111", envMap[environment.PrincipalIdEnvVarName])
 	})
 
+	t.Run("appliesParameterOverridesToSnapshot", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		prepareBicepMocks(mockContext)
+		dir := t.TempDir()
+		paramFile := filepath.Join(dir, "main.bicepparam")
+		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\nparam siteName = 'default-site'\n"), 0o600))
+
+		compiledParamOutput, err := json.Marshal(compiledBicepParamResult{
+			TemplateJson:   string(rawTemplate),
+			ParametersJson: `{"parameters":{"siteName":{"value":"override-site"}}}`,
+		})
+		require.NoError(t, err)
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "build-params"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			require.Contains(t, args.Env, `BICEP_PARAMETERS_OVERRIDES={"siteName":"override-site"}`)
+			return exec.NewRunResult(0, string(compiledParamOutput), ""), nil
+		})
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "snapshot"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			paramContent, readErr := os.ReadFile(args.Args[1])
+			require.NoError(t, readErr)
+			require.Contains(t, string(paramContent), "param siteName = 'override-site'")
+			output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+			snapshotJSON := `{"predictedResources":[{"type":"Microsoft.Web/sites","apiVersion":"2023-01-01","name":"override-site"}]}`
+			require.NoError(t, os.WriteFile(output, []byte(snapshotJSON), 0o600))
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{
+			"BICEP_PARAMETERS_OVERRIDES": `{"siteName":"override-site"}`,
+		})
+		p.path = paramFile
+		p.mode = bicepparamMode
+		p.compileBicepMemoryCache = nil
+		compiled, err := p.compileBicep(t.Context())
+		require.NoError(t, err)
+		require.Contains(t, compiled.BicepparamEnv, `BICEP_PARAMETERS_OVERRIDES={"siteName":"override-site"}`)
+		valCtx, canceled, err := p.validateProvision(
+			t.Context(), nil, paramFile, rawTemplate, compiled.Parameters, nil, nil, false, true,
+		)
+		require.NoError(t, err)
+		require.False(t, canceled)
+		require.NotNil(t, valCtx)
+		require.Equal(t, "override-site", valCtx.SnapshotResources[0].Name)
+	})
+
 	t.Run("preservesExplicitPrincipalIdFromEnv", func(t *testing.T) {
 		mockContext := mocks.NewMockContext(t.Context())
 		prepareBicepMocks(mockContext)
@@ -3590,13 +3643,13 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		dir := t.TempDir()
 		paramFile := filepath.Join(dir, "main.bicepparam")
 		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
-		snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
 		var capturedSnapshotEnv []string
 		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 			return len(args.Args) > 0 && args.Args[0] == "snapshot"
 		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 			capturedSnapshotEnv = args.Env
+			snapshotFile := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 			require.NoError(t, os.WriteFile(
 				snapshotFile,
 				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts",`+
@@ -3613,10 +3666,21 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		p.path = paramFile
 		p.mode = bicepparamMode
 		p.curPrincipal = &errCurrentPrincipal{}
-		p.compileBicepMemoryCache = &compileBicepResult{BicepparamEnv: []string{
-			"CUSTOM_SITE_NAME=ok-site",
-			"AZURE_PRINCIPAL_ID=explicit-principal-id",
-		}}
+		p.compileBicepMemoryCache = nil
+		compiledParamOutput, err := json.Marshal(compiledBicepParamResult{
+			TemplateJson:   string(rawTemplate),
+			ParametersJson: `{"parameters":{}}`,
+		})
+		require.NoError(t, err)
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "build-params"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			require.Contains(t, args.Env, "AZURE_PRINCIPAL_ID=explicit-principal-id")
+			return exec.NewRunResult(0, string(compiledParamOutput), ""), nil
+		})
+		compiled, err := p.compileBicep(t.Context())
+		require.NoError(t, err)
+		require.Contains(t, compiled.BicepparamEnv, "AZURE_PRINCIPAL_ID=explicit-principal-id")
 
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(),
@@ -3645,13 +3709,13 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		dir := t.TempDir()
 		paramFile := filepath.Join(dir, "main.bicepparam")
 		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
-		snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
 		var capturedSnapshotEnv []string
 		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 			return len(args.Args) > 0 && args.Args[0] == "snapshot"
 		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 			capturedSnapshotEnv = args.Env
+			snapshotFile := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 			require.NoError(t, os.WriteFile(
 				snapshotFile,
 				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts",`+

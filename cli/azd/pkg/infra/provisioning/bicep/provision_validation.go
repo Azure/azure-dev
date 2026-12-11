@@ -422,34 +422,49 @@ func (l *provisionValidator) validate(
 	armTemplate azure.RawArmTemplate,
 	armParameters azure.ArmParameters,
 ) (*validationContext, []ProvisionValidationCheckResult, error) {
-	_, err := l.parseTemplate(armTemplate)
+	parsedTemplate, err := l.parseTemplate(armTemplate)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parsing ARM template: %w", err)
 	}
 
-	// Determine the .bicepparam file to use for the snapshot.
-	// If the module path already points to a .bicepparam file, use it directly.
-	// Otherwise, create a temporary .bicepparam file next to the .bicep module with the resolved parameters.
-	var bicepParamFile string
-	if filepath.Ext(l.modulePath) == ".bicepparam" {
-		bicepParamFile = l.modulePath
-	} else {
+	// For .bicepparam files, use the original file unless parameter overrides are
+	// configured. `bicep snapshot` does not apply BICEP_PARAMETERS_OVERRIDES, so
+	// in that case generate a same-directory parameter file from build-params'
+	// resolved values. For .bicep inputs, continue generating the file from the
+	// resolved deployment parameters as before.
+	bicepParamFile := l.modulePath
+	generateResolvedParams := filepath.Ext(l.modulePath) != ".bicepparam" || hasBicepParameterOverrides(l.env)
+	if generateResolvedParams {
 		bicepFileName := filepath.Base(l.modulePath)
+		if filepath.Ext(l.modulePath) == ".bicepparam" {
+			// Do not materialize secure parameter values in a temporary file. Local
+			// validation is advisory, so skip it when overrides and secure params
+			// coincide rather than writing secrets to disk or validating wrong values.
+			for name, definition := range parsedTemplate.Parameters {
+				if definition.Type != "secureString" && definition.Type != "secureObject" {
+					continue
+				}
+				if param, exists := armParameters[name]; exists && (param.Value != nil || param.KeyVaultReference != nil) {
+					log.Printf("provision validation: skipping snapshot because overridden parameters include secure parameter %q", name)
+					return nil, nil, nil
+				}
+			}
+			bicepFileName, err = bicepParamUsingPath(l.modulePath)
+			if err != nil {
+				log.Printf("provision validation: skipping snapshot because the bicepparam using path could not be resolved: %v", err)
+				return nil, nil, nil
+			}
+		}
 		moduleDir := filepath.Dir(l.modulePath)
-
 		bicepParamContent := generateBicepParam(bicepFileName, armParameters)
-
 		tmpFile, err := os.CreateTemp(moduleDir, "validation-*.bicepparam")
 		if err != nil {
 			return nil, nil, fmt.Errorf("creating temp bicepparam file: %w", err)
 		}
 		bicepParamFile = tmpFile.Name()
-		defer func() {
-			tmpFile.Close()
-			os.Remove(bicepParamFile)
-		}()
-
+		defer os.Remove(bicepParamFile)
 		if _, err := tmpFile.WriteString(bicepParamContent); err != nil {
+			tmpFile.Close()
 			return nil, nil, fmt.Errorf("writing temp bicepparam file: %w", err)
 		}
 		if err := tmpFile.Close(); err != nil {
@@ -538,6 +553,51 @@ func (l *provisionValidator) parseTemplate(raw azure.RawArmTemplate) (*armTempla
 	}
 
 	return &tmpl, nil
+}
+
+// hasBicepParameterOverrides reports whether BICEP_PARAMETERS_OVERRIDES contains
+// at least one parameter override. An empty or absent object does not require a
+// generated parameter file.
+func hasBicepParameterOverrides(env []string) bool {
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || key != "BICEP_PARAMETERS_OVERRIDES" || strings.TrimSpace(value) == "" {
+			continue
+		}
+		var overrides map[string]json.RawMessage
+		if json.Unmarshal([]byte(value), &overrides) == nil && len(overrides) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// bicepParamUsingPath returns the path from a .bicepparam `using` declaration.
+// The returned path is kept verbatim so it remains relative to the same directory
+// when validation writes its temporary parameter file beside the source file.
+func bicepParamUsingPath(paramFile string) (string, error) {
+	content, err := os.ReadFile(paramFile)
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", paramFile, err)
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "using ") {
+			continue
+		}
+		declaration := strings.TrimSpace(strings.TrimPrefix(line, "using "))
+		if declaration == "none" {
+			return "", fmt.Errorf("%s does not declare a Bicep template", paramFile)
+		}
+		if len(declaration) >= 2 && (declaration[0] == '\'' || declaration[0] == '"') {
+			quote := declaration[0]
+			if end := strings.IndexByte(declaration[1:], quote); end >= 0 {
+				return declaration[1 : end+1], nil
+			}
+		}
+		return "", fmt.Errorf("invalid using declaration in %s", paramFile)
+	}
+	return "", fmt.Errorf("no using declaration found in %s", paramFile)
 }
 
 // generateBicepParam produces a .bicepparam file content string from the given ARM parameters

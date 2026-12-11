@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -375,6 +376,34 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 	}
 }
 
+func TestBuildBicepParam_DebugPreservesSanitizedLintDiagnostics(t *testing.T) {
+	writeFakeBicep(t)
+	t.Setenv("AZD_DEBUG", "true")
+	var logs bytes.Buffer
+	previousLogger := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previousLogger)
+
+	mockContext := mocks.NewMockContext(t.Context())
+	var capturedDebugLogging *bool
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "build-params"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		capturedDebugLogging = args.DebugLogging
+		return exec.NewRunResult(0, "{}", "warning BCP037: property is not allowed"), nil
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	result, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", []string{"CUSTOM_SECRET=do-not-log"})
+	require.NoError(t, err)
+	require.Contains(t, result.LintErr, "warning BCP037")
+	require.NotNil(t, capturedDebugLogging)
+	require.False(t, *capturedDebugLogging, "raw command debug logging must remain disabled with environment values")
+	require.Contains(t, logs.String(), "bicep build-params diagnostics")
+	require.Contains(t, logs.String(), "warning BCP037")
+	require.NotContains(t, logs.String(), "do-not-log")
+}
+
 func TestSnapshotOptionsBuilder(t *testing.T) {
 	t.Parallel()
 
@@ -423,7 +452,8 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 		capturedEnv = args.Env
 		capturedDebugLogging = args.DebugLogging
 		// simulate bicep CLI producing the snapshot file
-		require.NoError(t, os.WriteFile(snapshotFile, []byte(`{"snap":true}`), 0o600))
+		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		require.NoError(t, os.WriteFile(output, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
 
@@ -447,7 +477,7 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	// Ensure all flags were forwarded.
 	joined := strings.Join(capturedArgs, " ")
 	for _, exp := range []string{
-		"snapshot", paramFile,
+		"snapshot", capturedArgs[1],
 		"--mode overwrite",
 		"--tenant-id tid",
 		"--subscription-id sid",
@@ -463,22 +493,60 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "snapshot file should have been removed")
 }
 
+func TestSnapshot_PreservesExistingBaseline(t *testing.T) {
+	writeFakeBicep(t)
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	paramContent := []byte("using './main.bicep'\nparam name = 'safe'\n")
+	require.NoError(t, os.WriteFile(paramFile, paramContent, 0o600))
+	baselineFile := filepath.Join(dir, "main.snapshot.json")
+	baseline := []byte(`{"baseline":"must survive"}`)
+	require.NoError(t, os.WriteFile(baselineFile, baseline, 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	var snapshotInput string
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		snapshotInput = args.Args[1]
+		require.NotEqual(t, paramFile, snapshotInput, "existing baseline must use a temporary input copy")
+		copiedContent, err := os.ReadFile(snapshotInput)
+		require.NoError(t, err)
+		require.Equal(t, paramContent, copiedContent, "same-directory copy must preserve relative using content")
+		output := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
+		require.NoError(t, os.WriteFile(output, []byte(`{"generated":true}`), 0o600))
+		return exec.NewRunResult(0, "", ""), nil
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
+	require.NoError(t, err)
+	require.Equal(t, []byte(`{"generated":true}`), data)
+	gotBaseline, err := os.ReadFile(baselineFile)
+	require.NoError(t, err)
+	require.Equal(t, baseline, gotBaseline, "existing snapshot baseline must remain byte-for-byte unchanged")
+	_, err = os.Stat(snapshotInput)
+	require.True(t, os.IsNotExist(err), "temporary parameter copy must be removed")
+}
+
 func TestSnapshot_Success_NoOptions(t *testing.T) {
 	writeFakeBicep(t)
 
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
-	snapshotFile := filepath.Join(dir, "main.snapshot.json")
 
 	mockContext := mocks.NewMockContext(t.Context())
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		// Only "snapshot" and filename, no other flags or env overrides.
-		require.Equal(t, []string{"snapshot", paramFile}, args.Args)
+		// Only "snapshot" and a same-directory temporary filename, no other flags or env overrides.
+		require.Len(t, args.Args, 2)
+		require.Equal(t, "snapshot", args.Args[0])
+		require.NotEqual(t, paramFile, args.Args[1])
 		require.Nil(t, args.Env)
-		require.NoError(t, os.WriteFile(snapshotFile, []byte("x"), 0o600))
+		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		require.NoError(t, os.WriteFile(output, []byte("x"), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
 

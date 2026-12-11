@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -442,6 +443,13 @@ func (cli *Cli) BuildBicepParam(ctx context.Context, file string, env []string) 
 		)
 	}
 
+	// Environment overrides may contain secrets, so runCommand suppresses the
+	// command runner's full debug dump. Preserve Bicep's useful lint diagnostics
+	// in debug mode, after applying the standard output sanitizer.
+	if debug, parseErr := strconv.ParseBool(os.Getenv("AZD_DEBUG")); parseErr == nil && debug && buildRes.Stderr != "" {
+		log.Printf("bicep build-params diagnostics:\n%s", exec.RedactSensitiveData(buildRes.Stderr))
+	}
+
 	return BuildResult{
 		Compiled: buildRes.Stdout,
 		LintErr:  buildRes.Stderr,
@@ -548,20 +556,46 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		args = append(args, "--deployment-name", opts.DeploymentName)
 	}
 
+	// Always snapshot a same-directory copy so validation cannot overwrite a
+	// user's baseline and relative `using` paths continue to resolve.
+	inputDir := filepath.Dir(file)
+	inputExt := filepath.Ext(file)
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("reading bicepparam file: %w", err)
+	}
+	tmp, err := os.CreateTemp(inputDir, "azd-validation-*"+inputExt)
+	if err != nil {
+		return nil, fmt.Errorf("creating temporary bicepparam file: %w", err)
+	}
+	snapshotInput := tmp.Name()
+	defer func() {
+		if err := os.Remove(snapshotInput); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("warning: failed to remove temporary bicepparam file %s: %v", snapshotInput, err)
+		}
+	}()
+	if _, err := tmp.Write(content); err != nil {
+		tmp.Close()
+		return nil, fmt.Errorf("writing temporary bicepparam file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, fmt.Errorf("closing temporary bicepparam file: %w", err)
+	}
+
+	snapshotFile := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
+	defer func() {
+		if err := os.Remove(snapshotFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)
+		}
+	}()
+	args[1] = snapshotInput
 	if _, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
 		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
 	}
 
-	// The snapshot output file is <file-without-ext>.snapshot.json in the same directory.
-	snapshotFile := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
-
 	data, err := os.ReadFile(snapshotFile)
 	if err != nil {
 		return nil, fmt.Errorf("reading snapshot file %s: %w", snapshotFile, err)
-	}
-
-	if err := os.Remove(snapshotFile); err != nil {
-		log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)
 	}
 
 	return data, nil

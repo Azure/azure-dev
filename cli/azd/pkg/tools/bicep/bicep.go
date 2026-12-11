@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -467,6 +468,8 @@ type SnapshotOptions struct {
 	Location string
 	// DeploymentName is the deployment name to use.
 	DeploymentName string
+	// Env specifies additional environment variables (in KEY=VALUE form) to pass to `bicep snapshot`.
+	Env []string
 }
 
 // NewSnapshotOptions returns a zero-valued SnapshotOptions ready for building.
@@ -510,6 +513,12 @@ func (o SnapshotOptions) WithDeploymentName(deploymentName string) SnapshotOptio
 	return o
 }
 
+// WithEnv sets additional environment variables (in KEY=VALUE form) for the `bicep snapshot` process.
+func (o SnapshotOptions) WithEnv(env []string) SnapshotOptions {
+	o.Env = slices.Clone(env)
+	return o
+}
+
 // Snapshot runs `bicep snapshot <file>` and reads the resulting snapshot file.
 // The bicep CLI produces a `<basename>.snapshot.json` file next to the input .bicepparam file.
 // This method reads the snapshot content into a byte slice and removes the generated file.
@@ -539,7 +548,7 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		args = append(args, "--deployment-name", opts.DeploymentName)
 	}
 
-	if _, err := cli.runCommand(ctx, nil, args...); err != nil {
+	if _, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
 		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
 	}
 

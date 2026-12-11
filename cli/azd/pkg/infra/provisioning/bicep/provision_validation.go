@@ -381,7 +381,11 @@ type provisionValidator struct {
 	// deployments, enabling Bicep to resolve resourceGroup().location. This is looked up from
 	// the actual resource group (when it exists) or falls back to AZURE_LOCATION.
 	envLocation string
-	checks      []ProvisionValidationCheck
+	// env holds azd environment variables (KEY=VALUE) passed to `bicep snapshot` so
+	// readEnvironmentVariable(...) expressions in .bicepparam files evaluate consistently
+	// with `bicep build-params`.
+	env    []string
+	checks []ProvisionValidationCheck
 }
 
 // newProvisionValidator creates a new instance of provisionValidator.
@@ -389,14 +393,16 @@ type provisionValidator struct {
 // bicepCli is the Bicep CLI wrapper used to invoke bicep commands.
 // target is the deployment scope used to populate snapshot options; it may be nil.
 // envLocation is the resolved location for RG deployments (from RG lookup or AZURE_LOCATION).
+// env is the environment variable slice (KEY=VALUE) passed to `bicep snapshot`.
 func newProvisionValidator(
-	modulePath string, bicepCli *bicep.Cli, target infra.Deployment, envLocation string,
+	modulePath string, bicepCli *bicep.Cli, target infra.Deployment, envLocation string, env []string,
 ) *provisionValidator {
 	return &provisionValidator{
 		modulePath:  modulePath,
 		bicepCli:    bicepCli,
 		target:      target,
 		envLocation: envLocation,
+		env:         slices.Clone(env),
 	}
 }
 
@@ -453,6 +459,9 @@ func (l *provisionValidator) validate(
 
 	// Build snapshot options from the deployment target scope.
 	snapshotOpts := bicep.NewSnapshotOptions()
+	if len(l.env) > 0 {
+		snapshotOpts = snapshotOpts.WithEnv(l.env)
+	}
 	if l.target != nil {
 		snapshotOpts = snapshotOpts.WithSubscriptionID(l.target.SubscriptionId())
 

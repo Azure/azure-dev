@@ -378,13 +378,18 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 func TestSnapshotOptionsBuilder(t *testing.T) {
 	t.Parallel()
 
+	inputEnv := []string{"CUSTOM_SITE_NAME=login-demo"}
 	opts := NewSnapshotOptions().
 		WithMode("validate").
 		WithTenantID("tid").
 		WithSubscriptionID("sid").
 		WithResourceGroup("rg").
 		WithLocation("eastus2").
-		WithDeploymentName("dep")
+		WithDeploymentName("dep").
+		WithEnv(inputEnv)
+
+	// Mutating the caller slice should not affect SnapshotOptions.
+	inputEnv[0] = "MUTATED=1"
 
 	require.Equal(t, "validate", opts.Mode)
 	require.Equal(t, "tid", opts.TenantID)
@@ -392,6 +397,7 @@ func TestSnapshotOptionsBuilder(t *testing.T) {
 	require.Equal(t, "rg", opts.ResourceGroup)
 	require.Equal(t, "eastus2", opts.Location)
 	require.Equal(t, "dep", opts.DeploymentName)
+	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo"}, opts.Env)
 
 	// NewSnapshotOptions returns zero value.
 	zero := NewSnapshotOptions()
@@ -408,10 +414,12 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedArgs []string
+	var capturedEnv []string
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedArgs = args.Args
+		capturedEnv = args.Env
 		// simulate bicep CLI producing the snapshot file
 		require.NoError(t, os.WriteFile(snapshotFile, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
@@ -424,11 +432,13 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 		WithSubscriptionID("sid").
 		WithResourceGroup("rg").
 		WithLocation("eastus").
-		WithDeploymentName("dep")
+		WithDeploymentName("dep").
+		WithEnv([]string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"})
 
 	data, err := cli.Snapshot(t.Context(), paramFile, opts)
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
+	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"}, capturedEnv)
 
 	// Ensure all flags were forwarded.
 	joined := strings.Join(capturedArgs, " ")
@@ -461,8 +471,9 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		// Only "snapshot" and filename, no other flags.
+		// Only "snapshot" and filename, no other flags or env overrides.
 		require.Equal(t, []string{"snapshot", paramFile}, args.Args)
+		require.Nil(t, args.Env)
 		require.NoError(t, os.WriteFile(snapshotFile, []byte("x"), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})

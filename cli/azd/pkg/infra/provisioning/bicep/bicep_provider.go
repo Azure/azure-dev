@@ -2474,15 +2474,9 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 	var parameters azure.ArmParameters
 
 	if p.mode == bicepparamMode {
-		azdEnv := p.env.Environ()
-		// append principalID (not stored to .env by default). For non-bicepparam, principalId is resolved
-		// without looking at .env
-		if _, exists := p.env.LookupEnv(environment.PrincipalIdEnvVarName); !exists {
-			currentPrincipalId, err := p.curPrincipal.CurrentPrincipalId(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("fetching current principal id for bicepparam compilation: %w", err)
-			}
-			azdEnv = append(azdEnv, fmt.Sprintf("%s=%s", environment.PrincipalIdEnvVarName, currentPrincipalId))
+		azdEnv, err := p.bicepparamEnv(ctx)
+		if err != nil {
+			return nil, err
 		}
 		compiledResult, err := p.bicepCli.BuildBicepParam(ctx, p.path, azdEnv)
 		if err != nil {
@@ -2706,6 +2700,28 @@ func (p *BicepProvider) validateProvision(
 	return valCtx, false, annotateDeploymentErrorResources(err, valCtx, armTemplate)
 }
 
+// bicepparamEnv builds the environment variable slice passed to Bicep CLI invocations that
+// evaluate a .bicepparam file (`bicep build-params`, `bicep snapshot`), injecting
+// AZURE_PRINCIPAL_ID when it is not already set in the azd environment.
+func (p *BicepProvider) bicepparamEnv(ctx context.Context) ([]string, error) {
+	if p.env == nil {
+		return nil, nil
+	}
+
+	azdEnv := p.env.Environ()
+	// append principalID (not stored to .env by default). For non-bicepparam, principalId is resolved
+	// without looking at .env
+	if _, exists := p.env.LookupEnv(environment.PrincipalIdEnvVarName); !exists && p.curPrincipal != nil {
+		currentPrincipalId, err := p.curPrincipal.CurrentPrincipalId(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("fetching current principal id for bicepparam compilation: %w", err)
+		}
+		azdEnv = append(azdEnv, fmt.Sprintf("%s=%s", environment.PrincipalIdEnvVarName, currentPrincipalId))
+	}
+
+	return azdEnv, nil
+}
+
 // traceLocalProvisionValidation runs (or skips) azd's local provision validation within the
 // `validation.provision` telemetry span and records the outcome attributes. It returns the
 // validation context and the same (canceled, err) semantics as validateProvision for the local step.
@@ -2761,8 +2777,24 @@ func (p *BicepProvider) runLocalProvisionValidation(
 	if envLocation == "" {
 		envLocation = strings.ToLower(p.env.GetLocation())
 	}
+	var snapshotEnv []string
+	if p.mode == bicepparamMode || filepath.Ext(modulePath) == ".bicepparam" {
+		var envErr error
+		snapshotEnv, envErr = p.bicepparamEnv(ctx)
+		if envErr != nil {
+			// Don't block deployment on principal ID lookup during optional local validation;
+			// still forward whatever variables exist in p.env.
+			log.Printf("provision validation: %v", envErr)
+			if p.env != nil {
+				snapshotEnv = p.env.Environ()
+			}
+		}
+	} else if p.env != nil {
+		snapshotEnv = p.env.Environ()
+	}
+
 	validator := newProvisionValidator(
-		modulePath, p.bicepCli, target, envLocation)
+		modulePath, p.bicepCli, target, envLocation, snapshotEnv)
 
 	// Register the role assignment permission check so it runs as part of the
 	// validation pipeline. The check inspects whether the template contains

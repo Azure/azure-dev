@@ -108,7 +108,7 @@ type ServiceTargetProvider interface {
 Extensions with the `metadata` capability provide comprehensive metadata about their commands and configuration schemas. This enables:
 
 - **CLI Help Integration**: Rich help text and usage information for extension commands
-- **IntelliSense Support**: IDE autocompletion for extension flags and arguments\
+- **IntelliSense Support**: IDE autocompletion for extension flags and arguments
 - **Configuration Validation**: JSON Schema-based validation for extension configuration
 - **Environment Variable Documentation**: Clear documentation of environment variables used by the extension
 

@@ -3576,7 +3576,8 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 			capturedSnapshotEnv = args.Env
 			require.NoError(t, os.WriteFile(
 				snapshotFile,
-				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-01-01","name":"okname"}]}`),
+				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts",`+
+					`"apiVersion":"2023-01-01","name":"okname"}]}`),
 				0o600,
 			))
 			return exec.NewRunResult(0, "", ""), nil
@@ -3626,7 +3627,8 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 			capturedSnapshotEnv = args.Env
 			require.NoError(t, os.WriteFile(
 				snapshotFile,
-				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-01-01","name":"okname"}]}`),
+				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts",`+
+					`"apiVersion":"2023-01-01","name":"okname"}]}`),
 				0o600,
 			))
 			return exec.NewRunResult(0, "", ""), nil

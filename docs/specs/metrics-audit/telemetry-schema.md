@@ -9,7 +9,7 @@ This page is the contributor reference and source of truth for event and field d
 [telemetry data reference](../../reference/telemetry-data.md) is the consumer reference: it explains how emitted data
 appears in Application Insights, feature-to-telemetry mappings, and analysis nuances. Where the two pages overlap,
 this page is authoritative. When you add or change an event or field, update this page first, then update the data
-reference if the change affects how the data is consumed.
+reference so both pages stay in sync.
 
 ## Events
 

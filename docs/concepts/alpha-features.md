@@ -50,7 +50,8 @@ This lists all currently available experimental features and their enabled/disab
 When implementing a new alpha feature:
 
 1. Register the feature ID and description in [`cli/azd/resources/alpha_features.yaml`](../../cli/azd/resources/alpha_features.yaml); `azd config list-alpha` reads this list
-2. Guard all feature codepaths behind the flag check (see [`cli/azd/pkg/alpha`](../../cli/azd/pkg/alpha/alpha_feature_manager.go))
-3. Document the flag in help text or docs so interested users can discover it
+2. Add a matching `alpha.<feature-id>` entry to [`cli/azd/resources/config_options.yaml`](../../cli/azd/resources/config_options.yaml) so the flag appears in `azd config options`
+3. Guard all feature codepaths behind the flag check (see [`cli/azd/pkg/alpha`](../../cli/azd/pkg/alpha/alpha_feature_manager.go))
+4. Document the flag in help text or docs so interested users can discover it
 
 For stage definitions and graduation criteria, see [Feature Stages](feature-stages.md).

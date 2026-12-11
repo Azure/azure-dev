@@ -20,7 +20,7 @@ All commands automatically create a root command event with a `cmd.` namespace p
 
 azd can write the spans for a command execution to a file or send them to an OpenTelemetry-compatible endpoint:
 
-- `--trace-log-file` writes a JSON file containing the spans for the command.
+- `--trace-log-file` writes the command's spans as newline-delimited JSON, one span object per line.
 - `--trace-log-url` sends spans to an endpoint using the OTLP HTTP protocol.
 
 The file and OTLP outputs use the same resource policy as azd's Application Insights telemetry. azd exports only its

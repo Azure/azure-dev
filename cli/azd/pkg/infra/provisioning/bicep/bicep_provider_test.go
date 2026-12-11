@@ -3509,7 +3509,10 @@ func TestProvisionValidationSkipsLowercaseSecureOverrides(t *testing.T) {
 			paramFile := filepath.Join(dir, "main.bicepparam")
 			require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
 			raw := azure.RawArmTemplate(fmt.Sprintf(
-				`{"$schema":"x","contentVersion":"1.0","parameters":{"secret":{"type":%q}},"resources":[{"type":"Microsoft.Resources/deployments","name":"x","apiVersion":"2020-10-01"}]}`,
+				`{"$schema":"x","contentVersion":"1.0",`+
+					`"parameters":{"secret":{"type":%q}},`+
+					`"resources":[{"type":"Microsoft.Resources/deployments",`+
+					`"name":"x","apiVersion":"2020-10-01"}]}`,
 				secureType,
 			))
 			validator := newProvisionValidator(paramFile, nil, nil, "", []string{
@@ -3663,7 +3666,8 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 			require.NoError(t, readErr)
 			require.Contains(t, string(paramContent), "param siteName = 'override-site'")
 			output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
-			snapshotJSON := `{"predictedResources":[{"type":"Microsoft.Web/sites","apiVersion":"2023-01-01","name":"override-site"}]}`
+			snapshotJSON := `{"predictedResources":[{"type":"Microsoft.Web/sites",` +
+				`"apiVersion":"2023-01-01","name":"override-site"}]}`
 			require.NoError(t, os.WriteFile(output, []byte(snapshotJSON), 0o600))
 			return exec.NewRunResult(0, "", ""), nil
 		})

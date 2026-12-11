@@ -451,18 +451,30 @@ func (l *provisionValidator) validate(
 				// references, so an empty type is unknown, not safe. Conservatively skip
 				// validation rather than risk writing a secret into the generated file.
 				if definition.Type == "" {
-					log.Printf("provision validation: skipping snapshot because overridden parameter %q has an unresolved type", name)
+					log.Printf(
+						"provision validation: skipping snapshot because overridden parameter %q "+
+							"has an unresolved type",
+						name,
+					)
 					return nil, nil, nil
 				}
 
 				if azure.IsSecuredARMType(definition.Type) {
-					log.Printf("provision validation: skipping snapshot because overridden parameters include secure parameter %q", name)
+					log.Printf(
+						"provision validation: skipping snapshot because overridden parameters "+
+							"include secure parameter %q",
+						name,
+					)
 					return nil, nil, nil
 				}
 			}
 			bicepFileName, err = bicepParamUsingPath(l.modulePath)
 			if err != nil {
-				log.Printf("provision validation: skipping snapshot because the bicepparam using path could not be resolved: %v", err)
+				log.Printf(
+					"provision validation: skipping snapshot because the bicepparam "+
+						"using path could not be resolved: %v",
+					err,
+				)
 				return nil, nil, nil
 			}
 		}

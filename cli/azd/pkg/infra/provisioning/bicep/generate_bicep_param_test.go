@@ -171,7 +171,9 @@ func TestGenerateBicepParam_EscapesStringsAndObjectKeys(t *testing.T) {
 func TestBicepParamUsingPath_IgnoresCommentedDeclarations(t *testing.T) {
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
-	content := "/*\nusing './old-block.bicep'\n*/\n// using './old-line.bicep'\nusing './main.bicep'\nparam name = 'https://example.test/*not-comment*/'\n"
+	content := "/*\nusing './old-block.bicep'\n*/\n" +
+		"// using './old-line.bicep'\nusing './main.bicep'\n" +
+		"param name = 'https://example.test/*not-comment*/'\n"
 	require.NoError(t, os.WriteFile(paramFile, []byte(content), 0o600))
 
 	got, err := bicepParamUsingPath(paramFile)

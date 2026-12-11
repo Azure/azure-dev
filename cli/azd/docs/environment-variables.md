@@ -41,7 +41,7 @@ integration.
 | `AZURE_DEVCENTER_ENVIRONMENT_TYPE` | The environment type in Dev Center (e.g., `Dev`, `Test`, `Prod`). |
 | `AZURE_DEVCENTER_ENVIRONMENT_DEFINITION` | The environment definition name. |
 | `AZURE_DEVCENTER_ENVIRONMENT_USER` | The user identity for the Dev Center environment. |
-| `AZD_PLATFORM_TYPE` | Selects the azd platform when the `platform.type` user config is unset: `devcenter` or `default`. Other values fail validation. |
+| `AZD_PLATFORM_TYPE` | Process-environment fallback used only when neither `azure.yaml` nor user config supplies a `platform` section. Supports `devcenter` or `default`; unsupported values warn and fall back to `default`. |
 
 ## General Configuration
 

@@ -1,6 +1,6 @@
 # Telemetry Data Reference — Understanding azd Telemetry
 
-> Schema reference for all azd telemetry events, fields, and data shapes.
+> Consumer reference for emitted azd telemetry, its data shape, feature mappings, and analysis nuances.
 > Use this to understand what data azd emits and how to work with it.
 
 > [!NOTE]
@@ -19,9 +19,10 @@ azd has two telemetry reference pages with distinct roles:
 - The [telemetry schema](../specs/metrics-audit/telemetry-schema.md) is the contributor reference and source of truth
   for event and field definitions, data classifications, purposes, hashing rules, and declaration contracts.
 
-Where event or field information overlaps, the telemetry schema is authoritative. Its definitions come from
-`cli/azd/internal/tracing/events` and `cli/azd/internal/tracing/fields`. Update the schema first when you add or
-change an event or field, then update this page so both pages stay in sync.
+Where event or field information overlaps, the telemetry schema is authoritative. Its core definitions come from
+`cli/azd/internal/tracing/events` and `cli/azd/internal/tracing/fields`; first-party extension `ext.*` field
+definitions come from `cli/azd/extensions/telemetry/fields.go`. Update the schema first when you add or change an event
+or field, then update this page so both pages stay in sync.
 
 ## Data Shape
 

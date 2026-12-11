@@ -607,12 +607,31 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	return data, nil
 }
 
+// hasBicepParameterOverrides reports whether the environment includes a non-empty
+// BICEP_PARAMETERS_OVERRIDES value. Its contents are treated as potentially secret.
+func hasBicepParameterOverrides(env []string) bool {
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok && key == "BICEP_PARAMETERS_OVERRIDES" && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {
 	runArgs := exec.NewRunArgs(cli.path, args...)
 	if env != nil {
-		// Environment overrides and build-params stdout may contain secrets.
-		// Preserve only sanitized stderr when the command runner's --debug is enabled.
-		runArgs = runArgs.WithEnv(env).WithDebugStderrOnly()
+		runArgs = runArgs.WithEnv(env)
+		if hasBicepParameterOverrides(env) {
+			// Compiler diagnostics can include literal parameter values, so stderr is
+			// not safe to log when parameter overrides may contain secrets.
+			runArgs = runArgs.WithDebugLogging(false)
+		} else {
+			// Without parameter overrides, preserve stderr diagnostics while
+			// suppressing stdout and environment values.
+			runArgs = runArgs.WithDebugStderrOnly()
+		}
 	}
 	return cli.runner.Run(ctx, runArgs)
 }

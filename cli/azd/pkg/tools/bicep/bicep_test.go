@@ -397,6 +397,31 @@ func TestBuildBicepParam_PreservesStderrOnlyDebugLogging(t *testing.T) {
 		"debug output should retain stderr while suppressing stdout and environment values")
 }
 
+func TestBuildBicepParam_DisablesDebugLoggingWithParameterOverrides(t *testing.T) {
+	writeFakeBicep(t)
+	mockContext := mocks.NewMockContext(t.Context())
+	var capturedDebugLogging *bool
+	var capturedDebugStderrOnly bool
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "build-params"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		capturedDebugLogging = args.DebugLogging
+		capturedDebugStderrOnly = args.DebugStderrOnly
+		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New("compiler failed")
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", []string{
+		"BICEP_PARAMETERS_OVERRIDES={\"secret\":\"do-not-log\"}",
+	})
+	require.Error(t, err)
+	require.NotNil(t, capturedDebugLogging)
+	require.False(t, *capturedDebugLogging,
+		"compiler diagnostics may echo override values and must not be debug logged")
+	require.False(t, capturedDebugStderrOnly,
+		"stderr-only logging is unsafe when parameter overrides are present")
+}
+
 func TestSnapshotOptionsBuilder(t *testing.T) {
 	t.Parallel()
 

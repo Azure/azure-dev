@@ -48,6 +48,39 @@ func TestParameterTypeIsSecure(t *testing.T) {
 			secure:     true, resolved: true,
 		},
 		{
+			name: "secure value in discriminator mapping branch",
+			definition: armTemplateParameterDef{Type: "object", Discriminator: json.RawMessage(`{
+				"propertyName":"kind",
+				"mapping":{"credentials":{"$ref":"#/definitions/SecureValue"}}
+			}`)},
+			secure: true, resolved: true,
+		},
+		{
+			name: "secure value in discriminator inline branch",
+			definition: armTemplateParameterDef{Type: "object", Discriminator: json.RawMessage(`{
+				"mapping":{"credentials":{"type":"object","properties":{"password":{"type":"secureString"}}}}
+			}`)},
+			secure: true, resolved: true,
+		},
+		{
+			name: "secure value in tuple prefix item",
+			definition: armTemplateParameterDef{Type: "array", PrefixItems: []json.RawMessage{
+				json.RawMessage(`{"type":"string"}`),
+				json.RawMessage(`{"$ref":"#/definitions/SecureValue"}`),
+			}},
+			secure: true, resolved: true,
+		},
+		{
+			name:       "boolean items schema is resolved",
+			definition: armTemplateParameterDef{Type: "array", Items: json.RawMessage(`true`)},
+			resolved:   true,
+		},
+		{
+			name:       "boolean tuple item schema is resolved",
+			definition: armTemplateParameterDef{Type: "array", PrefixItems: []json.RawMessage{json.RawMessage(`true`)}},
+			resolved:   true,
+		},
+		{
 			name: "reserved property names are traversed",
 			definition: armTemplateParameterDef{Type: "object", Properties: map[string]json.RawMessage{
 				"metadata":    json.RawMessage(`{"type":"secureString"}`),
@@ -78,6 +111,16 @@ func TestParameterTypeIsSecure(t *testing.T) {
 			require.Equal(t, tt.resolved, resolved)
 		})
 	}
+}
+
+func TestFindParameterAssignment_CaseInsensitive(t *testing.T) {
+	parameters := azure.ArmParameters{
+		"SECRET": {Value: "secret-value"},
+	}
+
+	parameter, found := findParameterAssignment(parameters, "secret")
+	require.True(t, found)
+	require.Equal(t, "secret-value", parameter.Value)
 }
 
 func TestParseTemplate_ValidTemplate(t *testing.T) {

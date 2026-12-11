@@ -204,6 +204,8 @@ type armTemplateParameterDef struct {
 	Properties           map[string]json.RawMessage `json:"properties,omitempty"`
 	PatternProperties    map[string]json.RawMessage `json:"patternProperties,omitempty"`
 	Items                json.RawMessage            `json:"items,omitempty"`
+	PrefixItems          []json.RawMessage          `json:"prefixItems,omitempty"`
+	Discriminator        json.RawMessage            `json:"discriminator,omitempty"`
 	AdditionalProperties json.RawMessage            `json:"additionalProperties,omitempty"`
 	AllOf                []json.RawMessage          `json:"allOf,omitempty"`
 	AnyOf                []json.RawMessage          `json:"anyOf,omitempty"`
@@ -454,7 +456,9 @@ func (l *provisionValidator) validate(
 			// validation is advisory, so skip it when a populated override is secure
 			// or its type is unresolved rather than risking writing secrets to disk.
 			for name, definition := range parsedTemplate.Parameters {
-				param, exists := armParameters[name]
+				// ARM/Bicep parameter identifiers are case-insensitive, while the
+				// compiled parameter JSON can preserve the assignment's casing.
+				param, exists := findParameterAssignment(armParameters, name)
 				if !exists || (param.Value == nil && param.KeyVaultReference == nil) {
 					continue
 				}
@@ -592,6 +596,17 @@ func (l *provisionValidator) parseTemplate(raw azure.RawArmTemplate) (*armTempla
 	return &tmpl, nil
 }
 
+// findParameterAssignment resolves an ARM parameter assignment without regard to case.
+// ARM parameter identifiers are case-insensitive even when JSON preserves their spelling.
+func findParameterAssignment(parameters azure.ArmParameters, templateName string) (azure.ArmParameter, bool) {
+	for name, parameter := range parameters {
+		if strings.EqualFold(name, templateName) {
+			return parameter, true
+		}
+	}
+	return azure.ArmParameter{}, false
+}
+
 // parameterTypeIsSecure determines whether a parameter schema contains a secure ARM
 // type. Bicep emits user-defined parameter types as local JSON Schema $ref references.
 // It returns resolved=false for references that cannot be resolved safely.
@@ -614,6 +629,11 @@ func schemaContainsSecureType(
 	definitions map[string]json.RawMessage,
 	visited map[string]bool,
 ) (secure bool, resolved bool) {
+	var booleanSchema bool
+	if err := json.Unmarshal(raw, &booleanSchema); err == nil {
+		return false, true
+	}
+
 	var schema armTemplateParameterDef
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		return false, false
@@ -655,12 +675,38 @@ func schemaContainsSecureType(
 	for _, propertySchema := range schema.PatternProperties {
 		children = append(children, propertySchema)
 	}
+	children = append(children, schema.PrefixItems...)
 	if len(schema.Items) > 0 {
-		var items []json.RawMessage
-		if err := json.Unmarshal(schema.Items, &items); err == nil {
-			children = append(children, items...)
-		} else {
+		// JSON Schema permits boolean schemas for items. Both true (unconstrained)
+		// and false (no valid items) are resolved and contain no nested schema.
+		var itemsValue any
+		if err := json.Unmarshal(schema.Items, &itemsValue); err != nil {
+			return false, false
+		}
+		switch itemsValue.(type) {
+		case map[string]any:
 			children = append(children, schema.Items)
+		case []any:
+			var tupleItems []json.RawMessage
+			if err := json.Unmarshal(schema.Items, &tupleItems); err != nil {
+				return false, false
+			}
+			children = append(children, tupleItems...)
+		case bool:
+			// Boolean item schema; nothing to traverse.
+		default:
+			return false, false
+		}
+	}
+	if len(schema.Discriminator) > 0 {
+		var discriminator struct {
+			Mapping map[string]json.RawMessage `json:"mapping"`
+		}
+		if err := json.Unmarshal(schema.Discriminator, &discriminator); err != nil {
+			return false, false
+		}
+		for _, branch := range discriminator.Mapping {
+			children = append(children, branch)
 		}
 	}
 	if len(schema.AdditionalProperties) > 0 {

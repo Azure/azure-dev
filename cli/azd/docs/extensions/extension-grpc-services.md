@@ -227,7 +227,7 @@ Retrieves all key-value pairs in the specified environment.
 Retrieves the value of a specific key.
 
 - **Request:** _GetEnvRequest_
-  - `env_name` (string)\
+  - `env_name` (string)
   - `key` (string)
 - **Response:** _KeyValueResponse_
   - Contains:

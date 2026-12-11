@@ -3474,6 +3474,32 @@ func (e *errCurrentPrincipal) CurrentPrincipalType(_ context.Context) (provision
 	return provisioning.UserType, nil
 }
 
+func TestProvisionValidationSkipsOverridesWithUnresolvedUserDefinedType(t *testing.T) {
+	mockContext := mocks.NewMockContext(t.Context())
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+
+	// Bicep emits user-defined parameter types as $ref references to top-level
+	// definitions. The validation parser does not currently resolve these refs.
+	raw := azure.RawArmTemplate(`{
+		"$schema":"x",
+		"contentVersion":"1.0",
+		"definitions":{"SecretType":{"type":"secureString"}},
+		"parameters":{"secret":{"$ref":"#/definitions/SecretType"}},
+		"resources":[{"type":"Microsoft.Resources/deployments","name":"x","apiVersion":"2020-10-01"}]
+	}`)
+	validator := newProvisionValidator(paramFile, nil, nil, "", []string{
+		`BICEP_PARAMETERS_OVERRIDES={"secret":"sensitive-value"}`,
+	})
+
+	_, results, err := validator.validate(t.Context(), mockContext.Console, raw, azure.ArmParameters{
+		"secret": {Value: "sensitive-value"},
+	})
+	require.NoError(t, err)
+	require.Nil(t, results, "validation must skip when an overridden parameter type cannot be resolved")
+}
+
 func TestProvisionValidationSkipsLowercaseSecureOverrides(t *testing.T) {
 	for _, secureType := range []string{"securestring", "secureobject"} {
 		t.Run(secureType, func(t *testing.T) {

@@ -438,13 +438,24 @@ func (l *provisionValidator) validate(
 		bicepFileName := filepath.Base(l.modulePath)
 		if filepath.Ext(l.modulePath) == ".bicepparam" {
 			// Do not materialize secure parameter values in a temporary file. Local
-			// validation is advisory, so skip it when overrides and secure params
-			// coincide rather than writing secrets to disk or validating wrong values.
+			// validation is advisory, so skip it when a populated override is secure
+			// or its type is unresolved rather than risking writing secrets to disk.
 			for name, definition := range parsedTemplate.Parameters {
-				if !azure.IsSecuredARMType(definition.Type) {
+				param, exists := armParameters[name]
+				if !exists || (param.Value == nil && param.KeyVaultReference == nil) {
 					continue
 				}
-				if param, exists := armParameters[name]; exists && (param.Value != nil || param.KeyVaultReference != nil) {
+
+				// Bicep user-defined parameter types are emitted as $ref entries into
+				// top-level definitions. This parser intentionally does not resolve those
+				// references, so an empty type is unknown, not safe. Conservatively skip
+				// validation rather than risk writing a secret into the generated file.
+				if definition.Type == "" {
+					log.Printf("provision validation: skipping snapshot because overridden parameter %q has an unresolved type", name)
+					return nil, nil, nil
+				}
+
+				if azure.IsSecuredARMType(definition.Type) {
 					log.Printf("provision validation: skipping snapshot because overridden parameters include secure parameter %q", name)
 					return nil, nil, nil
 				}

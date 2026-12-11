@@ -13,6 +13,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestParameterTypeIsSecure(t *testing.T) {
+	definitions := map[string]json.RawMessage{
+		"AppSettings": json.RawMessage(`{
+			"type":"object",
+			"properties":{"siteName":{"type":"string"},"replicas":{"type":"int"}},
+			"required":["siteName"]
+		}`),
+		"NestedSecret": json.RawMessage(`{
+			"type":"object",
+			"properties":{"credentials":{"$ref":"#/definitions/SecureValue"}}
+		}`),
+		"SecureValue": json.RawMessage(`{"type":"secureString"}`),
+	}
+
+	tests := []struct {
+		name       string
+		definition armTemplateParameterDef
+		secure     bool
+		resolved   bool
+	}{
+		{name: "plain type", definition: armTemplateParameterDef{Type: "string"}, resolved: true},
+		{name: "secure type", definition: armTemplateParameterDef{Type: "secureObject"}, secure: true, resolved: true},
+		{
+			name:       "non-secure user-defined object",
+			definition: armTemplateParameterDef{Ref: "#/definitions/AppSettings"},
+			resolved:   true,
+		},
+		{
+			name:       "nested secure reference",
+			definition: armTemplateParameterDef{Ref: "#/definitions/NestedSecret"},
+			secure:     true,
+			resolved:   true,
+		},
+		{name: "unresolved reference", definition: armTemplateParameterDef{Ref: "#/definitions/Missing"}},
+		{name: "external reference", definition: armTemplateParameterDef{Ref: "https://example.com/schema.json"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secure, resolved := parameterTypeIsSecure(tt.definition, definitions)
+			require.Equal(t, tt.secure, secure)
+			require.Equal(t, tt.resolved, resolved)
+		})
+	}
+}
+
 func TestParseTemplate_ValidTemplate(t *testing.T) {
 	template := armTemplate{
 		Schema:         "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",

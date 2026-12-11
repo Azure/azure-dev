@@ -192,6 +192,7 @@ type armTemplateMemberOutput struct {
 // This is intentionally separate from azure.ArmTemplateParameterDefinition to keep the parser self-contained.
 type armTemplateParameterDef struct {
 	Type          string                     `json:"type"`
+	Ref           string                     `json:"$ref,omitempty"`
 	DefaultValue  any                        `json:"defaultValue,omitempty"`
 	AllowedValues []any                      `json:"allowedValues,omitempty"`
 	MinValue      *int                       `json:"minValue,omitempty"`
@@ -249,6 +250,7 @@ type armTemplate struct {
 	LanguageVersion string                             `json:"languageVersion,omitempty"`
 	APIProfile      string                             `json:"apiProfile,omitempty"`
 	Parameters      map[string]armTemplateParameterDef `json:"parameters,omitempty"`
+	Definitions     map[string]json.RawMessage         `json:"definitions,omitempty"`
 	Variables       map[string]armTemplateVariable     `json:"variables,omitempty"`
 	Functions       []armTemplateFunction              `json:"functions,omitempty"`
 	Resources       armTemplateResources               `json:"resources"`
@@ -446,11 +448,12 @@ func (l *provisionValidator) validate(
 					continue
 				}
 
-				// Bicep user-defined parameter types are emitted as $ref entries into
-				// top-level definitions. This parser intentionally does not resolve those
-				// references, so an empty type is unknown, not safe. Conservatively skip
-				// validation rather than risk writing a secret into the generated file.
-				if definition.Type == "" {
+				// Resolve Bicep's local $ref definitions before deciding whether a
+				// populated override is safe to materialize in a temporary file.
+				// Ordinary user-defined object types are non-secure and should not
+				// disable local validation. Unknown/external references remain unsafe.
+				secure, resolved := parameterTypeIsSecure(definition, parsedTemplate.Definitions)
+				if !resolved {
 					log.Printf(
 						"provision validation: skipping snapshot because overridden parameter %q "+
 							"has an unresolved type",
@@ -459,7 +462,7 @@ func (l *provisionValidator) validate(
 					return nil, nil, nil
 				}
 
-				if azure.IsSecuredARMType(definition.Type) {
+				if secure {
 					log.Printf(
 						"provision validation: skipping snapshot because overridden parameters "+
 							"include secure parameter %q",
@@ -576,6 +579,102 @@ func (l *provisionValidator) parseTemplate(raw azure.RawArmTemplate) (*armTempla
 	}
 
 	return &tmpl, nil
+}
+
+// parameterTypeIsSecure determines whether a parameter schema contains a secure ARM
+// type. Bicep emits user-defined parameter types as local JSON Schema $ref references.
+// It returns resolved=false for references that cannot be resolved safely.
+func parameterTypeIsSecure(
+	definition armTemplateParameterDef,
+	definitions map[string]json.RawMessage,
+) (secure bool, resolved bool) {
+	if definition.Type != "" {
+		return azure.IsSecuredARMType(definition.Type), true
+	}
+	if definition.Ref == "" {
+		return false, false
+	}
+
+	refJSON := json.RawMessage(fmt.Sprintf(`{"$ref":%q}`, definition.Ref))
+	return schemaContainsSecureType(refJSON, definitions, map[string]bool{})
+}
+
+func schemaContainsSecureType(
+	raw json.RawMessage,
+	definitions map[string]json.RawMessage,
+	visited map[string]bool,
+) (secure bool, resolved bool) {
+	var schema map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		return false, false
+	}
+
+	if typeRaw, ok := schema["type"]; ok {
+		var typeName string
+		if err := json.Unmarshal(typeRaw, &typeName); err == nil && azure.IsSecuredARMType(typeName) {
+			return true, true
+		}
+	}
+
+	if refRaw, ok := schema["$ref"]; ok {
+		var ref string
+		if err := json.Unmarshal(refRaw, &ref); err != nil || !strings.HasPrefix(ref, "#/definitions/") {
+			return false, false
+		}
+		name := strings.TrimPrefix(ref, "#/definitions/")
+		name = strings.ReplaceAll(strings.ReplaceAll(name, "~1", "/"), "~0", "~")
+		definition, ok := definitions[name]
+		if !ok {
+			return false, false
+		}
+		if visited[name] {
+			return false, true
+		}
+		visited[name] = true
+		secure, resolved := schemaContainsSecureType(definition, definitions, visited)
+		delete(visited, name)
+		if !resolved || secure {
+			return secure, resolved
+		}
+	}
+
+	for key, child := range schema {
+		if key == "$ref" || key == "type" || key == "description" || key == "metadata" {
+			continue
+		}
+		var childValue any
+		if err := json.Unmarshal(child, &childValue); err != nil {
+			return false, false
+		}
+		if childMap, ok := childValue.(map[string]any); ok {
+			childJSON, err := json.Marshal(childMap)
+			if err != nil {
+				return false, false
+			}
+			secure, resolved := schemaContainsSecureType(childJSON, definitions, visited)
+			if !resolved || secure {
+				return secure, resolved
+			}
+		} else if childArray, ok := childValue.([]any); ok {
+			for _, item := range childArray {
+				// JSON Schema arrays such as "required" and "enum" contain
+				// scalar values, not nested schemas.
+				if _, isSchema := item.(map[string]any); !isSchema {
+					continue
+				}
+				itemJSON, err := json.Marshal(item)
+				if err != nil {
+					return false, false
+				}
+				secure, resolved := schemaContainsSecureType(itemJSON, definitions, visited)
+				if !resolved || secure {
+					return secure, resolved
+				}
+			}
+		}
+	}
+
+	return false, true
 }
 
 // hasBicepParameterOverrides reports whether BICEP_PARAMETERS_OVERRIDES contains

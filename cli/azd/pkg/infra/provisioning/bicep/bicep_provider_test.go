@@ -3474,14 +3474,13 @@ func (e *errCurrentPrincipal) CurrentPrincipalType(_ context.Context) (provision
 	return provisioning.UserType, nil
 }
 
-func TestProvisionValidationSkipsOverridesWithUnresolvedUserDefinedType(t *testing.T) {
+func TestProvisionValidationSkipsOverridesWithReferencedSecureType(t *testing.T) {
 	mockContext := mocks.NewMockContext(t.Context())
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
 
-	// Bicep emits user-defined parameter types as $ref references to top-level
-	// definitions. The validation parser does not currently resolve these refs.
+	// A referenced secure type must still be recognized as sensitive and skipped.
 	raw := azure.RawArmTemplate(`{
 		"$schema":"x",
 		"contentVersion":"1.0",
@@ -3498,6 +3497,54 @@ func TestProvisionValidationSkipsOverridesWithUnresolvedUserDefinedType(t *testi
 	})
 	require.NoError(t, err)
 	require.Nil(t, results, "validation must skip when an overridden parameter type cannot be resolved")
+}
+
+func TestProvisionValidationAllowsOverridesWithNonSecureUserDefinedType(t *testing.T) {
+	mockContext := mocks.NewMockContext(t.Context())
+	prepareBicepMocks(mockContext)
+
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+
+	raw := azure.RawArmTemplate(`{
+		"$schema":"x",
+		"contentVersion":"1.0",
+		"definitions":{
+			"AppSettings":{
+				"type":"object",
+				"properties":{"siteName":{"type":"string"},"replicas":{"type":"int"}}
+			}
+		},
+		"parameters":{"settings":{"$ref":"#/definitions/AppSettings"}},
+		"resources":[{"type":"Microsoft.Resources/deployments","name":"x","apiVersion":"2020-10-01"}]
+	}`)
+
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		paramContent, readErr := os.ReadFile(args.Args[1])
+		require.NoError(t, readErr)
+		require.Contains(t, string(paramContent), "param settings = {")
+		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		snapshot := `{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts",` +
+			`"apiVersion":"2023-05-01","name":"safe-name"}]}`
+		require.NoError(t, os.WriteFile(output, []byte(snapshot), 0o600))
+		return exec.NewRunResult(0, "", ""), nil
+	})
+
+	p := createBicepProvider(t, mockContext)
+	validator := newProvisionValidator(paramFile, p.bicepCli, nil, "", []string{
+		`BICEP_PARAMETERS_OVERRIDES={"settings":{"siteName":"safe-name","replicas":2}}`,
+	})
+	valCtx, results, err := validator.validate(t.Context(), mockContext.Console, raw, azure.ArmParameters{
+		"settings": {Value: map[string]any{"siteName": "safe-name", "replicas": float64(2)}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, valCtx, "non-secure user-defined object overrides should still run snapshot validation")
+	require.NotNil(t, results, "validation should run rather than take the secure-parameter skip path")
+	require.Len(t, valCtx.SnapshotResources, 1)
+	require.Equal(t, "safe-name", valCtx.SnapshotResources[0].Name)
 }
 
 func TestProvisionValidationSkipsLowercaseSecureOverrides(t *testing.T) {

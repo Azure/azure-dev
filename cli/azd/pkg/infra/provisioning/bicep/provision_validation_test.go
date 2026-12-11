@@ -439,3 +439,26 @@ func TestAnalyzeResources(t *testing.T) {
 		})
 	}
 }
+
+func TestHasBicepParameterOverrides_UsesEffectiveEnvironment(t *testing.T) {
+	t.Run("inheritedShellOverride", func(t *testing.T) {
+		t.Setenv("BICEP_PARAMETERS_OVERRIDES", `{"siteName":"shell-override"}`)
+		require.True(t, hasBicepParameterOverrides(nil))
+	})
+
+	t.Run("explicitEnvironmentOverridesInheritedValue", func(t *testing.T) {
+		t.Setenv("BICEP_PARAMETERS_OVERRIDES", `{"siteName":"shell-override"}`)
+		require.False(t, hasBicepParameterOverrides([]string{"BICEP_PARAMETERS_OVERRIDES="}))
+	})
+
+	t.Run("lastExplicitValueWins", func(t *testing.T) {
+		require.False(t, hasBicepParameterOverrides([]string{
+			`BICEP_PARAMETERS_OVERRIDES={"siteName":"first"}`,
+			"BICEP_PARAMETERS_OVERRIDES=",
+		}))
+		require.True(t, hasBicepParameterOverrides([]string{
+			"BICEP_PARAMETERS_OVERRIDES=",
+			`BICEP_PARAMETERS_OVERRIDES={"siteName":"last"}`,
+		}))
+	})
+}

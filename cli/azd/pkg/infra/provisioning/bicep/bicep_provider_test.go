@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"os"
@@ -3392,6 +3393,34 @@ func TestValidateErrors(t *testing.T) {
 		require.Error(t, err)
 	})
 
+	t.Run("snapshotFailureDoesNotLogCompilerOutput", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		prepareBicepMocks(mockContext)
+		const secret = "super-secret-from-bicep-diagnostic"
+		mockContext.CommandRunner.
+			When(func(args exec.RunArgs, command string) bool {
+				return len(args.Args) > 0 && args.Args[0] == "snapshot"
+			}).
+			RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				return exec.RunResult{ExitCode: 1, Stderr: secret}, errors.New(secret)
+			})
+		p := createBicepProvider(t, mockContext)
+		paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
+		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+		validator := newProvisionValidator(paramFile, p.bicepCli, nil, "", nil)
+		raw := azure.RawArmTemplate(`{"$schema":"x","contentVersion":"1.0","resources":[{"type":"Microsoft.Resources/deployments","name":"x","apiVersion":"2020-10-01"}]}`)
+
+		var output bytes.Buffer
+		previous := log.Writer()
+		log.SetOutput(&output)
+		t.Cleanup(func() { log.SetOutput(previous) })
+		_, results, err := validator.validate(t.Context(), mockContext.Console, raw, azure.ArmParameters{})
+		require.NoError(t, err)
+		require.Nil(t, results)
+		require.NotContains(t, output.String(), secret)
+		require.Contains(t, output.String(), "Bicep snapshot could not be generated")
+	})
+
 	t.Run("snapshotUnavailableSkips", func(t *testing.T) {
 		t.Parallel()
 		mockContext := mocks.NewMockContext(t.Context())
@@ -3688,7 +3717,8 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		require.Equal(t, "11111111-1111-1111-1111-111111111111", envMap[environment.PrincipalIdEnvVarName])
 	})
 
-	t.Run("appliesParameterOverridesToSnapshot", func(t *testing.T) {
+	t.Run("appliesShellParameterOverridesToSnapshot", func(t *testing.T) {
+		t.Setenv("BICEP_PARAMETERS_OVERRIDES", `{"siteName":"override-site"}`)
 		mockContext := mocks.NewMockContext(t.Context())
 		prepareBicepMocks(mockContext)
 		dir := t.TempDir()
@@ -3703,7 +3733,8 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 			return len(args.Args) > 0 && args.Args[0] == "build-params"
 		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-			require.Contains(t, args.Env, `BICEP_PARAMETERS_OVERRIDES={"siteName":"override-site"}`)
+			require.NotContains(t, args.Env, `BICEP_PARAMETERS_OVERRIDES={"siteName":"override-site"}`,
+				"the override is inherited from the shell, not the azd environment")
 			return exec.NewRunResult(0, string(compiledParamOutput), ""), nil
 		})
 		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
@@ -3719,15 +3750,13 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 			return exec.NewRunResult(0, "", ""), nil
 		})
 
-		p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{
-			"BICEP_PARAMETERS_OVERRIDES": `{"siteName":"override-site"}`,
-		})
+		p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{})
 		p.path = paramFile
 		p.mode = bicepparamMode
 		p.compileBicepMemoryCache = nil
 		compiled, err := p.compileBicep(t.Context())
 		require.NoError(t, err)
-		require.Contains(t, compiled.BicepparamEnv, `BICEP_PARAMETERS_OVERRIDES={"siteName":"override-site"}`)
+		require.NotContains(t, compiled.BicepparamEnv, "BICEP_PARAMETERS_OVERRIDES=")
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(), nil, paramFile, rawTemplate, compiled.Parameters, nil, nil, false, true,
 		)

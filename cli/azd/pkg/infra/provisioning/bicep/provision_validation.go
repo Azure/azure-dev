@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -541,7 +542,7 @@ func (l *provisionValidator) validate(
 	// validation rather than blocking the deployment.
 	data, err := l.bicepCli.Snapshot(ctx, bicepParamFile, snapshotOpts)
 	if err != nil {
-		log.Printf("provision validation: skipping checks, bicep snapshot unavailable: %v", err)
+		log.Printf("provision validation: skipping checks because the Bicep snapshot could not be generated")
 		return nil, nil, nil
 	}
 
@@ -740,17 +741,34 @@ func schemaContainsSecureType(
 // at least one parameter override. An empty or absent object does not require a
 // generated parameter file.
 func hasBicepParameterOverrides(env []string) bool {
-	for _, entry := range env {
-		key, value, ok := strings.Cut(entry, "=")
-		if !ok || key != "BICEP_PARAMETERS_OVERRIDES" || strings.TrimSpace(value) == "" {
+	// CommandRunner appends the supplied environment to os.Environ(), so the
+	// last matching entry wins. Mirror that behavior here, including inherited
+	// shell variables when azd did not explicitly override the key.
+	var value string
+	found := false
+	for i := len(env) - 1; i >= 0; i-- {
+		key, candidate, ok := strings.Cut(env[i], "=")
+		if !ok || !environmentKeyEqual(key, "BICEP_PARAMETERS_OVERRIDES") {
 			continue
 		}
-		var overrides map[string]json.RawMessage
-		if json.Unmarshal([]byte(value), &overrides) == nil && len(overrides) > 0 {
-			return true
-		}
+		value, found = candidate, true
+		break
 	}
-	return false
+	if !found {
+		value, found = os.LookupEnv("BICEP_PARAMETERS_OVERRIDES")
+	}
+	if !found || strings.TrimSpace(value) == "" {
+		return false
+	}
+	var overrides map[string]json.RawMessage
+	return json.Unmarshal([]byte(value), &overrides) == nil && len(overrides) > 0
+}
+
+func environmentKeyEqual(left, right string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }
 
 // bicepParamUsingPath returns the path from a .bicepparam `using` declaration.

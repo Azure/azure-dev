@@ -2490,13 +2490,13 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 
 		var bicepParamOutput compiledBicepParamResult
 		if err := json.Unmarshal([]byte(compiled), &bicepParamOutput); err != nil {
-			log.Printf("failed unmarshalling compiled bicepparam (err: %v), template contents:\n%s", err, compiled)
+			log.Printf("failed unmarshalling compiled bicepparam output (err: %v)", err)
 			return nil, fmt.Errorf("failed unmarshalling arm template from json: %w", err)
 		}
 		compiled = bicepParamOutput.TemplateJson
 		var params azure.ArmParameterFile
 		if err := json.Unmarshal([]byte(bicepParamOutput.ParametersJson), &params); err != nil {
-			log.Printf("failed unmarshalling compiled bicepparam parameters(err: %v), template contents:\n%s", err, compiled)
+			log.Printf("failed unmarshalling compiled bicepparam parameters (err: %v)", err)
 			return nil, fmt.Errorf("failed unmarshalling arm parameters template from json: %w", err)
 		}
 		parameters = params.Parameters
@@ -2512,7 +2512,7 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 
 	var template azure.ArmTemplate
 	if err := json.Unmarshal(rawTemplate, &template); err != nil {
-		log.Printf("failed unmarshalling compiled arm template to JSON (err: %v), template contents:\n%s", err, compiled)
+		log.Printf("failed unmarshalling compiled arm template to JSON (err: %v)", err)
 		return nil, fmt.Errorf("failed unmarshalling arm template from json: %w", err)
 	}
 

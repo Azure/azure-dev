@@ -796,6 +796,20 @@ gRPC client connecting to the azd framework. Auto-discovers the socket via
 
 Always call `defer client.Close()` after creation.
 
+`ProjectBeta().Get()` can return a `google.rpc.ErrorInfo` status detail in the
+`azd.project` domain. Extract it from the returned error with
+`azdext.ProjectErrorReason(status.Convert(err))`:
+
+- `PROJECT_NOT_FOUND`: project discovery found no project.
+- `PROJECT_READ_FAILED`: project loading or conversion failed. Use the existing
+  status message to diagnose the underlying failure.
+
+The beta route is the opt-in; no request metadata is required. Stable
+`Project().Get()` behavior is unchanged. The beta detail preserves the RPC
+status code, message, and existing details. Older hosts may omit the detail.
+A missing or unrecognized reason
+is inconclusive; do not treat it as `PROJECT_NOT_FOUND`.
+
 #### Service configuration persistence
 
 Use existing `Project().AddService` to add or replace one complete service.

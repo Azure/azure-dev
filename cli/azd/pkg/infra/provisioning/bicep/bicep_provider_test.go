@@ -3279,10 +3279,11 @@ func TestConvertIntAndJsonHelpers(t *testing.T) {
 func TestNewProvisionValidatorAndAddCheck(t *testing.T) {
 	t.Parallel()
 
-	pf := newProvisionValidator("infra/main.bicep", nil, nil, "westus2")
+	pf := newProvisionValidator("infra/main.bicep", nil, nil, "westus2", []string{"FOO=bar"})
 	require.NotNil(t, pf)
 	require.Equal(t, "infra/main.bicep", pf.modulePath)
 	require.Equal(t, "westus2", pf.envLocation)
+	require.Equal(t, []string{"FOO=bar"}, pf.env)
 	require.Nil(t, pf.target)
 	require.Empty(t, pf.checks)
 
@@ -3379,7 +3380,7 @@ func TestValidateErrors(t *testing.T) {
 		prepareBicepMocks(mockContext)
 		p := createBicepProvider(t, mockContext)
 
-		pre := newProvisionValidator("main.bicep", p.bicepCli, nil, "eastus2")
+		pre := newProvisionValidator("main.bicep", p.bicepCli, nil, "eastus2", nil)
 		// Pass invalid JSON to trigger parseTemplate error.
 		_, _, err := pre.validate(
 			t.Context(),
@@ -3411,7 +3412,7 @@ func TestValidateErrors(t *testing.T) {
 				`"resources":[{"type":"Microsoft.Resources/deployments",` +
 				`"name":"x","apiVersion":"2020-10-01"}]}`)
 
-		pre := newProvisionValidator("nonexistent.bicepparam", p.bicepCli, nil, "")
+		pre := newProvisionValidator("nonexistent.bicepparam", p.bicepCli, nil, "", nil)
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,
@@ -3446,7 +3447,7 @@ func TestValidateErrors(t *testing.T) {
 		moduleDir := t.TempDir()
 		modulePath := moduleDir + "/main.bicep"
 
-		pre := newProvisionValidator(modulePath, p.bicepCli, nil, "eastus2")
+		pre := newProvisionValidator(modulePath, p.bicepCli, nil, "eastus2", nil)
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,
@@ -3457,6 +3458,206 @@ func TestValidateErrors(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Nil(t, results)
+	})
+}
+
+type errCurrentPrincipal struct{}
+
+func (e *errCurrentPrincipal) CurrentPrincipalId(_ context.Context) (string, error) {
+	return "", errors.New("principal lookup failed")
+}
+
+func (e *errCurrentPrincipal) CurrentPrincipalType(_ context.Context) (provisioning.PrincipalType, error) {
+	return provisioning.UserType, nil
+}
+
+// TestRunLocalProvisionValidation_BicepparamEnv verifies that local provision validation passes
+// azd environment variables (and AZURE_PRINCIPAL_ID when unset) to `bicep snapshot` for
+// .bicepparam files, matching `bicep build-params` so readEnvironmentVariable() expressions
+// evaluate against the azd environment instead of falling back or failing.
+func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
+	t.Setenv("AZD_BICEP_TOOL_PATH", "mock-bicep")
+
+	baseTemplate := azure.ArmTemplate{
+		Schema:         "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+		ContentVersion: "1.0.0.0",
+	}
+	rawTemplate := azure.RawArmTemplate(
+		`{"$schema":"https://schema.management.azure.com/schemas/2018-05-01/deploymentTemplate.json#",` +
+			`"contentVersion":"1.0.0.0",` +
+			`"resources":[{"type":"Microsoft.Web/sites","name":"[parameters('siteName')]","apiVersion":"2023-01-01"}]}`)
+
+	envFromSlice := func(env []string) map[string]string {
+		m := make(map[string]string, len(env))
+		for _, entry := range env {
+			if k, v, ok := strings.Cut(entry, "="); ok {
+				m[k] = v
+			}
+		}
+		return m
+	}
+
+	t.Run("forwardsAzdEnvAndResolvesPrincipalId", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		prepareBicepMocks(mockContext)
+
+		dir := t.TempDir()
+		paramFile := filepath.Join(dir, "main.bicepparam")
+		require.NoError(t, os.WriteFile(
+			paramFile,
+			[]byte("using './main.bicep'\nparam siteName = readEnvironmentVariable('CUSTOM_SITE_NAME', 'safe-fallback')\n"),
+			0o600,
+		))
+		snapshotFile := filepath.Join(dir, "main.snapshot.json")
+
+		var capturedSnapshotEnv []string
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "snapshot"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			capturedSnapshotEnv = args.Env
+			envMap := envFromSlice(args.Env)
+			siteName := "safe-fallback"
+			if v, ok := envMap["CUSTOM_SITE_NAME"]; ok && v != "" {
+				siteName = v
+			}
+			snapshotJSON := fmt.Sprintf(
+				`{"predictedResources":[{"type":"Microsoft.Web/sites","apiVersion":"2023-01-01","name":%q}]}`,
+				siteName,
+			)
+			require.NoError(t, os.WriteFile(snapshotFile, []byte(snapshotJSON), 0o600))
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		mockContext.Console.WhenConfirm(func(options input.ConsoleOptions) bool {
+			return strings.Contains(options.Message, "Proceed with deployment anyway?")
+		}).Respond(false)
+
+		p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{
+			"CUSTOM_SITE_NAME": "login-demo",
+		})
+		p.path = paramFile
+		p.mode = bicepparamMode
+
+		valCtx, canceled, err := p.validateProvision(
+			t.Context(),
+			nil,
+			paramFile,
+			rawTemplate,
+			azure.ArmParameters{},
+			nil,
+			nil,
+			false,
+			true,
+		)
+		require.NoError(t, err)
+		require.True(t, canceled, "warning on resolved reserved name 'login-demo' should trigger confirm=false cancel")
+		require.NotNil(t, valCtx)
+		require.Len(t, valCtx.SnapshotResources, 1)
+		require.Equal(t, "login-demo", valCtx.SnapshotResources[0].Name)
+
+		envMap := envFromSlice(capturedSnapshotEnv)
+		require.Equal(t, "login-demo", envMap["CUSTOM_SITE_NAME"])
+		require.Equal(t, "11111111-1111-1111-1111-111111111111", envMap[environment.PrincipalIdEnvVarName])
+	})
+
+	t.Run("preservesExplicitPrincipalIdFromEnv", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		prepareBicepMocks(mockContext)
+
+		dir := t.TempDir()
+		paramFile := filepath.Join(dir, "main.bicepparam")
+		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+		snapshotFile := filepath.Join(dir, "main.snapshot.json")
+
+		var capturedSnapshotEnv []string
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "snapshot"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			capturedSnapshotEnv = args.Env
+			require.NoError(t, os.WriteFile(
+				snapshotFile,
+				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-01-01","name":"okname"}]}`),
+				0o600,
+			))
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{
+			environment.PrincipalIdEnvVarName: "explicit-principal-id",
+			"CUSTOM_SITE_NAME":                "ok-site",
+		})
+		p.path = paramFile
+		p.mode = bicepparamMode
+		p.curPrincipal = &errCurrentPrincipal{}
+
+		valCtx, canceled, err := p.validateProvision(
+			t.Context(),
+			nil,
+			paramFile,
+			rawTemplate,
+			azure.ArmParameters{},
+			nil,
+			nil,
+			false,
+			true,
+		)
+		require.NoError(t, err)
+		require.False(t, canceled)
+		require.NotNil(t, valCtx)
+
+		envMap := envFromSlice(capturedSnapshotEnv)
+		require.Equal(t, "explicit-principal-id", envMap[environment.PrincipalIdEnvVarName])
+		require.Equal(t, "ok-site", envMap["CUSTOM_SITE_NAME"])
+	})
+
+	t.Run("stillForwardsEnvWhenPrincipalIdLookupFails", func(t *testing.T) {
+		mockContext := mocks.NewMockContext(t.Context())
+		prepareBicepMocks(mockContext)
+
+		dir := t.TempDir()
+		paramFile := filepath.Join(dir, "main.bicepparam")
+		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+		snapshotFile := filepath.Join(dir, "main.snapshot.json")
+
+		var capturedSnapshotEnv []string
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "snapshot"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			capturedSnapshotEnv = args.Env
+			require.NoError(t, os.WriteFile(
+				snapshotFile,
+				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts","apiVersion":"2023-01-01","name":"okname"}]}`),
+				0o600,
+			))
+			return exec.NewRunResult(0, "", ""), nil
+		})
+
+		p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{
+			"CUSTOM_SITE_NAME": "ok-site",
+		})
+		p.path = paramFile
+		p.mode = bicepparamMode
+		p.curPrincipal = &errCurrentPrincipal{}
+
+		valCtx, canceled, err := p.validateProvision(
+			t.Context(),
+			nil,
+			paramFile,
+			rawTemplate,
+			azure.ArmParameters{},
+			nil,
+			nil,
+			false,
+			true,
+		)
+		require.NoError(t, err)
+		require.False(t, canceled)
+		require.NotNil(t, valCtx)
+
+		envMap := envFromSlice(capturedSnapshotEnv)
+		require.Equal(t, "ok-site", envMap["CUSTOM_SITE_NAME"])
+		_, hasPrincipal := envMap[environment.PrincipalIdEnvVarName]
+		require.False(t, hasPrincipal)
 	})
 }
 

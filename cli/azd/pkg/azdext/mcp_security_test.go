@@ -67,6 +67,7 @@ func TestMCPSecurityCheckURL_BlocksPrivateIPs(t *testing.T) {
 
 func TestMCPSecurityCheckURL_AllowsPublicURLs(t *testing.T) {
 	policy := NewMCPSecurityPolicy().BlockPrivateNetworks().BlockMetadataEndpoints()
+	policy.lookupHost = stubLookupHost
 
 	allowed := []string{
 		"https://api.github.com/repos",
@@ -83,6 +84,7 @@ func TestMCPSecurityCheckURL_AllowsPublicURLs(t *testing.T) {
 
 func TestMCPSecurityCheckURL_EnforcesHTTPS(t *testing.T) {
 	policy := NewMCPSecurityPolicy().RequireHTTPS()
+	policy.lookupHost = stubLookupHost
 
 	// HTTP to external host should be blocked.
 	if err := policy.CheckURL("http://example.com/api"); err == nil {
@@ -265,6 +267,7 @@ func TestMCPSecurityCheckURL_BlocksExoticSchemes(t *testing.T) {
 
 	// Even without requireHTTPS, exotic schemes must be blocked.
 	permissive := NewMCPSecurityPolicy()
+	permissive.lookupHost = stubLookupHost
 	for _, tc := range blocked[:3] { // ftp, gopher, file
 		if err := permissive.CheckURL(tc.url); err == nil {
 			t.Errorf("expected CheckURL (no requireHTTPS) to block %s (%s)", tc.url, tc.desc)
@@ -282,6 +285,7 @@ func TestMCPSecurityCheckURL_BlocksExoticSchemes(t *testing.T) {
 
 func TestMCPSecurityDefaultPolicy(t *testing.T) {
 	policy := DefaultMCPSecurityPolicy()
+	policy.lookupHost = stubLookupHost
 
 	// Should block metadata endpoints.
 	if err := policy.CheckURL("http://169.254.169.254/latest/meta-data/"); err == nil {
@@ -359,7 +363,7 @@ func TestSSRFSafeRedirect_HTTPToHTTPAllowed(t *testing.T) {
 		URL: &url.URL{Scheme: "http", Host: "example.com", Path: "/other"},
 	}
 
-	err := SSRFSafeRedirect(req, via)
+	err := ssrfSafeRedirect(req, via, stubLookupHost)
 	if err != nil {
 		t.Errorf("HTTP → HTTP redirect should be allowed, got: %v", err)
 	}

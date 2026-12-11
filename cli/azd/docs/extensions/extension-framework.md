@@ -1042,6 +1042,16 @@ callback is sent.
 See [Infrastructure generation](extension-sdk-reference.md#infrastructure-generation-beta)
 for the SDK interface and host/version requirements.
 
+##### Add Providers (`add-provider`, beta)
+
+Declare `add-provider` in `extension.yaml` to advertise add items through
+`AddProviderService.Stream` in the `v1beta` contract. No `providers` entry is
+required. The protocol is available in beta, but `azd add` does not route to
+extension providers yet.
+
+See [Add providers](extension-sdk-reference.md#add-providers-beta) for Go
+registration examples.
+
 ##### Model Context Protocol Server (`mcp-server`)
 
 > Extensions must declare the `mcp-server` capability in their `extension.yaml` file.
@@ -1199,6 +1209,7 @@ Extensions can declare the following capabilities in their manifest:
 - **`framework-service-provider`**: Provide custom language frameworks and build systems
 - **`provisioning-provider`**: Provide a custom infrastructure provisioning experience (alternative to Bicep / Terraform)
 - **`infra-generation-provider` (beta)**: Write infrastructure sources and return a replacement infrastructure entry for azd to validate and save
+- **`add-provider` (beta)**: Advertise extension-provided add items over the beta protocol
 - **`validation-provider`**: Contribute validation checks to azd's provision validation and future validation pipelines
 - **`metadata`**: Provide comprehensive metadata about commands and configuration schemas
 

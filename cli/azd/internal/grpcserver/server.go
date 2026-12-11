@@ -51,6 +51,7 @@ type Server struct {
 	validationService      azdext.ValidationServiceServer
 	telemetryService       azdext.TelemetryServiceServer
 	infraGenerationService v1beta.InfraGenerationServiceServer
+	addProviderRegistry    *AddProviderRegistry
 	betaServiceOverrides   map[BetaService]any
 }
 

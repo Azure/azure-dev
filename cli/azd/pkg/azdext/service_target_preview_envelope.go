@@ -36,16 +36,8 @@ func (ops *ServiceTargetPreviewEnvelope) SetRequestId(ctx context.Context, msg *
 }
 
 func (ops *ServiceTargetPreviewEnvelope) GetError(msg *v1beta.ServiceTargetMessage) error {
-	if msg.Error == nil {
-		return nil
-	}
-
-	stableError := &ExtensionError{}
-	if err := transcodeServiceTargetMessage(msg.Error, stableError); err != nil {
-		return err
-	}
-
-	return UnwrapError(stableError)
+	// Passing an empty operation, just to remain compatible with how this code used to work.
+	return decodeBetaExtensionError(msg.Error, "")
 }
 
 func (ops *ServiceTargetPreviewEnvelope) SetError(msg *v1beta.ServiceTargetMessage, err error) {

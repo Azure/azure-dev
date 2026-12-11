@@ -6,6 +6,7 @@ package azdext
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	surveyterm "github.com/AlecAivazis/survey/v2/terminal"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -449,6 +450,22 @@ func authLocalErrorCode(st *status.Status) string {
 	// generic "auth_failed" label. Extensions that need per-AAD-code granularity can read the
 	// raw reason directly from the gRPC ErrorInfo via AuthErrorReason.
 	return "auth_failed"
+}
+
+// decodeBetaExtensionError converts a beta wire error to a Go error.
+// operation adds context only if the wire conversion fails.
+func decodeBetaExtensionError(wire *v1beta.ExtensionError, operation string) error {
+	if wire == nil {
+		return nil
+	}
+	stable := &ExtensionError{}
+	if err := transcodeServiceTargetMessage(wire, stable); err != nil {
+		if operation == "" {
+			return err
+		}
+		return fmt.Errorf("decoding %s error: %w", operation, err)
+	}
+	return UnwrapError(stable)
 }
 
 // UnwrapError converts an ExtensionError proto back to a typed Go error.

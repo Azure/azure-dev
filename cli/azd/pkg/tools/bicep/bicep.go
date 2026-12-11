@@ -583,6 +583,20 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 
 	snapshotFile := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
+	if opts.Mode == "validate" {
+		// Validate mode reads the baseline adjacent to its input instead of
+		// generating one. Copy the original baseline beside the temporary input
+		// so validation checks the same baseline without modifying the user's file.
+		originalSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
+		baseline, readErr := os.ReadFile(originalSnapshot)
+		if readErr == nil {
+			if writeErr := os.WriteFile(snapshotFile, baseline, 0o600); writeErr != nil {
+				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", writeErr)
+			}
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
+		}
+	}
 	defer func() {
 		if err := os.Remove(snapshotFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)

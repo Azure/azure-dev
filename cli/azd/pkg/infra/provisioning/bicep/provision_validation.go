@@ -441,7 +441,7 @@ func (l *provisionValidator) validate(
 			// validation is advisory, so skip it when overrides and secure params
 			// coincide rather than writing secrets to disk or validating wrong values.
 			for name, definition := range parsedTemplate.Parameters {
-				if definition.Type != "secureString" && definition.Type != "secureObject" {
+				if !azure.IsSecuredARMType(definition.Type) {
 					continue
 				}
 				if param, exists := armParameters[name]; exists && (param.Value != nil || param.KeyVaultReference != nil) {
@@ -580,7 +580,11 @@ func bicepParamUsingPath(paramFile string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", paramFile, err)
 	}
-	for _, line := range strings.Split(string(content), "\n") {
+
+	// Ignore comments without changing quoted strings. A line-based search alone
+	// can mistake a commented-out declaration for the active `using` statement.
+	commentFreeContent := stripBicepComments(string(content))
+	for _, line := range strings.Split(commentFreeContent, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "using ") {
 			continue
@@ -598,6 +602,75 @@ func bicepParamUsingPath(paramFile string) (string, error) {
 		return "", fmt.Errorf("invalid using declaration in %s", paramFile)
 	}
 	return "", fmt.Errorf("no using declaration found in %s", paramFile)
+}
+
+// stripBicepComments removes line and block comments while preserving strings
+// and line boundaries, so declarations inside comments cannot be interpreted.
+func stripBicepComments(source string) string {
+	const (
+		normal = iota
+		singleQuoted
+		doubleQuoted
+		lineComment
+		blockComment
+	)
+	state := normal
+	var out strings.Builder
+	out.Grow(len(source))
+	for i := 0; i < len(source); i++ {
+		ch := source[i]
+		next := byte(0)
+		if i+1 < len(source) {
+			next = source[i+1]
+		}
+		switch state {
+		case normal:
+			switch {
+			case ch == '\'':
+				state = singleQuoted
+				out.WriteByte(ch)
+			case ch == '"':
+				state = doubleQuoted
+				out.WriteByte(ch)
+			case ch == '/' && next == '/':
+				state = lineComment
+				i++
+				out.WriteString("  ")
+			case ch == '/' && next == '*':
+				state = blockComment
+				i++
+				out.WriteString("  ")
+			default:
+				out.WriteByte(ch)
+			}
+		case singleQuoted, doubleQuoted:
+			out.WriteByte(ch)
+			if ch == '\\' && i+1 < len(source) {
+				i++
+				out.WriteByte(source[i])
+			} else if (state == singleQuoted && ch == '\'') || (state == doubleQuoted && ch == '"') {
+				state = normal
+			}
+		case lineComment:
+			if ch == '\n' {
+				out.WriteByte(ch)
+				state = normal
+			} else {
+				out.WriteByte(' ')
+			}
+		case blockComment:
+			if ch == '*' && next == '/' {
+				out.WriteString("  ")
+				i++
+				state = normal
+			} else if ch == '\n' {
+				out.WriteByte(ch)
+			} else {
+				out.WriteByte(' ')
+			}
+		}
+	}
+	return out.String()
 }
 
 // generateBicepParam produces a .bicepparam file content string from the given ARM parameters
@@ -641,8 +714,8 @@ func toBicepValue(v any) string {
 
 	switch val := v.(type) {
 	case string:
-		// Bicep strings use single quotes; escape embedded single quotes by doubling them.
-		escaped := strings.ReplaceAll(val, "'", "''")
+		// Bicep strings use single quotes; escape quotes and interpolation markers with backslashes.
+		escaped := escapeBicepString(val)
 		return fmt.Sprintf("'%s'", escaped)
 	case bool:
 		if val {
@@ -678,7 +751,7 @@ func toBicepValue(v any) string {
 		}
 		entries := make([]string, 0, len(val))
 		for _, k := range slices.Sorted(maps.Keys(val)) {
-			entries = append(entries, fmt.Sprintf("  %s: %s", k, toBicepValue(val[k])))
+			entries = append(entries, fmt.Sprintf("  %s: %s", bicepObjectKey(k), toBicepValue(val[k])))
 		}
 		return fmt.Sprintf("{\n%s\n}", strings.Join(entries, "\n"))
 	default:
@@ -689,6 +762,32 @@ func toBicepValue(v any) string {
 		}
 		return string(b)
 	}
+}
+
+// bicepObjectKey emits a bare identifier when valid, otherwise a quoted string key.
+func bicepObjectKey(key string) string {
+	if key == "" || !((key[0] >= 'a' && key[0] <= 'z') || (key[0] >= 'A' && key[0] <= 'Z') || key[0] == '_') {
+		return toBicepValue(key)
+	}
+	for i := 1; i < len(key); i++ {
+		ch := key[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			return toBicepValue(key)
+		}
+	}
+	return key
+}
+
+// escapeBicepString escapes characters with special meaning in Bicep string literals.
+func escapeBicepString(value string) string {
+	return strings.NewReplacer(
+		"\\", "\\\\",
+		"'", "\\'",
+		"\n", "\\n",
+		"\r", "\\r",
+		"\t", "\\t",
+		"${", "\\${",
+	).Replace(value)
 }
 
 // resourcesProperties contains derived properties from analyzing the collected validation resources.

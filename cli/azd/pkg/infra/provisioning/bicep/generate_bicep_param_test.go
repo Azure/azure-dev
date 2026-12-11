@@ -4,6 +4,8 @@
 package bicep
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
@@ -131,7 +133,7 @@ func TestGenerateBicepParam_StringWithSingleQuotes(t *testing.T) {
 
 	result := generateBicepParam("main.bicep", params)
 
-	expected := "using 'main.bicep'\n\nparam message = 'it''s a test'\n"
+	expected := "using 'main.bicep'\n\nparam message = 'it\\'s a test'\n"
 	require.Equal(t, expected, result)
 }
 
@@ -151,4 +153,28 @@ func TestGenerateBicepParam_NilParams(t *testing.T) {
 
 	expected := "using 'main.bicep'\n"
 	require.Equal(t, expected, result)
+}
+
+func TestGenerateBicepParam_EscapesStringsAndObjectKeys(t *testing.T) {
+	params := azure.ArmParameters{
+		"metadata": {Value: map[string]any{
+			"cost-center": "it's ${environment} \\ shared\nline",
+			"simple_key":  "plain",
+		}},
+	}
+
+	result := generateBicepParam("main.bicep", params)
+	require.Contains(t, result, "'cost-center': 'it\\'s \\${environment} \\\\ shared\\nline'")
+	require.Contains(t, result, "simple_key: 'plain'")
+}
+
+func TestBicepParamUsingPath_IgnoresCommentedDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	content := "/*\nusing './old-block.bicep'\n*/\n// using './old-line.bicep'\nusing './main.bicep'\nparam name = 'https://example.test/*not-comment*/'\n"
+	require.NoError(t, os.WriteFile(paramFile, []byte(content), 0o600))
+
+	got, err := bicepParamUsingPath(paramFile)
+	require.NoError(t, err)
+	require.Equal(t, "./main.bicep", got)
 }

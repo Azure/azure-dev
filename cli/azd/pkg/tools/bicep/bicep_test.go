@@ -493,6 +493,36 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr), "snapshot file should have been removed")
 }
 
+func TestSnapshot_ValidateModeCopiesExistingBaseline(t *testing.T) {
+	writeFakeBicep(t)
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+	baselineFile := filepath.Join(dir, "main.snapshot.json")
+	baseline := []byte(`{"baseline":"expected"}`)
+	require.NoError(t, os.WriteFile(baselineFile, baseline, 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		require.Contains(t, args.Args, "validate")
+		temporaryBaseline := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		copied, err := os.ReadFile(temporaryBaseline)
+		require.NoError(t, err)
+		require.Equal(t, baseline, copied, "validate mode must receive the original baseline beside its temporary input")
+		return exec.NewRunResult(0, "", ""), nil
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithMode("validate"))
+	require.NoError(t, err)
+	require.Equal(t, baseline, data)
+	original, err := os.ReadFile(baselineFile)
+	require.NoError(t, err)
+	require.Equal(t, baseline, original, "validate mode must not modify the original baseline")
+}
+
 func TestSnapshot_PreservesExistingBaseline(t *testing.T) {
 	writeFakeBicep(t)
 	dir := t.TempDir()

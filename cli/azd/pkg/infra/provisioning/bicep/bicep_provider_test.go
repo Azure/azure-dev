@@ -3474,6 +3474,30 @@ func (e *errCurrentPrincipal) CurrentPrincipalType(_ context.Context) (provision
 	return provisioning.UserType, nil
 }
 
+func TestProvisionValidationSkipsLowercaseSecureOverrides(t *testing.T) {
+	for _, secureType := range []string{"securestring", "secureobject"} {
+		t.Run(secureType, func(t *testing.T) {
+			mockContext := mocks.NewMockContext(t.Context())
+
+			dir := t.TempDir()
+			paramFile := filepath.Join(dir, "main.bicepparam")
+			require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
+			raw := azure.RawArmTemplate(fmt.Sprintf(
+				`{"$schema":"x","contentVersion":"1.0","parameters":{"secret":{"type":%q}},"resources":[{"type":"Microsoft.Resources/deployments","name":"x","apiVersion":"2020-10-01"}]}`,
+				secureType,
+			))
+			validator := newProvisionValidator(paramFile, nil, nil, "", []string{
+				`BICEP_PARAMETERS_OVERRIDES={"secret":"sensitive-value"}`,
+			})
+			_, results, err := validator.validate(t.Context(), mockContext.Console, raw, azure.ArmParameters{
+				"secret": {Value: "sensitive-value"},
+			})
+			require.NoError(t, err)
+			require.Nil(t, results, "validation must skip rather than write secure override values to disk")
+		})
+	}
+}
+
 // TestRunLocalProvisionValidation_BicepparamEnv verifies that local provision validation passes
 // azd environment variables (and AZURE_PRINCIPAL_ID when unset) to `bicep snapshot` for
 // .bicepparam files, matching `bicep build-params` so readEnvironmentVariable() expressions

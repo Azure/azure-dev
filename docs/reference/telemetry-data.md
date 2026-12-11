@@ -21,7 +21,7 @@ azd has two telemetry reference pages with distinct roles:
 
 Where event or field information overlaps, the telemetry schema is authoritative. Its definitions come from
 `cli/azd/internal/tracing/events` and `cli/azd/internal/tracing/fields`. Update the schema first when you add or
-change an event or field, then update this page if the change affects how data is consumed.
+change an event or field, then update this page so both pages stay in sync.
 
 ## Data Shape
 

@@ -1,8 +1,8 @@
 # Feature Status
 
-Current maturity status of Azure Developer CLI features. This page is the source of truth for feature stages. See [Feature Stages](../concepts/feature-stages.md) for what each stage means and how features graduate.
+Current maturity stage for each Azure Developer CLI feature. This page owns the current status inventory; [Feature Stages](../concepts/feature-stages.md) owns stage definitions and graduation criteria.
 
-Every feature was first evaluated and assigned a stage as of azd `1.21.1`. Update this table when a feature changes stage.
+The initial feature-stage assessment was made for azd `1.21.1`. Later-added entries and contract graduations reflect their own release milestones. Update this table when a feature changes stage.
 
 ## Commands
 

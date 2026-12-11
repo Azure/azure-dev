@@ -30,6 +30,10 @@ in the exported resource. This does not remove declared span attributes or first
 attributes. The trace-file JSON is useful for inspecting this policy, but it is an exporter-specific representation and
 is not byte-identical to the Application Insights payload.
 
+These diagnostic exporters require telemetry initialization. If `AZURE_DEV_COLLECT_TELEMETRY=no`, azd does not
+configure either exporter, so these options produce no trace output. Leaving telemetry enabled also permits normal
+Application Insights upload; use the diagnostic options only when that collection is appropriate.
+
 ### Write to file
 
 ```bash

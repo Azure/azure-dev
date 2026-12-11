@@ -12,7 +12,7 @@ Summary of commonly used environment variables that configure Azure Developer CL
 
 | Variable | Description |
 |---|---|
-| `AZD_ALPHA_ENABLE_<NAME>` | Enable a specific alpha feature |
+| `AZD_ALPHA_ENABLE_<NAME>` | Enable a specific alpha feature; uppercase its ID and replace dots with underscores (for example, `aks.helm` becomes `AZD_ALPHA_ENABLE_AKS_HELM`) |
 
 ## Configuration
 
@@ -28,6 +28,7 @@ Summary of commonly used environment variables that configure Azure Developer CL
 
 | Variable | Description |
 |---|---|
+| `AZD_PLATFORM_TYPE` | Process-environment fallback used only when neither `azure.yaml` nor user config supplies a `platform` section. Supports `devcenter` or `default`; unsupported values warn and fall back to `default`. |
 | `AZD_DEMO_MODE` | When set, hides PII (e.g., subscription IDs) in output |
 | `AZD_FORCE_TTY` | Force terminal detection mode (`true` forces TTY mode, `false` forces non-TTY mode) |
 | `AZD_IN_CLOUDSHELL` | Indicates azd is running in Azure Cloud Shell |

@@ -53,8 +53,8 @@ OpenTelemetry span name or event name.
 ## Fields
 
 Core fields are defined in `cli/azd/internal/tracing/fields/fields.go`. Each field has classification
-and purpose metadata used by the data pipeline. First-party extension usage
-fields are declared separately in `cli/azd/extensions/telemetry/fields.go` and are documented under
+and purpose metadata used by the data pipeline. First-party extension `ext.*` usage fields are declared in
+`cli/azd/extensions/telemetry/fields.go` (not in the core fields directory) and are documented under
 [Extension-contributed usage attributes](#extension-contributed-usage-attributes).
 
 ### Application-Level (Resource Attributes)

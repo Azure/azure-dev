@@ -75,7 +75,7 @@ Replace `main.go` with the SDK-helper entry point:
 package main
 
 import (
-    "github.com/azure/azure-dev/cli/azd/extensions/contoso.azd.tagger/internal/cmd"
+    "contoso.azd.tagger/internal/cmd"
     "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
@@ -432,18 +432,30 @@ func handlePostProvision(ctx context.Context, args *azdext.ProjectEventArgs) err
     logger := azdext.NewLogger("tagger.postprovision")
     logger.Info("auto-tagging resources after provision", "project", args.Project.Name)
 
-    client := args.Client // The host provides access to the azd gRPC client
+    ctx = azdext.WithAccessToken(ctx)
+    client, err := azdext.NewAzdClient()
+    if err != nil {
+        return fmt.Errorf("creating azd client: %w", err)
+    }
+    defer client.Close()
 
-    // Read environment values
-    envResp, err := client.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{})
+    current, err := client.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
     if err != nil {
         logger.Warn("could not read environment", "error", err)
         return nil // Non-fatal: don't block provisioning
     }
 
+    envResp, err := client.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
+        Name: current.GetEnvironment().GetName(),
+    })
+    if err != nil {
+        logger.Warn("could not read environment values", "error", err)
+        return nil // Non-fatal: don't block provisioning
+    }
+
     // Apply standard tags to all resources
-    for key, value := range envResp.Values {
-        logger.Debug("found env value", "key", key, "value", value)
+    for _, value := range envResp.GetKeyValues() {
+        logger.Debug("found environment key", "key", value.GetKey())
     }
 
     logger.Info("auto-tagging complete")
@@ -454,8 +466,8 @@ func handlePostProvision(ctx context.Context, args *azdext.ProjectEventArgs) err
 **Key patterns demonstrated:**
 
 - `NewListenCommand` + configure callback for clean lifecycle registration.
-- Project event handlers receive `ProjectEventArgs` with access to the project
-  metadata and gRPC client.
+- Project event handlers receive project metadata in `ProjectEventArgs`; create
+  an azd gRPC client with `azdext.NewAzdClient` when the handler needs host APIs.
 - Non-fatal error handling — the handler logs warnings but doesn't block the
   parent azd workflow.
 
@@ -469,7 +481,7 @@ Your final `main.go`:
 package main
 
 import (
-    "github.com/azure/azure-dev/cli/azd/extensions/contoso.azd.tagger/internal/cmd"
+    "contoso.azd.tagger/internal/cmd"
     "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 

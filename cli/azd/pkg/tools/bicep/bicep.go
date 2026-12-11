@@ -607,46 +607,18 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	return data, nil
 }
 
-// hasBicepParameterOverrides reports whether the environment includes a non-empty
-// BICEP_PARAMETERS_OVERRIDES value. Its contents are treated as potentially secret.
-func hasBicepParameterOverrides(env []string) bool {
-	// Explicit environment entries are appended to the inherited process
-	// environment by the command runner, so the last matching entry wins.
-	for i := len(env) - 1; i >= 0; i-- {
-		key, value, ok := strings.Cut(env[i], "=")
-		if ok && isBicepParameterOverridesKey(key) {
-			return strings.TrimSpace(value) != ""
-		}
-	}
-
-	// A nil or empty env still inherits the current process environment.
-	value, ok := os.LookupEnv("BICEP_PARAMETERS_OVERRIDES")
-	return ok && strings.TrimSpace(value) != ""
-}
-
-func isBicepParameterOverridesKey(key string) bool {
-	// Windows environment variable names are case-insensitive; Unix names are not.
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(key, "BICEP_PARAMETERS_OVERRIDES")
-	}
-	return key == "BICEP_PARAMETERS_OVERRIDES"
-}
-
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {
 	runArgs := exec.NewRunArgs(cli.path, args...)
 	if env != nil {
 		runArgs = runArgs.WithEnv(env)
 	}
 
-	if hasBicepParameterOverrides(env) {
-		// Compiler diagnostics can include literal parameter values, so stderr is
-		// not safe to log when parameter overrides may contain secrets.
-		runArgs = runArgs.WithDebugLogging(false)
-	} else if env != nil {
-		// Without parameter overrides, preserve stderr diagnostics while
-		// suppressing stdout and environment values.
-		runArgs = runArgs.WithDebugStderrOnly()
-	}
+	// Bicep diagnostics can include literal values resolved from any inherited
+	// environment variable (for example, readEnvironmentVariable type errors).
+	// There is no reliable way to distinguish secrets in compiler output, so
+	// never write Bicep command output to debug logs. RunResult still retains
+	// stdout and stderr for normal error handling and diagnostics.
+	runArgs = runArgs.WithDebugLogging(false)
 
 	return cli.runner.Run(ctx, runArgs)
 }

@@ -1983,6 +1983,11 @@ When the sample project is already present with its `azure.yaml`, run
 `azd ai agent init` from the project directory to reuse the existing azd
 configuration before provisioning and deployment.
 
+Run init from a project root containing `azure.yaml` or `azure.yml`, or from a
+directory outside any existing project. Init refuses to run in a subdirectory
+of a parent project. Without a local project, `--no-prompt` requires an explicit
+template, source directory, or agent-defining input.
+
 The sample `azure.yaml` contains both services and references the target by its
 service name:
 

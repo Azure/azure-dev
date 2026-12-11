@@ -43,10 +43,7 @@ type projectAgentDetection struct {
 // detectProjectAgentServices returns the agent services the azd host reports for
 // the current project, sorted by service name so output is deterministic.
 //
-// Project discovery is left to the host: it resolves the manifest by walking up
-// from the working directory and accepts both azure.yaml and azure.yml, so this
-// sees exactly the manifest every other azd command does, including when init
-// runs from a subdirectory of the project.
+// Init only considers a manifest in the selected directory, never an ancestor.
 //
 // The agent definition is carried directly on the service entry or through an
 // explicit root $ref.
@@ -58,7 +55,7 @@ func detectProjectAgentServices(
 	ctx context.Context,
 	azdClient *azdext.AzdClient,
 ) (projectAgentDetection, error) {
-	projectResponse, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	projectResponse, err := getInitProject(ctx, azdClient)
 	if err != nil {
 		return projectAgentDetection{}, nil
 	}

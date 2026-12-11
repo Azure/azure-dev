@@ -1872,8 +1872,12 @@ func folderDisplayForSubdir(dir string) string {
 }
 
 func projectManifestExists(dir string) bool {
-	return fileExists(filepath.Join(dir, "azure.yaml")) ||
-		fileExists(filepath.Join(dir, "azure.yml"))
+	for _, name := range []string{"azure.yaml", "azure.yml"} {
+		if info, err := fs.Stat(os.DirFS(dir), name); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // stageAzureYamlTemplate produces a local directory that azd-core can adopt as a

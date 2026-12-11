@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"azure.ai.projects/synthesis"
@@ -29,6 +31,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // validFoundryAzureYAML returns an azure.yaml payload exercising the
@@ -56,6 +60,84 @@ services:
         docker:
           path: src/my-agent
 `
+
+type missingEjectEnvironmentServer struct {
+	azdext.UnimplementedEnvironmentServiceServer
+	err          error
+	currentCalls atomic.Int32
+	getCalls     atomic.Int32
+}
+
+func (s *missingEjectEnvironmentServer) GetCurrent(
+	context.Context, *azdext.EmptyRequest,
+) (*azdext.EnvironmentResponse, error) {
+	s.currentCalls.Add(1)
+	return nil, s.err
+}
+
+func (s *missingEjectEnvironmentServer) Get(
+	context.Context, *azdext.GetEnvironmentRequest,
+) (*azdext.EnvironmentResponse, error) {
+	s.getCalls.Add(1)
+	return nil, s.err
+}
+
+func TestStandaloneInfraEjectWithoutDefaultEnvironment(t *testing.T) {
+	for _, provider := range []string{"bicep", "terraform"} {
+		for _, manifestName := range []string{"azure.yaml", "azure.yml"} {
+			for _, test := range []struct {
+				name, selected string
+				err            error
+				wantSuccess    bool
+			}{
+				{"missing default", "", status.Error(codes.Unknown, "default environment not found"), true},
+				{"missing explicit", "dev", status.Error(codes.Unknown, "default environment not found"), false},
+				{"other unknown", "", status.Error(codes.Unknown, "environment unavailable"), false},
+				{"different status", "", status.Error(codes.PermissionDenied, "default environment not found"), false},
+			} {
+				t.Run(provider+"/"+manifestName+"/"+test.name, func(t *testing.T) {
+					clearPreviewProcess(t)
+					t.Setenv("AZD_EXEC_PROJECT_DIR", "")
+					t.Setenv("AZD_ENVIRONMENT", test.selected)
+					root := t.TempDir()
+					t.Chdir(root)
+					manifest := []byte("name: test\nservices:\n  ai-project:\n    host: azure.ai.project\n")
+					path := filepath.Join(root, manifestName)
+					require.NoError(t, os.WriteFile(path, manifest, 0o600))
+					env := &missingEjectEnvironmentServer{err: test.err}
+					t.Setenv("AZD_SERVER", newTestAzdServer(t, env, nil))
+					_, err := executeRoot(t, "init", "--infra="+provider, "--no-prompt")
+					if test.selected == "" {
+						require.EqualValues(t, 1, env.currentCalls.Load())
+						require.Zero(t, env.getCalls.Load())
+					} else {
+						require.Zero(t, env.currentCalls.Load())
+						require.EqualValues(t, 1, env.getCalls.Load())
+					}
+					require.NoDirExists(t, filepath.Join(root, ".azure"))
+					if !test.wantSuccess {
+						require.ErrorContains(t, err, "read active azd environment for infrastructure eject")
+						require.Equal(t, status.Code(test.err), status.Code(err))
+						after, readErr := os.ReadFile(path)
+						require.NoError(t, readErr)
+						require.Equal(t, manifest, after)
+						require.NoDirExists(t, filepath.Join(root, "infra"))
+						return
+					}
+					require.NoError(t, err)
+					file := "main.bicep"
+					if provider == "terraform" {
+						file = "main.tf"
+					}
+					require.FileExists(t, filepath.Join(root, "infra", file))
+					if manifestName == "azure.yml" {
+						require.NoFileExists(t, filepath.Join(root, "azure.yaml"))
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestEjectInfra_RefusesWhenAzureYamlMissing(t *testing.T) {
 	t.Parallel()
@@ -2877,7 +2959,7 @@ func TestParseInfraProvider(t *testing.T) {
 	}
 }
 
-func TestEjectInfraAfterInit_ResolvesParentProject(t *testing.T) {
+func TestEjectInfraAfterInit_IgnoresParentProject(t *testing.T) {
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
 	projectRoot := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "azure.yaml"), []byte(`name: test
@@ -2893,7 +2975,7 @@ services:
 		require.NoError(t, ejectInfraAfterInit(t.Context(), "bicep"))
 	})
 
-	assert.FileExists(t, filepath.Join(projectRoot, "infra", "main.bicep"))
+	assert.NoDirExists(t, filepath.Join(projectRoot, "infra"))
 	assert.NoDirExists(t, filepath.Join(nestedDir, "infra"))
 }
 
@@ -3065,9 +3147,9 @@ func TestEjectInfraAfterInit_RegistryDefaultGroupWithoutDotenvName(t *testing.T)
 	}
 }
 
-func TestInitInfra_StandaloneEjectResolvesParentProject(t *testing.T) {
+func TestInitInfra_NoPromptIgnoresParentProject(t *testing.T) {
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
-	projectRoot := t.TempDir()
+	projectRoot := resolvedTempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "azure.yaml"), []byte(`name: test
 services:
   ai-project:
@@ -3084,7 +3166,7 @@ services:
 		&testWorkflowServiceServer{},
 	))
 
-	cmd := newInitCommand(&azdext.ExtensionContext{})
+	cmd := newInitCommand(&azdext.ExtensionContext{NoPrompt: true})
 	cmd.SetArgs([]string{"--infra"})
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
@@ -3094,8 +3176,11 @@ services:
 		execErr = cmd.Execute()
 	})
 
-	require.NoError(t, execErr)
-	assert.FileExists(t, filepath.Join(projectRoot, "infra", "main.bicep"))
+	local, ok := errors.AsType[*azdext.LocalError](execErr)
+	require.True(t, ok)
+	require.Contains(t, local.Message, "cannot initialize in a subdirectory")
+	require.Contains(t, local.Suggestion, fmt.Sprintf("%q", projectRoot))
+	assert.NoDirExists(t, filepath.Join(projectRoot, "infra"))
 	assert.NoDirExists(t, filepath.Join(nestedDir, "infra"))
 }
 

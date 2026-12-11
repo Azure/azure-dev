@@ -81,9 +81,8 @@ func runInitManaged(
 	// --model-deployment, --model) instead of prompting.
 	settings := project.DefaultPromptAgentSettings()
 
-	// Decide where the project lives and where the agent definition goes within
-	// it. Project().Get resolves a parent project when init runs in a subfolder.
-	projectResponse, projectErr := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	// Decide where the project lives and where the agent definition goes within it.
+	projectResponse, projectErr := getInitProject(ctx, azdClient)
 	folderName := sanitizeAgentName(agentName)
 	if folderName == "" || folderName == "." || folderName == ".." || strings.ContainsAny(folderName, `/\`) {
 		return exterrors.Validation(
@@ -264,15 +263,14 @@ func promptProjectLayout(
 	if err != nil {
 		return false, "", "", "", fmt.Errorf("resolving project root: %w", err)
 	}
-	relativeCwd, err := filepath.Rel(projectRoot, cwd)
-	if err != nil || relativeCwd == ".." || strings.HasPrefix(relativeCwd, ".."+string(filepath.Separator)) {
+	if !sameInitSourceDirectory(projectRoot, cwd) {
 		return false, "", "", "", exterrors.Validation(
 			exterrors.CodeInvalidParameter,
 			"current directory is outside the resolved azd project",
-			"run the command from the project directory or one of its subdirectories",
+			"run the command from the project directory",
 		)
 	}
-	serviceRelPath := filepath.ToSlash(filepath.Join(relativeCwd, folderName))
+	serviceRelPath := filepath.ToSlash(folderName)
 	serviceSourceDir := filepath.Join(projectRoot, filepath.FromSlash(serviceRelPath))
 	return true, ".", serviceRelPath, serviceSourceDir, nil
 }

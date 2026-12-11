@@ -78,7 +78,7 @@ func validateExplicitInitSource(
 		return err
 	}
 
-	response, projectErr := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	response, projectErr := getInitProject(ctx, azdClient)
 	if projectErr != nil || response.GetProject() == nil {
 		if legacyPath != "" {
 			return legacyInitSourceError(legacyPath)

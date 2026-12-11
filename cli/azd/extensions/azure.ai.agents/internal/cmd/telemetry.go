@@ -54,6 +54,13 @@ func newAgentContextReporter() *agentContextReporter {
 }
 
 func (r *agentContextReporter) reportProject(ctx context.Context, operation string) {
+	if operation == "init" {
+		// A successful early exit (for example, declining debugger attachment)
+		// does not imply that init created a project in the current directory.
+		if _, err := initProjectRoot(); err != nil {
+			return
+		}
+	}
 	azdClient, err := azdext.NewAzdClient()
 	if err != nil {
 		log.Printf("telemetry: failed to create azd client: %v", err)
@@ -61,7 +68,12 @@ func (r *agentContextReporter) reportProject(ctx context.Context, operation stri
 	}
 	defer azdClient.Close()
 
-	projectResponse, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	var projectResponse *azdext.GetProjectResponse
+	if operation == "init" {
+		projectResponse, err = getInitProject(ctx, azdClient)
+	} else {
+		projectResponse, err = azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	}
 	if err != nil || projectResponse.GetProject() == nil {
 		return
 	}

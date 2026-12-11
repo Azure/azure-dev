@@ -704,6 +704,10 @@ Use 'azd ai agent add <name> --file <path>' to add one file-backed Agent
 service to the current project. Use --template / -t to adopt an azure.yaml
 project document as the project manifest.
 
+Run init from an existing project root or outside any parent azd project.
+Without a project in the current directory, --no-prompt requires an explicit
+template, source, or agent input.
+
 ` + initACRHelp + `Azure.yaml projects:
 When -t points at an azure.yaml project document that declares
 services with host: azure.ai.project / azure.ai.agent / ..., that azure.yaml
@@ -756,6 +760,9 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
     --image registry.example.com/agents/my-agent:v1 --registry-connection production-registry`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
+			if err := validateInitProjectLocation(); err != nil {
+				return err
+			}
 			ctx := withInitOperationContext(azdext.WithAccessToken(cmd.Context()), "", false)
 			ctx, timing := inittelemetry.NewContext(ctx)
 			defer func() {
@@ -843,8 +850,30 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 				}
 			}
 
+			if err := validateExplicitInitSourcePath(cmd, args, flags.src); err != nil {
+				return err
+			}
+
 			if len(flags.protocols) > 0 {
 				if _, err := selectExplicitHostedProtocols(flags.protocols, noticeWriter); err != nil {
+					return err
+				}
+			}
+			if flags.infra != "" {
+				if _, err := parseInfraProvider(flags.infra); err != nil {
+					return err
+				}
+			}
+			if flags.noPrompt && len(args) == 0 && flags.templatePointer == "" &&
+				!cmd.Flags().Changed("src") && !agentDefiningFlagsSet(flags, false) {
+				if _, err := initProjectRoot(); errors.Is(err, azdext.ErrProjectNotFound) {
+					return exterrors.Validation(
+						exterrors.CodeInvalidParameter,
+						"non-interactive initialization requires a project in the current directory or explicit inputs",
+						"run from the directory containing azure.yaml, or pass -t <azure.yaml>, --src <dir>, "+
+							"--deploy-mode <code|container>, --kind <prompt|prompt-voice>, or --image <image>",
+					)
+				} else if err != nil {
 					return err
 				}
 			}
@@ -988,7 +1017,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 			var projectResponse *azdext.GetProjectResponse
 			var projectErr error
 			if !userProvidedTemplate {
-				projectResponse, projectErr = azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+				projectResponse, projectErr = getInitProject(ctx, azdClient)
 				if projectErr == nil && projectResponse.GetProject() != nil {
 					if err := requireBYOAKSProjectFeature(projectResponse.GetProject(), noticeWriter); err != nil {
 						return err
@@ -1048,7 +1077,10 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 					return harnessErr
 				}
 				endValidation()
-				return runInitManaged(ctx, flags, azdClient, harness)
+				if err := runInitManaged(ctx, flags, azdClient, harness); err != nil {
+					return err
+				}
+				return ejectInfraAfterInit(ctx, infraProvider, azdClient)
 			}
 			if strings.TrimSpace(flags.instructions) != "" {
 				return promptOnlyInstructionsError()
@@ -1459,6 +1491,9 @@ func validateInitPreviewArgs(cmd *cobra.Command, args []string, flags initFlags)
 			}
 		}
 	}
+	if err := validateExplicitInitSourcePath(cmd, args, flags.src); err != nil {
+		return err
+	}
 	if flags.image != "" {
 		if err := validateImageFlag(flags.image, flags.deployMode); err != nil {
 			return err
@@ -1578,7 +1613,9 @@ func promptInitModeForVoice(
 	ctx context.Context, client *azdext.AzdClient, noPrompt, voiceSpecified bool,
 	voiceInputErr error,
 ) (string, error) {
-	mode, err := promptInitMode(ctx, client, noPrompt)
+	// The command's earlier validation permits this path only with an existing
+	// project or explicit input when no-prompt is set.
+	mode, err := promptInitMode(ctx, client, noPrompt, true)
 	if err != nil {
 		return "", err
 	}
@@ -1713,7 +1750,7 @@ func ensureProject(
 	azdClient *azdext.AzdClient,
 	targetDir string,
 ) (*azdext.ProjectConfig, error) {
-	projectResponse, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	projectResponse, err := getInitProject(ctx, azdClient)
 	if err != nil {
 		defer inittelemetry.Start(ctx, inittelemetry.ProjectScaffolding)()
 
@@ -2085,6 +2122,24 @@ func applyPositionalArg(arg string, flags *initFlags, cmd *cobra.Command) error 
 		flags.src = arg
 	}
 
+	return nil
+}
+
+func validateExplicitInitSourcePath(cmd *cobra.Command, args []string, src string) error {
+	if cmd.Flags().Changed("src") && strings.TrimSpace(src) == "" {
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"--src cannot be empty",
+			"pass a non-empty source directory path (for example, --src . or --src ./src), or omit --src",
+		)
+	}
+	if len(args) > 0 && strings.TrimSpace(args[0]) == "" {
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"positional path cannot be empty",
+			"pass a non-empty template or source directory path, or omit the empty argument",
+		)
+	}
 	return nil
 }
 

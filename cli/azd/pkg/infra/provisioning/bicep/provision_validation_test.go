@@ -36,6 +36,27 @@ func TestParameterTypeIsSecure(t *testing.T) {
 		{name: "plain type", definition: armTemplateParameterDef{Type: "string"}, resolved: true},
 		{name: "secure type", definition: armTemplateParameterDef{Type: "secureObject"}, secure: true, resolved: true},
 		{
+			name: "inline object with nested secure property",
+			definition: armTemplateParameterDef{Type: "object", Properties: map[string]json.RawMessage{
+				"credentials": json.RawMessage(`{"type":"secureString"}`),
+			}},
+			secure: true, resolved: true,
+		},
+		{
+			name:       "inline array with nested secure item",
+			definition: armTemplateParameterDef{Type: "array", Items: json.RawMessage(`{"type":"secureObject"}`)},
+			secure:     true, resolved: true,
+		},
+		{
+			name: "reserved property names are traversed",
+			definition: armTemplateParameterDef{Type: "object", Properties: map[string]json.RawMessage{
+				"metadata":    json.RawMessage(`{"type":"secureString"}`),
+				"description": json.RawMessage(`{"type":"secureObject"}`),
+				"type":        json.RawMessage(`{"type":"secureString"}`),
+			}},
+			secure: true, resolved: true,
+		},
+		{
 			name:       "non-secure user-defined object",
 			definition: armTemplateParameterDef{Ref: "#/definitions/AppSettings"},
 			resolved:   true,

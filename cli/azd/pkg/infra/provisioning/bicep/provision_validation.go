@@ -191,16 +191,27 @@ type armTemplateMemberOutput struct {
 // armTemplateParameterDef is the parser's own representation of an ARM template parameter definition.
 // This is intentionally separate from azure.ArmTemplateParameterDefinition to keep the parser self-contained.
 type armTemplateParameterDef struct {
-	Type          string                     `json:"type"`
-	Ref           string                     `json:"$ref,omitempty"`
-	DefaultValue  any                        `json:"defaultValue,omitempty"`
-	AllowedValues []any                      `json:"allowedValues,omitempty"`
-	MinValue      *int                       `json:"minValue,omitempty"`
-	MaxValue      *int                       `json:"maxValue,omitempty"`
-	MinLength     *int                       `json:"minLength,omitempty"`
-	MaxLength     *int                       `json:"maxLength,omitempty"`
-	Metadata      map[string]json.RawMessage `json:"metadata,omitempty"`
-	Description   string                     `json:"-"` // extracted from metadata
+	Type                 string                     `json:"type"`
+	Ref                  string                     `json:"$ref,omitempty"`
+	DefaultValue         any                        `json:"defaultValue,omitempty"`
+	AllowedValues        []any                      `json:"allowedValues,omitempty"`
+	MinValue             *int                       `json:"minValue,omitempty"`
+	MaxValue             *int                       `json:"maxValue,omitempty"`
+	MinLength            *int                       `json:"minLength,omitempty"`
+	MaxLength            *int                       `json:"maxLength,omitempty"`
+	Metadata             map[string]json.RawMessage `json:"metadata,omitempty"`
+	Description          string                     `json:"-"` // extracted from metadata
+	Properties           map[string]json.RawMessage `json:"properties,omitempty"`
+	PatternProperties    map[string]json.RawMessage `json:"patternProperties,omitempty"`
+	Items                json.RawMessage            `json:"items,omitempty"`
+	AdditionalProperties json.RawMessage            `json:"additionalProperties,omitempty"`
+	AllOf                []json.RawMessage          `json:"allOf,omitempty"`
+	AnyOf                []json.RawMessage          `json:"anyOf,omitempty"`
+	OneOf                []json.RawMessage          `json:"oneOf,omitempty"`
+	Not                  json.RawMessage            `json:"not,omitempty"`
+	If                   json.RawMessage            `json:"if,omitempty"`
+	Then                 json.RawMessage            `json:"then,omitempty"`
+	Else                 json.RawMessage            `json:"else,omitempty"`
 }
 
 // armTemplateOutputDef represents an output declaration in the ARM template.
@@ -588,15 +599,14 @@ func parameterTypeIsSecure(
 	definition armTemplateParameterDef,
 	definitions map[string]json.RawMessage,
 ) (secure bool, resolved bool) {
-	if definition.Type != "" {
-		return azure.IsSecuredARMType(definition.Type), true
-	}
-	if definition.Ref == "" {
+	if definition.Type == "" && definition.Ref == "" {
 		return false, false
 	}
-
-	refJSON := json.RawMessage(fmt.Sprintf(`{"$ref":%q}`, definition.Ref))
-	return schemaContainsSecureType(refJSON, definitions, map[string]bool{})
+	raw, err := json.Marshal(definition)
+	if err != nil {
+		return false, false
+	}
+	return schemaContainsSecureType(raw, definitions, map[string]bool{})
 }
 
 func schemaContainsSecureType(
@@ -604,73 +614,76 @@ func schemaContainsSecureType(
 	definitions map[string]json.RawMessage,
 	visited map[string]bool,
 ) (secure bool, resolved bool) {
-	var schema map[string]json.RawMessage
+	var schema armTemplateParameterDef
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		return false, false
 	}
 
-	if typeRaw, ok := schema["type"]; ok {
-		var typeName string
-		if err := json.Unmarshal(typeRaw, &typeName); err == nil && azure.IsSecuredARMType(typeName) {
-			return true, true
-		}
+	if azure.IsSecuredARMType(schema.Type) {
+		return true, true
 	}
 
-	if refRaw, ok := schema["$ref"]; ok {
-		var ref string
-		if err := json.Unmarshal(refRaw, &ref); err != nil || !strings.HasPrefix(ref, "#/definitions/") {
+	if schema.Ref != "" {
+		if !strings.HasPrefix(schema.Ref, "#/definitions/") {
 			return false, false
 		}
-		name := strings.TrimPrefix(ref, "#/definitions/")
+		name := strings.TrimPrefix(schema.Ref, "#/definitions/")
 		name = strings.ReplaceAll(strings.ReplaceAll(name, "~1", "/"), "~0", "~")
 		definition, ok := definitions[name]
 		if !ok {
 			return false, false
 		}
-		if visited[name] {
-			return false, true
-		}
-		visited[name] = true
-		secure, resolved := schemaContainsSecureType(definition, definitions, visited)
-		delete(visited, name)
-		if !resolved || secure {
-			return secure, resolved
-		}
-	}
-
-	for key, child := range schema {
-		if key == "$ref" || key == "type" || key == "description" || key == "metadata" {
-			continue
-		}
-		var childValue any
-		if err := json.Unmarshal(child, &childValue); err != nil {
-			return false, false
-		}
-		if childMap, ok := childValue.(map[string]any); ok {
-			childJSON, err := json.Marshal(childMap)
-			if err != nil {
-				return false, false
-			}
-			secure, resolved := schemaContainsSecureType(childJSON, definitions, visited)
+		if !visited[name] {
+			visited[name] = true
+			secure, resolved := schemaContainsSecureType(definition, definitions, visited)
+			delete(visited, name)
 			if !resolved || secure {
 				return secure, resolved
 			}
-		} else if childArray, ok := childValue.([]any); ok {
-			for _, item := range childArray {
-				// JSON Schema arrays such as "required" and "enum" contain
-				// scalar values, not nested schemas.
-				if _, isSchema := item.(map[string]any); !isSchema {
-					continue
-				}
-				itemJSON, err := json.Marshal(item)
-				if err != nil {
-					return false, false
-				}
-				secure, resolved := schemaContainsSecureType(itemJSON, definitions, visited)
-				if !resolved || secure {
-					return secure, resolved
-				}
-			}
+		}
+	}
+
+	// Traverse only JSON Schema keywords whose values are schemas. In particular,
+	// properties is a map of property names to schemas: names such as "type",
+	// "metadata", and "description" are valid user properties, not keywords here.
+	children := make([]json.RawMessage, 0,
+		len(schema.Properties)+len(schema.PatternProperties)+len(schema.AllOf)+
+			len(schema.AnyOf)+len(schema.OneOf)+7)
+	for _, propertySchema := range schema.Properties {
+		children = append(children, propertySchema)
+	}
+	for _, propertySchema := range schema.PatternProperties {
+		children = append(children, propertySchema)
+	}
+	if len(schema.Items) > 0 {
+		var items []json.RawMessage
+		if err := json.Unmarshal(schema.Items, &items); err == nil {
+			children = append(children, items...)
+		} else {
+			children = append(children, schema.Items)
+		}
+	}
+	if len(schema.AdditionalProperties) > 0 {
+		var additional any
+		if err := json.Unmarshal(schema.AdditionalProperties, &additional); err != nil {
+			return false, false
+		}
+		if _, isSchema := additional.(map[string]any); isSchema {
+			children = append(children, schema.AdditionalProperties)
+		}
+	}
+	children = append(children, schema.AllOf...)
+	children = append(children, schema.AnyOf...)
+	children = append(children, schema.OneOf...)
+	for _, conditional := range []json.RawMessage{schema.Not, schema.If, schema.Then, schema.Else} {
+		if len(conditional) > 0 {
+			children = append(children, conditional)
+		}
+	}
+	for _, child := range children {
+		secure, resolved := schemaContainsSecureType(child, definitions, visited)
+		if !resolved || secure {
+			return secure, resolved
 		}
 	}
 

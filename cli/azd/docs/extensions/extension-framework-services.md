@@ -34,9 +34,6 @@ Existing section URLs remain valid. Use the linked section in the renamed guide.
 <a id="2-implement-the-frameworkserviceprovider-interface"></a>
 
 [2. Implement the FrameworkServiceProvider Interface](custom-language-frameworks.md#2-implement-the-frameworkserviceprovider-interface)
-- [Extension Framework Overview](./extension-framework.md)
-- [Service Target Extensions](./extension-capabilities.md#service-target-providers)
-- [Add a Command to Your Extension](./extension-e2e-walkthrough.md#step-3-add-a-custom-command)
 
 <a id="3-implement-required-methods"></a>
 

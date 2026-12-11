@@ -33,7 +33,7 @@ The [extension framework](../extensions/extension-capabilities.md#capabilities) 
 
 Prefer these integrations when extending `provision`, `package`, or `deploy`. Add custom commands for distinct domain operations that those workflows do not express. Keep their scope within the extension's domain, and follow the [extensions style guide](../extensions/extensions-style-guide.md) for their user experience.
 
-### Design extension points and public apis
+### Design extension points and public APIs
 
 When designing a shared core feature, identify the operations an extension would need to participate in it. Keep orchestration separate from service-specific implementations, and check the existing [host services](../extensions/extension-grpc-services.md#grpc-services) before proposing a new API.
 

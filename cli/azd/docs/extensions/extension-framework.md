@@ -106,6 +106,10 @@ its historical section URLs.
 
 [Capability Reference](extension-capabilities.md#capability-reference)
 
+<a id="infrastructure-generation-providers-infra-generation-provider-beta"></a>
+
+[Infrastructure generation providers](extension-capabilities.md#infrastructure-generation-providers-infra-generation-provider-beta)
+
 <a id="snapshot-testing-for-extensions"></a>
 
 [Snapshot Testing for Extensions](extension-developer-workflow.md#snapshot-testing-for-extensions)

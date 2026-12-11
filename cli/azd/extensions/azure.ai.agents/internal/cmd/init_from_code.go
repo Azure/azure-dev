@@ -133,12 +133,7 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 
 	// If src path is absolute, convert it to relative path compared to the azd project path
 	if a.flags.src != "" && filepath.IsAbs(a.flags.src) {
-		projectResponse, err := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
-		if err != nil {
-			return fmt.Errorf("failed to get project path: %w", err)
-		}
-
-		relPath, err := filepath.Rel(projectResponse.Project.Path, a.flags.src)
+		relPath, err := filepath.Rel(a.projectConfig.Path, a.flags.src)
 		if err != nil {
 			return fmt.Errorf("failed to convert src path to relative path: %w", err)
 		}
@@ -819,14 +814,6 @@ func (a *InitFromCodeAction) addToProject(
 	agentServiceName := strings.ReplaceAll(agentName, " ", "")
 	if a.serviceNameOverride != "" {
 		agentServiceName = a.serviceNameOverride
-	}
-	// Resolve "." relative to an explicitly selected project root if needed.
-	if targetDir == "." {
-		if cwd, err := os.Getwd(); err == nil && a.projectConfig != nil && a.projectConfig.Path != "" {
-			if relPath, err := filepath.Rel(a.projectConfig.Path, cwd); err == nil && relPath != "." {
-				targetDir = filepath.ToSlash(relPath)
-			}
-		}
 	}
 
 	var agentConfig = project.ServiceTargetAgentConfig{}

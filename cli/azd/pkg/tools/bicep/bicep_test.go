@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -395,6 +396,75 @@ func TestBuildBicepParam_PreservesStderrOnlyDebugLogging(t *testing.T) {
 	require.Nil(t, capturedDebugLogging, "the command runner's --debug setting must remain authoritative")
 	require.True(t, capturedDebugStderrOnly,
 		"debug output should retain stderr while suppressing stdout and environment values")
+}
+
+func TestBuildBicepParam_DisablesDebugLoggingWithInheritedParameterOverrides(t *testing.T) {
+	t.Setenv("BICEP_PARAMETERS_OVERRIDES", `{"secret":"do-not-log"}`)
+	writeFakeBicep(t)
+	mockContext := mocks.NewMockContext(t.Context())
+	var capturedDebugLogging *bool
+	var capturedDebugStderrOnly bool
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "build-params"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		capturedDebugLogging = args.DebugLogging
+		capturedDebugStderrOnly = args.DebugStderrOnly
+		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New("compiler failed")
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", nil)
+	require.Error(t, err)
+	require.NotNil(t, capturedDebugLogging)
+	require.False(t, *capturedDebugLogging,
+		"inherited parameter overrides must disable debug logging even when env is nil")
+	require.False(t, capturedDebugStderrOnly,
+		"stderr-only logging is unsafe when inherited parameter overrides are present")
+}
+
+func TestHasBicepParameterOverrides_ExplicitEnvironmentTakesPrecedence(t *testing.T) {
+	tests := []struct {
+		name      string
+		inherited string
+		explicit  []string
+		want      bool
+	}{
+		{
+			name:      "explicit empty overrides inherited secret",
+			inherited: `{"secret":"inherited"}`,
+			explicit:  []string{"BICEP_PARAMETERS_OVERRIDES="},
+			want:      false,
+		},
+		{
+			name:      "explicit secret overrides inherited empty",
+			inherited: "",
+			explicit:  []string{`BICEP_PARAMETERS_OVERRIDES={"secret":"explicit"}`},
+			want:      true,
+		},
+		{
+			name:      "last duplicate explicit entry wins",
+			inherited: "",
+			explicit:  []string{`BICEP_PARAMETERS_OVERRIDES={"secret":"first"}`, "BICEP_PARAMETERS_OVERRIDES="},
+			want:      false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BICEP_PARAMETERS_OVERRIDES", tc.inherited)
+			require.Equal(t, tc.want, hasBicepParameterOverrides(tc.explicit))
+		})
+	}
+}
+
+func TestHasBicepParameterOverrides_EnvironmentKeyCaseSensitivity(t *testing.T) {
+	t.Setenv("BICEP_PARAMETERS_OVERRIDES", "")
+	got := hasBicepParameterOverrides([]string{`bicep_parameters_overrides={"secret":"value"}`})
+	if runtime.GOOS == "windows" {
+		require.True(t, got, "Windows environment variable names are case-insensitive")
+	} else {
+		require.False(t, got, "Unix environment variable names are case-sensitive")
+	}
 }
 
 func TestBuildBicepParam_DisablesDebugLoggingWithParameterOverrides(t *testing.T) {

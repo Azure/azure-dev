@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -376,20 +375,16 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 	}
 }
 
-func TestBuildBicepParam_DebugPreservesSanitizedLintDiagnostics(t *testing.T) {
+func TestBuildBicepParam_PreservesStderrOnlyDebugLogging(t *testing.T) {
 	writeFakeBicep(t)
-	t.Setenv("AZD_DEBUG", "true")
-	var logs bytes.Buffer
-	previousLogger := log.Writer()
-	log.SetOutput(&logs)
-	defer log.SetOutput(previousLogger)
-
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedDebugLogging *bool
+	var capturedDebugStderrOnly bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedDebugLogging = args.DebugLogging
+		capturedDebugStderrOnly = args.DebugStderrOnly
 		return exec.NewRunResult(0, "{}", "warning BCP037: property is not allowed"), nil
 	})
 
@@ -397,11 +392,9 @@ func TestBuildBicepParam_DebugPreservesSanitizedLintDiagnostics(t *testing.T) {
 	result, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", []string{"CUSTOM_SECRET=do-not-log"})
 	require.NoError(t, err)
 	require.Contains(t, result.LintErr, "warning BCP037")
-	require.NotNil(t, capturedDebugLogging)
-	require.False(t, *capturedDebugLogging, "raw command debug logging must remain disabled with environment values")
-	require.Contains(t, logs.String(), "bicep build-params diagnostics")
-	require.Contains(t, logs.String(), "warning BCP037")
-	require.NotContains(t, logs.String(), "do-not-log")
+	require.Nil(t, capturedDebugLogging, "the command runner's --debug setting must remain authoritative")
+	require.True(t, capturedDebugStderrOnly,
+		"debug output should retain stderr while suppressing stdout and environment values")
 }
 
 func TestSnapshotOptionsBuilder(t *testing.T) {
@@ -445,12 +438,14 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	var capturedArgs []string
 	var capturedEnv []string
 	var capturedDebugLogging *bool
+	var capturedDebugStderrOnly bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedArgs = args.Args
 		capturedEnv = args.Env
 		capturedDebugLogging = args.DebugLogging
+		capturedDebugStderrOnly = args.DebugStderrOnly
 		// simulate bicep CLI producing the snapshot file
 		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		require.NoError(t, os.WriteFile(output, []byte(`{"snap":true}`), 0o600))
@@ -471,8 +466,8 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
 	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"}, capturedEnv)
-	require.NotNil(t, capturedDebugLogging)
-	require.False(t, *capturedDebugLogging, "debug logging must be disabled when environment overrides may contain secrets")
+	require.Nil(t, capturedDebugLogging, "the command runner's --debug setting must remain authoritative")
+	require.True(t, capturedDebugStderrOnly, "snapshot debug output must not expose stdout or environment values")
 
 	// Ensure all flags were forwarded.
 	joined := strings.Join(capturedArgs, " ")

@@ -150,7 +150,7 @@ func (r *commandRunner) Run(ctx context.Context, args RunArgs) (RunResult, error
 		env:  args.Env,
 	}
 	defer func() {
-		logMsg.Write(debugLogging, args.SensitiveData)
+		logMsg.Write(debugLogging, args.SensitiveData, args.DebugStderrOnly)
 	}()
 
 	if err := cmd.Start(); err != nil {
@@ -224,7 +224,7 @@ func (r *commandRunner) RunList(ctx context.Context, commands []string, args Run
 		env:  args.Env,
 	}
 	defer func() {
-		logMsg.Write(debugLogging, args.SensitiveData)
+		logMsg.Write(debugLogging, args.SensitiveData, args.DebugStderrOnly)
 	}()
 
 	if err := process.Start(); err != nil {
@@ -288,7 +288,7 @@ type logBuilder struct {
 }
 
 // Write writes the log message to the log file. debug enables debug logging.
-func (l *logBuilder) Write(debug bool, sensitiveArgsData []string) {
+func (l *logBuilder) Write(debug bool, sensitiveArgsData []string, stderrOnly bool) {
 	msg := strings.Builder{}
 	insensitiveArgs := RedactSensitiveArgs(l.args, sensitiveArgsData)
 	msg.WriteString(fmt.Sprintf("Run exec: '%s' ", RedactSensitiveData(strings.Join(insensitiveArgs, " "))))
@@ -298,14 +298,14 @@ func (l *logBuilder) Write(debug bool, sensitiveArgsData []string) {
 		msg.WriteString(fmt.Sprintf(", err: %v\n", l.err))
 	}
 
-	if debug && len(l.env) > 0 {
+	if debug && !stderrOnly && len(l.env) > 0 {
 		msg.WriteString("Additional env:\n")
 		for _, kv := range l.env {
 			msg.WriteString(fmt.Sprintf("   %s\n", RedactSensitiveData(kv)))
 		}
 	}
 
-	if debug && l.result != nil && len(l.result.Stdout) > 0 {
+	if debug && !stderrOnly && l.result != nil && len(l.result.Stdout) > 0 {
 		logStdOut := strings.TrimSuffix(RedactSensitiveData(l.result.Stdout), "\n")
 		if len(logStdOut) > 0 {
 			msg.WriteString(fmt.Sprintf(

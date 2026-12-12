@@ -5,6 +5,7 @@ package bicep
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,8 +29,16 @@ import (
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
 )
 
+func resolvedBicepTestTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	return resolved
+}
+
 func TestNewBicepCli(t *testing.T) {
-	configRoot := t.TempDir()
+	configRoot := resolvedBicepTestTempDir(t)
 	t.Setenv("AZD_CONFIG_DIR", configRoot)
 
 	mockContext := mocks.NewMockContext(t.Context())
@@ -83,7 +92,7 @@ func TestNewBicepCliWillUpgrade(t *testing.T) {
 	const OLD_FILE_CONTENTS = "this is OLD bicep"
 	const NEW_FILE_CONTENTS = "this is NEW bicep"
 
-	configRoot := t.TempDir()
+	configRoot := resolvedBicepTestTempDir(t)
 	t.Setenv("AZD_CONFIG_DIR", configRoot)
 
 	bicepPath, err := azdBicepPath()
@@ -225,7 +234,7 @@ func (f *fakeFileInfo) Sys() any {
 // It also sets AZD_BICEP_TOOL_PATH so ensureInstalled picks it up without downloading.
 func writeFakeBicep(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	name := "bicep"
 	if filepath.Separator == '\\' {
 		name = "bicep.exe"
@@ -234,7 +243,7 @@ func writeFakeBicep(t *testing.T) string {
 	require.NoError(t, os.WriteFile(p, []byte("fake"), 0o600))
 	t.Setenv("AZD_BICEP_TOOL_PATH", p)
 	// Also give a config dir so azdBicepPath never complains if queried elsewhere.
-	t.Setenv("AZD_CONFIG_DIR", t.TempDir())
+	t.Setenv("AZD_CONFIG_DIR", resolvedBicepTestTempDir(t))
 	return p
 }
 
@@ -332,7 +341,7 @@ func TestBuild_EnsureInstalledError(t *testing.T) {
 	t.Setenv("AZD_BICEP_TOOL_PATH", "")
 	// Force azdBicepPath failure by clearing config dir and disabling download.
 	// Instead, force download failure using an HTTP 500.
-	t.Setenv("AZD_CONFIG_DIR", t.TempDir())
+	t.Setenv("AZD_CONFIG_DIR", resolvedBicepTestTempDir(t))
 
 	mockContext := mocks.NewMockContext(t.Context())
 	mockContext.HttpClient.When(func(request *http.Request) bool {
@@ -495,7 +504,7 @@ func TestSnapshotOptionsBuilder(t *testing.T) {
 func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	writeFakeBicep(t)
 
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
 	snapshotFile := filepath.Join(dir, "main.snapshot.json")
@@ -566,7 +575,7 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 
 func TestSnapshot_ValidateModeCopiesExistingBaseline(t *testing.T) {
 	writeFakeBicep(t)
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
 	baselineFile := filepath.Join(dir, "main.snapshot.json")
@@ -596,7 +605,7 @@ func TestSnapshot_ValidateModeCopiesExistingBaseline(t *testing.T) {
 
 func TestSnapshot_PreservesExistingBaseline(t *testing.T) {
 	writeFakeBicep(t)
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	paramContent := []byte("using './main.bicep'\nparam name = 'safe'\n")
 	require.NoError(t, os.WriteFile(paramFile, paramContent, 0o600))
@@ -638,7 +647,7 @@ func TestSnapshot_PreservesExistingBaseline(t *testing.T) {
 
 func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 	writeFakeBicep(t)
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	dependency := []byte(`{"name":"from-settings"}`)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "settings.json"), dependency, 0o600))
@@ -684,17 +693,87 @@ func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 	require.Equal(t, "{}", stagedConfig)
 }
 
+func TestSnapshot_StagesEmptyConfigWhenOriginalProjectHasNone(t *testing.T) {
+	writeFakeBicep(t)
+	dir := resolvedBicepTestTempDir(t)
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("param value = 'safe'\n"), 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		config, err := os.ReadFile(filepath.Join(filepath.Dir(args.Args[1]), "bicepconfig.json"))
+		require.NoError(t, err)
+		require.JSONEq(t, `{}`, string(config))
+		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		require.NoError(t, os.WriteFile(output, []byte(`{"ok":true}`), 0o600))
+		return exec.NewRunResult(0, "", ""), nil
+	})
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithWorkingDir(dir))
+	require.NoError(t, err)
+}
+
+func TestCreateBicepSnapshotTempDir_RegistryWithLocalReferencesUsesSourceVolume(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("same-volume snapshot staging is Windows-specific")
+	}
+	sourceDir := resolvedBicepTestTempDir(t)
+	configuredTemp := resolvedBicepTestTempDir(t)
+	sourceFile := filepath.Join(sourceDir, "main.bicepparam")
+	t.Setenv("AZD_BICEP_SNAPSHOT_TEMP_DIR", configuredTemp)
+	content := []byte("using 'br/public:module'\nimport { value } from './shared.bicep'\n")
+	dir, err := createBicepSnapshotTempDir(content, sourceFile)
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	require.Equal(t, filepath.VolumeName(sourceFile), filepath.VolumeName(dir))
+	require.True(t, bicepParamHasLocalReferences(content))
+}
+
 func TestStageBicepParamDependencies_RejectsDynamicPaths(t *testing.T) {
 	_, err := stageBicepParamDependencies(
 		[]byte("param settings = loadJsonContent('./${name}.json')"),
-		filepath.Join(t.TempDir(), "main.bicepparam"), t.TempDir(),
+		filepath.Join(resolvedBicepTestTempDir(t), "main.bicepparam"), resolvedBicepTestTempDir(t),
 	)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "literal strings")
 }
 
+func TestPreserveBicepConfigExtends_ResolvesAgainstOriginalConfigDirectory(t *testing.T) {
+	root := resolvedBicepTestTempDir(t)
+	configDir := filepath.Join(root, "configs", "project")
+	require.NoError(t, os.MkdirAll(configDir, 0o700))
+	configFile := filepath.Join(configDir, "bicepconfig.json")
+	input := []byte(`{"extends":"../base/bicepconfig.json","moduleAliases":{}}`)
+	got, err := preserveBicepConfigExtends(input, configFile)
+	require.NoError(t, err)
+	var config map[string]any
+	require.NoError(t, json.Unmarshal(got, &config))
+	require.Equal(t, filepath.Join(root, "configs", "base", "bicepconfig.json"), config["extends"])
+}
+
+func TestPreserveBicepConfigExtends_LeavesRegistryAndAbsoluteReferences(t *testing.T) {
+	for _, value := range []string{"br/public:base", "/etc/bicep/base.json"} {
+		t.Run(value, func(t *testing.T) {
+			input := []byte(fmt.Sprintf(`{"extends":%q}`, value))
+			got, err := preserveBicepConfigExtends(input, filepath.Join(resolvedBicepTestTempDir(t), "bicepconfig.json"))
+			require.NoError(t, err)
+			require.JSONEq(t, string(input), string(got))
+		})
+	}
+}
+
+func TestBicepParamHasLocalReferences(t *testing.T) {
+	require.True(t, bicepParamHasLocalReferences([]byte("import { value } from './local.bicep'")))
+	require.True(t, bicepParamHasLocalReferences([]byte("extends '../base.bicepparam'")))
+	require.True(t, bicepParamHasLocalReferences([]byte("import { value } from 'shared.bicep'")))
+	require.False(t, bicepParamHasLocalReferences([]byte("import { value } from 'br/public:module'")))
+	require.False(t, bicepParamHasLocalReferences([]byte("param value = 'literal'")))
+}
+
 func TestFindBicepConfigFile_SearchesParentDirectories(t *testing.T) {
-	root := t.TempDir()
+	root := resolvedBicepTestTempDir(t)
 	nested := filepath.Join(root, "infra", "modules")
 	require.NoError(t, os.MkdirAll(nested, 0o700))
 	config := filepath.Join(root, "bicepconfig.json")
@@ -705,7 +784,7 @@ func TestFindBicepConfigFile_SearchesParentDirectories(t *testing.T) {
 func TestSnapshot_Success_NoOptions(t *testing.T) {
 	writeFakeBicep(t)
 
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
 
@@ -731,7 +810,7 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 
 func TestSnapshot_CommandFails(t *testing.T) {
 	writeFakeBicep(t)
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
 
@@ -755,7 +834,7 @@ func TestSnapshot_CommandFails(t *testing.T) {
 
 func TestSnapshot_MissingSnapshotFile(t *testing.T) {
 	writeFakeBicep(t)
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
 
@@ -802,7 +881,7 @@ func TestVersion_RunnerFailure(t *testing.T) {
 }
 
 func TestEnsureInstalled_VersionCheckFailure(t *testing.T) {
-	configRoot := t.TempDir()
+	configRoot := resolvedBicepTestTempDir(t)
 	t.Setenv("AZD_CONFIG_DIR", configRoot)
 	// Ensure override is not set.
 	t.Setenv("AZD_BICEP_TOOL_PATH", "")
@@ -827,7 +906,7 @@ func TestEnsureInstalled_VersionCheckFailure(t *testing.T) {
 }
 
 func TestDownloadBicep_HttpError(t *testing.T) {
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	target := filepath.Join(dir, "bicep.out")
 
 	mockContext := mocks.NewMockContext(t.Context())
@@ -844,7 +923,7 @@ func TestDownloadBicep_HttpError(t *testing.T) {
 }
 
 func TestDownloadBicep_TransportError(t *testing.T) {
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	target := filepath.Join(dir, "bicep.out")
 
 	mockContext := mocks.NewMockContext(t.Context())
@@ -870,7 +949,7 @@ func TestRunStep_ActionFailure(t *testing.T) {
 }
 
 func TestAzdBicepPath(t *testing.T) {
-	t.Setenv("AZD_CONFIG_DIR", t.TempDir())
+	t.Setenv("AZD_CONFIG_DIR", resolvedBicepTestTempDir(t))
 	p, err := azdBicepPath()
 	require.NoError(t, err)
 	require.NotEmpty(t, p)
@@ -999,7 +1078,7 @@ func TestBicepParamUsingPath_DecodesUnicodeEscapes(t *testing.T) {
 }
 
 func TestBicepParamUsingPath_HandlesBOMTabsEscapesAndMultilineStrings(t *testing.T) {
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	triple := strings.Repeat("'", 3)
 	content := []byte("\uFEFFvar example = " + triple + "\nusing 'not-the-declaration.bicep'\n" + "$" + "{literal\n" + triple +
@@ -1029,7 +1108,7 @@ func TestRewriteBicepParamUsingPath_PreservesRegistryReferences(t *testing.T) {
 		t.Run(reference, func(t *testing.T) {
 			content := []byte("using '" + reference + "'\n")
 			got, err := rewriteBicepParamUsingPath(
-				content, filepath.Join(t.TempDir(), "main.bicepparam"), t.TempDir(),
+				content, filepath.Join(resolvedBicepTestTempDir(t), "main.bicepparam"), resolvedBicepTestTempDir(t),
 			)
 			require.NoError(t, err)
 			require.Equal(t, content, got)
@@ -1156,7 +1235,7 @@ func TestLogSafeBicepWarnings_OmitsUnstructuredText(t *testing.T) {
 }
 
 func TestRewriteBicepParamUsingPath_UsesPrivateRelativeTemplatePath(t *testing.T) {
-	dir := t.TempDir()
+	dir := resolvedBicepTestTempDir(t)
 	paramFile := filepath.Join(dir, "params", "main.bicepparam")
 	require.NoError(t, os.MkdirAll(filepath.Dir(paramFile), 0o700))
 	content := []byte(
@@ -1203,8 +1282,8 @@ func TestNewBicepCommandError_PreservesPathLaunchFailure(t *testing.T) {
 }
 
 func TestStageBicepParamDependencies_RewritesInterpolatedFileLoads(t *testing.T) {
-	sourceDir := t.TempDir()
-	stagingDir := t.TempDir()
+	sourceDir := resolvedBicepTestTempDir(t)
+	stagingDir := resolvedBicepTestTempDir(t)
 	dependency := filepath.Join(sourceDir, "name.txt")
 	require.NoError(t, os.WriteFile(dependency, []byte("interpolated"), 0o600))
 	content := []byte("param name = 'prefix-${loadTextContent('./name.txt')}'\n")
@@ -1217,7 +1296,7 @@ func TestStageBicepParamDependencies_RewritesInterpolatedFileLoads(t *testing.T)
 }
 
 func TestRewriteBicepParamModuleReferences_RebasesLocalTargets(t *testing.T) {
-	sourceDir := t.TempDir()
+	sourceDir := resolvedBicepTestTempDir(t)
 	sourceFile := filepath.Join(sourceDir, "main.bicepparam")
 	content := []byte("import { shared } from './shared.bicep'\nextends './base.bicepparam'\n")
 
@@ -1233,7 +1312,7 @@ func TestRunCommandWithCwd_ResolvesRelativeExecutableBeforeChangingDirectory(t *
 	cli.path = filepath.Join("relative-tools", "bicep")
 	expectedExecutable, err := filepath.Abs(cli.path)
 	require.NoError(t, err)
-	workingDir := t.TempDir()
+	workingDir := resolvedBicepTestTempDir(t)
 
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		require.Equal(t, expectedExecutable, args.Cmd)

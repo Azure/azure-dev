@@ -494,6 +494,20 @@ func TestDescribeSnapshotFailure(t *testing.T) {
 		require.NotContains(t, describeSnapshotFailure(err), secret)
 	})
 
+	t.Run("snapshotCommandFailureShowsSanitizedRetry", func(t *testing.T) {
+		err := &biceptool.BicepCommandError{
+			Executable:  "/opt/bicep/bicep",
+			Command:     "snapshot",
+			SourceFile:  "main.bicepparam",
+			ExitCode:    3,
+			HasExitCode: true,
+		}
+		got := describeSnapshotFailure(err)
+		require.Contains(t, got, "/opt/bicep/bicep")
+		require.Contains(t, got, "Retry locally")
+		require.NotContains(t, got, secret)
+	})
+
 	t.Run("localFileFailureKeepsItsCause", func(t *testing.T) {
 		err := fmt.Errorf("creating temporary bicepparam file: %w",
 			&fs.PathError{Op: "open", Path: "/work/azd-validation-1.bicepparam", Err: syscall.EACCES})

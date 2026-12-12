@@ -5,6 +5,7 @@ package osutil
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -28,7 +29,14 @@ func hasUnsafeDirectoryAccess(mask uint32) bool {
 // where file modes have no effect, the file is created with a DACL that grants access to the current user only and does
 // not inherit from the parent directory.
 func CreateOwnerOnly(path string) (*os.File, error) {
-	return createOwnerOnly(path)
+	// Verify and create against the exact same normalized destination. In
+	// particular, do not verify a cleaned parent and then create through the
+	// caller-provided path containing dot-dot components.
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	return createOwnerOnly(filepath.Clean(absPath))
 }
 
 // CreateOwnerOnlyTempDir creates a private temporary directory outside the project workspace.

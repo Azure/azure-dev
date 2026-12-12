@@ -16,7 +16,7 @@ import (
 )
 
 func TestCreateOwnerOnly_DoesNotInheritParentACL(t *testing.T) {
-	dir := t.TempDir()
+	dir := resolvedOwnerOnlyTestTempDir(t)
 	command := exec.Command(
 		"chmod", "+a",
 		"everyone allow read,readattr,readextattr,readsecurity,file_inherit,directory_inherit",
@@ -26,7 +26,7 @@ func TestCreateOwnerOnly_DoesNotInheritParentACL(t *testing.T) {
 	require.NoError(t, err, string(output))
 
 	// A PATH-provided chmod wrapper must not be able to bypass ACL removal.
-	wrapperDir := t.TempDir()
+	wrapperDir := resolvedOwnerOnlyTestTempDir(t)
 	wrapper := filepath.Join(wrapperDir, "chmod")
 	require.NoError(t, os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700))
 	t.Setenv("PATH", wrapperDir)
@@ -47,8 +47,27 @@ func TestCreateOwnerOnly_DoesNotInheritParentACL(t *testing.T) {
 	require.Equal(t, PermissionFileOwnerOnly, info.Mode().Perm())
 }
 
+func TestCreateOwnerOnlyTempDirIn_DoesNotInheritParentACL(t *testing.T) {
+	parent := resolvedOwnerOnlyTestTempDir(t)
+	command := exec.Command(
+		"/bin/chmod", "+a",
+		"everyone allow read,readattr,readextattr,readsecurity,file_inherit,directory_inherit",
+		parent,
+	)
+	output, err := command.CombinedOutput()
+	require.NoError(t, err, string(output))
+
+	dir, err := CreateOwnerOnlyTempDirIn(parent, "azd-private-acl-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	output, err = exec.Command("/bin/ls", "-lde", dir).CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.Len(t, strings.Split(strings.TrimSpace(string(output)), "\n"), 1,
+		"private snapshot directory must not retain inherited ACL entries")
+}
+
 func TestVerifyOwnerOnlyDirectoryAllowsDenyOnlyACL(t *testing.T) {
-	dir := t.TempDir()
+	dir := resolvedOwnerOnlyTestTempDir(t)
 	output, err := exec.Command("/bin/chmod", "+a", "everyone deny delete", dir).CombinedOutput()
 	if err != nil {
 		t.Skipf("filesystem does not support test ACLs: %s", output)
@@ -57,7 +76,7 @@ func TestVerifyOwnerOnlyDirectoryAllowsDenyOnlyACL(t *testing.T) {
 }
 
 func TestVerifyOwnerOnlyDirectoryRejectsWriteACL(t *testing.T) {
-	dir := t.TempDir()
+	dir := resolvedOwnerOnlyTestTempDir(t)
 	output, err := exec.Command("/bin/chmod", "+a", "everyone allow delete", dir).CombinedOutput()
 	if err != nil {
 		t.Skipf("filesystem does not support test ACLs: %s", output)

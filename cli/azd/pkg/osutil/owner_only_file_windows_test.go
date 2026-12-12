@@ -93,6 +93,30 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 
 }
 
+func TestCreateOwnerOnly_WindowsDACL_OnlyCurrentUserCanAccessFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "owner-only.txt")
+	file, err := CreateOwnerOnly(path)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	owner, _, err := descriptor.Owner()
+	require.NoError(t, err)
+	current, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	require.True(t, windows.EqualSid(owner, current.User.Sid))
+	acl, _, err := descriptor.DACL()
+	require.NoError(t, err)
+	require.NotNil(t, acl)
+	require.EqualValues(t, 1, acl.AceCount, "no broad or inherited principal may receive access")
+	var ace *windows.ACCESS_ALLOWED_ACE
+	require.NoError(t, windows.GetAce(acl, 0, &ace))
+	require.EqualValues(t, windows.ACCESS_ALLOWED_ACE_TYPE, ace.Header.AceType)
+	require.True(t, windows.EqualSid(current.User.Sid, (*windows.SID)(unsafe.Pointer(&ace.SidStart))))
+}
+
 func TestVerifyOwnerOnlyDirectoryRejectsOtherUserWriteAccess(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "shared")
 	require.NoError(t, os.Mkdir(dir, 0o700))

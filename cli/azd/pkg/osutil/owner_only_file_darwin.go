@@ -192,7 +192,7 @@ func VerifyOwnerOnlyDirectory(path string) error {
 					current,
 				)
 			}
-			if info.Mode().Perm()&0o022 != 0 && !(info.Mode()&os.ModeSticky != 0 && stat.Uid == 0) {
+			if info.Mode().Perm()&0o022 != 0 && !(info.Mode()&os.ModeSticky != 0 && (stat.Uid == 0 || stat.Uid == uint32(os.Geteuid()))) {
 				return fmt.Errorf(
 					"directory %s is writable by other users; refusing to create a private snapshot there",
 					current,

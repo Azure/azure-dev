@@ -1005,9 +1005,12 @@ type cognitiveDeploymentModelProperties struct {
 }
 
 // describeSnapshotFailure explains why a snapshot could not be generated without exposing Bicep output. Compiler
-// diagnostics can contain values resolved from the environment, so errors from the Bicep command itself are reduced to
-// the exit code, and only failures from local file operations include their cause. Anything else is withheld.
+// diagnostics can contain values resolved from the environment, so only the sanitized command error (including its
+// private-copy retry instructions) or a known local staging reason is surfaced. Arbitrary compiler output is withheld.
 func describeSnapshotFailure(err error) string {
+	if commandErr, ok := errors.AsType[*bicep.BicepCommandError](err); ok {
+		return commandErr.Error()
+	}
 	if stagingErr, ok := errors.AsType[*bicep.SnapshotStagingError](err); ok {
 		return fmt.Sprintf("%s (%s)", stagingErr.Stage, stagingErr.Reason)
 	}

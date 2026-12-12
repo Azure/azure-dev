@@ -1196,6 +1196,7 @@ func TestBetaEventServiceSDKStreamContinuesAfterCanceledServiceHandler(t *testin
 	}
 
 	firstCtx, cancelFirst := context.WithCancel(ctx)
+	defer cancelFirst()
 	firstDone := make(chan error, 1)
 	go func() {
 		firstDone <- serviceConfig.RaiseEvent(firstCtx, ext.Event("predeploy"), eventArgs)

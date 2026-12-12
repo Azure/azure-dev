@@ -276,11 +276,50 @@ func (cli *Cli) version(ctx context.Context) (semver.Version, error) {
 
 }
 
+// BicepCommandError reports a failed Bicep invocation without retaining compiler output,
+// which can contain values resolved from the process environment. ExitCode preserves the
+// command's status for callers that need to distinguish failure types.
+type BicepCommandError struct {
+	Command     string
+	ExitCode    int
+	HasExitCode bool
+	Diagnostics []string
+	Cause       error
+}
+
+func (e *BicepCommandError) Error() string {
+	message := fmt.Sprintf("failed running bicep %s", e.Command)
+	if e.HasExitCode {
+		message += fmt.Sprintf(" (exit code %d)", e.ExitCode)
+	}
+	if len(e.Diagnostics) > 0 {
+		message += ": " + strings.Join(e.Diagnostics, "; ")
+	}
+	if e.Cause != nil {
+		message += ": " + e.Cause.Error()
+	}
+	return message
+}
+
+func (e *BicepCommandError) Unwrap() error { return e.Cause }
+
+func newBicepCommandError(command string, result exec.RunResult, cause error) error {
+	// The command runner's error can include captured stdout/stderr and must
+	// never reach user-facing logs. Keep only structured rule IDs and positions.
+	return &BicepCommandError{
+		Command:     command,
+		ExitCode:    result.ExitCode,
+		HasExitCode: result.ExitCode != 0,
+		Diagnostics: safeBicepDiagnosticSummaries(extractBicepSARIF(result.Stderr)),
+		Cause:       cause,
+	}
+}
+
 type BuildResult struct {
 	// The compiled ARM template
 	Compiled string
 
-	// Structured compiler diagnostics (SARIF), if any
+	// Safe, human-readable lint rule and source-position summaries, if any.
 	LintErr string
 }
 
@@ -408,16 +447,14 @@ func (cli *Cli) Build(ctx context.Context, file string) (BuildResult, error) {
 	buildRes, err := cli.runCommand(ctx, nil, args...)
 
 	if err != nil {
-		return BuildResult{}, fmt.Errorf(
-			"failed running bicep build: %w",
-			err,
-		)
+		return BuildResult{}, newBicepCommandError("build", buildRes, ctx.Err())
 	}
 
-	logSafeBicepWarnings(buildRes.Stderr)
+	diagnostics := extractBicepSARIF(buildRes.Stderr)
+	logSafeBicepWarnings(diagnostics)
 	result := BuildResult{
 		Compiled: buildRes.Stdout,
-		LintErr:  buildRes.Stderr,
+		LintErr:  strings.Join(safeBicepDiagnosticSummaries(diagnostics), "\n"),
 	}
 
 	// Store in cache for subsequent calls within the same process.
@@ -438,16 +475,14 @@ func (cli *Cli) BuildBicepParam(ctx context.Context, file string, env []string) 
 	buildRes, err := cli.runCommand(ctx, env, args...)
 
 	if err != nil {
-		return BuildResult{}, fmt.Errorf(
-			"failed running bicep build: %w",
-			err,
-		)
+		return BuildResult{}, newBicepCommandError("build-params", buildRes, ctx.Err())
 	}
 
-	logSafeBicepWarnings(buildRes.Stderr)
+	diagnostics := extractBicepSARIF(buildRes.Stderr)
+	logSafeBicepWarnings(diagnostics)
 	return BuildResult{
 		Compiled: buildRes.Stdout,
-		LintErr:  buildRes.Stderr,
+		LintErr:  strings.Join(safeBicepDiagnosticSummaries(diagnostics), "\n"),
 	}, nil
 }
 
@@ -600,8 +635,8 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		}
 	}
 	args[1] = snapshotInput
-	if _, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
-		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
+	if result, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
+		return nil, newBicepCommandError("snapshot", result, ctx.Err())
 	}
 
 	data, err := os.ReadFile(snapshotFile)
@@ -643,7 +678,8 @@ func createOwnerOnlySnapshot(path string, contents []byte) (func(), error) {
 }
 
 type bicepSARIFLog struct {
-	Runs []struct {
+	Version string `json:"version"`
+	Runs    []struct {
 		Results []struct {
 			RuleID    string `json:"ruleId"`
 			Level     string `json:"level"`
@@ -657,6 +693,69 @@ type bicepSARIFLog struct {
 			} `json:"locations"`
 		} `json:"results"`
 	} `json:"runs"`
+}
+
+// extractBicepSARIF finds the SARIF JSON document in stderr, allowing Bicep to emit
+// informational text (such as experimental-feature notices) before the report. It returns
+// only reports containing diagnostics; an empty SARIF report is not a lint warning.
+func extractBicepSARIF(stderr string) string {
+	for offset := 0; offset < len(stderr); {
+		relative := strings.IndexByte(stderr[offset:], '{')
+		if relative < 0 {
+			return ""
+		}
+		start := offset + relative
+		decoder := json.NewDecoder(strings.NewReader(stderr[start:]))
+		var report bicepSARIFLog
+		if err := decoder.Decode(&report); err == nil && report.Version != "" && report.Runs != nil {
+			hasDiagnostics := false
+			for _, run := range report.Runs {
+				if len(run.Results) > 0 {
+					hasDiagnostics = true
+					break
+				}
+			}
+			if !hasDiagnostics {
+				return ""
+			}
+			end := start + int(decoder.InputOffset())
+			return strings.TrimSpace(stderr[start:end])
+		}
+		offset = start + 1
+	}
+	return ""
+}
+
+// safeBicepDiagnosticSummaries extracts only rule identifiers and source positions.
+// Diagnostic message text and file paths are intentionally excluded because they can
+// contain values resolved from the environment.
+func safeBicepDiagnosticSummaries(sarif string) []string {
+	var report bicepSARIFLog
+	if sarif == "" || json.Unmarshal([]byte(sarif), &report) != nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var summaries []string
+	for _, run := range report.Runs {
+		for _, result := range run.Results {
+			if result.RuleID == "" {
+				continue
+			}
+			summary := result.RuleID
+			if len(result.Locations) > 0 {
+				region := result.Locations[0].PhysicalLocation.Region
+				if region.StartLine > 0 && region.CharOffset > 0 {
+					summary = fmt.Sprintf("%s at line %d, column %d", summary, region.StartLine, region.CharOffset)
+				}
+			}
+			if _, ok := seen[summary]; ok {
+				continue
+			}
+			seen[summary] = struct{}{}
+			summaries = append(summaries, summary)
+		}
+	}
+	return summaries
 }
 
 // logSafeBicepWarnings logs only warning identifiers and source coordinates from Bicep's

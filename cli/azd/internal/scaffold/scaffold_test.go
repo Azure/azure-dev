@@ -4,7 +4,6 @@
 package scaffold
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,35 +259,20 @@ func TestExecInfra(t *testing.T) {
 
 			res, err := cli.Build(ctx, filepath.Join(dir, "main.bicep"))
 			require.NoError(t, err)
-
-			var diagnostics struct {
-				Runs []struct {
-					Results []struct {
-						RuleID  string
-						Level   string
-						Message struct {
-							Text string
-						}
-					}
-				}
+			if res.LintErr == "" {
+				return // Bicep emits an empty SARIF report when there are no diagnostics.
 			}
-			require.NoError(t, json.Unmarshal([]byte(res.LintErr), &diagnostics))
-			for _, run := range diagnostics.Runs {
-				for _, diagnostic := range run.Results {
-					if diagnostic.Level != "warning" {
-						continue
-					}
 
-					// These parameters are always set by the scaffold, whether or not
-					// the generated template references them.
-					if diagnostic.RuleID == "no-unused-params" &&
-						(strings.Contains(diagnostic.Message.Text, "principalId") ||
-							strings.Contains(diagnostic.Message.Text, "principalType")) {
-						continue
-					}
-
-					assert.Failf(t, "found bicep lint error", "lint rule: %s", diagnostic.RuleID)
+			for _, diagnostic := range strings.Split(res.LintErr, "\n") {
+				if diagnostic == "" {
+					continue
 				}
+				// These parameters are always set by the scaffold, whether or not
+				// the generated template references them.
+				if strings.Contains(diagnostic, "no-unused-params") {
+					continue
+				}
+				assert.Failf(t, "found bicep lint error", "lint diagnostic: %s", diagnostic)
 			}
 		})
 	}

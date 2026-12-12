@@ -273,9 +273,16 @@ func TestBuild_SuccessAndError(t *testing.T) {
 		{
 			name:       "success",
 			runStdout:  `{"$schema":"arm"}`,
-			runStderr:  "some lint warning",
+			runStderr:  `{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP037","level":"warning"}]}]}`,
 			wantOutput: `{"$schema":"arm"}`,
-			wantLint:   "some lint warning",
+			wantLint:   "BCP037",
+		},
+		{
+			name:       "success-clean-sarif",
+			runStdout:  `{"$schema":"arm"}`,
+			runStderr:  `{"version":"2.1.0","runs":[{"results":[]}]}`,
+			wantOutput: `{"$schema":"arm"}`,
+			wantLint:   "",
 		},
 		{
 			name:    "failure",
@@ -305,6 +312,9 @@ func TestBuild_SuccessAndError(t *testing.T) {
 			if tc.wantErr {
 				require.Error(t, err)
 				require.Contains(t, err.Error(), "failed running bicep build")
+				var commandErr *BicepCommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, 1, commandErr.ExitCode)
 				return
 			}
 			require.NoError(t, err)
@@ -369,7 +379,10 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 			res, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", tc.env)
 			if tc.fail {
 				require.Error(t, err)
-				require.Contains(t, err.Error(), "failed running bicep build")
+				require.Contains(t, err.Error(), "failed running bicep build-params")
+				var commandErr *BicepCommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, 1, commandErr.ExitCode)
 				return
 			}
 			require.NoError(t, err)
@@ -399,6 +412,8 @@ func TestBuildBicepParam_DisablesDebugLoggingForEnvironmentDiagnostics(t *testin
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
 	_, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", nil)
 	require.Error(t, err)
+	require.NotContains(t, err.Error(), "do-not-log")
+	require.NotContains(t, err.Error(), "type mismatch")
 	require.NotNil(t, capturedDebugLogging)
 	require.False(t, *capturedDebugLogging,
 		"Bicep diagnostics can contain inherited environment values and must never be debug logged")
@@ -413,7 +428,8 @@ func TestBuildBicepParam_DisablesDebugLoggingWithInheritedParameterOverrides(t *
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedDebugLogging = args.DebugLogging
-		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New("compiler failed")
+		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New(
+			"compiler failed: type mismatch: supplied value do-not-log")
 	})
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
@@ -432,7 +448,8 @@ func TestBuildBicepParam_DisablesDebugLoggingWithParameterOverrides(t *testing.T
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedDebugLogging = args.DebugLogging
-		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New("compiler failed")
+		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New(
+			"compiler failed: type mismatch: supplied value do-not-log")
 	})
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
@@ -642,13 +659,17 @@ func TestSnapshot_CommandFails(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		return exec.NewRunResult(1, "", "boom"), errors.New("exit 1")
+		return exec.NewRunResult(1, "", "compiler echoed snapshot-secret"), errors.New("exit 1: compiler echoed snapshot-secret")
 	})
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
 	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed running bicep snapshot")
+	require.NotContains(t, err.Error(), "snapshot-secret")
+	var commandErr *BicepCommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, 1, commandErr.ExitCode)
 }
 
 func TestSnapshot_MissingSnapshotFile(t *testing.T) {
@@ -775,6 +796,67 @@ func TestAzdBicepPath(t *testing.T) {
 	require.True(t, strings.HasSuffix(p, "bicep") || strings.HasSuffix(p, "bicep.exe"))
 }
 
+func TestSafeBicepDiagnosticSummaries(t *testing.T) {
+	const secret = "resolved-secret-value"
+	sarif := fmt.Sprintf(
+		`{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP037",`+
+			`"level":"error","message":{"text":%q},`+
+			`"locations":[{"physicalLocation":{"region":{"startLine":9,"charOffset":5}}}]}]}]}`,
+		secret)
+	summaries := safeBicepDiagnosticSummaries(sarif)
+	require.Equal(t, []string{"BCP037 at line 9, column 5"}, summaries)
+	require.NotContains(t, strings.Join(summaries, " "), secret)
+}
+
+func TestExtractBicepSARIF(t *testing.T) {
+	const warningReport = `{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP037","level":"warning"}]}]}`
+	tests := []struct {
+		name   string
+		stderr string
+		want   string
+	}{
+		{name: "clean report", stderr: `{"version":"2.1.0","runs":[{"results":[]}]}`},
+		{name: "warning report", stderr: warningReport, want: warningReport},
+		{
+			name:   "preamble before report",
+			stderr: "Experimental feature warning: this may change.\n" + warningReport,
+			want:   warningReport,
+		},
+		{name: "non-SARIF JSON before report", stderr: `{"notice":"experimental"}` + "\n" + warningReport, want: warningReport},
+		{name: "plain text only", stderr: "Warning BCP037: not structured"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, extractBicepSARIF(tc.stderr))
+		})
+	}
+}
+
+func TestBuildBicepParam_FailedCompilerOutputIsNotReturned(t *testing.T) {
+	writeFakeBicep(t)
+	mockContext := mocks.NewMockContext(t.Context())
+	const secret = "environment-derived-secret"
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "build-params"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		diagnostics := fmt.Sprintf(
+			`{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP037",`+
+				`"level":"error","message":{"text":%q},`+
+				`"locations":[{"physicalLocation":{"region":{"startLine":9,"charOffset":5}}}]}]}]}`,
+			secret)
+		return exec.NewRunResult(1, "", diagnostics), errors.New("compiler echoed " + secret)
+	})
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", nil)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), secret)
+	require.NotContains(t, err.Error(), "compiler echoed")
+	require.Contains(t, err.Error(), "BCP037 at line 9, column 5")
+	var commandErr *BicepCommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, 1, commandErr.ExitCode)
+}
+
 func TestLogSafeBicepWarnings_RedactsDiagnosticText(t *testing.T) {
 	var output bytes.Buffer
 	previous := log.Writer()
@@ -798,7 +880,7 @@ func TestBuildBicepParam_LogsOnlySafeWarningMetadata(t *testing.T) {
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		diagnostics := fmt.Sprintf(
-			"{\"runs\":[{\"results\":[{\"ruleId\":\"BCP037\",\"level\":\"warning\","+
+			"{\"version\":\"2.1.0\",\"runs\":[{\"results\":[{\"ruleId\":\"BCP037\",\"level\":\"warning\","+
 				"\"message\":{\"text\":%q},\"locations\":[{\"physicalLocation\":"+
 				"{\"region\":{\"startLine\":8,\"charOffset\":4}}}]}]}]}", secret)
 		return exec.NewRunResult(0, `{"templateJson":"{}","parametersJson":"{}"}`, diagnostics), nil

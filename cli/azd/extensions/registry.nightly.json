@@ -1029,7 +1029,7 @@
       "description": "Extension for Azure Content Understanding. (Preview)",
       "versions": [
         {
-          "version": "0.1.2-preview.nightly.7167055",
+          "version": "0.1.2-preview.nightly.7176111",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -1041,7 +1041,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "e02e821b94c931bbb83ad61ff97e8de7c7c4450c66a282617fdf9a3eafa1b68d"
+                "value": "bcbff3f013bcf7b88d1b9ab61de951d1852ba825c768eb2f1952a005253274d1"
               },
               "entryPoint": "azure-ai-content-understanding-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-content-understanding/nightly/azure-ai-content-understanding-darwin-amd64.zip"
@@ -1049,7 +1049,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "8ac2a87d1508281fb4caaca82b5bca18d5bb1f94122486f41478b74fb95e1b25"
+                "value": "9042d4deb6948ed54964b21d8ef5a01f1176645f471cf293822b8c565286b282"
               },
               "entryPoint": "azure-ai-content-understanding-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-content-understanding/nightly/azure-ai-content-understanding-darwin-arm64.zip"
@@ -1057,7 +1057,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "5a88b73ca595cc75f2279173bd52d2d4777e15d50a9032ab7d8e720f30bb0bb2"
+                "value": "9d069efcf4a8464e1ab702bbb45177e7dcc2523ef056e16fb2013a5eabf88fb1"
               },
               "entryPoint": "azure-ai-content-understanding-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-content-understanding/nightly/azure-ai-content-understanding-linux-amd64.tar.gz"
@@ -1065,7 +1065,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "86f4edbfc3b3b35fc817bb3894cad0ba4a5dae14a371a6431f6fec00f2a35a2d"
+                "value": "860daa44f4e16479229b9940fffe528aa5efa0a9742d2f495a1137290eba3cb7"
               },
               "entryPoint": "azure-ai-content-understanding-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-content-understanding/nightly/azure-ai-content-understanding-linux-arm64.tar.gz"
@@ -1073,7 +1073,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "1bc9a4f13ae139144833aa701af783513a84bccfc40fc832e9af71d0c2ea36e4"
+                "value": "4032201f1ad5eb39d448efda2985931557413ce38247a2c30fa37d7177120731"
               },
               "entryPoint": "azure-ai-content-understanding-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-content-understanding/nightly/azure-ai-content-understanding-windows-amd64.zip"
@@ -1081,7 +1081,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "608e3f7c32fbed969f276acc3a3b2306757b394273d602f086feb64603d6a39a"
+                "value": "3f57590d338d40302e785508398fec4e376bd3df18760ae5053d17860ddcf397"
               },
               "entryPoint": "azure-ai-content-understanding-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-content-understanding/nightly/azure-ai-content-understanding-windows-arm64.zip"

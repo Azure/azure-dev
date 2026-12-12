@@ -165,7 +165,11 @@ func TestCreateOwnerOnlyTempDirIn_WindowsDACL(t *testing.T) {
 	require.NoError(t, os.Mkdir(parent, 0o700))
 	dir, err := CreateOwnerOnlyTempDirIn(parent, "azd-private-dir-")
 	require.NoError(t, err)
-	require.Equal(t, parent, filepath.Dir(dir))
+	parentInfo, err := os.Stat(parent)
+	require.NoError(t, err)
+	actualParentInfo, err := os.Stat(filepath.Dir(dir))
+	require.NoError(t, err)
+	require.True(t, os.SameFile(parentInfo, actualParentInfo))
 	defer os.RemoveAll(dir)
 
 	pathPtr, err := windows.UTF16PtrFromString(dir)

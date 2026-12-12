@@ -8,6 +8,18 @@ import (
 	"strings"
 )
 
+// unsafeDirectoryAccess contains Windows directory rights that allow an untrusted
+// principal to add files, delete entries, or take ownership/change the DACL. The
+// FILE_ADD_SUBDIRECTORY right (0x4) alone is excluded because it cannot replace an
+// existing private entry.
+const unsafeDirectoryAccess = uint32(
+	0x00000002 | 0x00000040 | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000,
+)
+
+func hasUnsafeDirectoryAccess(mask uint32) bool {
+	return mask&unsafeDirectoryAccess != 0
+}
+
 // CreateOwnerOnly creates a new, empty file at path that only the current user can access, and returns it opened for
 // reading and writing. It fails if the file already exists.
 //

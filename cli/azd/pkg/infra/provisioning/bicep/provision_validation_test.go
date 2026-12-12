@@ -15,6 +15,7 @@ import (
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
+	biceptool "github.com/azure/azure-dev/cli/azd/pkg/tools/bicep"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,6 +59,14 @@ func TestParameterTypeIsSecure(t *testing.T) {
 				"propertyName":"kind",
 				"mapping":{"credentials":{"$ref":"#/definitions/SecureValue"}}
 			}`)},
+			secure: true, resolved: true,
+		},
+		{
+			name: "secure value in discriminator string reference branch",
+			definition: armTemplateParameterDef{
+				Type:          "object",
+				Discriminator: json.RawMessage(`{"mapping":{"credentials":"#/definitions/SecureValue"}}`),
+			},
 			secure: true, resolved: true,
 		},
 		{
@@ -497,6 +506,17 @@ func TestDescribeSnapshotFailure(t *testing.T) {
 	t.Run("systemErrorIsReported", func(t *testing.T) {
 		err := fmt.Errorf("restricting access: %w", syscall.EACCES)
 		require.Contains(t, describeSnapshotFailure(err), syscall.EACCES.Error())
+	})
+
+	t.Run("typedStagingFailureUsesSafeReason", func(t *testing.T) {
+		err := &biceptool.SnapshotStagingError{
+			Stage:  "creating private Bicep snapshot directory",
+			Reason: "required filesystem security checks could not be completed",
+			Cause:  errors.New(secret),
+		}
+		got := describeSnapshotFailure(err)
+		require.Contains(t, got, "filesystem security checks")
+		require.NotContains(t, got, secret)
 	})
 
 	t.Run("unknownErrorsAreWithheld", func(t *testing.T) {

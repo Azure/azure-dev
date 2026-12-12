@@ -27,12 +27,20 @@ func createOwnerOnlyTempDirIn(parent, prefix string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolving temporary directory path: %w", err)
 	}
+	if err := VerifyOwnerOnlyDirectory(absolute); err != nil {
+		return "", fmt.Errorf("temporary directory is not protected: %w", err)
+	}
 	parent, err = filepath.EvalSymlinks(absolute)
 	if err != nil {
 		return "", fmt.Errorf("resolving temporary directory: %w", err)
 	}
-	if err := VerifyOwnerOnlyDirectory(parent); err != nil {
-		return "", fmt.Errorf("temporary directory is not protected: %w", err)
+	originalInfo, err := os.Stat(absolute)
+	if err != nil {
+		return "", fmt.Errorf("checking temporary directory identity: %w", err)
+	}
+	resolvedInfo, err := os.Stat(parent)
+	if err != nil || !os.SameFile(originalInfo, resolvedInfo) {
+		return "", fmt.Errorf("temporary directory changed while it was being verified")
 	}
 	dir, err := os.MkdirTemp(parent, prefix)
 	if err != nil {
@@ -163,6 +171,13 @@ func VerifyOwnerOnlyDirectory(path string) error {
 	}
 	for _, start := range []string{filepath.Clean(absolute), filepath.Clean(resolved)} {
 		for current := start; ; current = filepath.Dir(current) {
+			entryInfo, lstatErr := os.Lstat(current)
+			if lstatErr != nil {
+				return fmt.Errorf("checking private file path entry: %w", lstatErr)
+			}
+			if entryInfo.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("private file path contains a symlink component")
+			}
 			info, statErr := os.Stat(current)
 			if statErr != nil {
 				return fmt.Errorf("checking private file directory: %w", statErr)
@@ -207,12 +222,16 @@ func VerifyOwnerOnlyDirectory(path string) error {
 
 func macOSACLAllowsDirectoryMutation(line, username, uid string) bool {
 	lower := strings.ToLower(line)
+	// ls -le prefixes each ACE with an index (for example, "0: user:alice").
+	// Remove only that display prefix, then exempt exact current-user principals.
+	if _, remainder, hasIndex := strings.Cut(lower, ": "); hasIndex {
+		lower = remainder
+	}
 	principal, permissions, ok := strings.Cut(lower, " allow ")
 	if !ok {
 		return false
 	}
-	if strings.HasSuffix(principal, "user:"+strings.ToLower(username)) ||
-		strings.HasSuffix(principal, "user:"+uid) || strings.HasSuffix(principal, "owner") {
+	if principal == "user:"+strings.ToLower(username) || principal == "user:"+uid {
 		return false
 	}
 	for _, permission := range strings.Split(permissions, ",") {

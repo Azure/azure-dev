@@ -290,6 +290,34 @@ func safeBicepSourceIdentifier(path string) string {
 	return unsafeBicepSourceIdentifier.ReplaceAllString(base, "_")
 }
 
+// SnapshotStagingError reports a local snapshot preparation failure without
+// exposing arbitrary filesystem or compiler error text in validation logs.
+type SnapshotStagingError struct {
+	Stage  string
+	Reason string
+	Cause  error
+}
+
+func (e *SnapshotStagingError) Error() string {
+	return fmt.Sprintf("%s: %s", e.Stage, e.Reason)
+}
+
+func (e *SnapshotStagingError) Unwrap() error { return e.Cause }
+
+func snapshotStagingError(stage string, cause error) error {
+	if stagingErr, ok := errors.AsType[*SnapshotStagingError](cause); ok {
+		return stagingErr
+	}
+	reason := "required filesystem security checks could not be completed"
+	switch {
+	case errors.Is(cause, os.ErrPermission):
+		reason = "permission denied"
+	case errors.Is(cause, os.ErrNotExist):
+		reason = "required path does not exist"
+	}
+	return &SnapshotStagingError{Stage: stage, Reason: reason, Cause: cause}
+}
+
 // BicepCommandError reports a failed Bicep invocation without retaining compiler output,
 // which can contain values resolved from the process environment. ExitCode preserves the
 // command's status for callers that need to distinguish failure types.
@@ -333,7 +361,8 @@ func (e *BicepCommandError) Error() string {
 	switch e.Command {
 	case "build":
 		message += fmt.Sprintf(
-			". Retry locally in %s with %s to see Bicep's readable compiler diagnostics.",
+			". Retry locally in %s with %s to see Bicep's readable compiler diagnostics. "+
+				"Keep the terminal private because diagnostics may contain environment-derived values.",
 			shell, command,
 		)
 	case "build-params":
@@ -351,7 +380,8 @@ func (e *BicepCommandError) Error() string {
 	case "snapshot":
 		message += fmt.Sprintf(
 			". Retry locally in %s with %s and the original azd environment values "+
-				"on a private copy of the input; this keeps the existing baseline intact.",
+				"on a private copy of the input; this keeps the existing baseline intact. "+
+				"Keep the terminal private because diagnostics may contain resolved values.",
 			shell, command,
 		)
 	}
@@ -361,8 +391,12 @@ func (e *BicepCommandError) Error() string {
 // shellCommand formats an executable and arguments for the user's interactive shell.
 // PowerShell requires the call operator for quoted executable paths.
 func shellCommand(executable string, args ...string) string {
+	return shellCommandForOS(runtime.GOOS, executable, args...)
+}
+
+func shellCommandForOS(goos, executable string, args ...string) string {
 	quote := func(value string) string {
-		if runtime.GOOS == "windows" {
+		if goos == "windows" {
 			return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 		}
 		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
@@ -373,7 +407,7 @@ func shellCommand(executable string, args ...string) string {
 		parts = append(parts, quote(arg))
 	}
 	prefix := ""
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		prefix = "& "
 	}
 	return prefix + strings.Join(parts, " ")
@@ -551,7 +585,9 @@ func (cli *Cli) Build(ctx context.Context, file string) (BuildResult, error) {
 	buildRes, err := cli.runCommand(ctx, nil, args...)
 
 	if err != nil {
-		return BuildResult{}, newBicepCommandError(cli.path, "build", file, buildRes, err, true, "build", file)
+		return BuildResult{}, newBicepCommandError(
+			cli.path, "build", file, buildRes, err, true, "build", file, "--stdout",
+		)
 	}
 
 	diagnostics := extractBicepSARIF(buildRes.Stderr)
@@ -671,6 +707,63 @@ func (o SnapshotOptions) WithWorkingDir(dir string) SnapshotOptions {
 	return o
 }
 
+func createBicepSnapshotTempDir(content []byte, sourceFile string) (string, error) {
+	if runtime.GOOS != "windows" {
+		return osutil.CreateOwnerOnlyTempDir("azd-bicep-snapshot-")
+	}
+
+	usingPath, usingErr := BicepParamUsingPath(content)
+	if usingErr != nil || IsBicepRegistryReference(usingPath) {
+		return osutil.CreateOwnerOnlyTempDir("azd-bicep-snapshot-")
+	}
+	templatePath := usingPath
+	if !filepath.IsAbs(templatePath) {
+		templatePath = filepath.Join(filepath.Dir(sourceFile), templatePath)
+	}
+	templatePath, err := filepath.Abs(templatePath)
+	if err != nil {
+		return "", fmt.Errorf("resolving Bicep template volume: %w", err)
+	}
+	templateVolume := filepath.VolumeName(templatePath)
+
+	candidates := []string{
+		os.Getenv("AZD_BICEP_SNAPSHOT_TEMP_DIR"),
+		os.TempDir(),
+	}
+	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+		candidates = append(candidates, filepath.Join(home, "AppData", "Local", "Temp"), home)
+	}
+	seen := make(map[string]struct{})
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		absolute, absErr := filepath.Abs(candidate)
+		if absErr != nil || !strings.EqualFold(filepath.VolumeName(absolute), templateVolume) {
+			continue
+		}
+		absolute = filepath.Clean(absolute)
+		if _, exists := seen[absolute]; exists {
+			continue
+		}
+		seen[absolute] = struct{}{}
+		if err := osutil.VerifyOwnerOnlyDirectory(absolute); err != nil {
+			continue
+		}
+		dir, createErr := osutil.CreateOwnerOnlyTempDirIn(absolute, "azd-bicep-snapshot-")
+		if createErr == nil {
+			return dir, nil
+		}
+	}
+	reason := "no verified temporary directory is available on the template volume; " +
+		"set AZD_BICEP_SNAPSHOT_TEMP_DIR to a protected writable directory on that volume"
+	return "", &SnapshotStagingError{
+		Stage:  "creating private Bicep snapshot directory",
+		Reason: reason,
+		Cause:  errors.New("no verified same-volume temporary directory"),
+	}
+}
+
 // Snapshot runs `bicep snapshot` against a private copy of the parameter file and its
 // compile-time file dependencies. It preserves the original project working directory
 // and bicepconfig.json, copies the existing baseline for validate mode, reads the generated
@@ -679,10 +772,16 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	if err := cli.ensureInstalledOnce(ctx); err != nil {
 		return nil, fmt.Errorf("ensuring bicep is installed: %w", err)
 	}
+	absoluteFile, err := filepath.Abs(file)
+	if err != nil {
+		return nil, fmt.Errorf("resolving bicepparam file path: %w", err)
+	}
+	file = absoluteFile
 
 	args := []string{"snapshot", file}
-	if opts.Mode != "" {
-		args = append(args, "--mode", opts.Mode)
+	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
+	if mode != "" {
+		args = append(args, "--mode", mode)
 	}
 	if opts.TenantID != "" {
 		args = append(args, "--tenant-id", opts.TenantID)
@@ -713,7 +812,9 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	if err != nil {
 		return nil, fmt.Errorf("resolving Bicep project directory: %w", err)
 	}
-	configDirs := []string{workingDir}
+	// Preserve the configuration discovered from the original parameter file
+	// before considering the project and referenced template directories.
+	configDirs := []string{filepath.Dir(file), workingDir}
 	if usingPath, usingErr := BicepParamUsingPath(content); usingErr == nil &&
 		!IsBicepRegistryReference(usingPath) {
 		templatePath := usingPath
@@ -722,26 +823,13 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		}
 		configDirs = append(configDirs, filepath.Dir(templatePath))
 	}
-	if configFile := findBicepConfigFile(configDirs...); configFile != "" {
-		args = append(args, "--config", configFile)
-	}
 
-	// Stage the input and generated snapshot in a dedicated owner-only directory.
-	// This avoids trusting or reopening paths beneath a mutable project workspace.
-	privateDirParent := ""
-	if runtime.GOOS == "windows" {
-		usingPath, usingErr := BicepParamUsingPath(content)
-		if usingErr == nil && !IsBicepRegistryReference(usingPath) {
-			templatePath := usingPath
-			if !filepath.IsAbs(templatePath) {
-				templatePath = filepath.Join(filepath.Dir(file), templatePath)
-			}
-			privateDirParent = windowsSnapshotTempParent(templatePath, os.TempDir())
-		}
-	}
-	privateDir, err := osutil.CreateOwnerOnlyTempDirIn(privateDirParent, "azd-bicep-snapshot-")
+	// Keep transient inputs and outputs outside the workspace. Windows requires
+	// the staged parameter file and its original template to share a volume
+	// because Bicep only accepts relative using paths.
+	privateDir, err := createBicepSnapshotTempDir(content, file)
 	if err != nil {
-		return nil, fmt.Errorf("creating private Bicep snapshot directory: %w", err)
+		return nil, snapshotStagingError("creating private Bicep snapshot directory", err)
 	}
 	defer func() {
 		//nolint:gosec // privateDir is created and verified by osutil as owner-only.
@@ -749,48 +837,65 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 			log.Printf("warning: failed to remove private Bicep snapshot directory")
 		}
 	}()
+	if configFile := findBicepConfigFile(configDirs...); configFile != "" {
+		configContent, readErr := os.ReadFile(configFile)
+		if readErr != nil {
+			return nil, snapshotStagingError("reading Bicep configuration for snapshot", readErr)
+		}
+		// Bicep discovers this configuration for the staged parameter file,
+		// while referenced source files continue discovering their own configs.
+		// A global --config would incorrectly override those source-local configs.
+		if writeErr := writeOwnerOnlyFile(filepath.Join(privateDir, "bicepconfig.json"), configContent); writeErr != nil {
+			return nil, snapshotStagingError("staging Bicep configuration for snapshot", writeErr)
+		}
+	}
 	content, err = stageBicepParamDependencies(content, file, privateDir)
 	if err != nil {
-		return nil, fmt.Errorf("staging Bicep parameter file dependencies: %w", err)
+		return nil, snapshotStagingError("staging Bicep parameter file dependencies", err)
 	}
 	content, err = rewriteBicepParamUsingPath(content, file, privateDir)
 	if err != nil {
 		return nil, fmt.Errorf("preparing private bicepparam file: %w", err)
 	}
+	content, err = rewriteBicepParamModuleReferences(content, file, privateDir)
+	if err != nil {
+		return nil, fmt.Errorf("rebasing Bicep parameter imports: %w", err)
+	}
 	snapshotInput := filepath.Join(privateDir, "input"+inputExt)
 	tmp, err := osutil.CreateOwnerOnly(snapshotInput)
 	if err != nil {
-		return nil, fmt.Errorf("creating temporary bicepparam file: %w", err)
+		return nil, snapshotStagingError("creating temporary bicepparam file", err)
 	}
 	if _, err := tmp.Write(content); err != nil {
 		_ = tmp.Close()
-		return nil, fmt.Errorf("writing temporary bicepparam file: %w", err)
+		return nil, snapshotStagingError("writing temporary bicepparam file", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return nil, fmt.Errorf("syncing temporary bicepparam file: %w", err)
+		return nil, snapshotStagingError("syncing temporary bicepparam file", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return nil, fmt.Errorf("closing temporary bicepparam writer: %w", err)
+		return nil, snapshotStagingError("closing temporary bicepparam writer", err)
 	}
 
 	snapshotFile := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
-	if !strings.EqualFold(opts.Mode, "validate") {
+	if mode != "validate" {
 		if err := writeOwnerOnlyFile(snapshotFile, nil); err != nil {
-			return nil, fmt.Errorf("creating private snapshot file: %w", err)
+			return nil, snapshotStagingError("creating private snapshot file", err)
 		}
 	} else {
 		originalSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 		baseline, readErr := os.ReadFile(originalSnapshot)
 		if readErr == nil {
 			if err := writeOwnerOnlyFile(snapshotFile, baseline); err != nil {
-				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", err)
+				return nil, snapshotStagingError("copying snapshot baseline for validate mode", err)
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
 		}
 	}
 	retryArgs := slices.Clone(args)
+	retryArgs[1] = "<private-copy-of-input.bicepparam>"
 	args[1] = snapshotInput
 	if result, err := cli.runCommandWithCwd(ctx, opts.Env, workingDir, args...); err != nil {
 		return nil, newBicepCommandError(
@@ -808,19 +913,6 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 
 	return data, nil
-}
-
-func windowsSnapshotTempParent(templatePath, tempDir string) string {
-	absoluteTemplate, templateErr := filepath.Abs(templatePath)
-	absoluteTempDir, tempErr := filepath.Abs(tempDir)
-	if templateErr != nil || tempErr != nil {
-		return ""
-	}
-	templateVolume := filepath.VolumeName(absoluteTemplate)
-	if templateVolume == "" || strings.EqualFold(templateVolume, filepath.VolumeName(absoluteTempDir)) {
-		return ""
-	}
-	return templateVolume + string(filepath.Separator)
 }
 
 func writeOwnerOnlyFile(path string, content []byte) error {
@@ -1047,11 +1139,6 @@ func safeBicepDiagnosticSummaries(sarif string) []string {
 				if match := parameterPattern.FindStringSubmatch(result.Message.Text); len(match) == 2 {
 					summary += " for parameter " + match[1]
 				}
-			} else if result.RuleID == "BCP037" {
-				propertyPattern := regexp.MustCompile(`(?i)property ["']?([A-Za-z_][A-Za-z0-9_]*)["']?`)
-				if match := propertyPattern.FindStringSubmatch(result.Message.Text); len(match) == 2 {
-					summary += " (unsupported property " + match[1] + ")"
-				}
 			}
 			if len(result.Locations) > 0 {
 				location := result.Locations[0].PhysicalLocation
@@ -1120,7 +1207,13 @@ func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (e
 func (cli *Cli) runCommandWithCwd(
 	ctx context.Context, env []string, cwd string, args ...string,
 ) (exec.RunResult, error) {
-	runArgs := exec.NewRunArgs(cli.path, args...)
+	executable := cli.path
+	if executable != "" && executable != filepath.Base(executable) && !filepath.IsAbs(executable) {
+		if absolute, err := filepath.Abs(executable); err == nil {
+			executable = absolute
+		}
+	}
+	runArgs := exec.NewRunArgs(executable, args...)
 	if cwd != "" {
 		runArgs = runArgs.WithCwd(cwd)
 	}

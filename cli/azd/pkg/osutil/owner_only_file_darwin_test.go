@@ -71,4 +71,7 @@ func TestMacOSACLAllowsDirectoryMutation(t *testing.T) {
 	require.False(t, macOSACLAllowsDirectoryMutation("0: user:adithya allow delete", "adithya", "501"))
 	require.True(t, macOSACLAllowsDirectoryMutation("0: everyone allow delete", "adithya", "501"))
 	require.True(t, macOSACLAllowsDirectoryMutation("0: group:staff allow add_subdirectory", "adithya", "501"))
+	require.True(t, macOSACLAllowsDirectoryMutation("0: group:owner allow delete", "adithya", "501"))
+	require.True(t, macOSACLAllowsDirectoryMutation("1: user:other allow delete", "adithya", "501"))
+	require.False(t, macOSACLAllowsDirectoryMutation("0: user:501 allow delete", "adithya", "501"))
 }

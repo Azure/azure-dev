@@ -155,6 +155,20 @@ func TestGenerateBicepParam_NilParams(t *testing.T) {
 	require.Equal(t, expected, result)
 }
 
+func TestGenerateBicepParam_QuotesReservedObjectKeys(t *testing.T) {
+	params := azure.ArmParameters{
+		"settings": {Value: map[string]any{
+			"true":  "truth",
+			"false": "falsehood",
+			"null":  "empty",
+		}},
+	}
+	result := generateBicepParam("main.bicep", params)
+	require.Contains(t, result, "'false': 'falsehood'")
+	require.Contains(t, result, "'null': 'empty'")
+	require.Contains(t, result, "'true': 'truth'")
+}
+
 func TestGenerateBicepParam_EscapesStringsAndObjectKeys(t *testing.T) {
 	params := azure.ArmParameters{
 		"metadata": {Value: map[string]any{

@@ -14,7 +14,6 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -578,7 +577,7 @@ func TestSnapshot_ValidateModeCopiesExistingBaseline(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		require.Contains(t, args.Args, "Validate")
+		require.Contains(t, args.Args, "validate")
 		temporaryBaseline := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		copied, err := os.ReadFile(temporaryBaseline)
 		require.NoError(t, err)
@@ -650,6 +649,7 @@ func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedArgs []string
 	var capturedCwd string
+	var stagedConfig string
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
@@ -659,6 +659,9 @@ func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 		stagedContent, err := os.ReadFile(stagedInput)
 		require.NoError(t, err)
 		require.Contains(t, string(stagedContent), "loadJsonContent('dependencies/dependency-000.json')")
+		configBytes, configErr := os.ReadFile(filepath.Join(filepath.Dir(stagedInput), "bicepconfig.json"))
+		require.NoError(t, configErr)
+		stagedConfig = string(configBytes)
 		stagedDependency := filepath.Join(filepath.Dir(stagedInput), "dependencies", "dependency-000.json")
 		stagedData, err := os.ReadFile(stagedDependency)
 		require.NoError(t, err)
@@ -677,9 +680,8 @@ func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
 	require.NoError(t, err)
 	require.Equal(t, dir, capturedCwd)
-	configIndex := slices.Index(capturedArgs, "--config")
-	require.NotEqual(t, -1, configIndex)
-	require.Equal(t, filepath.Join(dir, "bicepconfig.json"), capturedArgs[configIndex+1])
+	require.NotContains(t, capturedArgs, "--config")
+	require.Equal(t, "{}", stagedConfig)
 }
 
 func TestStageBicepParamDependencies_RejectsDynamicPaths(t *testing.T) {
@@ -698,14 +700,6 @@ func TestFindBicepConfigFile_SearchesParentDirectories(t *testing.T) {
 	config := filepath.Join(root, "bicepconfig.json")
 	require.NoError(t, os.WriteFile(config, []byte(`{}`), 0o600))
 	require.Equal(t, config, findBicepConfigFile(nested))
-}
-
-func TestWindowsSnapshotTempParentUsesTemplateVolume(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows volume behavior")
-	}
-	require.Equal(t, `D:\`, windowsSnapshotTempParent(`D:\workspace\main.bicep`, `C:\Temp`))
-	require.Empty(t, windowsSnapshotTempParent(`C:\workspace\main.bicep`, `C:\Temp`))
 }
 
 func TestSnapshot_Success_NoOptions(t *testing.T) {
@@ -897,15 +891,20 @@ func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *test
 	processErr := exec.NewExitError(*osExitErr, "bicep", secret, secret, true)
 	commandErr := newBicepCommandError(
 		"/home/user/.azd/bin/bicep", "build", "/workspace/modules/main.bicep",
-		exec.NewRunResult(7, secret, secret), processErr, true,
+		exec.NewRunResult(7, secret, secret), processErr, true, "build", "/workspace/modules/main.bicep", "--stdout",
 	)
 
 	require.NotContains(t, commandErr.Error(), secret)
 	require.Contains(t, commandErr.Error(), "main.bicep")
-	require.Contains(t, commandErr.Error(), "Retry locally in your shell with")
+	if runtime.GOOS == "windows" {
+		require.Contains(t, commandErr.Error(), "Retry locally in PowerShell with &")
+	} else {
+		require.Contains(t, commandErr.Error(), "Retry locally in your shell with")
+	}
 	require.Contains(t, commandErr.Error(), "/home/user/.azd/bin/bicep")
 	require.Contains(t, commandErr.Error(), "'build'")
 	require.Contains(t, commandErr.Error(), "'/workspace/modules/main.bicep'")
+	require.Contains(t, commandErr.Error(), "--stdout")
 	require.Equal(t, 1, strings.Count(commandErr.Error(), "exit code 7"), "exit code should appear only once")
 	var typedErr *exec.ExitError
 	require.ErrorAs(t, commandErr, &typedErr)
@@ -953,6 +952,19 @@ func TestSafeBicepDiagnosticSummaries(t *testing.T) {
 	require.NotContains(t, strings.Join(summaries, " "), secret)
 }
 
+func TestSafeBicepDiagnosticSummaries_RedactsIdentifierShapedBCP037Property(t *testing.T) {
+	const overrideKey = "environmentPasswordOverride"
+	sarif := fmt.Sprintf(
+		`{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP037","message":{"text":%q},`+
+			`"locations":[{"physicalLocation":{"artifactLocation":{"uri":"main.bicep"},`+
+			`"region":{"startLine":4,"charOffset":2}}}]}]}]}`,
+		"The property '"+overrideKey+"' is not allowed.",
+	)
+	summaries := safeBicepDiagnosticSummaries(sarif)
+	require.Equal(t, []string{"BCP037 in main.bicep at line 4, column 2"}, summaries)
+	require.NotContains(t, strings.Join(summaries, " "), overrideKey)
+}
+
 func TestSafeBicepDiagnosticSummaries_RetainsUnusedParameterIdentity(t *testing.T) {
 	sarif := `{"version":"2.1.0","runs":[{"results":[` +
 		`{"ruleId":"no-unused-params","message":{"text":"Parameter 'principalId' is declared but never used."}},` +
@@ -962,15 +974,35 @@ func TestSafeBicepDiagnosticSummaries_RetainsUnusedParameterIdentity(t *testing.
 	require.Equal(t, []string{
 		"no-unused-params for parameter principalId",
 		"no-unused-params for parameter applicationName",
-		"BCP037 (unsupported property invalidField)",
+		"BCP037",
 	}, summaries)
+}
+
+func TestIsBicepRegistryReference(t *testing.T) {
+	for _, path := range []string{
+		"br:public:avm/res/storage/storage-account:1.0.0",
+		"br/public:avm/res/storage/storage-account:1.0.0",
+		"ts:alias:spec:version",
+		"ts/alias:spec:version",
+	} {
+		require.True(t, IsBicepRegistryReference(path), path)
+	}
+	for _, path := range []string{"br/main.bicep", "ts/main.bicep", "./br/main.bicep"} {
+		require.False(t, IsBicepRegistryReference(path), path)
+	}
+}
+
+func TestBicepParamUsingPath_DecodesUnicodeEscapes(t *testing.T) {
+	got, err := BicepParamUsingPath([]byte("using './caf\\u{e9}.bicep'"))
+	require.NoError(t, err)
+	require.Equal(t, "./café.bicep", got)
 }
 
 func TestBicepParamUsingPath_HandlesBOMTabsEscapesAndMultilineStrings(t *testing.T) {
 	dir := t.TempDir()
 	paramFile := filepath.Join(dir, "main.bicepparam")
 	triple := strings.Repeat("'", 3)
-	content := []byte("\uFEFFvar example = " + triple + "\nusing 'not-the-declaration.bicep'\n" + triple +
+	content := []byte("\uFEFFvar example = " + triple + "\nusing 'not-the-declaration.bicep'\n" + "$" + "{literal\n" + triple +
 		"\nusing\t'./team\\'s/main.bicep' /* keep this comment */\n")
 	got, err := BicepParamUsingPath(content)
 	require.NoError(t, err)
@@ -1133,7 +1165,10 @@ func TestRewriteBicepParamUsingPath_UsesPrivateRelativeTemplatePath(t *testing.T
 	)
 	got, err := rewriteBicepParamUsingPath(content, paramFile, filepath.Join(dir, "private"))
 	require.NoError(t, err)
-	relative, relErr := filepath.Rel(filepath.Join(dir, "private"), filepath.Join(dir, "infra", "main.bicep"))
+	relative, relErr := filepath.Rel(
+		filepath.Join(dir, "private"),
+		filepath.Join(dir, "infra", "main.bicep"),
+	)
 	require.NoError(t, relErr)
 	require.Contains(t, string(got), "using '"+filepath.ToSlash(relative)+"'")
 	require.Contains(t, string(got), "param name = 'value'")
@@ -1165,4 +1200,66 @@ func TestNewBicepCommandError_PreservesPathLaunchFailure(t *testing.T) {
 	)
 	require.ErrorIs(t, commandErr, os.ErrPermission)
 	require.Contains(t, commandErr.Error(), "permission denied")
+}
+
+func TestStageBicepParamDependencies_RewritesInterpolatedFileLoads(t *testing.T) {
+	sourceDir := t.TempDir()
+	stagingDir := t.TempDir()
+	dependency := filepath.Join(sourceDir, "name.txt")
+	require.NoError(t, os.WriteFile(dependency, []byte("interpolated"), 0o600))
+	content := []byte("param name = 'prefix-${loadTextContent('./name.txt')}'\n")
+
+	rewritten, err := stageBicepParamDependencies(content, filepath.Join(sourceDir, "main.bicepparam"), stagingDir)
+	require.NoError(t, err)
+	require.NotContains(t, string(rewritten), "./name.txt")
+	require.Contains(t, string(rewritten), "dependencies/dependency-000.txt")
+	require.FileExists(t, filepath.Join(stagingDir, "dependencies", "dependency-000.txt"))
+}
+
+func TestRewriteBicepParamModuleReferences_RebasesLocalTargets(t *testing.T) {
+	sourceDir := t.TempDir()
+	sourceFile := filepath.Join(sourceDir, "main.bicepparam")
+	content := []byte("import { shared } from './shared.bicep'\nextends './base.bicepparam'\n")
+
+	rewritten, err := rewriteBicepParamModuleReferences(content, sourceFile, filepath.Join(sourceDir, "private"))
+	require.NoError(t, err)
+	require.Contains(t, string(rewritten), "../shared.bicep")
+	require.Contains(t, string(rewritten), "../base.bicepparam")
+}
+
+func TestRunCommandWithCwd_ResolvesRelativeExecutableBeforeChangingDirectory(t *testing.T) {
+	mockContext := mocks.NewMockContext(t.Context())
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	cli.path = filepath.Join("relative-tools", "bicep")
+	expectedExecutable, err := filepath.Abs(cli.path)
+	require.NoError(t, err)
+	workingDir := t.TempDir()
+
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		require.Equal(t, expectedExecutable, args.Cmd)
+		require.Equal(t, workingDir, args.Cwd)
+		return true
+	}).Respond(exec.NewRunResult(0, "", ""))
+
+	_, err = cli.runCommandWithCwd(t.Context(), nil, workingDir, "--version")
+	require.NoError(t, err)
+}
+
+func TestShellCommandForOS(t *testing.T) {
+	t.Run("PowerShell", func(t *testing.T) {
+		got := shellCommandForOS(
+			"windows",
+			`C:\Program Files\Bicep\bicep.exe`,
+			"build",
+			`C:\src\O'Brien\main.bicep`,
+		)
+		require.Equal(t,
+			`& 'C:\Program Files\Bicep\bicep.exe' 'build' 'C:\src\O''Brien\main.bicep'`,
+			got,
+		)
+	})
+	t.Run("POSIX shell", func(t *testing.T) {
+		got := shellCommandForOS("linux", "/home/user/bicep", "build", "/workspace/main.bicep")
+		require.Equal(t, "'/home/user/bicep' 'build' '/workspace/main.bicep'", got)
+	})
 }

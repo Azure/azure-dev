@@ -105,7 +105,11 @@ func TestCreateOwnerOnlyTempDirIn(t *testing.T) {
 	dir, err := CreateOwnerOnlyTempDirIn(parent, "azd-private-in-")
 	require.NoError(t, err)
 	defer os.RemoveAll(dir)
-	require.Equal(t, parent, filepath.Dir(dir))
+	parentInfo, err := os.Stat(parent)
+	require.NoError(t, err)
+	actualParentInfo, err := os.Stat(filepath.Dir(dir))
+	require.NoError(t, err)
+	require.True(t, os.SameFile(parentInfo, actualParentInfo))
 	require.True(t, filepath.IsAbs(dir))
 }
 
@@ -122,7 +126,7 @@ func TestCreateOwnerOnlyTempDirResolvesRelativeTMPDIR(t *testing.T) {
 	require.NoError(t, err)
 	defer os.RemoveAll(dir)
 	require.True(t, filepath.IsAbs(dir), dir)
-	require.Equal(t, relativeTemp, filepath.Dir(dir))
+	require.Equal(t, "/tmp", filepath.Dir(dir))
 }
 
 func TestCreateOwnerOnlyTempDirFallsBackFromSharedTMPDIR(t *testing.T) {
@@ -138,4 +142,24 @@ func TestCreateOwnerOnlyTempDirFallsBackFromSharedTMPDIR(t *testing.T) {
 	defer os.RemoveAll(dir)
 	require.NotEqual(t, shared, filepath.Dir(dir))
 	require.Equal(t, "/tmp", filepath.Dir(dir))
+}
+
+func TestHasUnsafeDirectoryAccess(t *testing.T) {
+	tests := []struct {
+		name string
+		mask uint32
+		want bool
+	}{
+		{name: "read only", mask: 0x00000001},
+		{name: "create subdirectory only", mask: 0x00000004},
+		{name: "add file", mask: 0x00000002, want: true},
+		{name: "delete child", mask: 0x00000040, want: true},
+		{name: "delete", mask: 0x00010000, want: true},
+		{name: "generic write", mask: 0x40000000, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, hasUnsafeDirectoryAccess(tt.mask))
+		})
+	}
 }

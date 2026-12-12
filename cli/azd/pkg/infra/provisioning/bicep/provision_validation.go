@@ -759,7 +759,16 @@ func schemaContainsSecureType(
 			return false, false
 		}
 		for _, branch := range discriminator.Mapping {
-			children = append(children, branch)
+			var target string
+			if json.Unmarshal(branch, &target) == nil && target != "" {
+				refSchema, marshalErr := json.Marshal(map[string]string{"$ref": target})
+				if marshalErr != nil {
+					return false, false
+				}
+				children = append(children, refSchema)
+			} else {
+				children = append(children, branch)
+			}
 		}
 	}
 	if len(schema.AdditionalProperties) > 0 {
@@ -933,7 +942,8 @@ func toBicepValue(v any) string {
 
 // bicepObjectKey emits a bare identifier when valid, otherwise a quoted string key.
 func bicepObjectKey(key string) string {
-	if key == "" || !isBicepObjectIdentifierStart(key[0]) {
+	if key == "true" || key == "false" || key == "null" ||
+		key == "" || !isBicepObjectIdentifierStart(key[0]) {
 		return toBicepValue(key)
 	}
 	for i := 1; i < len(key); i++ {
@@ -998,6 +1008,9 @@ type cognitiveDeploymentModelProperties struct {
 // diagnostics can contain values resolved from the environment, so errors from the Bicep command itself are reduced to
 // the exit code, and only failures from local file operations include their cause. Anything else is withheld.
 func describeSnapshotFailure(err error) string {
+	if stagingErr, ok := errors.AsType[*bicep.SnapshotStagingError](err); ok {
+		return fmt.Sprintf("%s (%s)", stagingErr.Stage, stagingErr.Reason)
+	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return fmt.Sprintf("bicep exited with code %d", exitErr.ExitCode)
 	}

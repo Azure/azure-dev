@@ -39,12 +39,20 @@ func createOwnerOnlyTempDirIn(parent, prefix string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolving temporary directory path: %w", err)
 	}
+	if err := VerifyOwnerOnlyDirectory(absoluteParent); err != nil {
+		return "", fmt.Errorf("temporary directory is not protected: %w", err)
+	}
 	parent, err = filepath.EvalSymlinks(absoluteParent)
 	if err != nil {
 		return "", fmt.Errorf("resolving temporary directory: %w", err)
 	}
-	if err := VerifyOwnerOnlyDirectory(parent); err != nil {
-		return "", fmt.Errorf("temporary directory is not protected: %w", err)
+	originalInfo, err := os.Stat(absoluteParent)
+	if err != nil {
+		return "", fmt.Errorf("checking temporary directory identity: %w", err)
+	}
+	resolvedInfo, err := os.Stat(parent)
+	if err != nil || !os.SameFile(originalInfo, resolvedInfo) {
+		return "", fmt.Errorf("temporary directory changed while it was being verified")
 	}
 	for range 100 {
 		randomBytes := make([]byte, 12)
@@ -113,6 +121,9 @@ func createOwnerOnlyTempDirIn(parent, prefix string) (string, error) {
 }
 
 func createOwnerOnly(path string) (*os.File, error) {
+	if err := VerifyOwnerOnlyDirectory(filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("owner-only file parent is not protected: %w", err)
+	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, fmt.Errorf("getting current user: %w", err)
@@ -190,11 +201,26 @@ func VerifyOwnerOnlyDirectory(path string) error {
 		"S-1-5-32-544":         true, // Builtin Administrators
 		"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464": true, // TrustedInstaller
 	}
-	const unsafeDirectoryAccess = uint32(
-		0x00000002 | 0x00000040 | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000,
-	)
 	for _, start := range []string{filepath.Clean(absolute), filepath.Clean(resolved)} {
 		for current := start; ; current = filepath.Dir(current) {
+			pathPtr, pathErr := windows.UTF16PtrFromString(current)
+			if pathErr != nil {
+				return fmt.Errorf("encoding private file path: %w", pathErr)
+			}
+			attributes, attributeErr := windows.GetFileAttributes(pathPtr)
+			if attributeErr != nil {
+				return fmt.Errorf("checking private file path attributes: %w", attributeErr)
+			}
+			if attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+				return fmt.Errorf("private file path contains a reparse point")
+			}
+			entryInfo, lstatErr := os.Lstat(current)
+			if lstatErr != nil {
+				return fmt.Errorf("checking private file path entry: %w", lstatErr)
+			}
+			if entryInfo.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("private file path contains a symlink")
+			}
 			info, statErr := os.Stat(current)
 			if statErr != nil {
 				return fmt.Errorf("checking private file directory: %w", statErr)
@@ -240,7 +266,7 @@ func VerifyOwnerOnlyDirectory(path string) error {
 				if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 					return fmt.Errorf("directory %s has an unsupported ACL entry; refusing to assume it is safe", current)
 				}
-				if ace.Mask&windows.ACCESS_MASK(unsafeDirectoryAccess) == 0 {
+				if !hasUnsafeDirectoryAccess(uint32(ace.Mask)) {
 					continue
 				}
 				sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))

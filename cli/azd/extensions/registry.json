@@ -17127,7 +17127,7 @@
             "framework-service-provider",
             "metadata"
           ],
-          "usage": "Use logicappsstandard as language in your service configuration. If your Logic App has a custom code project, configure that path to the .csproj file using the customCodeProject property.",
+          "usage": "Use logicappsstandard as the language and set host to function in your service configuration. If your Logic App has a custom code project, configure customCodeProject with the path to the .csproj file, relative to the service's project directory.",
           "examples": null,
           "artifacts": {
             "darwin/amd64": {

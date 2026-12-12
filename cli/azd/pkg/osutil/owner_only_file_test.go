@@ -113,3 +113,25 @@ func TestVerifyOwnerOnlyDirectoryChecksSymlinkParent(t *testing.T) {
 	require.NoError(t, os.Symlink(target, link))
 	require.Error(t, VerifyOwnerOnlyDirectory(link), "the writable lexical parent must also be checked")
 }
+
+func TestCreateOwnerOnlyTempDir(t *testing.T) {
+	dir, err := CreateOwnerOnlyTempDir("azd-private-test-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	require.True(t, info.IsDir())
+	if runtime.GOOS != "windows" {
+		require.Equal(t, PermissionDirectoryOwnerOnly, info.Mode().Perm())
+	}
+}
+
+func TestCreateOwnerOnlyTempDirRejectsPathPrefix(t *testing.T) {
+	for _, prefix := range []string{"../escape-", `..\escape-`, "C:stream-"} {
+		t.Run(prefix, func(t *testing.T) {
+			dir, err := CreateOwnerOnlyTempDir(prefix)
+			require.ErrorIs(t, err, os.ErrInvalid)
+			require.Empty(t, dir)
+		})
+	}
+}

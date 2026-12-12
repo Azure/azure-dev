@@ -604,9 +604,13 @@ func TestSnapshot_PreservesExistingBaseline(t *testing.T) {
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		snapshotInput = args.Args[1]
 		require.NotEqual(t, paramFile, snapshotInput, "existing baseline must use a temporary input copy")
+		require.NotEqual(t, filepath.Dir(paramFile), filepath.Dir(snapshotInput),
+			"snapshot staging must not use the mutable project workspace")
 		copiedContent, err := os.ReadFile(snapshotInput)
 		require.NoError(t, err)
-		require.Equal(t, paramContent, copiedContent, "same-directory copy must preserve relative using content")
+		expectedContent, rewriteErr := rewriteBicepParamUsingPath(paramContent, paramFile, filepath.Dir(snapshotInput))
+		require.NoError(t, rewriteErr)
+		require.Equal(t, expectedContent, copiedContent, "private copy must use an absolute template reference")
 		output := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
 		require.NoError(t, os.WriteFile(output, []byte(`{"generated":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
@@ -621,6 +625,8 @@ func TestSnapshot_PreservesExistingBaseline(t *testing.T) {
 	require.Equal(t, baseline, gotBaseline, "existing snapshot baseline must remain byte-for-byte unchanged")
 	_, err = os.Stat(snapshotInput)
 	require.True(t, os.IsNotExist(err), "temporary parameter copy must be removed")
+	_, err = os.Stat(filepath.Dir(snapshotInput))
+	require.True(t, os.IsNotExist(err), "private staging directory must be removed")
 }
 
 func TestSnapshot_Success_NoOptions(t *testing.T) {
@@ -816,10 +822,10 @@ func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *test
 
 	require.NotContains(t, commandErr.Error(), secret)
 	require.Contains(t, commandErr.Error(), "main.bicep")
-	require.Contains(t, commandErr.Error(), "azd-managed Bicep executable")
+	require.Contains(t, commandErr.Error(), "Retry locally with")
 	require.Contains(t, commandErr.Error(), "/home/user/.azd/bin/bicep")
-	require.Contains(t, commandErr.Error(), "with the build command")
-	require.Contains(t, commandErr.Error(), "input file \"/workspace/modules/main.bicep\"")
+	require.Contains(t, commandErr.Error(), "'build'")
+	require.Contains(t, commandErr.Error(), "'/workspace/modules/main.bicep'")
 	require.Equal(t, 1, strings.Count(commandErr.Error(), "exit code 7"), "exit code should appear only once")
 	var typedErr *exec.ExitError
 	require.ErrorAs(t, commandErr, &typedErr)
@@ -843,7 +849,7 @@ func TestNewBicepCommandError_SnapshotDoesNotParsePlainTextAsSARIF(t *testing.T)
 	)
 	require.NotContains(t, commandErr.Error(), "resolved-secret")
 	require.NotContains(t, commandErr.Error(), "BCP999")
-	require.Contains(t, commandErr.Error(), "same-directory copy")
+	require.Contains(t, commandErr.Error(), "private copy")
 	require.NotContains(t, commandErr.Error(), "diagnostics-format")
 }
 
@@ -991,26 +997,22 @@ func TestLogSafeBicepWarnings_OmitsUnstructuredText(t *testing.T) {
 	require.Empty(t, output.String())
 }
 
-func TestCreateOwnerOnlySnapshot_DoesNotRemoveExistingFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "existing.snapshot.json")
-	const original = "pre-existing snapshot"
-	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
-
-	_, _, err := createOwnerOnlySnapshot(path, nil)
-	require.ErrorIs(t, err, os.ErrExist)
-
-	contents, readErr := os.ReadFile(path)
-	require.NoError(t, readErr)
-	require.Equal(t, original, string(contents))
-}
-
-func TestCreateOwnerOnlySnapshot_CleansCreatedFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "created.snapshot.json")
-	file, cleanup, err := createOwnerOnlySnapshot(path, []byte("baseline"))
+func TestRewriteBicepParamUsingPath_UsesPrivateRelativeTemplatePath(t *testing.T) {
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "params", "main.bicepparam")
+	require.NoError(t, os.MkdirAll(filepath.Dir(paramFile), 0o700))
+	content := []byte(
+		"/*\nusing 'ignored-block.bicep'\n*/\n// using 'ignored.bicep'\n" +
+			"using '../infra/main.bicep'\nparam name = 'value'\n",
+	)
+	got, err := rewriteBicepParamUsingPath(content, paramFile, filepath.Join(dir, "private"))
 	require.NoError(t, err)
-	require.FileExists(t, path)
-	require.NotNil(t, file)
-
-	cleanup()
-	require.NoFileExists(t, path)
+	relative, relErr := filepath.Rel(filepath.Join(dir, "private"), filepath.Join(dir, "infra", "main.bicep"))
+	require.NoError(t, relErr)
+	require.Contains(t, string(got), "using '"+filepath.ToSlash(relative)+"'")
+	require.Contains(t, string(got), "param name = 'value'")
+	require.Contains(t, string(got), "using 'ignored-block.bicep'")
+	require.Contains(t, string(got), "// using 'ignored.bicep'")
+	require.Equal(t, `folder\'s\\template\${name}.bicep`,
+		escapeBicepStringLiteral(`folder's\template${name}.bicep`))
 }

@@ -503,25 +503,32 @@ func (l *provisionValidator) validate(
 			}
 		}
 		moduleDir := filepath.Dir(l.modulePath)
-		// Parameter files contain resolved deployment values. Verify the complete
-		// directory ancestry before creating or writing one; checking only later
-		// in Snapshot would be too late because the secret-bearing file already exists.
-		if err := osutil.VerifyOwnerOnlyDirectory(moduleDir); err != nil {
-			log.Printf("provision validation: skipping snapshot because the parameter directory is not private: %v", err)
+		templatePath := bicepFileName
+		if !filepath.IsAbs(templatePath) {
+			templatePath = filepath.Join(moduleDir, templatePath)
+		}
+		templatePath, err = filepath.Abs(templatePath)
+		if err != nil {
+			log.Printf("provision validation: skipping snapshot because the template path could not be resolved: %v", err)
 			return nil, nil, nil
 		}
-		bicepParamContent := generateBicepParam(bicepFileName, armParameters)
-		tmpFile, err := osutil.CreateOwnerOnlyTemp(moduleDir, "validation-*.bicepparam")
+		bicepParamContent := generateBicepParam(templatePath, armParameters)
+		privateDir, err := osutil.CreateOwnerOnlyTempDir("azd-validation-")
+		if err != nil {
+			log.Printf("provision validation: skipping snapshot because a private parameter directory could not be created: %v", err)
+			return nil, nil, nil
+		}
+		bicepParamFile = filepath.Join(privateDir, "validation.bicepparam")
+		defer func() {
+			if removeErr := os.RemoveAll(privateDir); removeErr != nil {
+				log.Printf("provision validation: failed to remove private parameter directory: %v", removeErr)
+			}
+		}()
+		tmpFile, err := osutil.CreateOwnerOnly(bicepParamFile)
 		if err != nil {
 			log.Printf("provision validation: skipping snapshot because a private parameter file could not be created: %v", err)
 			return nil, nil, nil
 		}
-		bicepParamFile = tmpFile.Name()
-		defer func() {
-			if removeErr := os.Remove(bicepParamFile); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-				log.Printf("provision validation: failed to remove temporary parameter file: %v", removeErr)
-			}
-		}()
 		if _, err := tmpFile.WriteString(bicepParamContent); err != nil {
 			_ = tmpFile.Close()
 			log.Printf("provision validation: skipping snapshot because the private parameter file could not be written: %v", err)
@@ -782,7 +789,12 @@ func hasBicepParameterOverrides(env []string) bool {
 		return false
 	}
 	var overrides map[string]json.RawMessage
-	return json.Unmarshal([]byte(value), &overrides) == nil && len(overrides) > 0
+	if err := json.Unmarshal([]byte(value), &overrides); err != nil {
+		// Bicep accepts JSON-like override syntax (including trailing commas)
+		// beyond encoding/json. Never assume an unparseable nonblank value is inactive.
+		return true
+	}
+	return len(overrides) > 0
 }
 
 func environmentKeyEqual(left, right string) bool {

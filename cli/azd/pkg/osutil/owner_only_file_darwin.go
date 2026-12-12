@@ -17,6 +17,40 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func createOwnerOnlyTempDir(prefix string) (string, error) {
+	parent := "/private/tmp"
+	if err := VerifyOwnerOnlyDirectory(parent); err != nil {
+		return "", fmt.Errorf("temporary directory is not protected: %w", err)
+	}
+	dir, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		return "", err
+	}
+	cleanup := func(cause error) (string, error) { return "", errors.Join(cause, os.RemoveAll(dir)) }
+	if err := exec.Command("/bin/chmod", "-N", dir).Run(); err != nil {
+		return cleanup(fmt.Errorf("removing inherited ACLs from private temporary directory: %w", err))
+	}
+	if err := os.Chmod(dir, PermissionDirectoryOwnerOnly); err != nil {
+		return cleanup(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return cleanup(err)
+	}
+	if len(entries) != 0 {
+		return cleanup(fmt.Errorf("private temporary directory was modified during ACL hardening"))
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return cleanup(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != PermissionDirectoryOwnerOnly {
+		return cleanup(fmt.Errorf("temporary directory does not have verified owner-only permissions"))
+	}
+	return dir, nil
+}
+
 func createOwnerOnly(path string) (*os.File, error) {
 	parent := filepath.Dir(path)
 	// Create an empty staging directory first. It may briefly inherit ACLs, but

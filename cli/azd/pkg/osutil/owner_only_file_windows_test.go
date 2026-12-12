@@ -136,3 +136,51 @@ func TestVerifyOwnerOnlyDirectoryRejectsOtherUserWriteAccess(t *testing.T) {
 	))
 	require.Error(t, VerifyOwnerOnlyDirectory(dir))
 }
+
+func TestCreateOwnerOnlyTempDir_WindowsDACL(t *testing.T) {
+	dir, err := CreateOwnerOnlyTempDir("azd-private-test-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	control, _, err := sd.Control()
+	require.NoError(t, err)
+	require.NotZero(t, control&windows.SE_DACL_PROTECTED)
+	owner, _, err := sd.Owner()
+	require.NoError(t, err)
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	require.True(t, windows.EqualSid(owner, user.User.Sid))
+	acl, _, err := sd.DACL()
+	require.NoError(t, err)
+	require.NotNil(t, acl)
+	require.EqualValues(t, 1, acl.AceCount)
+	var ace *windows.ACCESS_ALLOWED_ACE
+	require.NoError(t, windows.GetAce(acl, 0, &ace))
+	require.EqualValues(t, windows.ACCESS_ALLOWED_ACE_TYPE, ace.Header.AceType)
+	require.EqualValues(t, windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE,
+		ace.Header.AceFlags&(windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE))
+	require.EqualValues(t, fileAllAccess, ace.Mask)
+	require.True(t, windows.EqualSid(user.User.Sid, (*windows.SID)(unsafe.Pointer(&ace.SidStart))))
+}
+
+func TestVerifyOwnerOnlyDirectoryAllowsAncestorCreateSubdirectoryGrant(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "parent")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	descriptor, err := windows.SecurityDescriptorFromString(
+		"D:P(A;;FA;;;" + user.User.Sid.String() + ")(A;;DC;;;WD)",
+	)
+	require.NoError(t, err)
+	dacl, _, err := descriptor.DACL()
+	require.NoError(t, err)
+	require.NoError(t, windows.SetNamedSecurityInfo(parent, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		nil, nil, dacl, nil))
+	child := filepath.Join(parent, "private")
+	require.NoError(t, os.Mkdir(child, 0o700))
+	require.NoError(t, VerifyOwnerOnlyDirectory(child),
+		"an ancestor's create-subdirectory-only grant cannot replace the existing private child")
+}

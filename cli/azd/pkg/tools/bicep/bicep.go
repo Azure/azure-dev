@@ -323,19 +323,40 @@ func (e *BicepCommandError) Error() string {
 	}
 	switch e.Command {
 	case "build", "build-params":
+		command := shellCommand(e.Executable, e.Command, e.sourceFilePath, "--stdout", "--diagnostics-format", "sarif")
 		message += fmt.Sprintf(
-			". Retry locally by invoking the azd-managed Bicep executable at %q with the %s command, "+
-				"input file %q, --stdout, and --diagnostics-format sarif, using the same environment.",
-			e.Executable, e.Command, e.sourceFilePath,
+			". Retry locally with %s and the same azd environment values; do not expose secret values in logs.",
+			command,
 		)
 	case "snapshot":
 		message += fmt.Sprintf(
-			". Retry locally with the azd-managed Bicep executable %q using snapshot on a same-directory copy "+
-				"of the input file and the original options/environment; this keeps the existing baseline intact.",
-			e.Executable,
+			". Retry locally with %s snapshot on a private copy of the input file and the original options/environment; "+
+				"this keeps the existing baseline intact.",
+			shellCommand(e.Executable),
 		)
 	}
 	return message
+}
+
+// shellCommand formats an executable and arguments for the user's interactive shell.
+// PowerShell requires the call operator for quoted executable paths.
+func shellCommand(executable string, args ...string) string {
+	quote := func(value string) string {
+		if runtime.GOOS == "windows" {
+			return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+		}
+		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+	}
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, quote(executable))
+	for _, arg := range args {
+		parts = append(parts, quote(arg))
+	}
+	prefix := ""
+	if runtime.GOOS == "windows" {
+		prefix = "& "
+	}
+	return prefix + strings.Join(parts, " ")
 }
 
 func (e *BicepCommandError) Unwrap() error { return e.Cause }
@@ -646,63 +667,55 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		args = append(args, "--deployment-name", opts.DeploymentName)
 	}
 
-	// Always snapshot a same-directory copy so validation cannot overwrite a
-	// user's baseline and relative `using` paths continue to resolve.
-	inputDir := filepath.Dir(file)
-	if err := osutil.VerifyOwnerOnlyDirectory(inputDir); err != nil {
-		return nil, fmt.Errorf("using directory for private Bicep snapshot: %w", err)
+	// Stage the input and generated snapshot in a dedicated owner-only directory.
+	// This avoids trusting or reopening paths beneath a mutable project workspace.
+	privateDir, err := osutil.CreateOwnerOnlyTempDir("azd-bicep-snapshot-")
+	if err != nil {
+		return nil, fmt.Errorf("creating private Bicep snapshot directory: %w", err)
 	}
+	defer func() {
+		if err := os.RemoveAll(privateDir); err != nil {
+			log.Printf("warning: failed to remove private Bicep snapshot directory: %v", err)
+		}
+	}()
 	inputExt := filepath.Ext(file)
 	content, err := os.ReadFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("reading bicepparam file: %w", err)
 	}
-	tmp, err := osutil.CreateOwnerOnlyTemp(inputDir, "azd-validation-*"+inputExt)
+	content, err = rewriteBicepParamUsingPath(content, file, privateDir)
+	if err != nil {
+		return nil, fmt.Errorf("preparing private bicepparam file: %w", err)
+	}
+	snapshotInput := filepath.Join(privateDir, "input"+inputExt)
+	tmp, err := osutil.CreateOwnerOnly(snapshotInput)
 	if err != nil {
 		return nil, fmt.Errorf("creating temporary bicepparam file: %w", err)
 	}
-	snapshotInput := tmp.Name()
-	defer tmp.Close()
-	defer func() {
-		if err := os.Remove(snapshotInput); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("warning: failed to remove temporary bicepparam file %s: %v", snapshotInput, err)
-		}
-	}()
 	if _, err := tmp.Write(content); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return nil, fmt.Errorf("writing temporary bicepparam file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
 		return nil, fmt.Errorf("syncing temporary bicepparam file: %w", err)
 	}
-	inputLock, err := osutil.OpenOwnerOnlyPathLock(snapshotInput)
-	if err != nil {
-		return nil, fmt.Errorf("locking temporary bicepparam file: %w", err)
-	}
-	defer inputLock.Close()
 	if err := tmp.Close(); err != nil {
 		return nil, fmt.Errorf("closing temporary bicepparam writer: %w", err)
 	}
 
 	snapshotFile := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
 	if opts.Mode != "validate" {
-		// Reserve the output path before Bicep writes environment-derived values.
-		_, cleanupSnapshot, createErr := createOwnerOnlySnapshot(snapshotFile, nil)
-		if createErr != nil {
-			return nil, fmt.Errorf("creating private snapshot file: %w", createErr)
+		if err := os.WriteFile(snapshotFile, nil, osutil.PermissionFileOwnerOnly); err != nil {
+			return nil, fmt.Errorf("creating private snapshot file: %w", err)
 		}
-		defer cleanupSnapshot()
 	} else {
-		// Validate reads an existing baseline and does not create one. Preserve
-		// that behavior, but copy an existing baseline into a protected file.
 		originalSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 		baseline, readErr := os.ReadFile(originalSnapshot)
 		if readErr == nil {
-			_, cleanupSnapshot, createErr := createOwnerOnlySnapshot(snapshotFile, baseline)
-			if createErr != nil {
-				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", createErr)
+			if err := os.WriteFile(snapshotFile, baseline, osutil.PermissionFileOwnerOnly); err != nil {
+				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", err)
 			}
-			defer cleanupSnapshot()
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
 		}
@@ -723,42 +736,135 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	return data, nil
 }
 
-// createOwnerOnlySnapshot creates a private snapshot output and holds a path lock until cleanup.
-// Exclusive creation prevents cleanup from deleting a pre-existing file on collision.
-func createOwnerOnlySnapshot(path string, contents []byte) (*os.File, func(), error) {
-	file, err := osutil.CreateOwnerOnly(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	cleanupFile := func() {
-		_ = file.Close()
-		_ = os.Remove(path)
-	}
-	if _, err := file.Write(contents); err != nil {
-		cleanupFile()
-		return nil, nil, err
-	}
-	if err := file.Sync(); err != nil {
-		cleanupFile()
-		return nil, nil, err
-	}
-	lock, err := osutil.OpenOwnerOnlyPathLock(path)
-	if err != nil {
-		cleanupFile()
-		return nil, nil, fmt.Errorf("locking private snapshot file: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		_ = lock.Close()
-		_ = os.Remove(path)
-		return nil, nil, err
-	}
-	cleanup := func() {
-		_ = lock.Close()
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("warning: failed to remove snapshot file %s: %v", path, err)
+// stripBicepComments replaces comments with spaces while preserving strings and line boundaries.
+func stripBicepComments(source string) string {
+	const (
+		normal = iota
+		singleQuoted
+		doubleQuoted
+		lineComment
+		blockComment
+	)
+	state := normal
+	var out strings.Builder
+	out.Grow(len(source))
+	for i := 0; i < len(source); i++ {
+		ch := source[i]
+		next := byte(0)
+		if i+1 < len(source) {
+			next = source[i+1]
+		}
+		switch state {
+		case normal:
+			switch {
+			case ch == '\'':
+				state = singleQuoted
+				out.WriteByte(ch)
+			case ch == '"':
+				state = doubleQuoted
+				out.WriteByte(ch)
+			case ch == '/' && next == '/':
+				state = lineComment
+				i++
+				out.WriteString("  ")
+			case ch == '/' && next == '*':
+				state = blockComment
+				i++
+				out.WriteString("  ")
+			default:
+				out.WriteByte(ch)
+			}
+		case singleQuoted, doubleQuoted:
+			out.WriteByte(ch)
+			if ch == '\\' && i+1 < len(source) {
+				i++
+				out.WriteByte(source[i])
+			} else if (state == singleQuoted && ch == '\'') || (state == doubleQuoted && ch == '"') {
+				state = normal
+			}
+		case lineComment:
+			if ch == '\n' {
+				out.WriteByte(ch)
+				state = normal
+			} else {
+				out.WriteByte(' ')
+			}
+		case blockComment:
+			if ch == '*' && next == '/' {
+				out.WriteString("  ")
+				i++
+				state = normal
+			} else if ch == '\n' {
+				out.WriteByte(ch)
+			} else {
+				out.WriteByte(' ')
+			}
 		}
 	}
-	return lock, cleanup, nil
+	return out.String()
+}
+
+// escapeBicepStringLiteral escapes path characters that have special meaning in Bicep strings.
+func escapeBicepStringLiteral(value string) string {
+	return strings.NewReplacer(
+		"\\", "\\\\",
+		"'", "\\'",
+		"\n", "\\n",
+		"\r", "\\r",
+		"\t", "\\t",
+		"${", "\\${",
+	).Replace(value)
+}
+
+// rewriteBicepParamUsingPath makes the template reference independent of the
+// private staging directory while preserving all other parameter-file content.
+func rewriteBicepParamUsingPath(content []byte, sourceFile, stagingDir string) ([]byte, error) {
+	absolute, err := filepath.Abs(sourceFile)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.SplitAfter(string(content), "\n")
+	commentFreeLines := strings.SplitAfter(stripBicepComments(string(content)), "\n")
+	for i, line := range commentFreeLines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "using ") {
+			continue
+		}
+		declaration := strings.TrimSpace(strings.TrimPrefix(trimmed, "using "))
+		if declaration == "none" {
+			return nil, fmt.Errorf("parameter file does not declare a Bicep template")
+		}
+		if len(declaration) < 2 || (declaration[0] != '\'' && declaration[0] != '"') {
+			return nil, fmt.Errorf("invalid using declaration")
+		}
+		quote := declaration[0]
+		end := strings.IndexByte(declaration[1:], quote)
+		if end < 0 {
+			return nil, fmt.Errorf("invalid using declaration")
+		}
+		relative := declaration[1 : end+1]
+		template := relative
+		if !filepath.IsAbs(template) {
+			template = filepath.Join(filepath.Dir(absolute), template)
+		}
+		template, err = filepath.Abs(template)
+		if err != nil {
+			return nil, err
+		}
+		template, err = filepath.Rel(stagingDir, template)
+		if err != nil {
+			return nil, fmt.Errorf("making Bicep template path relative to private staging: %w", err)
+		}
+		template = filepath.ToSlash(template)
+		newline := ""
+		if strings.HasSuffix(line, "\n") {
+			newline = "\n"
+		}
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		lines[i] = indent + "using '" + escapeBicepStringLiteral(template) + "'" + newline
+		return []byte(strings.Join(lines, "")), nil
+	}
+	return content, nil
 }
 
 type bicepSARIFLog struct {

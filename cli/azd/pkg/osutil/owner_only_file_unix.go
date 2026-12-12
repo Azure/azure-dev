@@ -14,6 +14,36 @@ import (
 	"syscall"
 )
 
+func createOwnerOnlyTempDir(prefix string) (string, error) {
+	if runtime.GOOS != "linux" {
+		return "", fmt.Errorf("private temporary directories are not supported on %s", runtime.GOOS)
+	}
+	parent, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return "", fmt.Errorf("resolving temporary directory: %w", err)
+	}
+	if err := VerifyOwnerOnlyDirectory(parent); err != nil {
+		return "", fmt.Errorf("temporary directory is not protected: %w", err)
+	}
+	dir, err := os.MkdirTemp(parent, prefix)
+	if err != nil {
+		return "", err
+	}
+	cleanup := func(cause error) (string, error) { return "", errors.Join(cause, os.RemoveAll(dir)) }
+	if err := os.Chmod(dir, PermissionDirectoryOwnerOnly); err != nil {
+		return cleanup(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return cleanup(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != PermissionDirectoryOwnerOnly {
+		return cleanup(fmt.Errorf("temporary directory does not have verified owner-only permissions"))
+	}
+	return dir, nil
+}
+
 func createOwnerOnly(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, PermissionFileOwnerOnly)
 	if err != nil {

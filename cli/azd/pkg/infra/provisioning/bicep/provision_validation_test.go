@@ -456,6 +456,12 @@ func TestHasBicepParameterOverrides_UsesEffectiveEnvironment(t *testing.T) {
 		require.False(t, hasBicepParameterOverrides([]string{"BICEP_PARAMETERS_OVERRIDES="}))
 	})
 
+	t.Run("trailingCommaIsPotentiallyActive", func(t *testing.T) {
+		require.True(t, hasBicepParameterOverrides([]string{
+			`BICEP_PARAMETERS_OVERRIDES={"siteName":"override",}`,
+		}))
+	})
+
 	t.Run("lastExplicitValueWins", func(t *testing.T) {
 		require.False(t, hasBicepParameterOverrides([]string{
 			`BICEP_PARAMETERS_OVERRIDES={"siteName":"first"}`,

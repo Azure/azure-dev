@@ -23,6 +23,16 @@ func CreateOwnerOnly(path string) (*os.File, error) {
 	return createOwnerOnly(path)
 }
 
+// CreateOwnerOnlyTempDir creates a private temporary directory outside the project workspace.
+// The directory is protected at creation time so child-process output cannot be redirected
+// by replacing a path component in a shared workspace. The caller must remove it when done.
+func CreateOwnerOnlyTempDir(prefix string) (string, error) {
+	if strings.ContainsAny(prefix, "/\\:") {
+		return "", &os.PathError{Op: "mkdirtemp", Path: prefix, Err: os.ErrInvalid}
+	}
+	return createOwnerOnlyTempDir(prefix)
+}
+
 // CreateOwnerOnlyTemp is like os.CreateTemp, but the file it creates is accessible only to the current user from the
 // moment it exists. See CreateOwnerOnly. If dir is empty, the default directory for temporary files is used.
 func CreateOwnerOnlyTemp(dir, pattern string) (*os.File, error) {

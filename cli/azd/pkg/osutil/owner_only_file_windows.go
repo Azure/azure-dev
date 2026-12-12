@@ -6,6 +6,8 @@
 package osutil
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +16,93 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func createOwnerOnlyTempDir(prefix string) (string, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", fmt.Errorf("getting current user: %w", err)
+	}
+	sid := user.User.Sid.String()
+	descriptor, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")")
+	if err != nil {
+		return "", fmt.Errorf("building private directory security descriptor: %w", err)
+	}
+	attributes := &windows.SecurityAttributes{
+		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+		SecurityDescriptor: descriptor,
+	}
+	parent, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return "", fmt.Errorf("resolving temporary directory: %w", err)
+	}
+	if err := VerifyOwnerOnlyDirectory(parent); err != nil {
+		return "", fmt.Errorf("temporary directory is not protected: %w", err)
+	}
+	for range 100 {
+		randomBytes := make([]byte, 12)
+		if _, err := rand.Read(randomBytes); err != nil {
+			return "", err
+		}
+		name := filepath.Join(parent, prefix+hex.EncodeToString(randomBytes))
+		pathPtr, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			return "", err
+		}
+		if err := windows.CreateDirectory(pathPtr, attributes); err != nil {
+			if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+				continue
+			}
+			return "", fmt.Errorf("creating private temporary directory: %w", err)
+		}
+		h, err := windows.CreateFile(pathPtr, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+			nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+		if err != nil {
+			_ = os.Remove(name)
+			return "", err
+		}
+		var flags uint32
+		aclErr := windows.GetVolumeInformationByHandle(h, nil, 0, nil, nil, &flags, nil, 0)
+		_ = windows.CloseHandle(h)
+		if aclErr == nil && flags&windows.FILE_PERSISTENT_ACLS != 0 {
+			var sd *windows.SECURITY_DESCRIPTOR
+			sd, aclErr = windows.GetNamedSecurityInfo(name, windows.SE_FILE_OBJECT,
+				windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION)
+			if aclErr == nil {
+				control, _, controlErr := sd.Control()
+				owner, _, ownerErr := sd.Owner()
+				acl, _, daclErr := sd.DACL()
+				if controlErr != nil || ownerErr != nil || daclErr != nil ||
+					control&windows.SE_DACL_PROTECTED == 0 || owner == nil ||
+					!windows.EqualSid(owner, user.User.Sid) || acl == nil || acl.AceCount != 1 {
+					aclErr = fmt.Errorf("private temporary directory DACL is not owner-only")
+				} else {
+					var ace *windows.ACCESS_ALLOWED_ACE
+					if aceErr := windows.GetAce(acl, 0, &ace); aceErr != nil {
+						aclErr = aceErr
+					} else {
+						sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+						inheritFlags := uint8(windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE)
+						if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
+							ace.Header.AceFlags&inheritFlags != inheritFlags || ace.Mask != 0x001F01FF ||
+							!windows.EqualSid(sid, user.User.Sid) {
+							aclErr = fmt.Errorf("private temporary directory DACL grants access beyond the current user")
+						}
+					}
+				}
+			}
+		}
+		if aclErr != nil || flags&windows.FILE_PERSISTENT_ACLS == 0 {
+			_ = os.Remove(name)
+			if aclErr != nil {
+				return "", fmt.Errorf("checking temporary directory ACL support: %w", aclErr)
+			}
+			return "", fmt.Errorf("temporary filesystem does not enforce persistent ACLs")
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("could not create a unique private temporary directory")
+}
 
 func createOwnerOnly(path string) (*os.File, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -114,7 +203,7 @@ func VerifyOwnerOnlyDirectory(path string) error {
 		"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464": true, // TrustedInstaller
 	}
 	const unsafeDirectoryAccess = uint32(
-		0x00000002 | 0x00000004 | 0x00000040 | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000,
+		0x00000002 | 0x00000040 | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000,
 	)
 	for _, start := range []string{filepath.Clean(absolute), filepath.Clean(resolved)} {
 		for current := start; ; current = filepath.Dir(current) {

@@ -6,10 +6,15 @@ package bicep
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	osexec "os/exec"
+	"syscall"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
+	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/stretchr/testify/require"
 )
 
@@ -460,5 +465,35 @@ func TestHasBicepParameterOverrides_UsesEffectiveEnvironment(t *testing.T) {
 			"BICEP_PARAMETERS_OVERRIDES=",
 			`BICEP_PARAMETERS_OVERRIDES={"siteName":"last"}`,
 		}))
+	})
+}
+
+func TestDescribeSnapshotFailure(t *testing.T) {
+	const secret = "secret-from-bicep-diagnostic"
+
+	t.Run("bicepExitReportsOnlyTheExitCode", func(t *testing.T) {
+		err := fmt.Errorf("failed running bicep snapshot: %w", exec.NewExitError(
+			osexec.ExitError{}, "bicep", "", secret, true))
+		got := describeSnapshotFailure(&exec.ExitError{ExitCode: 3, Cmd: "bicep"})
+		require.Equal(t, "bicep exited with code 3", got)
+		require.NotContains(t, describeSnapshotFailure(err), secret)
+	})
+
+	t.Run("localFileFailureKeepsItsCause", func(t *testing.T) {
+		err := fmt.Errorf("creating temporary bicepparam file: %w",
+			&fs.PathError{Op: "open", Path: "/work/azd-validation-1.bicepparam", Err: syscall.EACCES})
+		got := describeSnapshotFailure(err)
+		require.Contains(t, got, `"open"`)
+		require.Contains(t, got, syscall.EACCES.Error())
+		require.NotContains(t, got, "/work")
+	})
+
+	t.Run("systemErrorIsReported", func(t *testing.T) {
+		err := fmt.Errorf("restricting access: %w", syscall.EACCES)
+		require.Contains(t, describeSnapshotFailure(err), syscall.EACCES.Error())
+	})
+
+	t.Run("unknownErrorsAreWithheld", func(t *testing.T) {
+		require.Equal(t, "details withheld", describeSnapshotFailure(errors.New(secret)))
 	})
 }

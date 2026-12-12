@@ -569,7 +569,7 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	if err != nil {
 		return nil, fmt.Errorf("reading bicepparam file: %w", err)
 	}
-	tmp, err := os.CreateTemp(inputDir, "azd-validation-*"+inputExt)
+	tmp, err := osutil.CreateOwnerOnlyTemp(inputDir, "azd-validation-*"+inputExt)
 	if err != nil {
 		return nil, fmt.Errorf("creating temporary bicepparam file: %w", err)
 	}
@@ -594,19 +594,15 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		}
 	}()
 	if opts.Mode != "validate" {
-		// Bicep creates the snapshot itself; reserve its output path with private
-		// permissions first so environment-derived values are never briefly
-		// exposed under the process umask.
-		reserved, reserveErr := os.OpenFile(snapshotFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		// Bicep creates the snapshot itself; reserve its output path first, with owner-only
+		// access from creation, so environment-derived values are never exposed through
+		// inherited directory permissions or the process umask.
+		reserved, reserveErr := osutil.CreateOwnerOnly(snapshotFile)
 		if reserveErr != nil {
 			return nil, fmt.Errorf("creating private snapshot file: %w", reserveErr)
 		}
 		if closeErr := reserved.Close(); closeErr != nil {
 			return nil, fmt.Errorf("closing private snapshot file: %w", closeErr)
-		}
-		// 0o600 does not restrict access on Windows, where the file would inherit the directory's ACL.
-		if aclErr := restrictToCurrentUser(snapshotFile); aclErr != nil {
-			return nil, fmt.Errorf("restricting snapshot file access: %w", aclErr)
 		}
 	}
 	if opts.Mode == "validate" {
@@ -616,11 +612,8 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		originalSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 		baseline, readErr := os.ReadFile(originalSnapshot)
 		if readErr == nil {
-			if writeErr := os.WriteFile(snapshotFile, baseline, 0o600); writeErr != nil {
+			if writeErr := writeOwnerOnlyFile(snapshotFile, baseline); writeErr != nil {
 				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", writeErr)
-			}
-			if aclErr := restrictToCurrentUser(snapshotFile); aclErr != nil {
-				return nil, fmt.Errorf("restricting snapshot file access: %w", aclErr)
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
@@ -640,6 +633,20 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 
 	return data, nil
+}
+
+// writeOwnerOnlyFile creates path, which must not exist, with owner-only access and writes data to it.
+func writeOwnerOnlyFile(path string, data []byte) error {
+	f, err := osutil.CreateOwnerOnly(path)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+
+	return f.Close()
 }
 
 // logSafeBicepWarnings preserves useful lint diagnostics in debug logs without

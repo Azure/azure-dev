@@ -1,0 +1,54 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package osutil
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// CreateOwnerOnly creates a new, empty file at path that only the current user can access, and returns it opened for
+// reading and writing. It fails if the file already exists.
+//
+// The restriction is applied atomically as part of creating the file, so the contents are never reachable through the
+// permissions inherited from the parent directory, not even briefly. On Unix-like systems this is mode 0600. On Windows,
+// where file modes have no effect, the file is created with a DACL that grants access to the current user only and does
+// not inherit from the parent directory.
+func CreateOwnerOnly(path string) (*os.File, error) {
+	return createOwnerOnly(path)
+}
+
+// CreateOwnerOnlyTemp is like os.CreateTemp, but the file it creates is accessible only to the current user from the
+// moment it exists. See CreateOwnerOnly. If dir is empty, the default directory for temporary files is used.
+func CreateOwnerOnlyTemp(dir, pattern string) (*os.File, error) {
+	if dir == "" {
+		dir = os.TempDir()
+	}
+
+	prefix, suffix := pattern, ""
+	if i := strings.LastIndex(pattern, "*"); i >= 0 {
+		prefix, suffix = pattern[:i], pattern[i+1:]
+	}
+
+	const maxAttempts = 100
+	for range maxAttempts {
+		randomBytes := make([]byte, 8)
+		if _, err := rand.Read(randomBytes); err != nil {
+			return nil, err
+		}
+
+		f, err := createOwnerOnly(filepath.Join(dir, prefix+hex.EncodeToString(randomBytes)+suffix))
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+
+		return f, err
+	}
+
+	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: os.ErrExist}
+}

@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -15,11 +17,14 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
+	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra"
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
+	"github.com/azure/azure-dev/cli/azd/pkg/osutil"
 	"github.com/azure/azure-dev/cli/azd/pkg/output/ux"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/bicep"
 )
@@ -499,7 +504,7 @@ func (l *provisionValidator) validate(
 		}
 		moduleDir := filepath.Dir(l.modulePath)
 		bicepParamContent := generateBicepParam(bicepFileName, armParameters)
-		tmpFile, err := os.CreateTemp(moduleDir, "validation-*.bicepparam")
+		tmpFile, err := osutil.CreateOwnerOnlyTemp(moduleDir, "validation-*.bicepparam")
 		if err != nil {
 			return nil, nil, fmt.Errorf("creating temp bicepparam file: %w", err)
 		}
@@ -542,7 +547,9 @@ func (l *provisionValidator) validate(
 	// validation rather than blocking the deployment.
 	data, err := l.bicepCli.Snapshot(ctx, bicepParamFile, snapshotOpts)
 	if err != nil {
-		log.Printf("provision validation: skipping checks because the Bicep snapshot could not be generated")
+		log.Printf(
+			"provision validation: skipping checks because the Bicep snapshot could not be generated (%s)",
+			describeSnapshotFailure(err))
 		return nil, nil, nil
 	}
 
@@ -1028,6 +1035,28 @@ type cognitiveDeploymentModelProperties struct {
 		Format  string `json:"format"`
 		Version string `json:"version"`
 	} `json:"model"`
+}
+
+// describeSnapshotFailure explains why a snapshot could not be generated without exposing Bicep output. Compiler
+// diagnostics can contain values resolved from the environment, so errors from the Bicep command itself are reduced to
+// the exit code, and only failures from local file operations include their cause. Anything else is withheld.
+func describeSnapshotFailure(err error) string {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return fmt.Sprintf("bicep exited with code %d", exitErr.ExitCode)
+	}
+
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Sprintf("file operation %q failed: %v", pathErr.Op, pathErr.Err)
+	}
+
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return fmt.Sprintf("system error: %v", errno)
+	}
+
+	return "details withheld"
 }
 
 // analyzeResources inspects the list of snapshot resources and returns a resourcesProperties

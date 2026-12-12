@@ -292,3 +292,15 @@ func TestExitError_UnwrapsAdditionalFailures(t *testing.T) {
 	var unwrappedExitErr *osexec.ExitError
 	require.ErrorAs(t, err, &unwrappedExitErr)
 }
+
+func TestExitError_WithoutOutput(t *testing.T) {
+	osExitErr := makeOSExitError(t)
+	original := NewExitError(osExitErr, "go", "secret stdout", "secret stderr", true)
+	sanitized := original.(*ExitError).WithoutOutput()
+
+	require.NotContains(t, sanitized.Error(), "secret")
+	require.Equal(t, original.(*ExitError).ExitCode, sanitized.ExitCode)
+	require.Equal(t, original.(*ExitError).Interrupted(), sanitized.Interrupted())
+	var typedErr *ExitError
+	require.ErrorAs(t, error(sanitized), &typedErr)
+}

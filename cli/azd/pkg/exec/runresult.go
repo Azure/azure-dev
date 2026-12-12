@@ -82,7 +82,10 @@ func (e *ExitError) Error() string {
 
 	// Handle the case where the underlying error represents an exit code error. In this case we'd rather use "exit code"
 	// and not "exit status" as the error message, to make it easier to find in logs.
-	if e.err.Exited() {
+	if e.err.ProcessState == nil {
+		// Defensive fallback for synthetic ExitErrors used by callers and tests.
+		errorPrefix = fmt.Sprintf("exit code: %d", e.ExitCode)
+	} else if e.err.Exited() {
 		errorPrefix = fmt.Sprintf("exit code: %d", e.err.ExitCode())
 	} else {
 		errorPrefix = e.err.Error()
@@ -107,4 +110,17 @@ func (e *ExitError) Interrupted() bool {
 // Unwrap returns additional execution failures, including context cancellation.
 func (e *ExitError) Unwrap() error {
 	return e.cause
+}
+
+// WithoutOutput returns an equivalent exit error that preserves process
+// classification and cancellation information without retaining captured output.
+func (e *ExitError) WithoutOutput() *ExitError {
+	if e == nil {
+		return nil
+	}
+	copy := *e
+	copy.stdOut = ""
+	copy.stdErr = ""
+	copy.outputAvailable = false
+	return &copy
 }

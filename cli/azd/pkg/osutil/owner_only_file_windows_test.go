@@ -77,6 +77,7 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 		path := filepath.Join(dir, "private.txt")
 		f, err := CreateOwnerOnly(path)
 		require.NoError(t, err)
+		require.Equal(t, path, f.Name())
 		defer f.Close()
 
 		assertOwnerOnly(t, path)
@@ -85,6 +86,7 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 	t.Run("CreateOwnerOnlyTemp", func(t *testing.T) {
 		f, err := CreateOwnerOnlyTemp(dir, "azd-*.bicepparam")
 		require.NoError(t, err)
+		require.Equal(t, dir, filepath.Dir(f.Name()))
 		defer f.Close()
 
 		assertOwnerOnly(t, f.Name())

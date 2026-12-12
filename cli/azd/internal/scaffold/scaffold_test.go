@@ -269,7 +269,8 @@ func TestExecInfra(t *testing.T) {
 				}
 				// These parameters are always set by the scaffold, whether or not
 				// the generated template references them.
-				if strings.Contains(diagnostic, "no-unused-params") {
+				if strings.Contains(diagnostic, "no-unused-params for parameter principalId") ||
+					strings.Contains(diagnostic, "no-unused-params for parameter principalType") {
 					continue
 				}
 				assert.Failf(t, "found bicep lint error", "lint diagnostic: %s", diagnostic)

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -796,16 +797,65 @@ func TestAzdBicepPath(t *testing.T) {
 	require.True(t, strings.HasSuffix(p, "bicep") || strings.HasSuffix(p, "bicep.exe"))
 }
 
+func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *testing.T) {
+	const secret = "compiler-secret-value"
+	var command *osexec.Cmd
+	if runtime.GOOS == "windows" {
+		command = osexec.Command("cmd", "/c", "exit", "7")
+	} else {
+		command = osexec.Command("sh", "-c", "exit 7")
+	}
+	processRunErr := command.Run()
+	var osExitErr *osexec.ExitError
+	require.ErrorAs(t, processRunErr, &osExitErr)
+	processErr := exec.NewExitError(*osExitErr, "bicep", secret, secret, true)
+	commandErr := newBicepCommandError(
+		"build", "/workspace/modules/main.bicep", exec.NewRunResult(7, secret, secret), processErr,
+	)
+
+	require.NotContains(t, commandErr.Error(), secret)
+	require.Contains(t, commandErr.Error(), "main.bicep")
+	require.Contains(t, commandErr.Error(), "bicep build main.bicep --diagnostics-format sarif")
+	var typedErr *exec.ExitError
+	require.ErrorAs(t, commandErr, &typedErr)
+	require.Equal(t, 7, typedErr.ExitCode)
+	require.NotContains(t, typedErr.Error(), secret)
+
+	launchErr := &osexec.Error{Name: "bicep", Err: osexec.ErrNotFound}
+	commandErr = newBicepCommandError("build", "/workspace/main.bicep", exec.RunResult{}, launchErr)
+	var typedLaunchErr *osexec.Error
+	require.ErrorAs(t, commandErr, &typedLaunchErr)
+	require.Equal(t, launchErr, typedLaunchErr)
+}
+
+func TestSafeBicepSourceIdentifier(t *testing.T) {
+	require.Equal(t, "main.bicep", safeBicepSourceIdentifier("/workspace/modules/main.bicep"))
+	require.Equal(t, "bad_name_.bicep", safeBicepSourceIdentifier("/workspace/bad name!.bicep"))
+	require.Empty(t, safeBicepSourceIdentifier(""))
+}
+
 func TestSafeBicepDiagnosticSummaries(t *testing.T) {
 	const secret = "resolved-secret-value"
 	sarif := fmt.Sprintf(
 		`{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP037",`+
 			`"level":"error","message":{"text":%q},`+
-			`"locations":[{"physicalLocation":{"region":{"startLine":9,"charOffset":5}}}]}]}]}`,
+			`"locations":[{"physicalLocation":{"artifactLocation":{"uri":"modules/main.bicep"},`+
+			`"region":{"startLine":9,"charOffset":5}}}]}]}]}`,
 		secret)
 	summaries := safeBicepDiagnosticSummaries(sarif)
-	require.Equal(t, []string{"BCP037 at line 9, column 5"}, summaries)
+	require.Equal(t, []string{"BCP037 in main.bicep at line 9, column 5"}, summaries)
 	require.NotContains(t, strings.Join(summaries, " "), secret)
+}
+
+func TestSafeBicepDiagnosticSummaries_RetainsUnusedParameterIdentity(t *testing.T) {
+	sarif := `{"version":"2.1.0","runs":[{"results":[` +
+		`{"ruleId":"no-unused-params","message":{"text":"Parameter 'principalId' is declared but never used."}},` +
+		`{"ruleId":"no-unused-params","message":{"text":"Parameter 'applicationName' is declared but never used."}}]}]}`
+	summaries := safeBicepDiagnosticSummaries(sarif)
+	require.Equal(t, []string{
+		"no-unused-params for parameter principalId",
+		"no-unused-params for parameter applicationName",
+	}, summaries)
 }
 
 func TestExtractBicepSARIF(t *testing.T) {

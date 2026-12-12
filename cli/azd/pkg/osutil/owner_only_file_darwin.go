@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 )
 
 func createOwnerOnly(path string) (*os.File, error) {
@@ -23,7 +24,7 @@ func createOwnerOnly(path string) (*os.File, error) {
 		return nil, err
 	}
 	cleanupDir := func() { _ = os.RemoveAll(stagingDir) }
-	if err := exec.Command("chmod", "-N", stagingDir).Run(); err != nil {
+	if err := exec.Command("/bin/chmod", "-N", stagingDir).Run(); err != nil {
 		cleanupDir()
 		return nil, fmt.Errorf("removing inherited ACLs from private staging directory: %w", err)
 	}
@@ -53,6 +54,23 @@ func createOwnerOnly(path string) (*os.File, error) {
 		cleanupDir()
 		return nil, fmt.Errorf("publishing owner-only file: %w", err)
 	}
+	// The original descriptor still refers to the unlinked staging name. Return
+	// a close-on-exec duplicate whose Name is the published path so callers that
+	// remove or reopen File.Name() operate on the actual file.
+	fd, err := syscall.Dup(int(file.Fd()))
+	if err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		cleanupDir()
+		return nil, fmt.Errorf("duplicating published owner-only file handle: %w", err)
+	}
+	syscall.CloseOnExec(fd)
+	if err := file.Close(); err != nil {
+		_ = syscall.Close(fd)
+		_ = os.Remove(path)
+		cleanupDir()
+		return nil, err
+	}
 	cleanupDir()
-	return file, nil
+	return os.NewFile(uintptr(fd), path), nil
 }

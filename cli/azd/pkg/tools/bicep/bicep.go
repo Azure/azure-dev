@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -276,11 +277,25 @@ func (cli *Cli) version(ctx context.Context) (semver.Version, error) {
 
 }
 
+var unsafeBicepSourceIdentifier = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+
+func safeBicepSourceIdentifier(path string) string {
+	if path == "" {
+		return ""
+	}
+	base := filepath.Base(path)
+	if base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	return unsafeBicepSourceIdentifier.ReplaceAllString(base, "_")
+}
+
 // BicepCommandError reports a failed Bicep invocation without retaining compiler output,
 // which can contain values resolved from the process environment. ExitCode preserves the
 // command's status for callers that need to distinguish failure types.
 type BicepCommandError struct {
 	Command     string
+	SourceFile  string
 	ExitCode    int
 	HasExitCode bool
 	Diagnostics []string
@@ -295,6 +310,19 @@ func (e *BicepCommandError) Error() string {
 	if len(e.Diagnostics) > 0 {
 		message += ": " + strings.Join(e.Diagnostics, "; ")
 	}
+	if e.SourceFile != "" {
+		message += fmt.Sprintf(" (source: %s)", e.SourceFile)
+	}
+	if e.SourceFile != "" {
+		message += fmt.Sprintf(
+			". Run 'bicep %s %s --diagnostics-format sarif' locally with the same environment to see full compiler diagnostics.",
+			e.Command,
+			e.SourceFile,
+		)
+	} else {
+		message += ". Run the corresponding Bicep command locally with --diagnostics-format sarif " +
+			"to see full compiler diagnostics."
+	}
 	if e.Cause != nil {
 		message += ": " + e.Cause.Error()
 	}
@@ -303,13 +331,28 @@ func (e *BicepCommandError) Error() string {
 
 func (e *BicepCommandError) Unwrap() error { return e.Cause }
 
-func newBicepCommandError(command string, result exec.RunResult, cause error) error {
-	// The command runner's error can include captured stdout/stderr and must
-	// never reach user-facing logs. Keep only structured rule IDs and positions.
+func newBicepCommandError(command, sourceFile string, result exec.RunResult, runErr error) error {
+	// Preserve process classification and launch failures, but never retain the
+	// command runner's captured compiler output in the returned error chain.
+	var cause error
+	if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok {
+		cause = exitErr.WithoutOutput()
+	} else if launchErr, ok := errors.AsType[*osexec.Error](runErr); ok {
+		cause = launchErr
+	} else if errors.Is(runErr, context.Canceled) {
+		cause = context.Canceled
+	} else if errors.Is(runErr, context.DeadlineExceeded) {
+		cause = context.DeadlineExceeded
+	}
+	sourceIdentifier := ""
+	if sourceFile != "" {
+		sourceIdentifier = safeBicepSourceIdentifier(sourceFile)
+	}
 	return &BicepCommandError{
 		Command:     command,
+		SourceFile:  sourceIdentifier,
 		ExitCode:    result.ExitCode,
-		HasExitCode: result.ExitCode != 0,
+		HasExitCode: result.ExitCode >= 0 && result.ExitCode != 0,
 		Diagnostics: safeBicepDiagnosticSummaries(extractBicepSARIF(result.Stderr)),
 		Cause:       cause,
 	}
@@ -447,7 +490,7 @@ func (cli *Cli) Build(ctx context.Context, file string) (BuildResult, error) {
 	buildRes, err := cli.runCommand(ctx, nil, args...)
 
 	if err != nil {
-		return BuildResult{}, newBicepCommandError("build", buildRes, ctx.Err())
+		return BuildResult{}, newBicepCommandError("build", file, buildRes, err)
 	}
 
 	diagnostics := extractBicepSARIF(buildRes.Stderr)
@@ -475,7 +518,7 @@ func (cli *Cli) BuildBicepParam(ctx context.Context, file string, env []string) 
 	buildRes, err := cli.runCommand(ctx, env, args...)
 
 	if err != nil {
-		return BuildResult{}, newBicepCommandError("build-params", buildRes, ctx.Err())
+		return BuildResult{}, newBicepCommandError("build-params", file, buildRes, err)
 	}
 
 	diagnostics := extractBicepSARIF(buildRes.Stderr)
@@ -636,7 +679,7 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 	args[1] = snapshotInput
 	if result, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
-		return nil, newBicepCommandError("snapshot", result, ctx.Err())
+		return nil, newBicepCommandError("snapshot", file, result, err)
 	}
 
 	data, err := os.ReadFile(snapshotFile)
@@ -685,12 +728,18 @@ type bicepSARIFLog struct {
 			Level     string `json:"level"`
 			Locations []struct {
 				PhysicalLocation struct {
+					ArtifactLocation struct {
+						URI string `json:"uri"`
+					} `json:"artifactLocation"`
 					Region struct {
 						StartLine  int `json:"startLine"`
 						CharOffset int `json:"charOffset"`
 					} `json:"region"`
 				} `json:"physicalLocation"`
 			} `json:"locations"`
+			Message struct {
+				Text string `json:"text"`
+			} `json:"message"`
 		} `json:"results"`
 	} `json:"runs"`
 }
@@ -726,14 +775,17 @@ func extractBicepSARIF(stderr string) string {
 	return ""
 }
 
-// safeBicepDiagnosticSummaries extracts only rule identifiers and source positions.
-// Diagnostic message text and file paths are intentionally excluded because they can
+// safeBicepDiagnosticSummaries extracts rule identifiers, source basenames, and source
+// positions. Diagnostic message text and directory paths are excluded because they can
 // contain values resolved from the environment.
 func safeBicepDiagnosticSummaries(sarif string) []string {
 	var report bicepSARIFLog
 	if sarif == "" || json.Unmarshal([]byte(sarif), &report) != nil {
 		return nil
 	}
+	// Bicep's unused-parameter diagnostic embeds the parameter identifier in
+	// a predictable form. Retain only a valid identifier, never arbitrary text.
+	parameterPattern := regexp.MustCompile(`(?i)parameter ["']?([A-Za-z_][A-Za-z0-9_]*)["']?`)
 	seen := make(map[string]struct{})
 	var summaries []string
 	for _, run := range report.Runs {
@@ -742,10 +794,22 @@ func safeBicepDiagnosticSummaries(sarif string) []string {
 				continue
 			}
 			summary := result.RuleID
+			if result.RuleID == "no-unused-params" {
+				if match := parameterPattern.FindStringSubmatch(result.Message.Text); len(match) == 2 {
+					summary += " for parameter " + match[1]
+				}
+			}
 			if len(result.Locations) > 0 {
-				region := result.Locations[0].PhysicalLocation.Region
-				if region.StartLine > 0 && region.CharOffset > 0 {
-					summary = fmt.Sprintf("%s at line %d, column %d", summary, region.StartLine, region.CharOffset)
+				location := result.Locations[0].PhysicalLocation
+				region := location.Region
+				if uri := safeBicepSourceIdentifier(location.ArtifactLocation.URI); uri != "." && uri != "" {
+					summary += " in " + uri
+				}
+				if region.StartLine > 0 {
+					summary += fmt.Sprintf(" at line %d", region.StartLine)
+					if region.CharOffset > 0 {
+						summary += fmt.Sprintf(", column %d", region.CharOffset)
+					}
 				}
 			}
 			if _, ok := seen[summary]; ok {

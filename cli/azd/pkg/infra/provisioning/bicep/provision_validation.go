@@ -790,7 +790,7 @@ func bicepParamUsingPath(paramFile string) (string, error) {
 	// Ignore comments without changing quoted strings. A line-based search alone
 	// can mistake a commented-out declaration for the active `using` statement.
 	commentFreeContent := stripBicepComments(string(content))
-	for _, line := range strings.Split(commentFreeContent, "\n") {
+	for line := range strings.SplitSeq(commentFreeContent, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "using ") {
 			continue
@@ -1041,18 +1041,15 @@ type cognitiveDeploymentModelProperties struct {
 // diagnostics can contain values resolved from the environment, so errors from the Bicep command itself are reduced to
 // the exit code, and only failures from local file operations include their cause. Anything else is withheld.
 func describeSnapshotFailure(err error) string {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return fmt.Sprintf("bicep exited with code %d", exitErr.ExitCode)
 	}
 
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		return fmt.Sprintf("file operation %q failed: %v", pathErr.Op, pathErr.Err)
 	}
 
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return fmt.Sprintf("system error: %v", errno)
 	}
 

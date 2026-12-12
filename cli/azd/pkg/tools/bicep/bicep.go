@@ -657,7 +657,7 @@ func logSafeBicepWarnings(stderr string) {
 	}
 
 	seen := make(map[string]struct{})
-	for _, line := range strings.Split(stderr, "\n") {
+	for line := range strings.SplitSeq(stderr, "\n") {
 		if match := bicepWarningLocationPattern.FindStringSubmatch(line); len(match) == 4 {
 			message := fmt.Sprintf(
 				"Bicep warning %s at line %s, column %s", normalizeBicepWarningID(match[3]), match[1], match[2])

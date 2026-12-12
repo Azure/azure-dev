@@ -44,6 +44,41 @@ func TestBYOPlanNestedDeploymentName(t *testing.T) {
 	}
 }
 
+func TestBYOPlanUnnamedCopyIndexScope(t *testing.T) {
+	resolver := &templatePlanResolver{}
+	env := resolver.environment(map[string]any{"resources": map[string]any{
+		"single": map[string]any{
+			"type": "Microsoft.CognitiveServices/accounts", "name": "single",
+		},
+		"unresolvedLoop": map[string]any{
+			"type": "Microsoft.CognitiveServices/accounts", "name": "unresolved",
+			"copy":      map[string]any{"name": "accounts", "count": "[length(parameters('runtimeClusters'))]"},
+			"condition": "[equals(copyIndex(), 1)]",
+		},
+		"resolvedLoop": map[string]any{
+			"type": "Microsoft.CognitiveServices/accounts", "name": "resolved",
+			"copy": map[string]any{"name": "accounts", "count": 2.0},
+		},
+	}}, nil, planScope{}, "root", "test")
+	resolver.walk(env, "", 0)
+
+	for _, symbol := range []string{"single", "unresolvedLoop"} {
+		node := env.resources[symbol]
+		require.NotNil(t, node, symbol)
+		assert.False(t, node.inactive, symbol)
+		val := node.env.value("[copyIndex()]")
+		assert.IsType(t, planUnknown{}, val, symbol)
+		assert.Equal(t, planBindingUnknown, planBindings(val), symbol)
+	}
+	var resolvedIndices []any
+	for _, node := range resolver.nodes {
+		if node.raw["name"] == "resolved" {
+			resolvedIndices = append(resolvedIndices, node.env.value("[copyIndex()]"))
+		}
+	}
+	assert.Equal(t, []any{float64(0), float64(1)}, resolvedIndices)
+}
+
 func TestBYOPlanAccountSelectionAndHostingResolution(t *testing.T) {
 	armID := func(sub, rg, provider, name string) string {
 		return "/subscriptions/" + sub + "/resourceGroups/" + rg + "/providers/" + provider + "/" + name

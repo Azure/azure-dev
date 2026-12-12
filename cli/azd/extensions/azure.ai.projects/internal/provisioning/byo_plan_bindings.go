@@ -6,9 +6,11 @@ package provisioning
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
+	"azure.ai.projects/internal/exterrors"
 	"azure.ai.projects/internal/onboarding"
 )
 
@@ -33,6 +35,68 @@ func planObjectField(object map[string]any, key string) (any, bool) {
 		return object[name], true
 	}
 	return nil, false
+}
+
+func accountHostingConfigs(properties any) (any, bool) {
+	object, ok := properties.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	if value, found := lookupPlanObject(object, "agentHostingConfigurations"); found {
+		return value, value != nil
+	}
+	if hasUnexpandedHostingCopy(object) {
+		return planUnknown{reason: "property copy loop for agentHostingConfigurations is not locally expanded"}, true
+	}
+	return nil, false
+}
+
+func configBYOHostingState(config map[string]any) (candidate, confirmed bool) {
+	for _, name := range slices.Sorted(maps.Keys(config)) {
+		value := config[name]
+		if lazy, ok := value.(planLazyOutput); ok {
+			value = lazy.value()
+		}
+		if presence, ok := value.(planUnknownPresence); ok {
+			value = planUnknown(presence)
+		}
+		switch {
+		case strings.EqualFold(name, "hostingType"):
+			if kind, ok := value.(string); ok && strings.EqualFold(kind, "ManagedCluster") {
+				return true, true
+			}
+			if _, unknown := value.(planUnknown); unknown {
+				candidate = true
+			}
+		case strings.EqualFold(name, "clusterResourceId"):
+			if value == nil {
+				continue
+			}
+			if id, ok := value.(string); ok {
+				if strings.TrimSpace(id) != "" {
+					return true, true
+				}
+				continue
+			}
+			if _, partial := value.(planPartialID); partial {
+				return true, true
+			}
+			if _, unknown := value.(planUnknown); unknown {
+				candidate = true
+				continue
+			}
+			return true, true
+		}
+	}
+	return candidate, false
+}
+
+func multipleActiveBYOError() error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidParameter,
+		"multiple active agentHostingConfigurations in a custom template are not supported",
+		"retain a single active AKS hosting configuration in the Foundry deployment template",
+	)
 }
 
 func hasUnexpandedHostingCopy(properties map[string]any) bool {
@@ -210,7 +274,137 @@ func setMissingBYOPlan(plan *onboarding.Plan, scopePath, reason string, includeS
 	}
 }
 
+func (r *templatePlanResolver) bindAccountConfigResources(
+	plan *onboarding.Plan, node *planResource, accountConfig any,
+) {
+	for _, entry := range []struct {
+		field, kind string
+		out         *onboarding.Resource
+	}{
+		{"clusterResourceId", "Microsoft.ContainerService/managedClusters", &plan.Cluster},
+		{"storageAccountResourceId", "Microsoft.Storage/storageAccounts", &plan.Storage},
+		{"hostingManagementIdentityResourceId", "Microsoft.ManagedIdentity/userAssignedIdentities", &plan.Hosting},
+		{"workloadIdentityResourceId", "Microsoft.ManagedIdentity/userAssignedIdentities", &plan.Workload},
+	} {
+		value := planField(accountConfig, entry.field)
+		if config, known := accountConfig.(map[string]any); known {
+			if _, present := planObjectField(config, entry.field); !present {
+				r.err = errors.Join(r.err,
+					fmt.Errorf("resource-refs: actual Foundry hosting configuration is missing %s at %s",
+						entry.field, node.path))
+				continue
+			}
+		}
+		*entry.out = r.resource(value, entry.kind,
+			node.path+"/properties.agentHostingConfigurations."+entry.field)
+	}
+}
+
+func (r *templatePlanResolver) bindFallbackResources(plan *onboarding.Plan, root *planEnvironment) {
+	type accountSelection struct {
+		node   *planResource
+		config any
+	}
+	var accounts []accountSelection
+	var unresolved string
+	for _, node := range r.nodes {
+		if node.inactive || node.existing || !strings.EqualFold(node.kind, "Microsoft.CognitiveServices/accounts") {
+			continue
+		}
+		properties := node.env.value(node.raw["properties"])
+		configs, present := accountHostingConfigs(properties)
+		if !present {
+			continue
+		}
+		nodeConfirmed := node.missing == ""
+		if values, ok := configs.([]any); ok {
+			for _, config := range values {
+				if config == nil {
+					continue
+				}
+				entry, isMap := config.(map[string]any)
+				if !isMap {
+					if unknown, isUnknown := config.(planUnknown); isUnknown {
+						r.candidateCount++
+						unresolved = node.path + ": " + unknown.reason
+					}
+					continue
+				}
+				candidate, confirmed := configBYOHostingState(entry)
+				if !candidate {
+					continue
+				}
+				r.candidateCount++
+				if nodeConfirmed && confirmed {
+					r.confirmedCount++
+				}
+				if r.offline && !nodeConfirmed {
+					continue
+				}
+				if typeValue, hasType := lookupPlanObject(entry, "hostingType"); hasType {
+					hostingType, typeMissing := planString(typeValue)
+					_, isUnknown := typeValue.(planUnknown)
+					_, isPartial := typeValue.(planPartialID)
+					if !isUnknown && !isPartial &&
+						(typeMissing != "" || !strings.EqualFold(hostingType, "ManagedCluster")) {
+						r.err = errors.Join(r.err, fmt.Errorf(
+							"resource-plan: actual Foundry hostingType must be ManagedCluster at %s", node.path))
+						continue
+					}
+				}
+				accounts = append(accounts, accountSelection{node, entry})
+			}
+		} else if unknown, ok := configs.(planUnknown); ok {
+			r.candidateCount++
+			unresolved = node.path + ": " + unknown.reason
+		}
+	}
+	if r.offline {
+		if r.confirmedCount != 1 || r.err != nil {
+			return
+		}
+	} else {
+		if r.candidateCount == 0 || r.err != nil {
+			return
+		}
+		if r.confirmedCount > 1 {
+			r.err = errors.Join(r.err, multipleActiveBYOError())
+			return
+		}
+		if r.candidateCount > 1 {
+			r.err = errors.Join(r.err, exterrors.Validation(
+				exterrors.CodeInvalidParameter,
+				"cannot verify a unique active agentHostingConfigurations target in the custom template",
+				"resolve account hosting conditions to a single active configuration in the Foundry deployment template",
+			))
+			return
+		}
+	}
+	if len(accounts) != 1 {
+		reason := "no unique local Foundry account/agentHostingConfigurations association"
+		if unresolved != "" {
+			reason += ": " + unresolved
+		}
+		setMissingBYOPlan(plan, root.path, reason, true)
+		return
+	}
+	account := accounts[0]
+	if account.node.missing != "" {
+		reason := "no unique local Foundry account/agentHostingConfigurations association at " +
+			account.node.path + "; Foundry account selection: " + account.node.missing
+		setMissingBYOPlan(plan, account.node.path, reason, true)
+		return
+	}
+	r.account = account.node
+	r.accountHostingProven = true
+	r.bindAccountConfigResources(plan, account.node, account.config)
+}
+
 func (r *templatePlanResolver) bindResources(plan *onboarding.Plan, root *planEnvironment) {
+	if r.offline || r.fallbackHosting {
+		r.bindFallbackResources(plan, root)
+		return
+	}
 	outputName, outputUnresolved := resolveAccountNameOutput(root)
 	var allAccounts []accountCandidate
 	var existingNodes []*planResource
@@ -382,28 +576,7 @@ func (r *templatePlanResolver) bindResources(plan *onboarding.Plan, root *planEn
 	}
 
 	r.accountHostingProven = true
-	accountConfig := selectedAccount.configs[0].config
-	for _, entry := range []struct {
-		field, kind string
-		out         *onboarding.Resource
-	}{
-		{"clusterResourceId", "Microsoft.ContainerService/managedClusters", &plan.Cluster},
-		{"storageAccountResourceId", "Microsoft.Storage/storageAccounts", &plan.Storage},
-		{"hostingManagementIdentityResourceId", "Microsoft.ManagedIdentity/userAssignedIdentities", &plan.Hosting},
-		{"workloadIdentityResourceId", "Microsoft.ManagedIdentity/userAssignedIdentities", &plan.Workload},
-	} {
-		value := planField(accountConfig, entry.field)
-		if config, known := accountConfig.(map[string]any); known {
-			if _, present := planObjectField(config, entry.field); !present {
-				r.err = errors.Join(r.err,
-					fmt.Errorf("resource-refs: actual Foundry hosting configuration is missing %s at %s",
-						entry.field, selectedAccount.node.path))
-				continue
-			}
-		}
-		*entry.out = r.resource(value, entry.kind,
-			selectedAccount.node.path+"/properties.agentHostingConfigurations."+entry.field)
-	}
+	r.bindAccountConfigResources(plan, selectedAccount.node, selectedAccount.configs[0].config)
 	if len(incompleteAccounts) == 0 {
 		if len(allAccounts) == 1 {
 			r.singleAccountHosting = true

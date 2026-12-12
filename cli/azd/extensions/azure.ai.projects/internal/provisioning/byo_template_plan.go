@@ -29,6 +29,10 @@ type templatePlanResolver struct {
 	ctx                  context.Context
 	provider             *FoundryProvisioningProvider
 	evidence             *onboarding.AuthorizationEvidence
+	offline              bool
+	fallbackHosting      bool
+	candidateCount       int
+	confirmedCount       int
 	scopes               map[string]planScope
 	functions            map[string]any
 	references           map[*planResource]bool
@@ -66,7 +70,18 @@ func (r *templatePlanResolver) scope(subscription, group string) planScope {
 	scope := planScope{subscriptionID: subscription, group: group}
 	if subscription == "" || strings.ContainsAny(subscription+group, "/\\?#%@:\x00 \t\r\n") {
 		scope.missing = "template deployment subscription/resource-group scope is not resolved"
-		r.err = errors.Join(r.err, fmt.Errorf("resource-plan: actual template subscription/resource-group scope is invalid"))
+		if !r.offline {
+			r.err = errors.Join(r.err,
+				fmt.Errorf("resource-plan: actual template subscription/resource-group scope is invalid"))
+		}
+		return scope
+	}
+	if r.offline {
+		scope.subscriptionARMID = "/subscriptions/" + subscription
+		if group != "" {
+			scope.groupARMID = scope.subscriptionARMID + "/resourceGroups/" + group
+		}
+		r.scopes[key] = scope
 		return scope
 	}
 	subKey := strings.ToLower(subscription + "/")
@@ -127,6 +142,9 @@ func (r *templatePlanResolver) scope(subscription, group string) planScope {
 }
 
 func (r *templatePlanResolver) function(name string, args []string) any {
+	if r.offline {
+		return planUnknown{reason: "local Bicep function evaluation skipped"}
+	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		if !r.skipFunctions {
@@ -158,7 +176,7 @@ func (r *templatePlanResolver) environment(
 ) *planEnvironment {
 	return &planEnvironment{
 		template: template, parameters: parameters, scope: scope, path: path,
-		deployment: deployment, function: r.function, resolver: r,
+		deployment: deployment, copyIndex: -1, function: r.function, resolver: r,
 		variables: map[string]any{}, active: map[string]bool{}, resources: map[string]*planResource{},
 	}
 }
@@ -229,9 +247,9 @@ func (r *templatePlanResolver) walk(env *planEnvironment, inheritedMissing strin
 				return
 			}
 			local := *env
-			local.copyIndex = index
-			if copyMissing != "" {
-				local.copyIndex = -1
+			local.copyIndex = -1
+			if hasCopy && copyMissing == "" {
+				local.copyIndex = index
 			}
 			local.variables, local.active = map[string]any{}, map[string]bool{}
 			path := env.path + "/" + entry.symbol
@@ -841,33 +859,16 @@ func (r *templatePlanResolver) consumedBindings() planBindingMask {
 	return mask
 }
 
-func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
-	ctx context.Context, source *templateSource, evidence *onboarding.AuthorizationEvidence,
-) (onboarding.Plan, error) {
-	plan, _, _, err := p.identifyBYOPlan(ctx, source, evidence, automaticBYOBindings(source))
-	return plan, err
-}
-
-func (p *FoundryProvisioningProvider) identifyBYOPlan(
-	ctx context.Context, source *templateSource,
-	evidence *onboarding.AuthorizationEvidence, automaticBindings map[string]any,
-) (onboarding.Plan, bool, bool, error) {
-	if evidence == nil {
-		evidence = onboarding.NewAuthorizationEvidence(p.credential, p.armClientOptions)
-	}
-	resolver := &templatePlanResolver{
-		ctx: ctx, provider: p, evidence: evidence, scopes: map[string]planScope{}, functions: map[string]any{},
-		references: map[*planResource]bool{}, owningSubscriptions: map[string]bool{},
-	}
+func byoPlanParameters(source *templateSource, automaticBindings map[string]any) (map[string]func() any, error) {
 	encoded, err := json.Marshal(source.parameters)
 	if err != nil {
-		return onboarding.Plan{}, false, false, fmt.Errorf("encode actual merged BYO plan parameters: %w", err)
+		return nil, fmt.Errorf("encode actual merged BYO plan parameters: %w", err)
 	}
 	var merged map[string]any
 	if err := json.Unmarshal(encoded, &merged); err != nil {
-		return onboarding.Plan{}, false, false, fmt.Errorf("decode actual merged BYO plan parameters: %w", err)
+		return nil, fmt.Errorf("decode actual merged BYO plan parameters: %w", err)
 	}
-	parameters := map[string]func() any{}
+	parameters := make(map[string]func() any, len(merged)+len(automaticBindings))
 	for key, envelope := range merged {
 		parameters[strings.ToLower(key)] = func() any {
 			if value, ok := envelope.(map[string]any); ok {
@@ -883,6 +884,68 @@ func (p *FoundryProvisioningProvider) identifyBYOPlan(
 			return binding
 		}
 	}
+	return parameters, nil
+}
+
+func (p *FoundryProvisioningProvider) localBYOPlan(source *templateSource) (candidateCount, confirmedCount int, err error) {
+	if source == nil || source.armTemplate == nil {
+		return 0, 0, nil
+	}
+	parameters, err := byoPlanParameters(source, automaticBYOBindings(source))
+	if err != nil {
+		return 0, 0, err
+	}
+	subID, deploymentName := "", ""
+	if p != nil {
+		subID = p.subID
+		deploymentName = p.deploymentName()
+	}
+	resolver := &templatePlanResolver{
+		offline: true, scopes: map[string]planScope{}, functions: map[string]any{},
+		references: map[*planResource]bool{}, owningSubscriptions: map[string]bool{},
+	}
+	scope := resolver.scope(subID, "")
+	env := resolver.environment(source.armTemplate, parameters, scope, "compiled template", deploymentName)
+	resolver.walk(env, "", 0)
+	var plan onboarding.Plan
+	resolver.bindResources(&plan, env)
+	if resolver.candidateCount == 0 {
+		return 0, 0, nil
+	}
+	return resolver.candidateCount, resolver.confirmedCount, resolver.err
+}
+
+func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
+	ctx context.Context, source *templateSource, evidence *onboarding.AuthorizationEvidence,
+) (onboarding.Plan, error) {
+	plan, _, _, err := p.identifyBYOPlan(ctx, source, evidence, automaticBYOBindings(source))
+	return plan, err
+}
+
+func (p *FoundryProvisioningProvider) identifyBYOPlan(
+	ctx context.Context, source *templateSource,
+	evidence *onboarding.AuthorizationEvidence, automaticBindings map[string]any,
+) (onboarding.Plan, bool, bool, error) {
+	plan, _, proven, single, err := p.identifyBYOPlanWithMode(ctx, source, evidence, automaticBindings, false)
+	return plan, proven, single, err
+}
+
+func (p *FoundryProvisioningProvider) identifyBYOPlanWithMode(
+	ctx context.Context, source *templateSource,
+	evidence *onboarding.AuthorizationEvidence, automaticBindings map[string]any, fallbackHosting bool,
+) (onboarding.Plan, bool, bool, bool, error) {
+	if evidence == nil {
+		evidence = onboarding.NewAuthorizationEvidence(p.credential, p.armClientOptions)
+	}
+	resolver := &templatePlanResolver{
+		ctx: ctx, provider: p, evidence: evidence, fallbackHosting: fallbackHosting,
+		scopes: map[string]planScope{}, functions: map[string]any{},
+		references: map[*planResource]bool{}, owningSubscriptions: map[string]bool{},
+	}
+	parameters, err := byoPlanParameters(source, automaticBindings)
+	if err != nil {
+		return onboarding.Plan{}, false, false, false, err
+	}
 	scope := resolver.scope(p.subID, "")
 	env := resolver.environment(source.armTemplate, parameters, scope, "compiled template", p.deploymentName())
 	resolver.root = env
@@ -890,6 +953,9 @@ func (p *FoundryProvisioningProvider) identifyBYOPlan(
 	plan := onboarding.Plan{SubscriptionID: p.subID}
 	resolver.owningSubscriptions[strings.ToLower(p.subID)] = true
 	resolver.bindResources(&plan, env)
+	if fallbackHosting && resolver.candidateCount == 0 {
+		return plan, false, false, false, resolver.err
+	}
 	_, missing := planString(env.parameter("resourceGroupName"))
 	unresolvedScope := missing != ""
 	if resolver.account != nil {
@@ -946,5 +1012,5 @@ func (p *FoundryProvisioningProvider) identifyBYOPlan(
 		}
 	}
 	plan.OwningSubscriptions = append(plan.OwningSubscriptions, slices.Sorted(maps.Keys(resolver.owningSubscriptions))...)
-	return plan, resolver.accountHostingProven, resolver.singleAccountHosting, resolver.err
+	return plan, true, resolver.accountHostingProven, resolver.singleAccountHosting, resolver.err
 }

@@ -655,7 +655,7 @@
       "description": "Manage Microsoft Foundry skills (reusable agent behavioral guidelines) from your terminal.",
       "versions": [
         {
-          "version": "1.0.1-nightly.7171739",
+          "version": "1.0.1-nightly.7175991",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -696,7 +696,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "d53f9fcbb49cc4d778d786744de2b8a1e9b5dba806ba3490392f0ca7e0d5d7af"
+                "value": "73f9366b2ae3e9cbe812d1dcbda6b31e817f0ef61e6e89d3c4b3edde93c8ed4f"
               },
               "entryPoint": "azure-ai-skills-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-skills/nightly/azure-ai-skills-darwin-amd64.zip"
@@ -704,7 +704,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "a42d19dc38d3fd4ecb20a625c23ea490153f50968c5e961de07843cd559f51e7"
+                "value": "09346c4d13b084756ee06512c5d319385875c767fc59417d6aec52d3b0210484"
               },
               "entryPoint": "azure-ai-skills-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-skills/nightly/azure-ai-skills-darwin-arm64.zip"
@@ -712,7 +712,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "54f73c0980d5b0a9f14e1430d49a8352cc8078a0c728b449a79af34c61143a35"
+                "value": "83791e821a930fd5571e4f9f788e7987e661b14fb0967adba37eee2d591f5fc1"
               },
               "entryPoint": "azure-ai-skills-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-skills/nightly/azure-ai-skills-linux-amd64.tar.gz"
@@ -720,7 +720,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "d2398cabeb5a5310813daecb6d24d018e47859a3dd6b054142c04c0d14e108af"
+                "value": "ae5f53bcf0687bdb46b778160808b1b27a83b73dfae83ae3c7144179fdbac2e4"
               },
               "entryPoint": "azure-ai-skills-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-skills/nightly/azure-ai-skills-linux-arm64.tar.gz"
@@ -728,7 +728,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "9e23b11662d3bfcbdb63118ab4811272bc7d2467ee98e09fcf8905e23d81357d"
+                "value": "65214a0d94e0e99a6e7c5a70e3078745d36aa81ad38caa6c59689164794597c9"
               },
               "entryPoint": "azure-ai-skills-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-skills/nightly/azure-ai-skills-windows-amd64.zip"
@@ -736,7 +736,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "7689b0927bc425db9525b08a5fdfe361dead8a849d4bb0498c40c40d87818bf2"
+                "value": "8a63e8450f7c9109ce8ab07cd544b5da4c61c62c7ad0489315320cd3a9cc9abc"
               },
               "entryPoint": "azure-ai-skills-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-skills/nightly/azure-ai-skills-windows-arm64.zip"

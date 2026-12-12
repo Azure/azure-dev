@@ -82,7 +82,7 @@ func runInitManaged(
 	settings := project.DefaultPromptAgentSettings()
 
 	// Decide where the project lives and where the agent definition goes within it.
-	projectResponse, projectErr := getInitProject(ctx, azdClient)
+	projectResponse, _ := getInitProject(ctx, azdClient)
 	folderName := sanitizeAgentName(agentName)
 	if folderName == "" || folderName == "." || folderName == ".." || strings.ContainsAny(folderName, `/\`) {
 		return exterrors.Validation(
@@ -92,16 +92,9 @@ func runInitManaged(
 		)
 	}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("resolving current directory: %w", err)
-	}
-	existingProject, projectTargetDir, serviceRelPath, serviceSourceDir, err := promptProjectLayout(
-		projectResponse.GetProject(), projectErr, cwd, folderName,
+	existingProject, projectTargetDir, serviceRelPath, serviceSourceDir := promptProjectLayout(
+		projectResponse.GetProject(), folderName,
 	)
-	if err != nil {
-		return err
-	}
 
 	// Resolve the instructions before ensureProject changes the working
 	// directory: a manifest-supplied instructions.md is read relative to the
@@ -252,27 +245,14 @@ func runInitManaged(
 
 func promptProjectLayout(
 	projectConfig *azdext.ProjectConfig,
-	projectErr error,
-	cwd string,
 	folderName string,
-) (bool, string, string, string, error) {
-	if projectErr != nil || projectConfig == nil {
-		return false, folderName, ".", ".", nil
-	}
-	projectRoot, err := filepath.Abs(projectConfig.GetPath())
-	if err != nil {
-		return false, "", "", "", fmt.Errorf("resolving project root: %w", err)
-	}
-	if !sameInitSourceDirectory(projectRoot, cwd) {
-		return false, "", "", "", exterrors.Validation(
-			exterrors.CodeInvalidParameter,
-			"current directory is outside the resolved azd project",
-			"run the command from the project directory",
-		)
+) (bool, string, string, string) {
+	if projectConfig == nil {
+		return false, folderName, ".", "."
 	}
 	serviceRelPath := filepath.ToSlash(folderName)
-	serviceSourceDir := filepath.Join(projectRoot, filepath.FromSlash(serviceRelPath))
-	return true, ".", serviceRelPath, serviceSourceDir, nil
+	serviceSourceDir := filepath.Join(projectConfig.GetPath(), filepath.FromSlash(serviceRelPath))
+	return true, ".", serviceRelPath, serviceSourceDir
 }
 
 func promptAgentForScaffold(

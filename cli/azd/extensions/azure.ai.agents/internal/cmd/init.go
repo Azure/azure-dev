@@ -1014,18 +1014,24 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 
 			flags.agentNameExplicit = cmd.Flags().Changed("agent-name")
 
-			var projectResponse *azdext.GetProjectResponse
-			var projectErr error
+			var existingProject *azdext.ProjectConfig
+			var existingServices []projectAgentService
 			if !userProvidedTemplate {
-				projectResponse, projectErr = getInitProject(ctx, azdClient)
-				if projectErr == nil && projectResponse.GetProject() != nil {
-					if err := requireBYOAKSProjectFeature(projectResponse.GetProject(), noticeWriter); err != nil {
+				if projectResponse, projectErr := getInitProject(ctx, azdClient); projectErr == nil &&
+					projectResponse.GetProject() != nil {
+					existingProject = projectResponse.GetProject()
+					if err := requireBYOAKSProjectFeature(existingProject, noticeWriter); err != nil {
 						return err
 					}
-					if err := requireProjectPreviewFeatures(projectResponse.GetProject(), noticeWriter); err != nil {
+					if err := requireProjectPreviewFeatures(existingProject, noticeWriter); err != nil {
 						return err
 					}
-					if err := validateExistingProjectAgentServices(projectResponse.GetProject()); err != nil {
+					var err error
+					existingServices, err = projectAgentServicesFrom(
+						existingProject.GetServices(),
+						existingProject.GetPath(),
+					)
+					if err != nil {
 						return err
 					}
 				}
@@ -1122,9 +1128,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 			endValidation()
 
 			if flags.image != "" {
-				targetDir, folderDisplay := fastPathProjectTarget(
-					projectResponse.GetProject(), projectErr, flags.agentName,
-				)
+				targetDir, folderDisplay := fastPathProjectTarget(existingProject, flags.agentName)
 				action := &InitFromCodeAction{
 					azdClient:         azdClient,
 					flags:             flags,
@@ -1139,16 +1143,14 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 				return ejectInfraAfterInit(ctx, infraProvider, azdClient)
 			}
 			if isPromptVoice {
-				targetDir, folderDisplay := fastPathProjectTarget(
-					projectResponse.GetProject(), projectErr, flags.agentName,
-				)
+				targetDir, folderDisplay := fastPathProjectTarget(existingProject, flags.agentName)
 				if err := runInitVoice(ctx, flags, azdClient, targetDir, folderDisplay, noticeWriter); err != nil {
 					return err
 				}
 				return ejectInfraAfterInit(ctx, infraProvider, azdClient)
 			}
 
-			if projectErr != nil || projectResponse.GetProject() == nil {
+			if existingProject == nil {
 				endValidation = inittelemetry.Start(ctx, inittelemetry.InputValidation)
 				checkDir := flags.src
 				if checkDir == "" {
@@ -1175,34 +1177,21 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 			// `--no-prompt --deploy-mode code --runtime ...` in a repo that
 			// already declares an agent would silently no-op instead of
 			// honoring the flags the caller passed.
-			if !voiceSpecified && canReuseExistingAgentConfiguration(
-				flags,
-				false,
-				cmd.Flags().Changed("src"),
-			) {
-				detection, err := detectProjectAgentServices(ctx, azdClient)
+			if !voiceSpecified && existingProject != nil && len(existingServices) > 0 &&
+				canReuseExistingAgentConfiguration(flags, false, cmd.Flags().Changed("src")) &&
+				!positionalSourceOptsOutOfReuse(flags.src, existingProject.GetPath(), existingServices) {
+				useExisting, err := confirmProjectAgentReuse(ctx, azdClient, flags.noPrompt, existingServices)
 				if err != nil {
 					return err
 				}
-				if len(detection.services) > 0 &&
-					!positionalSourceOptsOutOfReuse(
-						flags.src,
-						detection.projectRoot,
-						detection.services,
-					) {
-					useExisting, err := confirmProjectAgentReuse(ctx, azdClient, flags.noPrompt, detection.services)
-					if err != nil {
+				if useExisting {
+					recordInitProject(ctx, existingProject)
+					if err := runReuseProjectAgentServices(
+						ctx, flags, azdClient, existingServices,
+					); err != nil {
 						return err
 					}
-					if useExisting {
-						recordInitProject(ctx, detection.project)
-						if err := runReuseProjectAgentServices(
-							ctx, flags, azdClient, detection.services,
-						); err != nil {
-							return err
-						}
-						return ejectInfraAfterInit(ctx, infraProvider, azdClient)
-					}
+					return ejectInfraAfterInit(ctx, infraProvider, azdClient)
 				}
 			}
 
@@ -1309,9 +1298,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 					}
 					flags.agentName = resolvedName
 
-					targetDir, folderDisplay := fastPathProjectTarget(
-						projectResponse.GetProject(), projectErr, resolvedName,
-					)
+					targetDir, folderDisplay := fastPathProjectTarget(existingProject, resolvedName)
 					if err := runInitVoice(ctx, flags, azdClient, targetDir, folderDisplay, noticeWriter); err != nil {
 						if exterrors.IsCancellation(err) {
 							return exterrors.Cancelled("initialization was cancelled")
@@ -1553,10 +1540,9 @@ func validateInitHarnessFlag(cmd *cobra.Command, harness string) error {
 
 func fastPathProjectTarget(
 	projectConfig *azdext.ProjectConfig,
-	projectErr error,
 	agentName string,
 ) (string, string) {
-	if projectErr == nil && projectConfig != nil {
+	if projectConfig != nil {
 		return ".", ""
 	}
 	targetDir := sanitizeAgentName(agentName)
@@ -1613,9 +1599,7 @@ func promptInitModeForVoice(
 	ctx context.Context, client *azdext.AzdClient, noPrompt, voiceSpecified bool,
 	voiceInputErr error,
 ) (string, error) {
-	// The command's earlier validation permits this path only with an existing
-	// project or explicit input when no-prompt is set.
-	mode, err := promptInitMode(ctx, client, noPrompt, true)
+	mode, err := promptInitMode(ctx, client, noPrompt)
 	if err != nil {
 		return "", err
 	}

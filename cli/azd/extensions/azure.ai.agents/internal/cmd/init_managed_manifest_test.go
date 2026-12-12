@@ -79,18 +79,20 @@ func TestValidateManagedNoPromptInputs(t *testing.T) {
 }
 
 func TestPromptProjectLayoutUsesCurrentProject(t *testing.T) {
-	projectRoot := t.TempDir()
-	cwd := filepath.Join(projectRoot, "nested")
+	cwd := filepath.Join(t.TempDir(), "nested")
 	require.NoError(t, os.MkdirAll(cwd, 0o750))
 
-	existing, target, rel, source, err := promptProjectLayout(
-		&azdext.ProjectConfig{Path: cwd}, nil, cwd, "assistant",
+	existing, target, rel, source := promptProjectLayout(
+		&azdext.ProjectConfig{Path: cwd}, "assistant",
 	)
-	require.NoError(t, err)
 	require.True(t, existing)
 	require.Equal(t, ".", target)
 	require.Equal(t, "assistant", rel)
-	require.Equal(t, filepath.Join(projectRoot, "nested", "assistant"), source)
-	_, _, _, _, err = promptProjectLayout(&azdext.ProjectConfig{Path: projectRoot}, nil, cwd, "assistant")
-	require.Error(t, err)
+	require.Equal(t, filepath.Join(cwd, "assistant"), source)
+
+	existing, target, rel, source = promptProjectLayout(nil, "assistant")
+	require.False(t, existing)
+	require.Equal(t, "assistant", target)
+	require.Equal(t, ".", rel)
+	require.Equal(t, ".", source)
 }

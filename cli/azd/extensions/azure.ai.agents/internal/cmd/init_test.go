@@ -2100,18 +2100,18 @@ func TestFastPathProjectTargetUsesHostDiscovery(t *testing.T) {
 	projectRoot := t.TempDir()
 	t.Chdir(projectRoot)
 	target, folder := fastPathProjectTarget(
-		&azdext.ProjectConfig{Path: projectRoot}, nil, "agent",
+		&azdext.ProjectConfig{Path: projectRoot}, "agent",
 	)
 	require.Equal(t, ".", target)
 	require.Empty(t, folder)
 
-	target, folder = fastPathProjectTarget(nil, errors.New("project not found"), "New Agent")
+	target, folder = fastPathProjectTarget(nil, "New Agent")
 	require.Equal(t, "new-agent", target)
 	require.Equal(t, "new-agent", folder)
 
 	t.Run("existing target directory still requires navigation", func(t *testing.T) {
 		require.NoError(t, os.Mkdir("new-agent", 0o700))
-		target, folder := fastPathProjectTarget(nil, errors.New("project not found"), "New Agent")
+		target, folder := fastPathProjectTarget(nil, "New Agent")
 		require.Equal(t, "new-agent", target)
 		require.Equal(t, "new-agent", folder)
 	})
@@ -2356,7 +2356,7 @@ func TestCreatedFolderPath_SetWhenDirectoryExists(t *testing.T) {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 
-	target, folderDisplay := fastPathProjectTarget(nil, errors.New("project not found"), folderName)
+	target, folderDisplay := fastPathProjectTarget(nil, folderName)
 	require.Equal(t, folderName, target)
 	require.Equal(t, folderName, folderDisplay)
 	msg := formatCreatedFolderMessage(originalCwd, filepath.Join(originalCwd, target), "")
@@ -2371,7 +2371,7 @@ func TestCreatedFolderPath_SetWhenDirectoryDoesNotExist(t *testing.T) {
 
 	folderName := "new-agent-project"
 
-	target, folderDisplay := fastPathProjectTarget(nil, errors.New("project not found"), folderName)
+	target, folderDisplay := fastPathProjectTarget(nil, folderName)
 	require.Equal(t, folderName, target)
 	require.Equal(t, folderName, folderDisplay)
 
@@ -2431,7 +2431,7 @@ func TestCreatedFolderPath_ManifestTemplateExistingProject(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	target, folderDisplay := fastPathProjectTarget(nil, errors.New("project not found"), folderName)
+	target, folderDisplay := fastPathProjectTarget(nil, folderName)
 	require.Equal(t, folderName, target)
 	require.Equal(t, folderName, folderDisplay)
 	msg := formatCreatedFolderMessage(originalCwd, filepath.Join(originalCwd, target), "")

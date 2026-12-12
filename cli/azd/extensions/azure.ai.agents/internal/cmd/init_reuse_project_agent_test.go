@@ -411,26 +411,19 @@ func TestDetectProjectAgentServices_ConfiguredDiskDefinitionFromServiceDir(t *te
 			"  - protocol: responses\n    version: \"1.0.0\"\n"),
 		0o600,
 	))
-	writeReuseTestFile(t, projectRoot, "azure.yaml", "name: test\n")
-	t.Chdir(projectRoot)
 
-	client := newHelpersTestAzdClient(t,
-		&helpersProjectServer{project: &azdext.ProjectConfig{
-			Path: projectRoot,
-			Services: map[string]*azdext.ServiceConfig{
-				"chat": {
-					Name:         "chat",
-					Host:         AiAgentHost,
-					RelativePath: "src/chat",
-				},
+	services, err := projectAgentServicesFrom(
+		map[string]*azdext.ServiceConfig{
+			"chat": {
+				Name:         "chat",
+				Host:         AiAgentHost,
+				RelativePath: "src/chat",
 			},
-		}},
-		&helpersPromptServer{},
+		},
+		projectRoot,
 	)
-
-	detection, err := detectProjectAgentServices(t.Context(), client)
 	require.Error(t, err)
-	assert.Empty(t, detection.services)
+	assert.Empty(t, services)
 }
 
 // Ordering must not depend on Go's randomized map iteration, so the same input

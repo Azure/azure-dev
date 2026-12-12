@@ -24,9 +24,6 @@ type RunArgs struct {
 	// Enables debug logging.
 	DebugLogging *bool
 
-	// DebugStderrOnly keeps debug output to stderr, excluding environment values and stdout.
-	DebugStderrOnly bool
-
 	// When set will run the command within a shell
 	UseShell bool
 	shellSet bool
@@ -98,13 +95,6 @@ func (b RunArgs) WithShell(useShell bool) RunArgs {
 // Updates whether or not debug output will be written to default logger
 func (b RunArgs) WithDebugLogging(debug bool) RunArgs {
 	b.DebugLogging = &debug
-	return b
-}
-
-// WithDebugStderrOnly limits debug output to stderr. This is useful when a command
-// receives environment overrides or produces stdout that may contain sensitive values.
-func (b RunArgs) WithDebugStderrOnly() RunArgs {
-	b.DebugStderrOnly = true
 	return b
 }
 

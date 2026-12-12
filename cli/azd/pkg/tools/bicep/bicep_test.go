@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -380,12 +381,10 @@ func TestBuildBicepParam_DisablesDebugLoggingForEnvironmentDiagnostics(t *testin
 	writeFakeBicep(t)
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedDebugLogging *bool
-	var capturedDebugStderrOnly bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedDebugLogging = args.DebugLogging
-		capturedDebugStderrOnly = args.DebugStderrOnly
 		return exec.NewRunResult(1, "", "BCPxxx: expected int but got 'do-not-log'"), errors.New("compiler failed")
 	})
 
@@ -395,8 +394,6 @@ func TestBuildBicepParam_DisablesDebugLoggingForEnvironmentDiagnostics(t *testin
 	require.NotNil(t, capturedDebugLogging)
 	require.False(t, *capturedDebugLogging,
 		"Bicep diagnostics can contain inherited environment values and must never be debug logged")
-	require.False(t, capturedDebugStderrOnly,
-		"stderr-only logging is unsafe because compiler diagnostics may contain environment secrets")
 }
 
 func TestBuildBicepParam_DisablesDebugLoggingWithInheritedParameterOverrides(t *testing.T) {
@@ -404,12 +401,10 @@ func TestBuildBicepParam_DisablesDebugLoggingWithInheritedParameterOverrides(t *
 	writeFakeBicep(t)
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedDebugLogging *bool
-	var capturedDebugStderrOnly bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedDebugLogging = args.DebugLogging
-		capturedDebugStderrOnly = args.DebugStderrOnly
 		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New("compiler failed")
 	})
 
@@ -419,20 +414,16 @@ func TestBuildBicepParam_DisablesDebugLoggingWithInheritedParameterOverrides(t *
 	require.NotNil(t, capturedDebugLogging)
 	require.False(t, *capturedDebugLogging,
 		"inherited parameter overrides must disable debug logging even when env is nil")
-	require.False(t, capturedDebugStderrOnly,
-		"stderr-only logging is unsafe when inherited parameter overrides are present")
 }
 
 func TestBuildBicepParam_DisablesDebugLoggingWithParameterOverrides(t *testing.T) {
 	writeFakeBicep(t)
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedDebugLogging *bool
-	var capturedDebugStderrOnly bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedDebugLogging = args.DebugLogging
-		capturedDebugStderrOnly = args.DebugStderrOnly
 		return exec.NewRunResult(1, "", "type mismatch: supplied value do-not-log"), errors.New("compiler failed")
 	})
 
@@ -444,8 +435,6 @@ func TestBuildBicepParam_DisablesDebugLoggingWithParameterOverrides(t *testing.T
 	require.NotNil(t, capturedDebugLogging)
 	require.False(t, *capturedDebugLogging,
 		"compiler diagnostics may echo override values and must not be debug logged")
-	require.False(t, capturedDebugStderrOnly,
-		"stderr-only logging is unsafe when parameter overrides are present")
 }
 
 func TestSnapshotOptionsBuilder(t *testing.T) {
@@ -489,16 +478,17 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	var capturedArgs []string
 	var capturedEnv []string
 	var capturedDebugLogging *bool
-	var capturedDebugStderrOnly bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedArgs = args.Args
 		capturedEnv = args.Env
 		capturedDebugLogging = args.DebugLogging
-		capturedDebugStderrOnly = args.DebugStderrOnly
-		// simulate bicep CLI producing the snapshot file
+		// The output must already exist with private permissions before Bicep writes it.
 		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		info, statErr := os.Stat(output)
+		require.NoError(t, statErr)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 		require.NoError(t, os.WriteFile(output, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
@@ -519,7 +509,6 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"}, capturedEnv)
 	require.NotNil(t, capturedDebugLogging, "Bicep debug logging must be disabled regardless of the command runner default")
 	require.False(t, *capturedDebugLogging)
-	require.False(t, capturedDebugStderrOnly, "Bicep snapshot diagnostics must not be debug logged")
 
 	// Ensure all flags were forwarded.
 	joined := strings.Join(capturedArgs, " ")
@@ -774,4 +763,42 @@ func TestAzdBicepPath(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, p)
 	require.True(t, strings.HasSuffix(p, "bicep") || strings.HasSuffix(p, "bicep.exe"))
+}
+
+func TestLogSafeBicepWarnings_RedactsDiagnosticText(t *testing.T) {
+	t.Setenv("AZD_DEBUG", "true")
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	logSafeBicepWarnings("/tmp/main.bicep(12,7) : Warning BCP037: secret-value-is-not-allowed\n")
+	log.SetOutput(previous)
+
+	logged := output.String()
+	require.Contains(t, logged, "Bicep warning BCP037 at line 12, column 7")
+	require.NotContains(t, logged, "secret-value-is-not-allowed")
+	require.NotContains(t, logged, "/tmp/main.bicep")
+}
+
+func TestBuildBicepParam_LogsOnlySafeWarningMetadata(t *testing.T) {
+	t.Setenv("AZD_DEBUG", "true")
+	writeFakeBicep(t)
+	mockContext := mocks.NewMockContext(t.Context())
+	const secret = "resolved-environment-secret"
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "build-params"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		return exec.NewRunResult(0, `{"templateJson":"{}","parametersJson":"{}"}`,
+			"/tmp/main.bicepparam(8,4) : Warning BCP037: "+secret), nil
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	_, err := cli.BuildBicepParam(t.Context(), "main.bicepparam", []string{"APP_SECRET=" + secret})
+	log.SetOutput(previous)
+	require.NoError(t, err)
+	require.Contains(t, output.String(), "Bicep warning BCP037 at line 8, column 4")
+	require.NotContains(t, output.String(), secret)
+	require.NotContains(t, output.String(), "/tmp/main.bicepparam")
 }

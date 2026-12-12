@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -32,6 +33,11 @@ import (
 // Version is the minimum version of bicep that we require (and the one we fetch when we fetch bicep on behalf of a
 // user).
 var Version semver.Version = semver.MustParse("0.49.2")
+
+var (
+	bicepWarningPattern         = regexp.MustCompile(`(?i)\bWarning\s+(BCP[0-9]{3})\b`)
+	bicepWarningLocationPattern = regexp.MustCompile(`\(([0-9]+),([0-9]+)\)\s*:\s*Warning\s+(BCP[0-9]{3})\b`)
+)
 
 // Cli is a wrapper around the bicep CLI.
 // The CLI automatically ensures bicep is installed before executing commands.
@@ -413,6 +419,7 @@ func (cli *Cli) Build(ctx context.Context, file string) (BuildResult, error) {
 		)
 	}
 
+	logSafeBicepWarnings(buildRes.Stderr)
 	result := BuildResult{
 		Compiled: buildRes.Stdout,
 		LintErr:  buildRes.Stderr,
@@ -442,6 +449,7 @@ func (cli *Cli) BuildBicepParam(ctx context.Context, file string, env []string) 
 		)
 	}
 
+	logSafeBicepWarnings(buildRes.Stderr)
 	return BuildResult{
 		Compiled: buildRes.Stdout,
 		LintErr:  buildRes.Stderr,
@@ -575,6 +583,23 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 
 	snapshotFile := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
+	defer func() {
+		if err := os.Remove(snapshotFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)
+		}
+	}()
+	if opts.Mode != "validate" {
+		// Bicep creates the snapshot itself; reserve its output path with private
+		// permissions first so environment-derived values are never briefly
+		// exposed under the process umask.
+		reserved, reserveErr := os.OpenFile(snapshotFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if reserveErr != nil {
+			return nil, fmt.Errorf("creating private snapshot file: %w", reserveErr)
+		}
+		if closeErr := reserved.Close(); closeErr != nil {
+			return nil, fmt.Errorf("closing private snapshot file: %w", closeErr)
+		}
+	}
 	if opts.Mode == "validate" {
 		// Validate mode reads the baseline adjacent to its input instead of
 		// generating one. Copy the original baseline beside the temporary input
@@ -589,11 +614,6 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
 		}
 	}
-	defer func() {
-		if err := os.Remove(snapshotFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)
-		}
-	}()
 	args[1] = snapshotInput
 	if _, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
 		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
@@ -603,8 +623,39 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	if err != nil {
 		return nil, fmt.Errorf("reading snapshot file %s: %w", snapshotFile, err)
 	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("reading snapshot file %s: snapshot command did not produce output", snapshotFile)
+	}
 
 	return data, nil
+}
+
+// logSafeBicepWarnings preserves useful lint diagnostics in debug logs without
+// logging compiler text, which can contain values resolved from the environment.
+func logSafeBicepWarnings(stderr string) {
+	debug, err := strconv.ParseBool(os.Getenv("AZD_DEBUG"))
+	if err != nil || !debug || strings.TrimSpace(stderr) == "" {
+		return
+	}
+
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(stderr, "\n") {
+		if match := bicepWarningLocationPattern.FindStringSubmatch(line); len(match) == 4 {
+			message := fmt.Sprintf("Bicep warning %s at line %s, column %s", strings.ToUpper(match[3]), match[1], match[2])
+			if _, ok := seen[message]; !ok {
+				seen[message] = struct{}{}
+				log.Printf("%s", message)
+			}
+			continue
+		}
+		for _, match := range bicepWarningPattern.FindAllStringSubmatch(line, -1) {
+			message := fmt.Sprintf("Bicep warning %s", strings.ToUpper(match[1]))
+			if _, ok := seen[message]; !ok {
+				seen[message] = struct{}{}
+				log.Printf("%s", message)
+			}
+		}
+	}
 }
 
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {

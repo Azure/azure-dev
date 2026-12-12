@@ -22,7 +22,6 @@ func TestNewRunArgs(t *testing.T) {
 		require.Empty(t, runArgs.WindowsCommandLine)
 		require.Equal(t, "", runArgs.Cwd)
 		require.Nil(t, runArgs.DebugLogging)
-		require.False(t, runArgs.DebugStderrOnly)
 		require.Len(t, runArgs.Env, 0)
 	})
 
@@ -33,7 +32,6 @@ func TestNewRunArgs(t *testing.T) {
 			WithInteractive(true).
 			WithShell(true).
 			WithDebugLogging(true).
-			WithDebugStderrOnly().
 			AppendParams("param1", "param2")
 
 		require.Equal(t, "az", runArgs.Cmd)
@@ -44,7 +42,6 @@ func TestNewRunArgs(t *testing.T) {
 		require.True(t, runArgs.shellSet)
 		require.Equal(t, "cwd", runArgs.Cwd)
 		require.Equal(t, true, *runArgs.DebugLogging)
-		require.True(t, runArgs.DebugStderrOnly)
 		require.Len(t, runArgs.Env, 2)
 		require.Equal(t, runArgs.Env, []string{"foo", "bar"})
 	})

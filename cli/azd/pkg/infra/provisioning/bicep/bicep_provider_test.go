@@ -3413,8 +3413,8 @@ func TestValidateErrors(t *testing.T) {
 		var output bytes.Buffer
 		previous := log.Writer()
 		log.SetOutput(&output)
-		t.Cleanup(func() { log.SetOutput(previous) })
 		_, results, err := validator.validate(t.Context(), mockContext.Console, raw, azure.ArmParameters{})
+		log.SetOutput(previous)
 		require.NoError(t, err)
 		require.Nil(t, results)
 		require.NotContains(t, output.String(), secret)

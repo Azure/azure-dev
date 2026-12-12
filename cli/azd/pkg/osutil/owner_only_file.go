@@ -29,6 +29,11 @@ func CreateOwnerOnlyTemp(dir, pattern string) (*os.File, error) {
 	if dir == "" {
 		dir = os.TempDir()
 	}
+	// Match os.CreateTemp: the pattern is a filename, never a path. Reject
+	// separators before splitting around the wildcard so callers cannot escape dir.
+	if strings.ContainsAny(pattern, "/\\:") || pattern == "." || pattern == ".." {
+		return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: os.ErrInvalid}
+	}
 
 	prefix, suffix := pattern, ""
 	if i := strings.LastIndex(pattern, "*"); i >= 0 {

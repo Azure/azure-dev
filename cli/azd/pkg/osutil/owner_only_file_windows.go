@@ -114,7 +114,7 @@ func VerifyOwnerOnlyDirectory(path string) error {
 		"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464": true, // TrustedInstaller
 	}
 	const unsafeDirectoryAccess = uint32(
-		0x00000002 | 0x00000040 | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000,
+		0x00000002 | 0x00000004 | 0x00000040 | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000,
 	)
 	for _, start := range []string{filepath.Clean(absolute), filepath.Clean(resolved)} {
 		for current := start; ; current = filepath.Dir(current) {

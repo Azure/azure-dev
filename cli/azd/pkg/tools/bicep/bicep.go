@@ -294,6 +294,7 @@ func safeBicepSourceIdentifier(path string) string {
 // which can contain values resolved from the process environment. ExitCode preserves the
 // command's status for callers that need to distinguish failure types.
 type BicepCommandError struct {
+	Executable     string
 	Command        string
 	SourceFile     string
 	sourceFilePath string
@@ -323,30 +324,25 @@ func (e *BicepCommandError) Error() string {
 	switch e.Command {
 	case "build", "build-params":
 		message += fmt.Sprintf(
-			". Retry locally with 'bicep %s %s --stdout --diagnostics-format sarif' "+
-				"using the same environment to inspect compiler diagnostics.",
-			e.Command,
-			shellQuoteBicepArgument(e.sourceFilePath),
+			". Retry locally by invoking the azd-managed Bicep executable at %q with the %s command, "+
+				"input file %q, --stdout, and --diagnostics-format sarif, using the same environment.",
+			e.Executable, e.Command, e.sourceFilePath,
 		)
 	case "snapshot":
-		message += ". Retry 'bicep snapshot' on a same-directory copy of the input file with the " +
-			"original options and environment; this keeps the existing snapshot baseline intact."
+		message += fmt.Sprintf(
+			". Retry locally with the azd-managed Bicep executable %q using snapshot on a same-directory copy "+
+				"of the input file and the original options/environment; this keeps the existing baseline intact.",
+			e.Executable,
+		)
 	}
 	return message
 }
 
-func shellQuoteBicepArgument(value string) string {
-	if runtime.GOOS == "windows" {
-		// PowerShell single-quoted strings escape an apostrophe by doubling it.
-		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
-	}
-	// POSIX shells escape an apostrophe by ending, escaping, and reopening quotes.
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
-}
-
 func (e *BicepCommandError) Unwrap() error { return e.Cause }
 
-func newBicepCommandError(command, sourceFile string, result exec.RunResult, runErr error, parseSARIF bool) error {
+func newBicepCommandError(
+	executable, command, sourceFile string, result exec.RunResult, runErr error, parseSARIF bool,
+) error {
 	// Preserve process classification and launch failures, but never retain the
 	// command runner's captured compiler output in the returned error chain.
 	var cause error
@@ -368,6 +364,7 @@ func newBicepCommandError(command, sourceFile string, result exec.RunResult, run
 		diagnostics = safeBicepDiagnosticSummaries(extractBicepSARIF(result.Stderr))
 	}
 	return &BicepCommandError{
+		Executable:     executable,
 		Command:        command,
 		SourceFile:     sourceIdentifier,
 		sourceFilePath: sourceFile,
@@ -510,7 +507,7 @@ func (cli *Cli) Build(ctx context.Context, file string) (BuildResult, error) {
 	buildRes, err := cli.runCommand(ctx, nil, args...)
 
 	if err != nil {
-		return BuildResult{}, newBicepCommandError("build", file, buildRes, err, true)
+		return BuildResult{}, newBicepCommandError(cli.path, "build", file, buildRes, err, true)
 	}
 
 	diagnostics := extractBicepSARIF(buildRes.Stderr)
@@ -538,7 +535,7 @@ func (cli *Cli) BuildBicepParam(ctx context.Context, file string, env []string) 
 	buildRes, err := cli.runCommand(ctx, env, args...)
 
 	if err != nil {
-		return BuildResult{}, newBicepCommandError("build-params", file, buildRes, err, true)
+		return BuildResult{}, newBicepCommandError(cli.path, "build-params", file, buildRes, err, true)
 	}
 
 	diagnostics := extractBicepSARIF(buildRes.Stderr)
@@ -712,7 +709,7 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 	args[1] = snapshotInput
 	if result, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
-		return nil, newBicepCommandError("snapshot", file, result, err, false)
+		return nil, newBicepCommandError(cli.path, "snapshot", file, result, err, false)
 	}
 
 	data, err := os.ReadFile(snapshotFile)

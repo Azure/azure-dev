@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 )
 
@@ -41,6 +42,15 @@ func createOwnerOnly(path string) (*os.File, error) {
 // a private file by modifying its parent entry. A root-owned sticky directory is
 // safe for per-user files because the sticky bit restricts unlink/rename.
 func VerifyOwnerOnlyDirectory(path string) error {
+	// The mode-bit/ACL equivalence used below is guaranteed for Linux POSIX ACLs.
+	// Other Unix targets have materially different ACL models; fail closed rather
+	// than treating their mode bits as proof that named ACEs cannot read/replace files.
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf(
+			"private Bicep snapshots are not supported on %s because its directory ACL model is not verified",
+			runtime.GOOS,
+		)
+	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("resolving private file directory: %w", err)

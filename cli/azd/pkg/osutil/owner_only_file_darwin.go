@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -50,7 +51,7 @@ func createOwnerOnly(path string) (*os.File, error) {
 		cleanupDir()
 		return nil, errors.Join(fmt.Errorf("verifying owner-only file permissions: %w", err), closeErr, removeErr)
 	}
-	stat, ok := info.Sys().(*unix.Stat_t)
+	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
 		closeErr := file.Close()
 		removeErr := os.Remove(stagedPath)
@@ -116,7 +117,7 @@ func VerifyOwnerOnlyDirectory(path string) error {
 			if !info.IsDir() {
 				return fmt.Errorf("private file parent is not a directory")
 			}
-			stat, ok := info.Sys().(*unix.Stat_t)
+			stat, ok := info.Sys().(*syscall.Stat_t)
 			if !ok || (stat.Uid != uint32(os.Geteuid()) && stat.Uid != 0) {
 				return fmt.Errorf(
 					"directory %s is not owned by the current user or root; refusing to create a private snapshot there",
@@ -130,8 +131,13 @@ func VerifyOwnerOnlyDirectory(path string) error {
 			if lsErr != nil {
 				return fmt.Errorf("checking directory ACLs: %w", lsErr)
 			}
-			if len(strings.Split(strings.TrimSpace(string(output)), "\n")) > 1 {
-				return fmt.Errorf("directory %s has ACL entries; refusing to create a private snapshot there", current)
+			for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n")[1:] {
+				if strings.Contains(line, " allow ") {
+					return fmt.Errorf(
+						"directory %s has an access-granting ACL entry; refusing to create a private snapshot there",
+						current,
+					)
+				}
 			}
 			parent := filepath.Dir(current)
 			if parent == current {

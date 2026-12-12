@@ -61,6 +61,17 @@ func TestCreateOwnerOnlyTemp(t *testing.T) {
 	}
 }
 
+func TestCreateOwnerOnlyTempRejectsPathSeparators(t *testing.T) {
+	dir := t.TempDir()
+	for _, pattern := range []string{"../escape-*", `..\escape-*`, "nested/name-*", "C:stream-*"} {
+		t.Run(pattern, func(t *testing.T) {
+			f, err := CreateOwnerOnlyTemp(dir, pattern)
+			require.ErrorIs(t, err, os.ErrInvalid)
+			require.Nil(t, f)
+		})
+	}
+}
+
 func TestVerifyOwnerOnlyDirectoryRejectsSharedWritableDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses non-delete-shareable file handles")

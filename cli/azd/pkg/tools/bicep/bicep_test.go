@@ -810,12 +810,16 @@ func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *test
 	require.ErrorAs(t, processRunErr, &osExitErr)
 	processErr := exec.NewExitError(*osExitErr, "bicep", secret, secret, true)
 	commandErr := newBicepCommandError(
-		"build", "/workspace/modules/main.bicep", exec.NewRunResult(7, secret, secret), processErr, true,
+		"/home/user/.azd/bin/bicep", "build", "/workspace/modules/main.bicep",
+		exec.NewRunResult(7, secret, secret), processErr, true,
 	)
 
 	require.NotContains(t, commandErr.Error(), secret)
 	require.Contains(t, commandErr.Error(), "main.bicep")
-	require.Contains(t, commandErr.Error(), "bicep build '/workspace/modules/main.bicep' --stdout --diagnostics-format sarif")
+	require.Contains(t, commandErr.Error(), "azd-managed Bicep executable")
+	require.Contains(t, commandErr.Error(), "/home/user/.azd/bin/bicep")
+	require.Contains(t, commandErr.Error(), "with the build command")
+	require.Contains(t, commandErr.Error(), "input file \"/workspace/modules/main.bicep\"")
 	require.Equal(t, 1, strings.Count(commandErr.Error(), "exit code 7"), "exit code should appear only once")
 	var typedErr *exec.ExitError
 	require.ErrorAs(t, commandErr, &typedErr)
@@ -823,24 +827,19 @@ func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *test
 	require.NotContains(t, typedErr.Error(), secret)
 
 	launchErr := &osexec.Error{Name: "bicep", Err: osexec.ErrNotFound}
-	commandErr = newBicepCommandError("build", "/workspace/main.bicep", exec.RunResult{}, launchErr, true)
+	commandErr = newBicepCommandError(
+		"/home/user/.azd/bin/bicep", "build", "/workspace/main.bicep", exec.RunResult{}, launchErr, true,
+	)
 	var typedLaunchErr *osexec.Error
 	require.ErrorAs(t, commandErr, &typedLaunchErr)
 	require.Equal(t, launchErr, typedLaunchErr)
 }
 
-func TestShellQuoteBicepArgument(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		require.Equal(t, `'/tmp/a''b.bicep'`, shellQuoteBicepArgument("/tmp/a'b.bicep"))
-	} else {
-		require.Equal(t, `'/tmp/a'\''b.bicep'`, shellQuoteBicepArgument("/tmp/a'b.bicep"))
-	}
-}
-
 func TestNewBicepCommandError_SnapshotDoesNotParsePlainTextAsSARIF(t *testing.T) {
 	const secret = `{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP999","message":{"text":"resolved-secret"}}]}]}`
 	commandErr := newBicepCommandError(
-		"snapshot", "/workspace/main.bicepparam", exec.NewRunResult(1, "", secret), errors.New("exit status 1"), false,
+		"/home/user/.azd/bin/bicep", "snapshot", "/workspace/main.bicepparam",
+		exec.NewRunResult(1, "", secret), errors.New("exit status 1"), false,
 	)
 	require.NotContains(t, commandErr.Error(), "resolved-secret")
 	require.NotContains(t, commandErr.Error(), "BCP999")

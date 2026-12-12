@@ -503,19 +503,33 @@ func (l *provisionValidator) validate(
 			}
 		}
 		moduleDir := filepath.Dir(l.modulePath)
+		// Parameter files contain resolved deployment values. Verify the complete
+		// directory ancestry before creating or writing one; checking only later
+		// in Snapshot would be too late because the secret-bearing file already exists.
+		if err := osutil.VerifyOwnerOnlyDirectory(moduleDir); err != nil {
+			log.Printf("provision validation: skipping snapshot because the parameter directory is not private: %v", err)
+			return nil, nil, nil
+		}
 		bicepParamContent := generateBicepParam(bicepFileName, armParameters)
 		tmpFile, err := osutil.CreateOwnerOnlyTemp(moduleDir, "validation-*.bicepparam")
 		if err != nil {
-			return nil, nil, fmt.Errorf("creating temp bicepparam file: %w", err)
+			log.Printf("provision validation: skipping snapshot because a private parameter file could not be created: %v", err)
+			return nil, nil, nil
 		}
 		bicepParamFile = tmpFile.Name()
-		defer os.Remove(bicepParamFile)
+		defer func() {
+			if removeErr := os.Remove(bicepParamFile); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				log.Printf("provision validation: failed to remove temporary parameter file: %v", removeErr)
+			}
+		}()
 		if _, err := tmpFile.WriteString(bicepParamContent); err != nil {
-			tmpFile.Close()
-			return nil, nil, fmt.Errorf("writing temp bicepparam file: %w", err)
+			_ = tmpFile.Close()
+			log.Printf("provision validation: skipping snapshot because the private parameter file could not be written: %v", err)
+			return nil, nil, nil
 		}
 		if err := tmpFile.Close(); err != nil {
-			return nil, nil, fmt.Errorf("closing temp bicepparam file: %w", err)
+			log.Printf("provision validation: skipping snapshot because the private parameter file could not be closed: %v", err)
+			return nil, nil, nil
 		}
 	}
 

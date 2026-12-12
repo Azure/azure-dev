@@ -5,6 +5,7 @@ package vsrpc
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +37,9 @@ type Server struct {
 	// rootContainer contains all the core registrations for the azd components.
 	// It is not expected to be modified throughout the lifetime of the server.
 	rootContainer *ioc.NestedContainer
+	// authToken is the secret every client must present as an `Authorization: Bearer <token>` header when opening a
+	// connection. It is generated per server process and shared with the client out of band.
+	authToken string
 	// cancelTelemetryUpload is a function that cancels the background telemetry upload goroutine.
 	cancelTelemetryUpload func()
 	// getTelemetrySystem resolves the optional process telemetry system when the server starts.
@@ -60,10 +64,12 @@ func getTelemetrySystem() telemetrySystem {
 	return ts
 }
 
-func NewServer(rootContainer *ioc.NestedContainer) *Server {
+// NewServer creates a server that requires clients to authenticate with authToken.
+func NewServer(rootContainer *ioc.NestedContainer, authToken string) *Server {
 	return &Server{
 		sessions:           make(map[string]*serverSession),
 		rootContainer:      rootContainer,
+		authToken:          authToken,
 		getTelemetrySystem: getTelemetrySystem,
 	}
 }
@@ -95,8 +101,31 @@ func checkLocalhostOrigin(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Serve calls http.Serve with the given listener and a handler that serves the VS RPC protocol.
+// requireAuthToken rejects any request that does not carry `Authorization: Bearer <token>`. The check runs before the
+// WebSocket upgrade, so unauthenticated clients can't reach any RPC method.
+func requireAuthToken(token string, next http.Handler) http.Handler {
+	expected := []byte(token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Authentication scheme names are case-insensitive (RFC 9110, section 11.1).
+		scheme, actual, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		actual = strings.TrimLeft(actual, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare([]byte(actual), expected) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Serve calls http.Serve with the given listener and a handler that serves the VS RPC protocol. Every request must be
+// authenticated with the server's auth token.
 func (s *Server) Serve(l net.Listener) error {
+	if s.authToken == "" {
+		return errors.New("vs-server requires an auth token")
+	}
+
 	mux := http.NewServeMux()
 	ts := s.getTelemetrySystem()
 
@@ -143,7 +172,7 @@ func (s *Server) Serve(l net.Listener) error {
 
 	server := http.Server{
 		ReadHeaderTimeout: 1 * time.Second,
-		Handler:           mux,
+		Handler:           requireAuthToken(s.authToken, mux),
 	}
 
 	return server.Serve(l)

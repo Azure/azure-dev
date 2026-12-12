@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,44 +36,9 @@ func TestCreateOwnerOnly(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrExist)
 }
 
-func TestCreateOwnerOnlyTemp(t *testing.T) {
-	dir := t.TempDir()
-
-	first, err := CreateOwnerOnlyTemp(dir, "azd-*.bicepparam")
-	require.NoError(t, err)
-	defer first.Close()
-	second, err := CreateOwnerOnlyTemp(dir, "azd-*.bicepparam")
-	require.NoError(t, err)
-	defer second.Close()
-
-	require.NotEqual(t, first.Name(), second.Name())
-	for _, f := range []*os.File{first, second} {
-		require.Equal(t, dir, filepath.Dir(f.Name()))
-		require.True(t, strings.HasPrefix(filepath.Base(f.Name()), "azd-"))
-		require.True(t, strings.HasSuffix(f.Name(), ".bicepparam"))
-	}
-
-	if runtime.GOOS != "windows" {
-		info, err := first.Stat()
-		require.NoError(t, err)
-		require.Equal(t, PermissionFileOwnerOnly, info.Mode().Perm())
-	}
-}
-
-func TestCreateOwnerOnlyTempRejectsPathSeparators(t *testing.T) {
-	dir := t.TempDir()
-	for _, pattern := range []string{"../escape-*", `..\escape-*`, "nested/name-*", "C:stream-*"} {
-		t.Run(pattern, func(t *testing.T) {
-			f, err := CreateOwnerOnlyTemp(dir, pattern)
-			require.ErrorIs(t, err, os.ErrInvalid)
-			require.Nil(t, f)
-		})
-	}
-}
-
 func TestVerifyOwnerOnlyDirectoryRejectsSharedWritableDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses non-delete-shareable file handles")
+		t.Skip("Windows uses ACL-based directory verification")
 	}
 	dir := t.TempDir()
 	require.NoError(t, os.Chmod(dir, 0o777))
@@ -88,7 +52,7 @@ func TestVerifyOwnerOnlyDirectoryAcceptsPrivateDirectory(t *testing.T) {
 
 func TestVerifyOwnerOnlyDirectoryChecksAncestors(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses non-delete-shareable file handles")
+		t.Skip("Windows uses ACL-based directory verification")
 	}
 	base := t.TempDir()
 	shared := filepath.Join(base, "shared")
@@ -101,7 +65,7 @@ func TestVerifyOwnerOnlyDirectoryChecksAncestors(t *testing.T) {
 
 func TestVerifyOwnerOnlyDirectoryChecksSymlinkParent(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows has a separate ACL-based directory check")
+		t.Skip("Windows uses a separate ACL-based directory check")
 	}
 	base := t.TempDir()
 	target := filepath.Join(base, "private-target")
@@ -134,4 +98,44 @@ func TestCreateOwnerOnlyTempDirRejectsPathPrefix(t *testing.T) {
 			require.Empty(t, dir)
 		})
 	}
+}
+
+func TestCreateOwnerOnlyTempDirIn(t *testing.T) {
+	parent := t.TempDir()
+	dir, err := CreateOwnerOnlyTempDirIn(parent, "azd-private-in-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	require.Equal(t, parent, filepath.Dir(dir))
+	require.True(t, filepath.IsAbs(dir))
+}
+
+func TestCreateOwnerOnlyTempDirResolvesRelativeTMPDIR(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("relative TMPDIR behavior is specific to Linux")
+	}
+	root := t.TempDir()
+	relativeTemp := filepath.Join(root, "relative-tmp")
+	require.NoError(t, os.Mkdir(relativeTemp, 0o700))
+	t.Chdir(root)
+	t.Setenv("TMPDIR", "relative-tmp")
+	dir, err := CreateOwnerOnlyTempDir("azd-relative-tmp-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	require.True(t, filepath.IsAbs(dir), dir)
+	require.Equal(t, relativeTemp, filepath.Dir(dir))
+}
+
+func TestCreateOwnerOnlyTempDirFallsBackFromSharedTMPDIR(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux temporary-directory fallback")
+	}
+	shared := filepath.Join(t.TempDir(), "shared")
+	require.NoError(t, os.Mkdir(shared, 0o700))
+	require.NoError(t, os.Chmod(shared, 0o775))
+	t.Setenv("TMPDIR", shared)
+	dir, err := CreateOwnerOnlyTempDir("azd-fallback-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	require.NotEqual(t, shared, filepath.Dir(dir))
+	require.Equal(t, "/tmp", filepath.Dir(dir))
 }

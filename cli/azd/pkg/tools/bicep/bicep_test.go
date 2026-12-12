@@ -14,6 +14,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -502,16 +503,20 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedArgs []string
+	var capturedCwd string
+	var capturedSnapshotOutput string
 	var capturedEnv []string
 	var capturedDebugLogging *bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedArgs = args.Args
+		capturedCwd = args.Cwd
 		capturedEnv = args.Env
 		capturedDebugLogging = args.DebugLogging
 		// The output must already exist with private permissions before Bicep writes it.
 		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		capturedSnapshotOutput = output
 		info, statErr := os.Stat(output)
 		require.NoError(t, statErr)
 		if runtime.GOOS != "windows" {
@@ -534,6 +539,7 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	data, err := cli.Snapshot(t.Context(), paramFile, opts)
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
+	require.Equal(t, dir, capturedCwd, "Bicep must retain the source project working directory")
 	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"}, capturedEnv)
 	require.NotNil(t, capturedDebugLogging, "Bicep debug logging must be disabled regardless of the command runner default")
 	require.False(t, *capturedDebugLogging)
@@ -554,7 +560,9 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 
 	// File should have been removed.
 	_, statErr := os.Stat(snapshotFile)
-	require.True(t, os.IsNotExist(statErr), "snapshot file should have been removed")
+	require.True(t, os.IsNotExist(statErr), "original snapshot file should remain absent")
+	_, statErr = os.Stat(capturedSnapshotOutput)
+	require.True(t, os.IsNotExist(statErr), "temporary snapshot output should have been removed")
 }
 
 func TestSnapshot_ValidateModeCopiesExistingBaseline(t *testing.T) {
@@ -570,7 +578,7 @@ func TestSnapshot_ValidateModeCopiesExistingBaseline(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		require.Contains(t, args.Args, "validate")
+		require.Contains(t, args.Args, "Validate")
 		temporaryBaseline := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		copied, err := os.ReadFile(temporaryBaseline)
 		require.NoError(t, err)
@@ -579,7 +587,7 @@ func TestSnapshot_ValidateModeCopiesExistingBaseline(t *testing.T) {
 	})
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
-	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithMode("validate"))
+	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithMode("Validate"))
 	require.NoError(t, err)
 	require.Equal(t, baseline, data)
 	original, err := os.ReadFile(baselineFile)
@@ -629,6 +637,77 @@ func TestSnapshot_PreservesExistingBaseline(t *testing.T) {
 	require.True(t, os.IsNotExist(err), "private staging directory must be removed")
 }
 
+func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
+	writeFakeBicep(t)
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	dependency := []byte(`{"name":"from-settings"}`)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "settings.json"), dependency, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bicepconfig.json"), []byte(`{}`), 0o600))
+	content := "using './main.bicep'\nparam config = loadJsonContent('./settings.json')\n"
+	require.NoError(t, os.WriteFile(paramFile, []byte(content), 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	var capturedArgs []string
+	var capturedCwd string
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		capturedArgs = args.Args
+		capturedCwd = args.Cwd
+		stagedInput := args.Args[1]
+		stagedContent, err := os.ReadFile(stagedInput)
+		require.NoError(t, err)
+		require.Contains(t, string(stagedContent), "loadJsonContent('dependencies/dependency-000.json')")
+		stagedDependency := filepath.Join(filepath.Dir(stagedInput), "dependencies", "dependency-000.json")
+		stagedData, err := os.ReadFile(stagedDependency)
+		require.NoError(t, err)
+		require.Equal(t, dependency, stagedData)
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(stagedDependency)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		}
+		output := strings.TrimSuffix(stagedInput, filepath.Ext(stagedInput)) + ".snapshot.json"
+		require.NoError(t, os.WriteFile(output, []byte(`{"snapshot":true}`), 0o600))
+		return exec.NewRunResult(0, "", ""), nil
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
+	require.NoError(t, err)
+	require.Equal(t, dir, capturedCwd)
+	configIndex := slices.Index(capturedArgs, "--config")
+	require.NotEqual(t, -1, configIndex)
+	require.Equal(t, filepath.Join(dir, "bicepconfig.json"), capturedArgs[configIndex+1])
+}
+
+func TestStageBicepParamDependencies_RejectsDynamicPaths(t *testing.T) {
+	_, err := stageBicepParamDependencies(
+		[]byte("param settings = loadJsonContent('./${name}.json')"),
+		filepath.Join(t.TempDir(), "main.bicepparam"), t.TempDir(),
+	)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "literal strings")
+}
+
+func TestFindBicepConfigFile_SearchesParentDirectories(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "infra", "modules")
+	require.NoError(t, os.MkdirAll(nested, 0o700))
+	config := filepath.Join(root, "bicepconfig.json")
+	require.NoError(t, os.WriteFile(config, []byte(`{}`), 0o600))
+	require.Equal(t, config, findBicepConfigFile(nested))
+}
+
+func TestWindowsSnapshotTempParentUsesTemplateVolume(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows volume behavior")
+	}
+	require.Equal(t, `D:\`, windowsSnapshotTempParent(`D:\workspace\main.bicep`, `C:\Temp`))
+	require.Empty(t, windowsSnapshotTempParent(`C:\workspace\main.bicep`, `C:\Temp`))
+}
+
 func TestSnapshot_Success_NoOptions(t *testing.T) {
 	writeFakeBicep(t)
 
@@ -666,7 +745,8 @@ func TestSnapshot_CommandFails(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		return exec.NewRunResult(1, "", "compiler echoed snapshot-secret"), errors.New("exit 1: compiler echoed snapshot-secret")
+		return exec.NewRunResult(1, "", "compiler echoed snapshot-secret"),
+			errors.New("exit 1: compiler echoed snapshot-secret")
 	})
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
@@ -822,7 +902,7 @@ func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *test
 
 	require.NotContains(t, commandErr.Error(), secret)
 	require.Contains(t, commandErr.Error(), "main.bicep")
-	require.Contains(t, commandErr.Error(), "Retry locally with")
+	require.Contains(t, commandErr.Error(), "Retry locally in your shell with")
 	require.Contains(t, commandErr.Error(), "/home/user/.azd/bin/bicep")
 	require.Contains(t, commandErr.Error(), "'build'")
 	require.Contains(t, commandErr.Error(), "'/workspace/modules/main.bicep'")
@@ -842,12 +922,13 @@ func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *test
 }
 
 func TestNewBicepCommandError_SnapshotDoesNotParsePlainTextAsSARIF(t *testing.T) {
-	const secret = `{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP999","message":{"text":"resolved-secret"}}]}]}`
+	const sensitiveDiagnostic = `{"version":"2.1.0","runs":[{"results":[` +
+		`{"ruleId":"BCP999","message":{"text":"sensitive-value"}}]}]}`
 	commandErr := newBicepCommandError(
 		"/home/user/.azd/bin/bicep", "snapshot", "/workspace/main.bicepparam",
-		exec.NewRunResult(1, "", secret), errors.New("exit status 1"), false,
+		exec.NewRunResult(1, "", sensitiveDiagnostic), errors.New("exit status 1"), false,
 	)
-	require.NotContains(t, commandErr.Error(), "resolved-secret")
+	require.NotContains(t, commandErr.Error(), "sensitive-value")
 	require.NotContains(t, commandErr.Error(), "BCP999")
 	require.Contains(t, commandErr.Error(), "private copy")
 	require.NotContains(t, commandErr.Error(), "diagnostics-format")
@@ -875,12 +956,53 @@ func TestSafeBicepDiagnosticSummaries(t *testing.T) {
 func TestSafeBicepDiagnosticSummaries_RetainsUnusedParameterIdentity(t *testing.T) {
 	sarif := `{"version":"2.1.0","runs":[{"results":[` +
 		`{"ruleId":"no-unused-params","message":{"text":"Parameter 'principalId' is declared but never used."}},` +
-		`{"ruleId":"no-unused-params","message":{"text":"Parameter 'applicationName' is declared but never used."}}]}]}`
+		`{"ruleId":"no-unused-params","message":{"text":"Parameter 'applicationName' is declared but never used."}},` +
+		`{"ruleId":"BCP037","message":{"text":"The property 'invalidField' is not allowed."}}]}]}`
 	summaries := safeBicepDiagnosticSummaries(sarif)
 	require.Equal(t, []string{
 		"no-unused-params for parameter principalId",
 		"no-unused-params for parameter applicationName",
+		"BCP037 (unsupported property invalidField)",
 	}, summaries)
+}
+
+func TestBicepParamUsingPath_HandlesBOMTabsEscapesAndMultilineStrings(t *testing.T) {
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	triple := strings.Repeat("'", 3)
+	content := []byte("\uFEFFvar example = " + triple + "\nusing 'not-the-declaration.bicep'\n" + triple +
+		"\nusing\t'./team\\'s/main.bicep' /* keep this comment */\n")
+	got, err := BicepParamUsingPath(content)
+	require.NoError(t, err)
+	require.Equal(t, "./team's/main.bicep", got)
+
+	templatePath := filepath.Join(dir, "team's", "main.bicep")
+	privateDir := filepath.Join(dir, "private")
+	rewritten, err := rewriteBicepParamUsingPath(content, paramFile, privateDir)
+	require.NoError(t, err)
+	relative, err := filepath.Rel(privateDir, templatePath)
+	require.NoError(t, err)
+	require.Contains(
+		t, string(rewritten),
+		"using\t'"+EscapeBicepStringLiteral(filepath.ToSlash(relative))+"' /* keep this comment */",
+	)
+	require.Contains(t, string(rewritten), "using 'not-the-declaration.bicep'")
+}
+
+func TestRewriteBicepParamUsingPath_PreservesRegistryReferences(t *testing.T) {
+	for _, reference := range []string{
+		"br/public:avm/res/storage/storage-account:0.1.0",
+		"ts:/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Resources/templateSpecs/spec:1.0",
+	} {
+		t.Run(reference, func(t *testing.T) {
+			content := []byte("using '" + reference + "'\n")
+			got, err := rewriteBicepParamUsingPath(
+				content, filepath.Join(t.TempDir(), "main.bicepparam"), t.TempDir(),
+			)
+			require.NoError(t, err)
+			require.Equal(t, content, got)
+		})
+	}
 }
 
 func TestExtractBicepSARIF(t *testing.T) {
@@ -897,7 +1019,11 @@ func TestExtractBicepSARIF(t *testing.T) {
 			stderr: "Experimental feature warning: this may change.\n" + warningReport,
 			want:   warningReport,
 		},
-		{name: "non-SARIF JSON before report", stderr: `{"notice":"experimental"}` + "\n" + warningReport, want: warningReport},
+		{
+			name:   "non-SARIF JSON before report",
+			stderr: `{"notice":"experimental"}` + "\n" + warningReport,
+			want:   warningReport,
+		},
 		{name: "plain text only", stderr: "Warning BCP037: not structured"},
 	}
 	for _, tc := range tests {
@@ -1014,5 +1140,29 @@ func TestRewriteBicepParamUsingPath_UsesPrivateRelativeTemplatePath(t *testing.T
 	require.Contains(t, string(got), "using 'ignored-block.bicep'")
 	require.Contains(t, string(got), "// using 'ignored.bicep'")
 	require.Equal(t, `folder\'s\\template\${name}.bicep`,
-		escapeBicepStringLiteral(`folder's\template${name}.bicep`))
+		EscapeBicepStringLiteral(`folder's\template${name}.bicep`))
+}
+
+func TestLogSafeBicepWarnings_ExtractsSARIFAfterPreamble(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	defer log.SetOutput(previous)
+	report := strings.Join([]string{
+		`{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP037","level":"warning",`,
+		`"locations":[{"physicalLocation":{"region":{"startLine":4,"charOffset":2}}}]}]}]}`,
+	}, "")
+	logSafeBicepWarnings("Experimental feature notice\n" + report)
+	require.Contains(t, output.String(), "Bicep warning BCP037 at line 4, column 2")
+	require.NotContains(t, output.String(), "Experimental feature notice")
+}
+
+func TestNewBicepCommandError_PreservesPathLaunchFailure(t *testing.T) {
+	pathErr := &os.PathError{Op: "fork/exec", Path: "/path/to/bicep", Err: os.ErrPermission}
+	commandErr := newBicepCommandError(
+		"/path/to/bicep", "build", "/workspace/main.bicep",
+		exec.RunResult{}, pathErr, true, "build", "/workspace/main.bicep",
+	)
+	require.ErrorIs(t, commandErr, os.ErrPermission)
+	require.Contains(t, commandErr.Error(), "permission denied")
 }

@@ -263,18 +263,45 @@ func TestExecInfra(t *testing.T) {
 				return // Bicep emits an empty SARIF report when there are no diagnostics.
 			}
 
-			for _, diagnostic := range strings.Split(res.LintErr, "\n") {
+			for diagnostic := range strings.SplitSeq(res.LintErr, "\n") {
 				if diagnostic == "" {
 					continue
 				}
 				// These parameters are always set by the scaffold, whether or not
 				// the generated template references them.
-				if strings.Contains(diagnostic, "no-unused-params for parameter principalId") ||
-					strings.Contains(diagnostic, "no-unused-params for parameter principalType") {
+				if isScaffoldUnusedParameterExempt(diagnostic) {
 					continue
 				}
 				assert.Failf(t, "found bicep lint error", "lint diagnostic: %s", diagnostic)
 			}
 		})
+	}
+}
+
+func isScaffoldUnusedParameterExempt(diagnostic string) bool {
+	const prefix = "no-unused-params for parameter "
+	if !strings.HasPrefix(diagnostic, prefix) {
+		return false
+	}
+	fields := strings.Fields(strings.TrimPrefix(diagnostic, prefix))
+	if len(fields) == 0 {
+		return false
+	}
+	identifier := strings.Trim(fields[0], "\"'")
+	return identifier == "principalId" || identifier == "principalType"
+}
+
+func TestIsScaffoldUnusedParameterExempt(t *testing.T) {
+	for _, tc := range []struct {
+		diagnostic string
+		want       bool
+	}{
+		{diagnostic: "no-unused-params for parameter principalId in main.bicep", want: true},
+		{diagnostic: "no-unused-params for parameter principalType in main.bicep", want: true},
+		{diagnostic: "no-unused-params for parameter 'principalId' in main.bicep", want: true},
+		{diagnostic: "no-unused-params for parameter principalIdSuffix in main.bicep"},
+		{diagnostic: "no-unused-params for parameter principalTypes in main.bicep"},
+	} {
+		require.Equal(t, tc.want, isScaffoldUnusedParameterExempt(tc.diagnostic), tc.diagnostic)
 	}
 }

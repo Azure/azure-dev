@@ -15,10 +15,25 @@ import (
 )
 
 func createOwnerOnlyTempDir(prefix string) (string, error) {
+	parent := os.TempDir()
+	dir, err := createOwnerOnlyTempDirIn(parent, prefix)
+	if err == nil || filepath.Clean(parent) == "/tmp" {
+		return dir, err
+	}
+	// A caller-provided TMPDIR may point inside a permissively mounted workspace.
+	// Fall back to the system sticky directory rather than weakening the checks.
+	return createOwnerOnlyTempDirIn("/tmp", prefix)
+}
+
+func createOwnerOnlyTempDirIn(parent, prefix string) (string, error) {
 	if runtime.GOOS != "linux" {
 		return "", fmt.Errorf("private temporary directories are not supported on %s", runtime.GOOS)
 	}
-	parent, err := filepath.EvalSymlinks(os.TempDir())
+	absParent, err := filepath.Abs(parent)
+	if err != nil {
+		return "", fmt.Errorf("resolving temporary directory path: %w", err)
+	}
+	parent, err = filepath.EvalSymlinks(absParent)
 	if err != nil {
 		return "", fmt.Errorf("resolving temporary directory: %w", err)
 	}
@@ -38,6 +53,7 @@ func createOwnerOnlyTempDir(prefix string) (string, error) {
 		return cleanup(err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
+	//nolint:gosec // Unix effective UIDs are non-negative kernel identifiers.
 	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != PermissionDirectoryOwnerOnly {
 		return cleanup(fmt.Errorf("temporary directory does not have verified owner-only permissions"))
 	}
@@ -56,6 +72,7 @@ func createOwnerOnly(path string) (*os.File, error) {
 		return nil, errors.Join(fmt.Errorf("verifying owner-only file permissions: %w", err), closeErr, removeErr)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
+	//nolint:gosec // Unix effective UIDs are non-negative kernel identifiers.
 	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
 		closeErr := file.Close()
 		removeErr := os.Remove(path)
@@ -99,14 +116,19 @@ func VerifyOwnerOnlyDirectory(path string) error {
 				return fmt.Errorf("private file parent is not a directory")
 			}
 			stat, ok := info.Sys().(*syscall.Stat_t)
+			//nolint:gosec // Unix effective UIDs are non-negative kernel identifiers.
 			if !ok || (stat.Uid != uint32(os.Geteuid()) && stat.Uid != 0) {
 				return fmt.Errorf(
 					"directory %s is not owned by the current user or root; refusing to create a private snapshot there",
 					current,
 				)
 			}
-			if info.Mode().Perm()&0o022 != 0 && !(info.Mode()&os.ModeSticky != 0 && stat.Uid == 0) {
-				return fmt.Errorf("directory %s is writable by other users; refusing to create a private snapshot there", current)
+			if info.Mode().Perm()&0o022 != 0 &&
+				(info.Mode()&os.ModeSticky == 0 || stat.Uid != 0) {
+				return fmt.Errorf(
+					"directory %s is writable by other users; refusing to create a private snapshot there",
+					current,
+				)
 			}
 			parent := filepath.Dir(current)
 			if parent == current {
@@ -116,5 +138,3 @@ func VerifyOwnerOnlyDirectory(path string) error {
 	}
 	return nil
 }
-
-func openOwnerOnlyPathLock(path string) (*os.File, error) { return os.Open(path) }

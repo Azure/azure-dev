@@ -18,6 +18,10 @@ import (
 )
 
 func createOwnerOnlyTempDir(prefix string) (string, error) {
+	return createOwnerOnlyTempDirIn(os.TempDir(), prefix)
+}
+
+func createOwnerOnlyTempDirIn(parent, prefix string) (string, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return "", fmt.Errorf("getting current user: %w", err)
@@ -31,7 +35,11 @@ func createOwnerOnlyTempDir(prefix string) (string, error) {
 		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
 		SecurityDescriptor: descriptor,
 	}
-	parent, err := filepath.EvalSymlinks(os.TempDir())
+	absoluteParent, err := filepath.Abs(parent)
+	if err != nil {
+		return "", fmt.Errorf("resolving temporary directory path: %w", err)
+	}
+	parent, err = filepath.EvalSymlinks(absoluteParent)
 	if err != nil {
 		return "", fmt.Errorf("resolving temporary directory: %w", err)
 	}
@@ -159,26 +167,6 @@ func createOwnerOnly(path string) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
-func openOwnerOnlyPathLock(path string) (*os.File, error) {
-	pathPtr, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	handle, err := windows.CreateFile(
-		pathPtr,
-		0, // Metadata-only handle: blocks delete sharing without restricting child read/write access.
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
-		nil,
-		windows.OPEN_EXISTING,
-		windows.FILE_ATTRIBUTE_NORMAL,
-		0,
-	)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	return os.NewFile(uintptr(handle), path), nil
-}
-
 // VerifyOwnerOnlyDirectory checks every ancestor because write access to an ancestor
 // can allow a different user to rename the directory containing the private files.
 // It fails closed for ACL entries that grant write/delete rights to any principal
@@ -222,7 +210,10 @@ func VerifyOwnerOnlyDirectory(path string) error {
 				return fmt.Errorf("checking directory access-control list: %w", aclErr)
 			}
 			if sd == nil {
-				return fmt.Errorf("directory %s has no security descriptor; refusing to create a private snapshot there", current)
+				return fmt.Errorf(
+					"directory %s has no security descriptor; refusing to create a private snapshot there",
+					current,
+				)
 			}
 			owner, _, ownerErr := sd.Owner()
 			if ownerErr != nil || owner == nil || !trusted[owner.String()] {
@@ -255,7 +246,8 @@ func VerifyOwnerOnlyDirectory(path string) error {
 				sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 				if !trusted[sid.String()] {
 					return fmt.Errorf(
-						"directory %s grants other users write or delete access; refusing to create a private snapshot there",
+						"directory %s grants other users write or delete access; "+
+							"refusing to create a private snapshot there",
 						current,
 					)
 				}

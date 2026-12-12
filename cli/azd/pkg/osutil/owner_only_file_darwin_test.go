@@ -46,3 +46,29 @@ func TestCreateOwnerOnly_DoesNotInheritParentACL(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, PermissionFileOwnerOnly, info.Mode().Perm())
 }
+
+func TestVerifyOwnerOnlyDirectoryAllowsDenyOnlyACL(t *testing.T) {
+	dir := t.TempDir()
+	output, err := exec.Command("/bin/chmod", "+a", "everyone deny delete", dir).CombinedOutput()
+	if err != nil {
+		t.Skipf("filesystem does not support test ACLs: %s", output)
+	}
+	require.NoError(t, VerifyOwnerOnlyDirectory(dir))
+}
+
+func TestVerifyOwnerOnlyDirectoryRejectsWriteACL(t *testing.T) {
+	dir := t.TempDir()
+	output, err := exec.Command("/bin/chmod", "+a", "everyone allow delete", dir).CombinedOutput()
+	if err != nil {
+		t.Skipf("filesystem does not support test ACLs: %s", output)
+	}
+	require.Error(t, VerifyOwnerOnlyDirectory(dir))
+}
+
+func TestMacOSACLAllowsDirectoryMutation(t *testing.T) {
+	require.False(t, macOSACLAllowsDirectoryMutation("0: everyone deny delete", "adithya", "501"))
+	require.False(t, macOSACLAllowsDirectoryMutation("0: everyone allow read,readattr", "adithya", "501"))
+	require.False(t, macOSACLAllowsDirectoryMutation("0: user:adithya allow delete", "adithya", "501"))
+	require.True(t, macOSACLAllowsDirectoryMutation("0: everyone allow delete", "adithya", "501"))
+	require.True(t, macOSACLAllowsDirectoryMutation("0: group:staff allow add_subdirectory", "adithya", "501"))
+}

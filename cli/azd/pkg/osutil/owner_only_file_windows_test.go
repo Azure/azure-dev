@@ -91,31 +91,6 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 		assertOwnerOnly(t, path)
 	})
 
-	t.Run("CreateOwnerOnlyTemp", func(t *testing.T) {
-		f, err := CreateOwnerOnlyTemp(dir, "azd-*.bicepparam")
-		require.NoError(t, err)
-		require.Equal(t, dir, filepath.Dir(f.Name()))
-		defer f.Close()
-
-		assertPersistentACLs(t, f)
-		assertOwnerOnly(t, f.Name())
-	})
-}
-
-func TestOpenOwnerOnlyPathLockPreventsPathReplacement(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "locked.txt")
-	file, err := CreateOwnerOnly(path)
-	require.NoError(t, err)
-	_, err = file.WriteString("private")
-	require.NoError(t, err)
-	lock, err := OpenOwnerOnlyPathLock(path)
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-	defer lock.Close()
-
-	replacement := path + ".replacement"
-	require.Error(t, os.Rename(path, replacement), "open lock must prevent rename")
-	require.Error(t, os.Remove(path), "open lock must prevent unlink")
 }
 
 func TestVerifyOwnerOnlyDirectoryRejectsOtherUserWriteAccess(t *testing.T) {
@@ -171,7 +146,7 @@ func TestVerifyOwnerOnlyDirectoryAllowsAncestorCreateSubdirectoryGrant(t *testin
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	require.NoError(t, err)
 	descriptor, err := windows.SecurityDescriptorFromString(
-		"D:P(A;;FA;;;" + user.User.Sid.String() + ")(A;;DC;;;WD)",
+		"D:P(A;;FA;;;" + user.User.Sid.String() + ")(A;;AD;;;WD)",
 	)
 	require.NoError(t, err)
 	dacl, _, err := descriptor.DACL()
@@ -183,4 +158,55 @@ func TestVerifyOwnerOnlyDirectoryAllowsAncestorCreateSubdirectoryGrant(t *testin
 	require.NoError(t, os.Mkdir(child, 0o700))
 	require.NoError(t, VerifyOwnerOnlyDirectory(child),
 		"an ancestor's create-subdirectory-only grant cannot replace the existing private child")
+}
+
+func TestCreateOwnerOnlyTempDirIn_WindowsDACL(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "parent")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	dir, err := CreateOwnerOnlyTempDirIn(parent, "azd-private-dir-")
+	require.NoError(t, err)
+	require.Equal(t, parent, filepath.Dir(dir))
+	defer os.RemoveAll(dir)
+
+	pathPtr, err := windows.UTF16PtrFromString(dir)
+	require.NoError(t, err)
+	handle, err := windows.CreateFile(
+		pathPtr,
+		windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS,
+		0,
+	)
+	require.NoError(t, err)
+	defer windows.CloseHandle(handle)
+	var volumeFlags uint32
+	require.NoError(t, windows.GetVolumeInformationByHandle(
+		handle, nil, 0, nil, nil, &volumeFlags, nil, 0,
+	))
+	require.NotZero(t, volumeFlags&windows.FILE_PERSISTENT_ACLS)
+
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	control, _, err := sd.Control()
+	require.NoError(t, err)
+	require.NotZero(t, control&windows.SE_DACL_PROTECTED)
+	owner, _, err := sd.Owner()
+	require.NoError(t, err)
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	require.True(t, windows.EqualSid(owner, user.User.Sid))
+	acl, _, err := sd.DACL()
+	require.NoError(t, err)
+	require.NotNil(t, acl)
+	require.EqualValues(t, 1, acl.AceCount)
+	var ace *windows.ACCESS_ALLOWED_ACE
+	require.NoError(t, windows.GetAce(acl, 0, &ace))
+	require.EqualValues(t, windows.ACCESS_ALLOWED_ACE_TYPE, ace.Header.AceType)
+	require.EqualValues(t, windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE,
+		ace.Header.AceFlags&(windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE))
+	require.EqualValues(t, fileAllAccess, ace.Mask)
+	require.True(t, windows.EqualSid(user.User.Sid, (*windows.SID)(unsafe.Pointer(&ace.SidStart))))
 }

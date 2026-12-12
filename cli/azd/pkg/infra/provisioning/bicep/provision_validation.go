@@ -497,52 +497,76 @@ func (l *provisionValidator) validate(
 			if err != nil {
 				log.Printf(
 					"provision validation: skipping snapshot because the bicepparam "+
-						"using path could not be resolved: %v",
-					err,
+						"using declaration could not be resolved (%s)",
+					describeSnapshotFailure(err),
 				)
 				return nil, nil, nil
 			}
 		}
-		moduleDir := filepath.Dir(l.modulePath)
 		templatePath := bicepFileName
-		if !filepath.IsAbs(templatePath) {
-			templatePath = filepath.Join(moduleDir, templatePath)
-		}
-		templatePath, err = filepath.Abs(templatePath)
-		if err != nil {
-			log.Printf("provision validation: skipping snapshot because the template path could not be resolved: %v", err)
-			return nil, nil, nil
+		if !bicep.IsBicepRegistryReference(templatePath) {
+			moduleDir := filepath.Dir(l.modulePath)
+			if !filepath.IsAbs(templatePath) {
+				templatePath = filepath.Join(moduleDir, templatePath)
+			}
+			templatePath, err = filepath.Abs(templatePath)
+			if err != nil {
+				log.Printf(
+					"provision validation: skipping snapshot because the template path could not be resolved (%s)",
+					describeSnapshotFailure(err),
+				)
+				return nil, nil, nil
+			}
 		}
 		bicepParamContent := generateBicepParam(templatePath, armParameters)
 		privateDir, err := osutil.CreateOwnerOnlyTempDir("azd-validation-")
 		if err != nil {
-			log.Printf("provision validation: skipping snapshot because a private parameter directory could not be created: %v", err)
+			log.Printf(
+				"provision validation: skipping snapshot because a private parameter "+
+					"directory could not be created (%s)",
+				describeSnapshotFailure(err),
+			)
 			return nil, nil, nil
 		}
 		bicepParamFile = filepath.Join(privateDir, "validation.bicepparam")
 		defer func() {
 			if removeErr := os.RemoveAll(privateDir); removeErr != nil {
-				log.Printf("provision validation: failed to remove private parameter directory: %v", removeErr)
+				log.Printf(
+					"provision validation: failed to remove private parameter directory (%s)",
+					describeSnapshotFailure(removeErr),
+				)
 			}
 		}()
 		tmpFile, err := osutil.CreateOwnerOnly(bicepParamFile)
 		if err != nil {
-			log.Printf("provision validation: skipping snapshot because a private parameter file could not be created: %v", err)
+			log.Printf(
+				"provision validation: skipping snapshot because a private parameter "+
+					"file could not be created (%s)",
+				describeSnapshotFailure(err),
+			)
 			return nil, nil, nil
 		}
 		if _, err := tmpFile.WriteString(bicepParamContent); err != nil {
 			_ = tmpFile.Close()
-			log.Printf("provision validation: skipping snapshot because the private parameter file could not be written: %v", err)
+			log.Printf(
+				"provision validation: skipping snapshot because the private "+
+					"parameter file could not be written (%s)",
+				describeSnapshotFailure(err),
+			)
 			return nil, nil, nil
 		}
 		if err := tmpFile.Close(); err != nil {
-			log.Printf("provision validation: skipping snapshot because the private parameter file could not be closed: %v", err)
+			log.Printf(
+				"provision validation: skipping snapshot because the private "+
+					"parameter file could not be closed (%s)",
+				describeSnapshotFailure(err),
+			)
 			return nil, nil, nil
 		}
 	}
 
 	// Build snapshot options from the deployment target scope.
-	snapshotOpts := bicep.NewSnapshotOptions()
+	snapshotOpts := bicep.NewSnapshotOptions().WithWorkingDir(filepath.Dir(l.modulePath))
 	if len(l.env) > 0 {
 		snapshotOpts = snapshotOpts.WithEnv(l.env)
 	}
@@ -686,7 +710,6 @@ func schemaContainsSecureType(
 		if !visited[name] {
 			visited[name] = true
 			secure, resolved := schemaContainsSecureType(definition, definitions, visited)
-			delete(visited, name)
 			if !resolved || secure {
 				return secure, resolved
 			}
@@ -805,105 +828,13 @@ func environmentKeyEqual(left, right string) bool {
 	return left == right
 }
 
-// bicepParamUsingPath returns the path from a .bicepparam `using` declaration.
-// The returned path is resolved against the source parameter file's directory
-// before validation writes its parameter file into private temporary staging.
+// bicepParamUsingPath returns the decoded target from the active top-level using declaration.
 func bicepParamUsingPath(paramFile string) (string, error) {
 	content, err := os.ReadFile(paramFile)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", paramFile, err)
 	}
-
-	// Ignore comments without changing quoted strings. A line-based search alone
-	// can mistake a commented-out declaration for the active `using` statement.
-	commentFreeContent := stripBicepComments(string(content))
-	for line := range strings.SplitSeq(commentFreeContent, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "using ") {
-			continue
-		}
-		declaration := strings.TrimSpace(strings.TrimPrefix(line, "using "))
-		if declaration == "none" {
-			return "", fmt.Errorf("%s does not declare a Bicep template", paramFile)
-		}
-		if len(declaration) >= 2 && (declaration[0] == '\'' || declaration[0] == '"') {
-			quote := declaration[0]
-			if end := strings.IndexByte(declaration[1:], quote); end >= 0 {
-				return declaration[1 : end+1], nil
-			}
-		}
-		return "", fmt.Errorf("invalid using declaration in %s", paramFile)
-	}
-	return "", fmt.Errorf("no using declaration found in %s", paramFile)
-}
-
-// stripBicepComments removes line and block comments while preserving strings
-// and line boundaries, so declarations inside comments cannot be interpreted.
-func stripBicepComments(source string) string {
-	const (
-		normal = iota
-		singleQuoted
-		doubleQuoted
-		lineComment
-		blockComment
-	)
-	state := normal
-	var out strings.Builder
-	out.Grow(len(source))
-	for i := 0; i < len(source); i++ {
-		ch := source[i]
-		next := byte(0)
-		if i+1 < len(source) {
-			next = source[i+1]
-		}
-		switch state {
-		case normal:
-			switch {
-			case ch == '\'':
-				state = singleQuoted
-				out.WriteByte(ch)
-			case ch == '"':
-				state = doubleQuoted
-				out.WriteByte(ch)
-			case ch == '/' && next == '/':
-				state = lineComment
-				i++
-				out.WriteString("  ")
-			case ch == '/' && next == '*':
-				state = blockComment
-				i++
-				out.WriteString("  ")
-			default:
-				out.WriteByte(ch)
-			}
-		case singleQuoted, doubleQuoted:
-			out.WriteByte(ch)
-			if ch == '\\' && i+1 < len(source) {
-				i++
-				out.WriteByte(source[i])
-			} else if (state == singleQuoted && ch == '\'') || (state == doubleQuoted && ch == '"') {
-				state = normal
-			}
-		case lineComment:
-			if ch == '\n' {
-				out.WriteByte(ch)
-				state = normal
-			} else {
-				out.WriteByte(' ')
-			}
-		case blockComment:
-			if ch == '*' && next == '/' {
-				out.WriteString("  ")
-				i++
-				state = normal
-			} else if ch == '\n' {
-				out.WriteByte(ch)
-			} else {
-				out.WriteByte(' ')
-			}
-		}
-	}
-	return out.String()
+	return bicep.BicepParamUsingPath(content)
 }
 
 // generateBicepParam produces a .bicepparam file content string from the given ARM parameters
@@ -921,7 +852,7 @@ func stripBicepComments(source string) string {
 // directly as Bicep parameter values.
 func generateBicepParam(bicepFile string, params azure.ArmParameters) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("using '%s'\n", bicepFile))
+	sb.WriteString(fmt.Sprintf("using '%s'\n", bicep.EscapeBicepStringLiteral(bicepFile)))
 
 	for _, name := range slices.Sorted(maps.Keys(params)) {
 		param := params[name]
@@ -948,7 +879,7 @@ func toBicepValue(v any) string {
 	switch val := v.(type) {
 	case string:
 		// Bicep strings use single quotes; escape quotes and interpolation markers with backslashes.
-		escaped := escapeBicepString(val)
+		escaped := bicep.EscapeBicepStringLiteral(val)
 		return fmt.Sprintf("'%s'", escaped)
 	case bool:
 		if val {
@@ -956,18 +887,21 @@ func toBicepValue(v any) string {
 		}
 		return "false"
 	case json.Number:
+		if strings.ContainsAny(val.String(), ".eE") {
+			return "json('" + bicep.EscapeBicepStringLiteral(val.String()) + "')"
+		}
 		return val.String()
 	case float64:
 		// JSON numbers decode as float64 by default.
 		if val == float64(int64(val)) {
 			return fmt.Sprintf("%d", int64(val))
 		}
-		return fmt.Sprintf("%g", val)
+		return "json('" + fmt.Sprintf("%g", val) + "')"
 	case float32:
 		if val == float32(int32(val)) {
 			return fmt.Sprintf("%d", int32(val))
 		}
-		return fmt.Sprintf("%g", val)
+		return "json('" + fmt.Sprintf("%g", val) + "')"
 	case int:
 		return fmt.Sprintf("%d", val)
 	case int64:
@@ -999,28 +933,24 @@ func toBicepValue(v any) string {
 
 // bicepObjectKey emits a bare identifier when valid, otherwise a quoted string key.
 func bicepObjectKey(key string) string {
-	if key == "" || !((key[0] >= 'a' && key[0] <= 'z') || (key[0] >= 'A' && key[0] <= 'Z') || key[0] == '_') {
+	if key == "" || !isBicepObjectIdentifierStart(key[0]) {
 		return toBicepValue(key)
 	}
 	for i := 1; i < len(key); i++ {
 		ch := key[i]
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+		if !isBicepObjectIdentifierContinue(ch) {
 			return toBicepValue(key)
 		}
 	}
 	return key
 }
 
-// escapeBicepString escapes characters with special meaning in Bicep string literals.
-func escapeBicepString(value string) string {
-	return strings.NewReplacer(
-		"\\", "\\\\",
-		"'", "\\'",
-		"\n", "\\n",
-		"\r", "\\r",
-		"\t", "\\t",
-		"${", "\\${",
-	).Replace(value)
+func isBicepObjectIdentifierStart(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
+func isBicepObjectIdentifierContinue(ch byte) bool {
+	return isBicepObjectIdentifierStart(ch) || (ch >= '0' && ch <= '9')
 }
 
 // resourcesProperties contains derived properties from analyzing the collected validation resources.
@@ -1078,6 +1008,27 @@ func describeSnapshotFailure(err error) string {
 
 	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return fmt.Sprintf("system error: %v", errno)
+	}
+
+	// Report only known local staging stages; never echo arbitrary wrapped text.
+	for _, stage := range []string{
+		"creating private Bicep snapshot directory",
+		"reading bicepparam file",
+		"preparing private bicepparam file",
+		"creating temporary bicepparam file",
+		"writing temporary bicepparam file",
+		"syncing temporary bicepparam file",
+		"closing temporary bicepparam writer",
+		"creating private snapshot file",
+		"copying snapshot baseline for validate mode",
+		"reading snapshot baseline for validate mode",
+		"reading snapshot file",
+		"staging Bicep parameter file dependencies",
+		"resolving Bicep project directory",
+	} {
+		if strings.HasPrefix(err.Error(), stage) {
+			return stage + " failed"
+		}
 	}
 
 	return "details withheld"

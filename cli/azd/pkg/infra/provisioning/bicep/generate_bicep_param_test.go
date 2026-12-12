@@ -180,3 +180,16 @@ func TestBicepParamUsingPath_IgnoresCommentedDeclarations(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "./main.bicep", got)
 }
+
+func TestGenerateBicepParam_NonIntegerNumbersUseJSONFunction(t *testing.T) {
+	params := azure.ArmParameters{
+		"ratio": {Value: float64(0.5)},
+	}
+	result := generateBicepParam("main.bicep", params)
+	require.Contains(t, result, "param ratio = json('0.5')")
+}
+
+func TestGenerateBicepParam_EscapesUsingPath(t *testing.T) {
+	result := generateBicepParam("team's\\main.bicep", nil)
+	require.Equal(t, "using 'team\\'s\\\\main.bicep'\n", result)
+}

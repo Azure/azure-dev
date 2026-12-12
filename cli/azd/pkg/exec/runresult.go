@@ -130,9 +130,8 @@ func (e *ExitError) WithoutOutput() *ExitError {
 	// Do not retain an arbitrary cause chain: it may unwrap to another
 	// output-bearing *os/exec.ExitError. Preserve only cancellation state.
 	var causes []error
-	var processErr *exec.ExitError
-	if errors.As(e.cause, &processErr) {
-		// Keep the process error discoverable through errors.As, but never
+	if processErr, ok := errors.AsType[*exec.ExitError](e.cause); ok {
+		// Keep the process error discoverable through errors.AsType, but never
 		// retain its captured stderr or an arbitrary wrapper around it.
 		causes = append(causes, &exec.ExitError{ProcessState: processErr.ProcessState})
 	}

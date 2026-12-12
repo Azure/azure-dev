@@ -3615,6 +3615,7 @@ func TestProvisionValidationSkipsLowercaseSecureOverrides(t *testing.T) {
 func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 	t.Setenv("AZD_BICEP_TOOL_PATH", "mock-bicep")
 	ostest.Unsetenv(t, environment.PrincipalIdEnvVarName)
+	ostest.Unsetenv(t, "BICEP_PARAMETERS_OVERRIDES")
 
 	baseTemplate := azure.ArmTemplate{
 		Schema:         "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",

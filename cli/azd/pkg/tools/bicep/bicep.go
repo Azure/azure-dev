@@ -548,7 +548,13 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		args = append(args, "--deployment-name", opts.DeploymentName)
 	}
 
-	if _, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
+	runArgs := exec.NewRunArgs(cli.path, args...)
+	if len(opts.Env) > 0 {
+		// The environment can hold secrets, which the runner would otherwise print in debug logs.
+		runArgs = runArgs.WithEnv(opts.Env).WithDebugLogging(false)
+	}
+
+	if _, err := cli.runner.Run(ctx, runArgs); err != nil {
 		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
 	}
 

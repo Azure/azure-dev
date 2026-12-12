@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
-//go:build !windows
+//go:build !windows && !darwin
 
 package osutil
 

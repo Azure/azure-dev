@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -3402,7 +3403,8 @@ func TestValidateErrors(t *testing.T) {
 				return len(args.Args) > 0 && args.Args[0] == "snapshot"
 			}).
 			RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-				return exec.RunResult{ExitCode: 1, Stderr: secret}, errors.New(secret)
+				exitErr := exec.NewExitError(osexec.ExitError{}, "bicep", "", secret, true)
+				return exec.RunResult{ExitCode: 1, Stderr: secret}, exitErr
 			})
 		p := createBicepProvider(t, mockContext)
 		paramFile := filepath.Join(t.TempDir(), "main.bicepparam")

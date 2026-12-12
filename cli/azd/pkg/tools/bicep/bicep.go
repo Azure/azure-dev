@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,17 +33,6 @@ import (
 // Version is the minimum version of bicep that we require (and the one we fetch when we fetch bicep on behalf of a
 // user).
 var Version semver.Version = semver.MustParse("0.49.2")
-
-// Bicep diagnostics identify a warning by either a compiler code (BCP###) or a
-// linter rule ID (for example no-unused-params). Both are fixed identifiers that
-// never contain environment-derived values, unlike the message text after them.
-const bicepWarningID = `(BCP[0-9]{3}|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)`
-
-var (
-	bicepWarningPattern         = regexp.MustCompile(`(?i)\bWarning\s+` + bicepWarningID + `\s*:`)
-	bicepWarningLocationPattern = regexp.MustCompile(
-		`\(([0-9]+),([0-9]+)\)\s*:\s*Warning\s+` + bicepWarningID + `\s*:`)
-)
 
 // Cli is a wrapper around the bicep CLI.
 // The CLI automatically ensures bicep is installed before executing commands.
@@ -290,7 +280,7 @@ type BuildResult struct {
 	// The compiled ARM template
 	Compiled string
 
-	// Lint error message, if any
+	// Structured compiler diagnostics (SARIF), if any
 	LintErr string
 }
 
@@ -414,7 +404,7 @@ func (cli *Cli) Build(ctx context.Context, file string) (BuildResult, error) {
 		return BuildResult{}, fmt.Errorf("ensuring bicep is installed: %w", err)
 	}
 
-	args := []string{"build", file, "--stdout"}
+	args := []string{"build", file, "--stdout", "--diagnostics-format", "sarif"}
 	buildRes, err := cli.runCommand(ctx, nil, args...)
 
 	if err != nil {
@@ -444,7 +434,7 @@ func (cli *Cli) BuildBicepParam(ctx context.Context, file string, env []string) 
 		return BuildResult{}, fmt.Errorf("ensuring bicep is installed: %w", err)
 	}
 
-	args := []string{"build-params", file, "--stdout"}
+	args := []string{"build-params", file, "--stdout", "--diagnostics-format", "sarif"}
 	buildRes, err := cli.runCommand(ctx, env, args...)
 
 	if err != nil {
@@ -588,33 +578,23 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 
 	snapshotFile := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
-	defer func() {
-		if err := os.Remove(snapshotFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)
-		}
-	}()
 	if opts.Mode != "validate" {
-		// Bicep creates the snapshot itself; reserve its output path first, with owner-only
-		// access from creation, so environment-derived values are never exposed through
-		// inherited directory permissions or the process umask.
-		reserved, reserveErr := osutil.CreateOwnerOnly(snapshotFile)
-		if reserveErr != nil {
-			return nil, fmt.Errorf("creating private snapshot file: %w", reserveErr)
+		// Reserve the output path before Bicep writes environment-derived values.
+		cleanup, createErr := createOwnerOnlySnapshot(snapshotFile, nil)
+		if createErr != nil {
+			return nil, fmt.Errorf("creating private snapshot file: %w", createErr)
 		}
-		if closeErr := reserved.Close(); closeErr != nil {
-			return nil, fmt.Errorf("closing private snapshot file: %w", closeErr)
-		}
-	}
-	if opts.Mode == "validate" {
-		// Validate mode reads the baseline adjacent to its input instead of
-		// generating one. Copy the original baseline beside the temporary input
-		// so validation checks the same baseline without modifying the user's file.
+		defer cleanup()
+	} else {
+		// Copy the original validate-mode baseline beside the temporary input.
 		originalSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 		baseline, readErr := os.ReadFile(originalSnapshot)
 		if readErr == nil {
-			if writeErr := writeOwnerOnlyFile(snapshotFile, baseline); writeErr != nil {
-				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", writeErr)
+			cleanup, createErr := createOwnerOnlySnapshot(snapshotFile, baseline)
+			if createErr != nil {
+				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", createErr)
 			}
+			defer cleanup()
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
 		}
@@ -635,55 +615,82 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	return data, nil
 }
 
-// writeOwnerOnlyFile creates path, which must not exist, with owner-only access and writes data to it.
-func writeOwnerOnlyFile(path string, data []byte) error {
-	f, err := osutil.CreateOwnerOnly(path)
+// createOwnerOnlySnapshot creates a private snapshot output and returns cleanup only after
+// exclusive creation succeeds. This prevents cleanup from deleting a pre-existing file when
+// the output path collides with another file.
+func createOwnerOnlySnapshot(path string, contents []byte) (func(), error) {
+	file, err := osutil.CreateOwnerOnly(path)
 	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
+		return nil, err
 	}
 
-	return f.Close()
+	cleanup := func() {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("warning: failed to remove snapshot file %s: %v", path, err)
+		}
+	}
+	if _, err := file.Write(contents); err != nil {
+		_ = file.Close()
+		cleanup()
+		return nil, err
+	}
+	if err := file.Close(); err != nil {
+		cleanup()
+		return nil, err
+	}
+
+	return cleanup, nil
 }
 
-// logSafeBicepWarnings preserves useful lint diagnostics in debug logs without
-// logging compiler text, which can contain values resolved from the environment.
+type bicepSARIFLog struct {
+	Runs []struct {
+		Results []struct {
+			RuleID    string `json:"ruleId"`
+			Level     string `json:"level"`
+			Locations []struct {
+				PhysicalLocation struct {
+					Region struct {
+						StartLine  int `json:"startLine"`
+						CharOffset int `json:"charOffset"`
+					} `json:"region"`
+				} `json:"physicalLocation"`
+			} `json:"locations"`
+		} `json:"results"`
+	} `json:"runs"`
+}
+
+// logSafeBicepWarnings logs only warning identifiers and source coordinates from Bicep's
+// structured SARIF diagnostics. Message text and source paths are deliberately ignored because
+// compiler messages can contain values resolved from the environment.
 func logSafeBicepWarnings(stderr string) {
-	if strings.TrimSpace(stderr) == "" {
+	var diagnostics bicepSARIFLog
+	if err := json.Unmarshal([]byte(stderr), &diagnostics); err != nil {
 		return
 	}
 
 	seen := make(map[string]struct{})
-	for line := range strings.SplitSeq(stderr, "\n") {
-		if match := bicepWarningLocationPattern.FindStringSubmatch(line); len(match) == 4 {
-			message := fmt.Sprintf(
-				"Bicep warning %s at line %s, column %s", normalizeBicepWarningID(match[3]), match[1], match[2])
-			if _, ok := seen[message]; !ok {
-				seen[message] = struct{}{}
-				log.Printf("%s", message)
+	for _, run := range diagnostics.Runs {
+		for _, result := range run.Results {
+			if result.Level != "warning" || result.RuleID == "" {
+				continue
 			}
-			continue
-		}
-		for _, match := range bicepWarningPattern.FindAllStringSubmatch(line, -1) {
-			message := fmt.Sprintf("Bicep warning %s", normalizeBicepWarningID(match[1]))
-			if _, ok := seen[message]; !ok {
-				seen[message] = struct{}{}
-				log.Printf("%s", message)
-			}
-		}
-	}
-}
 
-// normalizeBicepWarningID upper-cases compiler codes (BCP037) and keeps linter rule IDs
-// (no-unused-params) in their canonical lower-case form.
-func normalizeBicepWarningID(id string) string {
-	if strings.HasPrefix(strings.ToUpper(id), "BCP") {
-		return strings.ToUpper(id)
+			message := fmt.Sprintf("Bicep warning %s", result.RuleID)
+			if len(result.Locations) > 0 {
+				region := result.Locations[0].PhysicalLocation.Region
+				if region.StartLine > 0 && region.CharOffset > 0 {
+					message = fmt.Sprintf(
+						"Bicep warning %s at line %d, column %d",
+						result.RuleID, region.StartLine, region.CharOffset)
+				}
+			}
+			if _, ok := seen[message]; ok {
+				continue
+			}
+			seen[message] = struct{}{}
+			log.Printf("%s", message)
+		}
 	}
-	return strings.ToLower(id)
 }
 
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {

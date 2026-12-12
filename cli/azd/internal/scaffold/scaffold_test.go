@@ -4,6 +4,7 @@
 package scaffold
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,21 +261,34 @@ func TestExecInfra(t *testing.T) {
 			res, err := cli.Build(ctx, filepath.Join(dir, "main.bicep"))
 			require.NoError(t, err)
 
-			lintErrs := strings.SplitSeq(res.LintErr, "\n")
-			for lintErr := range lintErrs {
-				if lintErr == "" {
-					continue
+			var diagnostics struct {
+				Runs []struct {
+					Results []struct {
+						RuleID  string
+						Level   string
+						Message struct {
+							Text string
+						}
+					}
 				}
+			}
+			require.NoError(t, json.Unmarshal([]byte(res.LintErr), &diagnostics))
+			for _, run := range diagnostics.Runs {
+				for _, diagnostic := range run.Results {
+					if diagnostic.Level != "warning" {
+						continue
+					}
 
-				// suppress these errors
-				if strings.Contains(lintErr, "no-unused-params: Parameter \"principalId\" ") ||
-					strings.Contains(lintErr, "no-unused-params: Parameter \"principalType\" ") {
-					// we always set principalId and principalType regardless of whether they are used
-					// in the current implementation
-					continue
+					// These parameters are always set by the scaffold, whether or not
+					// the generated template references them.
+					if diagnostic.RuleID == "no-unused-params" &&
+						(strings.Contains(diagnostic.Message.Text, "principalId") ||
+							strings.Contains(diagnostic.Message.Text, "principalType")) {
+						continue
+					}
+
+					assert.Failf(t, "found bicep lint error", "lint rule: %s", diagnostic.RuleID)
 				}
-
-				assert.Failf(t, "found bicep lint error", "lint: %s", lintErr)
 			}
 		})
 	}

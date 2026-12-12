@@ -289,9 +289,11 @@ func TestBuild_SuccessAndError(t *testing.T) {
 			writeFakeBicep(t)
 
 			mockContext := mocks.NewMockContext(t.Context())
+			var capturedArgs exec.RunArgs
 			mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 				return len(args.Args) >= 1 && args.Args[0] == "build"
 			}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				capturedArgs = args
 				if tc.runErr != nil {
 					return exec.NewRunResult(1, "", tc.runErr.Error()), tc.runErr
 				}
@@ -308,6 +310,9 @@ func TestBuild_SuccessAndError(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.wantOutput, res.Compiled)
 			require.Equal(t, tc.wantLint, res.LintErr)
+			require.Equal(t, []string{
+				"build", "main.bicep", "--stdout", "--diagnostics-format", "sarif",
+			}, capturedArgs.Args)
 		})
 	}
 }
@@ -369,7 +374,9 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.wantOut, res.Compiled)
-			require.Equal(t, []string{"build-params", "main.bicepparam", "--stdout"}, capturedArgs.Args)
+			require.Equal(t, []string{
+				"build-params", "main.bicepparam", "--stdout", "--diagnostics-format", "sarif",
+			}, capturedArgs.Args)
 			if tc.env != nil {
 				require.Equal(t, tc.env, capturedArgs.Env)
 			}
@@ -772,7 +779,9 @@ func TestLogSafeBicepWarnings_RedactsDiagnosticText(t *testing.T) {
 	var output bytes.Buffer
 	previous := log.Writer()
 	log.SetOutput(&output)
-	logSafeBicepWarnings("/tmp/main.bicep(12,7) : Warning BCP037: secret-value-is-not-allowed\n")
+	logSafeBicepWarnings("{\"runs\":[{\"results\":[{\"ruleId\":\"BCP037\",\"level\":\"warning\"," +
+		"\"message\":{\"text\":\"secret-value-is-not-allowed\"},\"locations\":[{\"physicalLocation\":" +
+		"{\"region\":{\"startLine\":12,\"charOffset\":7}}}]}]}]}")
 	log.SetOutput(previous)
 
 	logged := output.String()
@@ -788,8 +797,11 @@ func TestBuildBicepParam_LogsOnlySafeWarningMetadata(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		return exec.NewRunResult(0, `{"templateJson":"{}","parametersJson":"{}"}`,
-			"/tmp/main.bicepparam(8,4) : Warning BCP037: "+secret), nil
+		diagnostics := fmt.Sprintf(
+			"{\"runs\":[{\"results\":[{\"ruleId\":\"BCP037\",\"level\":\"warning\","+
+				"\"message\":{\"text\":%q},\"locations\":[{\"physicalLocation\":"+
+				"{\"region\":{\"startLine\":8,\"charOffset\":4}}}]}]}]}", secret)
+		return exec.NewRunResult(0, `{"templateJson":"{}","parametersJson":"{}"}`, diagnostics), nil
 	})
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
@@ -808,13 +820,45 @@ func TestLogSafeBicepWarnings_PreservesLinterRuleIDs(t *testing.T) {
 	var output bytes.Buffer
 	previous := log.Writer()
 	log.SetOutput(&output)
-	logSafeBicepWarnings(
-		"/tmp/main.bicep(3,7) : Warning no-unused-params: Parameter \"secret-value\" is declared but never used. " +
-			"[https://aka.ms/bicep/linter/no-unused-params]\n")
+	logSafeBicepWarnings("{\"runs\":[{\"results\":[{\"ruleId\":\"no-unused-params\",\"level\":\"warning\"," +
+		"\"message\":{\"text\":\"Parameter secret-value is declared but never used.\"}," +
+		"\"locations\":[{\"physicalLocation\":{\"region\":{\"startLine\":3,\"charOffset\":7}}}]}]}]}")
 	log.SetOutput(previous)
 
 	logged := output.String()
 	require.Contains(t, logged, "Bicep warning no-unused-params at line 3, column 7")
 	require.NotContains(t, logged, "secret-value")
-	require.NotContains(t, logged, "/tmp/main.bicep")
+}
+
+func TestLogSafeBicepWarnings_OmitsUnstructuredText(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	logSafeBicepWarnings("Warning BCP037: environment-secret-value")
+	log.SetOutput(previous)
+
+	require.Empty(t, output.String())
+}
+
+func TestCreateOwnerOnlySnapshot_DoesNotRemoveExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "existing.snapshot.json")
+	const original = "pre-existing snapshot"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	_, err := createOwnerOnlySnapshot(path, nil)
+	require.ErrorIs(t, err, os.ErrExist)
+
+	contents, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	require.Equal(t, original, string(contents))
+}
+
+func TestCreateOwnerOnlySnapshot_CleansCreatedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "created.snapshot.json")
+	cleanup, err := createOwnerOnlySnapshot(path, []byte("baseline"))
+	require.NoError(t, err)
+	require.FileExists(t, path)
+
+	cleanup()
+	require.NoFileExists(t, path)
 }

@@ -6,6 +6,7 @@
 package osutil
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"unsafe"
@@ -15,10 +16,31 @@ import (
 )
 
 // inheritedACE is the ACE flag Windows sets on entries that came from the parent directory.
-const inheritedACE = 0x10
+const (
+	inheritedACE  = 0x10
+	fileAllAccess = 0x001F01FF
+)
 
 func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "shared")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	// Give Everyone inheritable read access on the parent. The created file must
+	// remain private by protecting its DACL rather than inheriting this grant.
+	parentUser, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	parentDescriptor, err := windows.SecurityDescriptorFromString(
+		"D:(A;;FA;;;" + parentUser.User.Sid.String() + ")(A;OICI;GR;;;WD)",
+	)
+	require.NoError(t, err)
+	parentDACL, _, err := parentDescriptor.DACL()
+	require.NoError(t, err)
+	require.NoError(t, windows.SetNamedSecurityInfo(
+		dir,
+		windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		nil, nil, parentDACL, nil,
+	))
 
 	assertOwnerOnly := func(t *testing.T, path string) {
 		t.Helper()
@@ -40,8 +62,10 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		require.NoError(t, windows.GetAce(acl, 0, &ace))
 		require.EqualValues(t, windows.ACCESS_ALLOWED_ACE_TYPE, ace.Header.AceType)
-		require.Zero(t, ace.Header.AceFlags&inheritedACE, "entry must not be inherited")
-		require.NotZero(t, ace.Mask)
+		require.Zero(t, ace.Header.AceFlags&(inheritedACE|
+			windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE),
+			"the only allow entry must not be inherited or propagate")
+		require.EqualValues(t, fileAllAccess, ace.Mask)
 
 		user, err := windows.GetCurrentProcessToken().GetTokenUser()
 		require.NoError(t, err)

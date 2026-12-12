@@ -21,8 +21,14 @@ func NewRootCommand() *cobra.Command {
 	})
 	root.AddCommand(newAddCommand(extCtx))
 	var resourcesProvider *provider.Provider
-	listen := azdext.NewListenCommand(func(host *azdext.ExtensionHost) {
+	var listen *cobra.Command
+	listen = azdext.NewListenCommand(func(host *azdext.ExtensionHost) {
 		resourcesProvider = configureResourcesProvider(host)
+		ctx := azdext.WithAccessToken(listen.Context())
+		client := host.Client()
+		runAdd := newAddProviderHandler(client, extCtx, listen.OutOrStdout())
+		items := projectAddProviderItems(ctx, client.Project())
+		host.WithBetaAddProvider("Resources", items, runAdd)
 	})
 	runListen := listen.RunE
 	listen.RunE = func(cmd *cobra.Command, args []string) (err error) {

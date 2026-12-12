@@ -4,6 +4,7 @@
 package ux
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -37,6 +38,9 @@ type SelectOptions struct {
 	Hint string
 	// The maximum number of options to display at one time (default: 6)
 	DisplayCount int
+	// FitToTerminal optionally supplies terminal dimensions on each redraw to fit the choice window.
+	// If nil or either dimension is unknown, the window uses the normal picker layout.
+	FitToTerminal func() (columns, rows int)
 	// Whether or not to display the number prefix before each option (default: false)
 	DisplayNumbers *bool
 	// Whether or not to disable filtering (default: true)
@@ -48,7 +52,8 @@ type SelectChoice struct {
 	Value string
 	Label string
 	// Detail is optional hint text shown below the label while the list is open.
-	Detail string
+	Detail         string
+	DisabledReason string
 }
 
 type indexedSelectChoice struct {
@@ -188,7 +193,7 @@ func (p *Select) Ask(ctx context.Context) (*int, error) {
 			p.selectedChoice = p.filteredChoices[*p.currentIndex]
 		}
 
-		if args.Key == surveyterm.KeyEnter && p.currentIndex != nil {
+		if args.Key == surveyterm.KeyEnter && p.currentIndex != nil && p.selectedChoice.DisabledReason == "" {
 			p.complete = true
 		}
 
@@ -365,6 +370,11 @@ func (p *Select) choiceText(option *indexedSelectChoice, label string, selected 
 	marker := " "
 	if selected {
 		marker = output.WithHighLightFormat(">")
+	}
+	if option.DisabledReason != "" {
+		label = output.WithGrayFormat("%s%s (Unavailable: %s)", digitPrefix, label, option.DisabledReason)
+		digitPrefix = ""
+	} else if selected {
 		digitPrefix = output.WithHighLightFormat(digitPrefix)
 		label = output.WithHighLightFormat(label)
 	}
@@ -444,6 +454,12 @@ func (p *Select) Render(printer Printer) error {
 		p.selectedChoice = p.choices[*p.currentIndex]
 	}
 
+	if columns, rows, ok := p.menuFitDimensions(); ok {
+		p.applyFilter()
+		p.renderFitted(printer, columns, rows)
+		return nil
+	}
+
 	height := 0
 	if p.hasDetails && !p.complete && !p.cancelled {
 		if sized, ok := printer.(interface{ refreshTerminalSize() int }); ok {
@@ -465,6 +481,57 @@ func (p *Select) Render(printer Printer) error {
 	}
 
 	return nil
+}
+
+// menuFitDimensions returns the terminal dimensions if the open menu can be measured.
+func (p *Select) menuFitDimensions() (columns, rows int, ok bool) {
+	// Pickers that don't opt in keep their normal layout.
+	if p.options.FitToTerminal == nil {
+		return 0, 0, false
+	}
+
+	// A resolved prompt only redraws its message, not the choice window.
+	if p.complete || p.cancelled {
+		return 0, 0, false
+	}
+
+	// Width determines wrapping and height determines whether the wrapped frame fits.
+	columns, rows = p.options.FitToTerminal()
+	if columns <= 0 || rows <= 0 {
+		return 0, 0, false
+	}
+
+	return columns, rows, true
+}
+
+func (p *Select) renderFitted(printer Printer, columns int, rows int) {
+	var frame bytes.Buffer
+	measurement := newPrinterAtWidth(&frame, columns)
+	p.renderMessage(measurement)
+	trailer := p.validationText() + p.footerText()
+	prefixRows := measurement.Size().Rows
+	count := min(rows, len(p.filteredChoices))
+	for count > 0 {
+		options := p.choiceWindowText(count, false)
+		overflow := prefixRows + CountLineBreaks(options+trailer, columns) - rows
+		if overflow <= 0 || count == 1 {
+			frame.WriteString(options)
+			break
+		}
+		count = max(1, count-overflow)
+	}
+	frame.WriteString(trailer)
+
+	startRow := printer.CursorPosition().Row
+	printer.Fprintf("%s", frame.String())
+	if p.cursorPosition != nil {
+		position := *p.cursorPosition
+		position.Row += startRow - 1
+		if position.Col > 0 {
+			position.Col = min((position.Col-1)%columns+1, columns-1)
+		}
+		printer.SetCursorPosition(position)
+	}
 }
 
 func (p *Select) footerText() string {

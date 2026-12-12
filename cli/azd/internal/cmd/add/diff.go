@@ -4,152 +4,87 @@
 package add
 
 import (
+	"bytes"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
-	"github.com/azure/azure-dev/cli/azd/pkg/project"
 	"github.com/braydonk/yaml"
-	"github.com/fatih/color"
-	dmp "github.com/sergi/go-diff/diffmatchpatch"
+	"github.com/pmezard/go-difflib/difflib"
+
+	"github.com/azure/azure-dev/cli/azd/pkg/output"
+	"github.com/azure/azure-dev/cli/azd/pkg/project"
 )
 
-// DiffBlocks returns a textual diff of new - old.
-//
-// It compares the values in old and new, and generates a textual diff for each value difference between old and new.
-// It doesn't currently support deletions of new from old.
+// DiffBlocks previews resources added or updated between old and new. It omits removed resources.
 func DiffBlocks(old map[string]*project.ResourceConfig, new map[string]*project.ResourceConfig) (string, error) {
-	diffObj := dmp.New()
+	var preview strings.Builder
+	for _, key := range slices.Sorted(maps.Keys(new)) {
+		newContent, err := yaml.Marshal(new[key])
+		if err != nil {
+			return "", fmt.Errorf("marshaling new %s: %w", key, err)
+		}
 
-	// dynamic programming: store marshaled entries for comparison
-	oldMarshaled := map[string]string{}
-	newMarshaled := map[string]string{}
-
-	allDiffs := []diffBlock{}
-	for key, newVal := range new {
-		oldVal, ok := old[key]
-		if !ok {
-			contents, err := yaml.Marshal(newVal)
-			if err != nil {
-				return "", fmt.Errorf("marshaling new %v: %w", key, err)
-			}
-			allDiffs = append(allDiffs, diffBlock{
-				Header: diffLine{Type: dmp.DiffInsert, Text: key + ":"},
-				Lines:  lineDiffsFromStr(dmp.DiffInsert, string(contents)),
-				Indent: 4,
-			})
+		oldResource, exists := old[key]
+		if !exists {
+			startDiffBlock(&preview)
+			preview.WriteString(output.WithSuccessFormat("+  %s:\n", key))
+			writeDiffLines(&preview, "+", yamlLines(newContent))
 			continue
 		}
 
-		newContent, ok := newMarshaled[key]
-		if !ok {
-			content, err := yaml.Marshal(newVal)
-			if err != nil {
-				return "", fmt.Errorf("marshaling new %v: %w", key, err)
+		oldContent, err := yaml.Marshal(oldResource)
+		if err != nil {
+			return "", fmt.Errorf("marshaling old %s: %w", key, err)
+		}
+		if bytes.Equal(oldContent, newContent) {
+			continue
+		}
+
+		startDiffBlock(&preview)
+		fmt.Fprintf(&preview, "   %s:\n", key)
+		oldLines, newLines := yamlLines(oldContent), yamlLines(newContent)
+		for _, change := range difflib.NewMatcher(oldLines, newLines).GetOpCodes() {
+			switch change.Tag {
+			case 'e':
+				writeDiffLines(&preview, " ", oldLines[change.I1:change.I2])
+			case 'd':
+				writeDiffLines(&preview, "-", oldLines[change.I1:change.I2])
+			case 'i':
+				writeDiffLines(&preview, "+", newLines[change.J1:change.J2])
+			case 'r':
+				writeDiffLines(&preview, "-", oldLines[change.I1:change.I2])
+				writeDiffLines(&preview, "+", newLines[change.J1:change.J2])
 			}
-			newContent = string(content)
-			newMarshaled[key] = newContent
-		}
-
-		oldContent, ok := oldMarshaled[key]
-		if !ok {
-			content, err := yaml.Marshal(oldVal)
-			if err != nil {
-				return "", fmt.Errorf("marshaling old %v: %w", key, err)
-			}
-			oldContent = string(content)
-			oldMarshaled[key] = oldContent
-		}
-
-		diffs := diffObj.DiffMain(oldContent, newContent, false)
-		if diffNotEq(diffs) {
-			allDiffs = append(allDiffs, diffBlock{
-				Header: diffLine{Type: dmp.DiffEqual, Text: key + ":"},
-				Lines:  linesDiffsFromTextDiffs(diffs),
-				Indent: 4,
-			})
 		}
 	}
 
-	slices.SortFunc(allDiffs, func(a, b diffBlock) int {
-		return strings.Compare(a.Header.Text, b.Header.Text)
-	})
-	var sb strings.Builder
-	for _, s := range allDiffs {
-		sb.WriteString(formatLine(s.Header.Type, s.Header.Text, 0))
+	return preview.String(), nil
+}
 
-		for _, r := range s.Lines {
-			if len(r.Text) == 0 { // trim empty lines
-				continue
-			}
+func startDiffBlock(preview *strings.Builder) {
+	if preview.Len() > 0 {
+		preview.WriteByte('\n')
+	}
+}
 
-			sb.WriteString(formatLine(r.Type, r.Text, s.Indent))
+func yamlLines(contents []byte) []string {
+	return strings.Split(strings.TrimSuffix(string(contents), "\n"), "\n")
+}
+
+func writeDiffLines(preview *strings.Builder, prefix string, lines []string) {
+	for _, line := range lines {
+		if line == "" {
+			continue
 		}
-
-		sb.WriteString("\n")
-	}
-
-	return strings.TrimSuffix(sb.String(), "\n"), nil
-}
-
-func formatLine(op dmp.Operation, text string, indent int) string {
-	switch op {
-	case dmp.DiffInsert:
-		return color.GreenString("+  %s%s\n", strings.Repeat(" ", indent), text)
-	case dmp.DiffDelete:
-		return color.RedString("-  %s%s\n", strings.Repeat(" ", indent), text)
-	case dmp.DiffEqual:
-		return fmt.Sprintf("   %s%s\n", strings.Repeat(" ", indent), text)
-	default:
-		panic("unreachable")
-	}
-}
-
-func diffNotEq(diffs []dmp.Diff) bool {
-	for _, diff := range diffs {
-		if diff.Type != dmp.DiffEqual {
-			return true
+		switch prefix {
+		case "+":
+			preview.WriteString(output.WithSuccessFormat("+      %s\n", line))
+		case "-":
+			preview.WriteString(output.WithErrorFormat("-      %s\n", line))
+		default:
+			fmt.Fprintf(preview, "       %s\n", line)
 		}
 	}
-
-	return false
-}
-
-func lineDiffsFromStr(op dmp.Operation, s string) []diffLine {
-	var result []diffLine
-
-	lines := strings.SplitSeq(s, "\n")
-	for line := range lines {
-		result = append(result, diffLine{Text: line, Type: op})
-	}
-
-	return result
-}
-
-// diffBlock is a block of lines of text diffs to be displayed.
-// The lines are indented by Indent.
-type diffBlock struct {
-	Header diffLine
-	Lines  []diffLine
-	Indent int
-}
-
-// diffLine is a text diff on a line-by-line basis.
-type diffLine struct {
-	Text string
-	Type dmp.Operation
-}
-
-func linesDiffsFromTextDiffs(diffs []dmp.Diff) []diffLine {
-	var result []diffLine
-
-	for _, diff := range diffs {
-		lines := strings.SplitSeq(diff.Text, "\n")
-
-		for line := range lines {
-			result = append(result, diffLine{Text: line, Type: diff.Type})
-		}
-	}
-
-	return result
 }

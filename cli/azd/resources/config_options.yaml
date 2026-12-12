@@ -20,7 +20,6 @@
   description: "Enable or disable all alpha features at once."
   type: string
   allowedValues: ["on", "off"]
-  envVar: "AZD_ALPHA_ENABLE_ALL"
 - key: alpha.aks.helm
   description: "Enable Helm support for AKS deployments."
   type: string

@@ -28,6 +28,8 @@ Table of Contents
 
 | Guide | Description |
 |-------|-------------|
+| [Extension Framework architecture](../../../../docs/architecture/extension-framework.md) | Architecture overview: discovery, lifecycle, communication, and capabilities. Start there before this developer detail. |
+| [Creating an Extension](../../../../docs/guides/creating-an-extension.md) | Getting-started path for creating, building, and publishing an extension. |
 | [Extension SDK Reference](./extension-sdk-reference.md) | Complete API reference for `azdext` SDK helpers (command scaffolding, MCP builder, security policy, service-target base). |
 | [Extension Migration Guide](./extension-migration-guide.md) | Before/after cookbook for migrating from pre-#6856 patterns to SDK helpers. |
 | [Extension End-to-End Walkthrough](./extension-e2e-walkthrough.md) | Build a complete extension from scratch with root command, MCP server, lifecycle events, and security. |

@@ -1,6 +1,8 @@
 # Feature Status
 
-Current maturity status of Azure Developer CLI features. See [Feature Stages](../concepts/feature-stages.md) for what each stage means.
+Current maturity stage for each Azure Developer CLI feature. This page owns the current status inventory; [Feature Stages](../concepts/feature-stages.md) owns stage definitions and graduation criteria.
+
+The initial feature-stage assessment was made for azd `1.21.1`. Later-added entries and contract graduations reflect their own release milestones. Update this table when a feature changes stage.
 
 ## Commands
 
@@ -111,7 +113,3 @@ retain any stricter existing requirement.
 `requiredAzdVersion` constrains the azd runtime version, not the Go SDK dependency.
 Pin the SDK separately to a published module release containing the stable APIs in use.
 See [contract lifecycle and SDK migration](../../cli/azd/docs/extensions/contract-versioning.md).
-
----
-
-For the full feature tracking table, see [cli/azd/docs/feature-stages.md](../../cli/azd/docs/feature-stages.md).

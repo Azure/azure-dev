@@ -640,7 +640,7 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		// Only "snapshot" and a same-directory temporary filename, no other flags or env overrides.
+		// Only "snapshot" and a private staged filename, no other flags or env overrides.
 		require.Len(t, args.Args, 2)
 		require.Equal(t, "snapshot", args.Args[0])
 		require.NotEqual(t, paramFile, args.Args[1])

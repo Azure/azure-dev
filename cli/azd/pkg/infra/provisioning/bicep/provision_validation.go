@@ -450,9 +450,10 @@ func (l *provisionValidator) validate(
 
 	// For .bicepparam files, use the original file unless parameter overrides are
 	// configured. `bicep snapshot` does not apply BICEP_PARAMETERS_OVERRIDES, so
-	// in that case generate a same-directory parameter file from build-params'
-	// resolved values. For .bicep inputs, continue generating the file from the
-	// resolved deployment parameters as before.
+	// in that case generate a private parameter file from build-params'
+	// resolved values. Snapshot stages a second copy with a relative using path.
+	// For .bicep inputs, continue generating the file from the resolved
+	// deployment parameters as before.
 	bicepParamFile := l.modulePath
 	generateResolvedParams := filepath.Ext(l.modulePath) != ".bicepparam" || hasBicepParameterOverrides(l.env)
 	if generateResolvedParams {
@@ -805,8 +806,8 @@ func environmentKeyEqual(left, right string) bool {
 }
 
 // bicepParamUsingPath returns the path from a .bicepparam `using` declaration.
-// The returned path is kept verbatim so it remains relative to the same directory
-// when validation writes its temporary parameter file beside the source file.
+// The returned path is resolved against the source parameter file's directory
+// before validation writes its parameter file into private temporary staging.
 func bicepParamUsingPath(paramFile string) (string, error) {
 	content, err := os.ReadFile(paramFile)
 	if err != nil {

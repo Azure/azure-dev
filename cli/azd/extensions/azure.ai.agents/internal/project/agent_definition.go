@@ -127,6 +127,7 @@ func orphanedConfigEnvNames(svc *azdext.ServiceConfig) []string {
 // The embedded [agent_yaml.AgentDefinition] promotes kind, name, description, and
 // the schema fields to the top level.
 type AgentDefinitionInline struct {
+	EgressPolicy               *agent_yaml.HostedEgressPolicy `json:"egressPolicy,omitempty"`
 	agent_yaml.AgentDefinition `json:",inline"`
 	Language                   string                             `json:"language,omitempty"`
 	Protocols                  []agent_yaml.ProtocolVersionRecord `json:"protocols,omitempty"`
@@ -244,6 +245,7 @@ func agentDefinitionToInline(ca agent_yaml.ContainerAgent) (AgentDefinitionInlin
 		RegistryConnectionID: ca.RegistryConnectionID,
 		SessionConfiguration: ca.SessionConfiguration,
 		EnableMemorySnapshot: ca.EnableMemorySnapshot,
+		EgressPolicy:         ca.EgressPolicy,
 	}
 
 	var container *ContainerSettings
@@ -289,6 +291,7 @@ func (d AgentDefinitionInline) toContainerAgent(
 		Policies:             d.Policies,
 		SessionConfiguration: d.SessionConfiguration,
 		EnableMemorySnapshot: d.EnableMemorySnapshot,
+		EgressPolicy:         d.EgressPolicy,
 	}
 
 	if container != nil && container.Resources != nil {
@@ -531,15 +534,18 @@ func AgentDefinitionUsesFileRef(
 	refOnly := &structpb.Struct{Fields: map[string]*structpb.Value{
 		"$ref": props.GetFields()["$ref"],
 	}}
-	resolved, err := resolveRawServiceProps(
-		refOnly,
-		svc.GetName(),
-		projectRoot,
-	)
+	if err := validateRootRefCoreFields(refOnly, projectRoot); err != nil {
+		return false, err
+	}
+	// This is a provenance query, not effective-definition validation. A root
+	// reference may supply only settings while inline siblings supply kind.
+	// Validate the full definition only after those siblings have been merged.
+	resolved, err := foundry.ResolveFileRefs(refOnly.AsMap(), projectRoot)
 	if err != nil {
 		return false, err
 	}
-	return structHasKind(resolved), nil
+	kind, _ := resolved["kind"].(string)
+	return kind != "", nil
 }
 
 // AgentDefinitionFromService returns the direct agent definition carried on the
@@ -841,6 +847,11 @@ func normalizedServiceProps(
 	values map[string]any,
 	serviceName string,
 ) (*structpb.Struct, error) {
+	if err := agent_yaml.ValidateEgressProperties(values); err != nil {
+		return nil, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+			fmt.Sprintf("agent service %q has invalid egressPolicy: %s", serviceName, err),
+			"correct egressPolicy in the hosted agent definition and retry")
+	}
 	if err := projectconfig.NormalizeEnvironment(values); err != nil {
 		return nil, fmt.Errorf(
 			"normalizing service %q environment: %w",
@@ -1010,6 +1021,11 @@ func agentDefinitionFromStruct(
 	coreImage string,
 	environment map[string]string,
 ) (agent_yaml.ContainerAgent, bool, error) {
+	if err := agent_yaml.ValidateEgressProperties(s.AsMap()); err != nil {
+		return agent_yaml.ContainerAgent{}, false, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+			fmt.Sprintf("agent %q has invalid egressPolicy: %s", s.GetFields()["name"].GetStringValue(), err),
+			"correct egressPolicy in the hosted agent definition and retry")
+	}
 	if err := validateMemorySnapshotSetting(s); err != nil {
 		return agent_yaml.ContainerAgent{}, false, err
 	}

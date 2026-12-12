@@ -423,6 +423,10 @@ func mapSessionConfiguration(sc *SessionConfiguration) (*agent_api.SessionConfig
 
 // CreateHostedAgentAPIRequest creates a CreateAgentRequest for hosted agents
 func CreateHostedAgentAPIRequest(hostedAgent ContainerAgent, buildConfig *AgentBuildConfig) (*agent_api.CreateAgentRequest, error) {
+	egressPolicy, err := mapEgressPolicy(hostedAgent)
+	if err != nil {
+		return nil, err
+	}
 	imageURL := hostedAgent.Image
 	cpu := "1"      // Default CPU
 	memory := "2Gi" // Default memory
@@ -480,6 +484,7 @@ func CreateHostedAgentAPIRequest(hostedAgent ContainerAgent, buildConfig *AgentB
 		}
 
 		codeDef := agent_api.HostedAgentDefinition{
+			EgressPolicy: egressPolicy,
 			AgentDefinition: agent_api.AgentDefinition{
 				Kind:      agent_api.AgentKindHosted,
 				RaiConfig: mapRaiConfig(hostedAgent.Policies),
@@ -511,6 +516,7 @@ func CreateHostedAgentAPIRequest(hostedAgent ContainerAgent, buildConfig *AgentB
 	}
 
 	imageDef := agent_api.HostedAgentDefinition{
+		EgressPolicy: egressPolicy,
 		AgentDefinition: agent_api.AgentDefinition{
 			Kind:      agent_api.AgentKindHosted,
 			RaiConfig: mapRaiConfig(hostedAgent.Policies),

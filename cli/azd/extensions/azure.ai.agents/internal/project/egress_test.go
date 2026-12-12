@@ -1,0 +1,232 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package project
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/pkg/agents/agent_yaml"
+
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTokenProtectionDefinitionRoundTrip(t *testing.T) {
+	agent := sampleContainerAgent()
+	agent.EgressPolicy = &agent_yaml.HostedEgressPolicy{Mode: "audit", CredentialRules: []agent_api.CredentialRule{
+		{Name: "storage", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://storage.azure.com"},
+	}}
+	props, err := AgentDefinitionToServiceProperties(agent, nil)
+	require.NoError(t, err)
+	svc := &azdext.ServiceConfig{Host: "azure.ai.agent", Name: agent.Name, AdditionalProperties: props}
+	actual, hosted, _, _, err := AgentDefinitionFromService(svc)
+	require.NoError(t, err)
+	require.True(t, hosted)
+	require.Equal(t, agent.EgressPolicy, actual.EgressPolicy)
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), []byte(`kind: hosted
+name: protected-agent
+protocols:
+  - protocol: responses
+    version: 2.0.0
+egressPolicy:
+  mode: audit
+  credentialRules:
+    - name: storage
+      type: entra
+      identity: agent
+      mode: real
+      resource: https://storage.azure.com
+`), 0o600))
+	svc.AdditionalProperties = mustStruct(t, map[string]any{"$ref": "./agent.yaml"})
+	actual, hosted, _, err = LoadHostedAgentDefinition(svc, root)
+	require.NoError(t, err)
+	require.True(t, hosted)
+	require.Equal(t, agent.EgressPolicy, actual.EgressPolicy)
+}
+
+func TestTokenProtectionReferencedFragment(t *testing.T) {
+	root := t.TempDir()
+	fragment := []byte(`egressPolicy:
+  credentialRules:
+    - name: storage
+      type: entra
+      identity: agent
+      mode: real
+      resource: https://storage.azure.com
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "settings.yaml"), fragment, 0o600))
+	for _, kind := range []string{"hosted", "prompt", "voice"} {
+		t.Run(kind, func(t *testing.T) {
+			svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+				map[string]any{"kind": kind, "name": "test-agent", "$ref": "./settings.yaml"})}
+			usesRef, err := AgentDefinitionUsesFileRef(svc, root)
+			require.NoError(t, err) // Provenance is not effective-definition validation.
+			require.False(t, usesRef)
+			agent, hosted, _, err := LoadHostedAgentDefinition(svc, root)
+			if kind == "hosted" {
+				require.NoError(t, err)
+				require.True(t, hosted)
+				require.Equal(t, "storage", agent.EgressPolicy.CredentialRules[0].Name)
+			} else {
+				require.ErrorContains(t, err, "only supported on hosted")
+			}
+		})
+	}
+	actual, err := os.ReadFile(filepath.Join(root, "settings.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, fragment, actual)
+}
+
+func TestTokenProtectionUnsupportedKinds(t *testing.T) {
+	for _, kind := range []string{"prompt", "voice", "workflow"} {
+		t.Run(kind, func(t *testing.T) {
+			svc := &azdext.ServiceConfig{Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, map[string]any{
+				"kind": kind, "name": "test-agent", "egressPolicy": map[string]any{"credentialRules": []any{}},
+			})}
+			_, _, _, _, err := AgentDefinitionFromService(svc)
+			require.ErrorContains(t, err, "only supported on hosted")
+			_, _, _, err = LoadHostedAgentDefinition(svc, t.TempDir())
+			require.ErrorContains(t, err, "only supported on hosted")
+			_, _, err = PromptAgentFromResolvedService(svc, t.TempDir())
+			require.ErrorContains(t, err, "only supported on hosted")
+		})
+	}
+}
+
+func TestTokenProtectionRejectsNoncanonicalPolicyKeys(t *testing.T) {
+	for _, kind := range []string{"hosted", "prompt", "voice"} {
+		for _, key := range []string{"EgressPolicy", "egresspolicy", "EGRESS_POLICY"} {
+			svc := &azdext.ServiceConfig{Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, map[string]any{
+				"kind": kind, "name": "test-agent", key: map[string]any{},
+			})}
+			_, _, _, _, err := AgentDefinitionFromService(svc)
+			require.ErrorContains(t, err, "use egressPolicy")
+			_, _, err = PromptAgentFromResolvedService(svc, t.TempDir())
+			require.ErrorContains(t, err, "use egressPolicy")
+		}
+	}
+}
+
+func TestTokenProtectionSchema(t *testing.T) {
+	for schemaName, schema := range tokenProtectionSchemas(t) {
+		t.Run(schemaName, func(t *testing.T) {
+			for _, kind := range []string{"hosted", "prompt", "voice"} {
+				if kind == "voice" && schemaName == "Agent.json" {
+					continue // This schema has no Voice definition; runtime guards are tested separately.
+				}
+				value := map[string]any{"kind": kind, "name": "test-agent"}
+				if kind == "prompt" {
+					value["instructions"] = "Help"
+					if schemaName == "azure.ai.agent.json" {
+						value["model"] = "gpt-4.1"
+					}
+				}
+				if kind == "voice" {
+					value["modelType"] = "managed"
+					value["model"] = map[string]any{"id": "gpt-realtime"}
+				}
+				require.NoError(t, schema.Validate(value), "baseline %s/%s", schemaName, kind)
+				value["egressPolicy"] = map[string]any{"credentialRules": []any{
+					map[string]any{"name": "storage", "type": "entra", "identity": "agent",
+						"mode": "real", "resource": "https://storage.azure.com"},
+				}}
+				if kind == "hosted" {
+					require.NoError(t, schema.Validate(value))
+				} else {
+					require.Error(t, schema.Validate(value))
+				}
+			}
+		})
+	}
+}
+
+func tokenProtectionSchemas(t *testing.T) map[string]*jsonschema.Schema {
+	t.Helper()
+	compiler := jsonschema.NewCompiler()
+	const base = "https://raw.githubusercontent.com/Azure/azure-dev/main/" +
+		"cli/azd/extensions/azure.ai.agents/schemas/"
+	for _, name := range []string{"Agent.json", "FileRef.json", "azure.ai.agent.json"} {
+		raw, err := os.ReadFile(filepath.Join(extensionRoot(t), "schemas", name))
+		require.NoError(t, err)
+		var resource map[string]any
+		require.NoError(t, json.Unmarshal(raw, &resource))
+		require.NoError(t, compiler.AddResource(base+name, resource))
+	}
+	result := map[string]*jsonschema.Schema{}
+	for _, name := range []string{"Agent.json", "azure.ai.agent.json"} {
+		schema, err := compiler.Compile(base + name)
+		require.NoError(t, err)
+		result[name] = schema
+	}
+	return result
+}
+
+func TestTokenProtectionStructuredValidation(t *testing.T) {
+	for _, ref := range []bool{false, true} {
+		root := t.TempDir()
+		props := mustStruct(t, map[string]any{"kind": "hosted", "name": "invalid", "egressPolicy": map[string]any{"mode": ""}})
+		if ref {
+			require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"),
+				[]byte("kind: hosted\nname: invalid\negressPolicy:\n  mode: ''\n"), 0o600))
+			props = mustStruct(t, map[string]any{"$ref": "./agent.yaml"})
+		}
+		_, _, _, err := LoadHostedAgentDefinition(&azdext.ServiceConfig{
+			Name: "invalid", Host: "azure.ai.agent", AdditionalProperties: props,
+		}, root)
+		var local *azdext.LocalError
+		require.True(t, errors.As(err, &local))
+		require.Equal(t, exterrors.CodeInvalidAgentManifest, local.Code)
+		require.NotEmpty(t, local.Suggestion)
+	}
+}
+
+func TestTokenProtectionSchemaCombinations(t *testing.T) {
+	schemas := tokenProtectionSchemas(t)
+	for _, test := range []struct {
+		policy string
+		valid  bool
+	}{
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"real",
+		"destinations":[{"match":[{"host":"example.com"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"real",
+		"destinations":[{"inject":true,"match":[{"host":"example.com"}]}]}]}`, true},
+		{`{"credentialRules":[{"name":"test","type":"entra_wildcard","identity":"agent","mode":"mask",
+		"destinations":[{"inject":true,"match":[{"host":"example.com"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra_wildcard","identity":"agent","mode":"real",
+		"destinations":[{"inject":true,"match":[{"host":"example.com"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"type":"bearer","format":"{0}"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"name":"authorization","format":"{0}"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"name":"x-token","format":"{0}"}]}]}]}`, true},
+	} {
+		var policy any
+		require.NoError(t, json.Unmarshal([]byte(test.policy), &policy))
+		value := map[string]any{"kind": "hosted", "name": "test-agent", "egressPolicy": policy}
+		for name, schema := range schemas {
+			require.NoError(t, schema.Validate(map[string]any{"kind": "hosted", "name": "test-agent"}))
+			err := schema.Validate(value)
+			if test.valid {
+				require.NoError(t, err, "%s: %s", name, test.policy)
+			} else {
+				require.Error(t, err, "%s: %s", name, test.policy)
+			}
+		}
+	}
+}

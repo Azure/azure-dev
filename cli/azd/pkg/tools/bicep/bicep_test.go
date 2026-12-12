@@ -5,7 +5,6 @@ package bicep
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +14,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +34,9 @@ func resolvedBicepTestTempDir(t *testing.T) string {
 	dir := t.TempDir()
 	resolved, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Chmod(resolved, 0o700))
+	}
 	return resolved
 }
 
@@ -658,7 +661,6 @@ func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedArgs []string
 	var capturedCwd string
-	var stagedConfig string
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
@@ -668,9 +670,8 @@ func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 		stagedContent, err := os.ReadFile(stagedInput)
 		require.NoError(t, err)
 		require.Contains(t, string(stagedContent), "loadJsonContent('dependencies/dependency-000.json')")
-		configBytes, configErr := os.ReadFile(filepath.Join(filepath.Dir(stagedInput), "bicepconfig.json"))
-		require.NoError(t, configErr)
-		stagedConfig = string(configBytes)
+		_, configErr := os.Stat(filepath.Join(filepath.Dir(stagedInput), "bicepconfig.json"))
+		require.True(t, os.IsNotExist(configErr), "snapshot must not shadow project config with a staged config")
 		stagedDependency := filepath.Join(filepath.Dir(stagedInput), "dependencies", "dependency-000.json")
 		stagedData, err := os.ReadFile(stagedDependency)
 		require.NoError(t, err)
@@ -690,28 +691,85 @@ func TestSnapshot_PreservesParameterDependenciesAndProjectConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, dir, capturedCwd)
 	require.NotContains(t, capturedArgs, "--config")
-	require.Equal(t, "{}", stagedConfig)
 }
 
-func TestSnapshot_StagesEmptyConfigWhenOriginalProjectHasNone(t *testing.T) {
+func TestSnapshot_UsesOriginalCommentedConfigAndRelativeInheritance(t *testing.T) {
 	writeFakeBicep(t)
-	dir := resolvedBicepTestTempDir(t)
-	paramFile := filepath.Join(dir, "main.bicepparam")
-	require.NoError(t, os.WriteFile(paramFile, []byte("param value = 'safe'\n"), 0o600))
+	projectDir := resolvedBicepTestTempDir(t)
+	paramDir := filepath.Join(projectDir, "generated")
+	templateDir := filepath.Join(projectDir, "template")
+	require.NoError(t, os.MkdirAll(paramDir, 0o700))
+	require.NoError(t, os.MkdirAll(templateDir, 0o700))
+	paramFile := filepath.Join(paramDir, "main.bicepparam")
+	config := []byte("{\n  // keep this comment\n  \"extends\": \"../base/bicepconfig.json\",\n  \"moduleAliases\": {}\n}\n")
+	baseConfigDir := filepath.Join(projectDir, "base")
+	require.NoError(t, os.MkdirAll(baseConfigDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(baseConfigDir, "bicepconfig.json"), []byte(`{"moduleAliases":{}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "bicepconfig.json"), config, 0o600))
+	// These configs must not take precedence over the original project config.
+	require.NoError(t, os.WriteFile(filepath.Join(paramDir, "bicepconfig.json"), []byte(`{"experimentalFeaturesEnabled":{"params":false}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(templateDir, "bicepconfig.json"), []byte(`{"moduleAliases":{}}`), 0o600))
+	templateFile := filepath.Join(templateDir, "main.bicep")
+	require.NoError(t, os.WriteFile(templateFile, []byte(""), 0o600))
+	paramContent := fmt.Sprintf("using '%s'\nparam value = 'safe'\n", EscapeBicepStringLiteral(templateFile))
+	require.NoError(t, os.WriteFile(paramFile, []byte(paramContent), 0o600))
 
 	mockContext := mocks.NewMockContext(t.Context())
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		config, err := os.ReadFile(filepath.Join(filepath.Dir(args.Args[1]), "bicepconfig.json"))
+		require.Equal(t, projectDir, args.Cwd, "generated parameter snapshots must use the original project directory")
+		got, err := os.ReadFile(filepath.Join(args.Cwd, "bicepconfig.json"))
 		require.NoError(t, err)
-		require.JSONEq(t, `{}`, string(config))
+		require.Equal(t, config, got, "commented config and relative extends must remain untouched")
+		require.NotContains(t, args.Args, "--config", "the referenced template must discover its own config")
+		_, err = os.Stat(filepath.Join(filepath.Dir(args.Args[1]), "bicepconfig.json"))
+		require.True(t, os.IsNotExist(err), "staging must not shadow original config")
 		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		require.NoError(t, os.WriteFile(output, []byte(`{"ok":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
-	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithWorkingDir(dir))
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithWorkingDir(projectDir))
+	require.NoError(t, err)
+}
+
+func TestSnapshot_UsesOriginalWorkingDirectoryConfigForGeneratedParameters(t *testing.T) {
+	writeFakeBicep(t)
+	projectDir := resolvedBicepTestTempDir(t)
+	paramDir := filepath.Join(projectDir, "generated")
+	templateDir := resolvedBicepTestTempDir(t)
+	require.NoError(t, os.MkdirAll(paramDir, 0o700))
+	require.NoError(t, os.MkdirAll(templateDir, 0o700))
+	paramFile := filepath.Join(paramDir, "validation.bicepparam")
+	config := []byte("{\n  // original project config\n  \"extends\": \"base/bicepconfig.json\",\n  \"moduleAliases\": {}\n}\n")
+	baseConfigDir := filepath.Join(projectDir, "base")
+	require.NoError(t, os.MkdirAll(baseConfigDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(baseConfigDir, "bicepconfig.json"), []byte(`{"moduleAliases":{}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "bicepconfig.json"), config, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(paramDir, "bicepconfig.json"), []byte(`{"experimentalFeaturesEnabled":{"params":false}}`), 0o600))
+	templateFile := filepath.Join(templateDir, "main.bicep")
+	require.NoError(t, os.WriteFile(templateFile, []byte(""), 0o600))
+	paramContent := fmt.Sprintf("using '%s'\nparam value = 'safe'\n", EscapeBicepStringLiteral(templateFile))
+	require.NoError(t, os.WriteFile(paramFile, []byte(paramContent), 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		require.Equal(t, projectDir, args.Cwd)
+		configIndex := slices.Index(args.Args, "--config")
+		require.NotEqual(t, -1, configIndex, "project config must be explicitly selected when template has none")
+		require.Equal(t, filepath.Join(projectDir, "bicepconfig.json"), args.Args[configIndex+1])
+		got, err := os.ReadFile(args.Args[configIndex+1])
+		require.NoError(t, err)
+		require.Equal(t, config, got, "the original config, including comments and relative paths, must remain unchanged")
+		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
+		require.NoError(t, os.WriteFile(output, []byte(`{"ok":true}`), 0o600))
+		return exec.NewRunResult(0, "", ""), nil
+	})
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithWorkingDir(projectDir))
 	require.NoError(t, err)
 }
 
@@ -740,28 +798,36 @@ func TestStageBicepParamDependencies_RejectsDynamicPaths(t *testing.T) {
 	require.Contains(t, err.Error(), "literal strings")
 }
 
-func TestPreserveBicepConfigExtends_ResolvesAgainstOriginalConfigDirectory(t *testing.T) {
-	root := resolvedBicepTestTempDir(t)
-	configDir := filepath.Join(root, "configs", "project")
-	require.NoError(t, os.MkdirAll(configDir, 0o700))
-	configFile := filepath.Join(configDir, "bicepconfig.json")
-	input := []byte(`{"extends":"../base/bicepconfig.json","moduleAliases":{}}`)
-	got, err := preserveBicepConfigExtends(input, configFile)
-	require.NoError(t, err)
-	var config map[string]any
-	require.NoError(t, json.Unmarshal(got, &config))
-	require.Equal(t, filepath.Join(root, "configs", "base", "bicepconfig.json"), config["extends"])
+func TestBicepParamHasLocalReferences_SkipsCommentsBetweenKeywordAndPath(t *testing.T) {
+	require.True(t, bicepParamHasLocalReferences([]byte("import { value } from /* comment */ './local.bicep'")))
 }
 
-func TestPreserveBicepConfigExtends_LeavesRegistryAndAbsoluteReferences(t *testing.T) {
-	for _, value := range []string{"br/public:base", "/etc/bicep/base.json"} {
-		t.Run(value, func(t *testing.T) {
-			input := []byte(fmt.Sprintf(`{"extends":%q}`, value))
-			got, err := preserveBicepConfigExtends(input, filepath.Join(resolvedBicepTestTempDir(t), "bicepconfig.json"))
-			require.NoError(t, err)
-			require.JSONEq(t, string(input), string(got))
-		})
-	}
+func TestBicepParamHasLocalReferences_DoesNotConstrainFileLoads(t *testing.T) {
+	require.False(t, bicepParamHasLocalReferences([]byte("param files = loadJsonContent('./settings.json')")))
+	require.True(t, bicepParamHasLocalReferences([]byte("param files = loadDirectoryFileInfo('./', '*.json')")))
+	require.True(t, bicepParamHasLocalReferences([]byte("param value = { files: loadDirectoryFileInfo('./', '*.json') }")))
+}
+
+func TestRewriteBicepLoadDirectoryInfo_UsesOriginalParameterDirectoryAndResultPaths(t *testing.T) {
+	root := resolvedBicepTestTempDir(t)
+	sourceDir := filepath.Join(root, "project")
+	stagingDir := filepath.Join(root, "private")
+	require.NoError(t, os.MkdirAll(sourceDir, 0o700))
+	require.NoError(t, os.MkdirAll(stagingDir, 0o700))
+	paramFile := filepath.Join(sourceDir, "main.bicepparam")
+	got, err := rewriteBicepLoadDirectoryInfo(
+		[]byte("param files = loadDirectoryFileInfo('./', '*.json')"), paramFile, stagingDir,
+	)
+	require.NoError(t, err)
+	require.Contains(t, string(got), "loadDirectoryFileInfo('../project', '*.json')")
+	require.Contains(t, string(got), "union(azdFileInfo, { relativePath: '${azdFileInfo.baseName}' })")
+
+	got, err = rewriteBicepLoadDirectoryInfo(
+		[]byte("param files = loadDirectoryFileInfo('./assets', '*.json')"), paramFile, stagingDir,
+	)
+	require.NoError(t, err)
+	require.Contains(t, string(got), "loadDirectoryFileInfo('../project/assets', '*.json')")
+	require.Contains(t, string(got), "relativePath: 'assets/${azdFileInfo.baseName}'")
 }
 
 func TestBicepParamHasLocalReferences(t *testing.T) {
@@ -770,15 +836,6 @@ func TestBicepParamHasLocalReferences(t *testing.T) {
 	require.True(t, bicepParamHasLocalReferences([]byte("import { value } from 'shared.bicep'")))
 	require.False(t, bicepParamHasLocalReferences([]byte("import { value } from 'br/public:module'")))
 	require.False(t, bicepParamHasLocalReferences([]byte("param value = 'literal'")))
-}
-
-func TestFindBicepConfigFile_SearchesParentDirectories(t *testing.T) {
-	root := resolvedBicepTestTempDir(t)
-	nested := filepath.Join(root, "infra", "modules")
-	require.NoError(t, os.MkdirAll(nested, 0o700))
-	config := filepath.Join(root, "bicepconfig.json")
-	require.NoError(t, os.WriteFile(config, []byte(`{}`), 0o600))
-	require.Equal(t, config, findBicepConfigFile(nested))
 }
 
 func TestSnapshot_Success_NoOptions(t *testing.T) {
@@ -792,10 +849,14 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		// Only "snapshot" and a private staged filename, no other flags or env overrides.
-		require.Len(t, args.Args, 2)
+		// Snapshot gets an explicit empty config so temp ancestors cannot affect defaults.
+		require.Len(t, args.Args, 4)
 		require.Equal(t, "snapshot", args.Args[0])
 		require.NotEqual(t, paramFile, args.Args[1])
+		require.Equal(t, "--config", args.Args[2])
+		config, err := os.ReadFile(args.Args[3])
+		require.NoError(t, err)
+		require.JSONEq(t, `{}`, string(config))
 		require.Nil(t, args.Env)
 		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		require.NoError(t, os.WriteFile(output, []byte("x"), 0o600))

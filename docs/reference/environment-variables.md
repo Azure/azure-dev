@@ -35,8 +35,6 @@ Override the path to external tools that azd invokes:
 | Variable | Description |
 |---|---|
 | `AZD_BICEP_TOOL_PATH` | Path to the Bicep CLI binary |
-| `AZD_BICEP_SNAPSHOT_TEMP_DIR` | Windows-only fallback for private Bicep snapshot staging. Read from the process environment (not an azd environment); must name an existing protected, writable directory on the Bicep template/source volume. Used only when azd cannot find a verified same-volume temp directory. |
-| `BICEP_PARAMETERS_OVERRIDES` | Bicep parameter overrides used by provisioning. A value saved in the active azd environment takes precedence over the process environment. When overrides are active, snapshot validation uses the resolved parameters from `bicep build-params`; if populated secure parameters are present, local snapshot validation is skipped to avoid writing secret values to disk. |
 | `AZD_GH_TOOL_PATH` | Path to the GitHub CLI binary |
 | `AZD_PACK_TOOL_PATH` | Path to the Cloud Native Buildpacks (`pack`) binary |
 
@@ -60,6 +58,8 @@ Used by `azd init --template` when checking GitHub repository metadata before cl
 
 | Variable | Description |
 |---|---|
+| `AZD_BICEP_SNAPSHOT_TEMP_DIR` | Windows-only fallback for private Bicep snapshot staging. Read from the process environment (not an azd environment); must name an existing protected, writable directory on the Bicep template/source volume. Used only when azd cannot find a verified same-volume temp directory. |
+| `BICEP_PARAMETERS_OVERRIDES` | Bicep parameter overrides used by provisioning. A value saved in the active azd environment takes precedence over the process environment. When overrides are active, snapshot validation uses the resolved parameters from `bicep build-params`; if populated secure parameters are present, local snapshot validation is skipped to avoid writing secret values to disk. |
 | `AZD_DEPLOYMENT_ID_FILE` | Absolute path to a file where `azd` writes ARM deployment resource IDs in NDJSON format (one JSON line per layer) during Bicep provisioning. The file is truncated at the start of each run; each layer appends `{"deploymentId":"...","layer":"<name>"}`. Enables external tooling (e.g., VS Code extension) to track all in-flight deployments without scraping console output. See [cli/azd/docs/environment-variables.md](../../cli/azd/docs/environment-variables.md) for the full contract. |
 
 ## IDE Integration

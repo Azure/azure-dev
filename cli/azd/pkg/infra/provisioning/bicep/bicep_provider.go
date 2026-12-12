@@ -2495,7 +2495,9 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 		}
 		compiled = bicepParamOutput.TemplateJson
 		var params azure.ArmParameterFile
-		if err := json.Unmarshal([]byte(bicepParamOutput.ParametersJson), &params); err != nil {
+		parameterDecoder := json.NewDecoder(strings.NewReader(bicepParamOutput.ParametersJson))
+		parameterDecoder.UseNumber()
+		if err := parameterDecoder.Decode(&params); err != nil {
 			log.Printf("failed unmarshalling compiled bicepparam parameters (err: %v)", err)
 			return nil, fmt.Errorf("failed unmarshalling arm parameters template from json: %w", err)
 		}

@@ -772,26 +772,18 @@ func createBicepSnapshotTempDir(content []byte, sourceFile string) (string, erro
 	}
 }
 
-// bicepParamHasLocalReferences reports local file dependencies in a parameter file
-// whose `using` target is registry-backed. These still need same-volume staging on
-// Windows because their paths are rebased into the private snapshot directory.
+// bicepParamHasLocalReferences reports local paths that are rebased rather than copied
+// when a parameter file uses a registry template. These paths require same-volume staging
+// on Windows; ordinary loadJsonContent/loadTextContent dependencies are copied instead.
 func bicepParamHasLocalReferences(content []byte) bool {
-	loads, err := parseBicepFileLoadReferences(content)
-	if err == nil && len(loads) > 0 {
-		return true
-	}
-	for _, match := range regexp.MustCompile(`(?m)\b(?:from|extends)\s+[\"']([^\"']+)[\"']`).FindAllSubmatch(content, -1) {
-		if len(match) > 1 && !IsBicepRegistryReference(string(match[1])) {
-			return true
-		}
-	}
-	return false
+	return hasBicepRebasedLocalReferences(content)
 }
 
 // Snapshot runs `bicep snapshot` against a private copy of the parameter file and its
 // compile-time file dependencies. It preserves the original project working directory
-// and bicepconfig.json, copies the existing baseline for validate mode, reads the generated
-// snapshot, and removes the private staging directory without changing workspace files.
+// and config inheritance semantics, copies the existing baseline for validate mode, reads
+// the generated snapshot, and removes the private staging directory without changing
+// workspace files.
 func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions) ([]byte, error) {
 	if err := cli.ensureInstalledOnce(ctx); err != nil {
 		return nil, fmt.Errorf("ensuring bicep is installed: %w", err)
@@ -836,22 +828,10 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	if err != nil {
 		return nil, fmt.Errorf("resolving Bicep project directory: %w", err)
 	}
-	// Preserve the configuration discovered from the original parameter file
-	// before considering the project and referenced template directories.
-	configDirs := []string{filepath.Dir(file)}
-	if usingPath, usingErr := BicepParamUsingPath(content); usingErr == nil &&
-		!IsBicepRegistryReference(usingPath) {
-		templatePath := usingPath
-		if !filepath.IsAbs(templatePath) {
-			templatePath = filepath.Join(filepath.Dir(file), templatePath)
-		}
-		configDirs = append(configDirs, filepath.Dir(templatePath))
-	}
-	configDirs = append(configDirs, workingDir)
-
-	// Keep transient inputs and outputs outside the workspace. Windows requires
-	// the staged parameter file and its original template to share a volume
-	// because Bicep only accepts relative using paths.
+	// Run from the original project directory. If the referenced template has
+	// its own config, let Bicep discover it; otherwise explicitly select the
+	// original project config (or an empty private config) to avoid temp-ancestor
+	// settings. Config files and relative extends paths are never rewritten.
 	privateDir, err := createBicepSnapshotTempDir(content, file)
 	if err != nil {
 		return nil, snapshotStagingError("creating private Bicep snapshot directory", err)
@@ -862,21 +842,36 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 			log.Printf("warning: failed to remove private Bicep snapshot directory")
 		}
 	}()
-	configContent := []byte("{}")
-	if configFile := findBicepConfigFile(configDirs...); configFile != "" {
-		configContent, err = os.ReadFile(configFile)
-		if err != nil {
-			return nil, snapshotStagingError("reading Bicep configuration for snapshot", err)
+
+	// Prefer the config Bicep will discover for the referenced template. If the
+	// template has no config, use the original project directory supplied by
+	// WithWorkingDir rather than searching from a generated parameter file in
+	// the system temp directory. An explicit empty config prevents unrelated
+	// temp-ancestor configs from changing Bicep defaults.
+	templateConfigFound := false
+	if usingPath, usingErr := BicepParamUsingPath(content); usingErr == nil && !IsBicepRegistryReference(usingPath) {
+		templatePath := usingPath
+		if !filepath.IsAbs(templatePath) {
+			templatePath = filepath.Join(filepath.Dir(file), templatePath)
 		}
-		configContent, err = preserveBicepConfigExtends(configContent, configFile)
-		if err != nil {
-			return nil, snapshotStagingError("preserving Bicep configuration inheritance", err)
+		if absoluteTemplate, absErr := filepath.Abs(templatePath); absErr == nil {
+			templateConfigFound = findBicepConfigFile(filepath.Dir(absoluteTemplate)) != ""
 		}
 	}
-	// Always place a config beside the staged parameter file. An empty config
-	// prevents Bicep from accidentally discovering unrelated configs in temp ancestors.
-	if writeErr := writeOwnerOnlyFile(filepath.Join(privateDir, "bicepconfig.json"), configContent); writeErr != nil {
-		return nil, snapshotStagingError("staging Bicep configuration for snapshot", writeErr)
+	if !templateConfigFound {
+		configFile := findBicepConfigFile(workingDir)
+		if configFile == "" {
+			configFile = filepath.Join(privateDir, "bicepconfig.json")
+			if err := writeOwnerOnlyFile(configFile, []byte("{}")); err != nil {
+				return nil, snapshotStagingError("creating empty Bicep configuration for snapshot", err)
+			}
+		}
+		args = append(args, "--config", configFile)
+	}
+
+	content, err = rewriteBicepLoadDirectoryInfo(content, file, privateDir)
+	if err != nil {
+		return nil, fmt.Errorf("preserving Bicep directory enumeration context: %w", err)
 	}
 	content, err = stageBicepParamDependencies(content, file, privateDir)
 	if err != nil {
@@ -958,38 +953,6 @@ func writeOwnerOnlyFile(path string, content []byte) error {
 		return errors.Join(writeErr, syncErr, closeErr, removeErr)
 	}
 	return nil
-}
-
-// preserveBicepConfigExtends rewrites only the staged config's extends edge to
-// an absolute path. Bicep then loads each inherited config from its original
-// location, so relative extends and other relative config settings keep their
-// original base directory throughout the inheritance chain.
-func preserveBicepConfigExtends(content []byte, configFile string) ([]byte, error) {
-	var config map[string]json.RawMessage
-	if err := json.Unmarshal(content, &config); err != nil {
-		return nil, fmt.Errorf("parsing Bicep configuration: %w", err)
-	}
-	rawExtends, ok := config["extends"]
-	if !ok {
-		return content, nil
-	}
-	var extends string
-	if err := json.Unmarshal(rawExtends, &extends); err != nil {
-		return nil, fmt.Errorf("parsing Bicep configuration extends path: %w", err)
-	}
-	if IsBicepRegistryReference(extends) || filepath.IsAbs(extends) {
-		return content, nil
-	}
-	absolute, err := filepath.Abs(filepath.Join(filepath.Dir(configFile), filepath.FromSlash(extends)))
-	if err != nil {
-		return nil, fmt.Errorf("resolving Bicep configuration extends path: %w", err)
-	}
-	updated, err := json.Marshal(absolute)
-	if err != nil {
-		return nil, err
-	}
-	config["extends"] = updated
-	return json.Marshal(config)
 }
 
 func findBicepConfigFile(directories ...string) string {

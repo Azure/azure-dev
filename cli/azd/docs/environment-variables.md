@@ -187,8 +187,6 @@ specific version of the tool installed on the machine.
 | Variable | Description |
 | --- | --- |
 | `AZD_BICEP_TOOL_PATH` | The Bicep tool override path. The direct path to `bicep` or `bicep.exe`. |
-| `AZD_BICEP_SNAPSHOT_TEMP_DIR` | Windows-only fallback for private Bicep snapshot staging. Read from the process environment (not an azd environment); must name an existing protected, writable directory on the Bicep template/source volume. Used only when azd cannot find a verified same-volume temp directory. |
-| `BICEP_PARAMETERS_OVERRIDES` | Bicep parameter overrides used by provisioning. A value saved in the active azd environment takes precedence over the process environment. When overrides are active, snapshot validation uses the resolved parameters from `bicep build-params`; if populated secure parameters are present, local snapshot validation is skipped to avoid writing secret values to disk. |
 | `AZD_GH_TOOL_PATH` | The `gh` tool override path. The direct path to `gh` or `gh.exe`. |
 | `AZD_PACK_TOOL_PATH` | The `pack` tool override path. The direct path to `pack` or `pack.exe`. |
 | `AZD_COPILOT_CLI_PATH` | The Copilot CLI tool override path. When set, skips automatic download and uses the specified path. |
@@ -206,6 +204,13 @@ Metadata requests are unauthenticated when no matching token is set.
 | `GITHUB_SERVER_URL` | GitHub server URL recognized for repository metadata checks when `GH_HOST` is not set. |
 | `GH_ENTERPRISE_TOKEN` | Token used to request repository metadata from a recognized GitHub Enterprise Server host. Takes precedence over `GITHUB_ENTERPRISE_TOKEN`. |
 | `GITHUB_ENTERPRISE_TOKEN` | Token used for a recognized GitHub Enterprise Server host when `GH_ENTERPRISE_TOKEN` is not set. |
+
+## Bicep Provisioning
+
+| Variable | Description |
+| --- | --- |
+| `AZD_BICEP_SNAPSHOT_TEMP_DIR` | Windows-only fallback for private Bicep snapshot staging. Read from the process environment (not an azd environment); must name an existing protected, writable directory on the Bicep template/source volume. Used only when azd cannot find a verified same-volume temp directory. |
+| `BICEP_PARAMETERS_OVERRIDES` | Bicep parameter overrides used by provisioning. A value saved in the active azd environment takes precedence over the process environment. When overrides are active, snapshot validation uses the resolved parameters from `bicep build-params`; if populated secure parameters are present, local snapshot validation is skipped to avoid writing secret values to disk. |
 
 ## Extension Configuration
 

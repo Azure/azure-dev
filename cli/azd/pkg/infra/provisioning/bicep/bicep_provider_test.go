@@ -3732,8 +3732,9 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\nparam siteName = 'default-site'\n"), 0o600))
 
 		compiledParamOutput, err := json.Marshal(compiledBicepParamResult{
-			TemplateJson:   string(rawTemplate),
-			ParametersJson: `{"parameters":{"siteName":{"value":"override-site"}}}`,
+			TemplateJson: string(rawTemplate),
+			ParametersJson: `{"parameters":{"siteName":{"value":"override-site"},` +
+				`"largeNumber":{"value":1152921504606846976}}}`,
 		})
 		require.NoError(t, err)
 		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
@@ -3762,6 +3763,8 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		p.compileBicepMemoryCache = nil
 		compiled, err := p.compileBicep(t.Context())
 		require.NoError(t, err)
+		require.Equal(t, json.Number("1152921504606846976"), compiled.Parameters["largeNumber"].Value,
+			"compiled parameter integers must not be rounded through float64")
 		require.NotContains(t, compiled.BicepparamEnv, "BICEP_PARAMETERS_OVERRIDES=")
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(), nil, paramFile, rawTemplate, compiled.Parameters, nil, nil, false, true,

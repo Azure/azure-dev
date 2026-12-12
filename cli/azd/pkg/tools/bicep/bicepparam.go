@@ -4,6 +4,7 @@
 package bicep
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -453,4 +454,197 @@ func rewriteBicepParamModuleReferences(content []byte, sourceFile, stagingDir st
 		content = updated
 	}
 	return content, nil
+}
+
+// hasBicepRebasedLocalReferences reports local module paths and directory
+// enumeration paths that are rebased into the snapshot directory. Ordinary
+// file-load dependencies are copied and do not require same-volume staging.
+func hasBicepRebasedLocalReferences(content []byte) bool {
+	source := string(content)
+	if !utf8.ValidString(source) {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(source); {
+		if next, ok := skipBicepTrivia(source, i); ok {
+			i = next
+			continue
+		}
+		if end, _, _, ok := scanBicepString(source, i); ok {
+			i = end
+			continue
+		}
+		if !isBicepIdentifierStart(source[i]) {
+			switch source[i] {
+			case '{', '[', '(':
+				depth++
+			case '}', ']', ')':
+				if depth > 0 {
+					depth--
+				}
+			}
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < len(source) && isBicepIdentifierContinue(source[i]) {
+			i++
+		}
+		keyword := source[start:i]
+		if keyword == "loadDirectoryFileInfo" {
+			open, ok := skipBicepTriviaAt(source, i)
+			if !ok || open >= len(source) || source[open] != '(' {
+				continue
+			}
+			arg, ok := skipBicepTriviaAt(source, open+1)
+			if !ok {
+				return true
+			}
+			_, value, _, ok := scanBicepString(source, arg)
+			if !ok || !filepath.IsAbs(value) {
+				return true
+			}
+			continue
+		}
+		if depth != 0 || (keyword != "from" && keyword != "extends") {
+			continue
+		}
+		valueStart, ok := skipBicepTriviaAt(source, i)
+		if !ok || valueStart >= len(source) {
+			continue
+		}
+		_, value, _, ok := scanBicepString(source, valueStart)
+		if ok && !filepath.IsAbs(value) && !IsBicepRegistryReference(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// rewriteBicepLoadDirectoryInfo enumerates the original parameter directory from
+// private staging and restores each result's relativePath to the original parameter
+// file's directory, so validation sees the same values as deployment.
+func rewriteBicepLoadDirectoryInfo(content []byte, sourceFile, stagingDir string) ([]byte, error) {
+	source := string(content)
+	if !utf8.ValidString(source) {
+		return nil, fmt.Errorf("Bicep parameter file is not valid UTF-8")
+	}
+	sourceDir, err := filepath.Abs(filepath.Dir(sourceFile))
+	if err != nil {
+		return nil, fmt.Errorf("resolving Bicep parameter directory: %w", err)
+	}
+	stagingDir, err = filepath.Abs(stagingDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolving Bicep snapshot directory: %w", err)
+	}
+	type replacement struct {
+		start, end int
+		value      string
+	}
+	var replacements []replacement
+	for i := 0; i < len(source); {
+		if next, ok := skipBicepTrivia(source, i); ok {
+			i = next
+			continue
+		}
+		if end, _, _, ok := scanBicepString(source, i); ok {
+			for _, expression := range bicepInterpolationRanges(source, i, end) {
+				nested, nestedErr := rewriteBicepLoadDirectoryInfo([]byte(source[expression.start:expression.end]), sourceFile, stagingDir)
+				if nestedErr != nil {
+					return nil, nestedErr
+				}
+				if !bytes.Equal(nested, []byte(source[expression.start:expression.end])) {
+					// Rewriting interpolation bodies requires offset-aware replacement; fail
+					// closed rather than silently validating against a different directory.
+					return nil, fmt.Errorf("loadDirectoryFileInfo inside string interpolation is not supported for snapshot validation")
+				}
+			}
+			i = end
+			continue
+		}
+		if !isBicepIdentifierStart(source[i]) {
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < len(source) && isBicepIdentifierContinue(source[i]) {
+			i++
+		}
+		if source[start:i] != "loadDirectoryFileInfo" {
+			continue
+		}
+		open, ok := skipBicepTriviaAt(source, i)
+		if !ok || open >= len(source) || source[open] != '(' {
+			continue
+		}
+		arg, ok := skipBicepTriviaAt(source, open+1)
+		if !ok {
+			return nil, fmt.Errorf("loadDirectoryFileInfo requires a path argument")
+		}
+		argEnd, value, quote, ok := scanBicepString(source, arg)
+		if !ok {
+			return nil, fmt.Errorf("loadDirectoryFileInfo requires a literal path for snapshot validation")
+		}
+		if len(bicepInterpolationRanges(source, arg, argEnd)) > 0 {
+			return nil, fmt.Errorf("loadDirectoryFileInfo requires a static path for snapshot validation")
+		}
+		if filepath.IsAbs(value) {
+			return nil, fmt.Errorf("loadDirectoryFileInfo absolute paths cannot be preserved in a staged Bicep parameter file")
+		}
+		originalDirectory := filepath.Clean(filepath.Join(sourceDir, filepath.FromSlash(value)))
+		stagedPath, relErr := filepath.Rel(stagingDir, originalDirectory)
+		if relErr != nil {
+			return nil, fmt.Errorf("rebasing loadDirectoryFileInfo path into private staging: %w", relErr)
+		}
+		originalPath, relErr := filepath.Rel(sourceDir, originalDirectory)
+		if relErr != nil {
+			return nil, fmt.Errorf("preserving loadDirectoryFileInfo result paths: %w", relErr)
+		}
+		stagedLiteral := string(quote) + EscapeBicepStringLiteral(filepath.ToSlash(stagedPath)) + string(quote)
+		callStart := start
+		callEnd := open
+		depth := 0
+		for callEnd < len(source) {
+			if next, skipped := skipBicepTrivia(source, callEnd); skipped {
+				callEnd = next
+				continue
+			}
+			if end, _, _, ok := scanBicepString(source, callEnd); ok {
+				callEnd = end
+				continue
+			}
+			switch source[callEnd] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					callEnd++
+					goto callComplete
+				}
+			}
+			callEnd++
+		}
+		return nil, fmt.Errorf("unterminated loadDirectoryFileInfo call")
+	callComplete:
+		call := source[callStart:callEnd]
+		argOffset := arg - callStart
+		argEndOffset := argEnd - callStart
+		call = call[:argOffset] + stagedLiteral + call[argEndOffset:]
+		prefix := filepath.ToSlash(originalPath)
+		relativePath := "${azdFileInfo.baseName}"
+		if prefix != "." && prefix != "" {
+			relativePath = EscapeBicepStringLiteral(prefix) + "/${azdFileInfo.baseName}"
+		}
+		wrapped := "map(" + call + ", azdFileInfo => union(azdFileInfo, { relativePath: '" + relativePath + "' }))"
+		replacements = append(replacements, replacement{start: callStart, end: callEnd, value: wrapped})
+		i = callEnd
+	}
+	for i := len(replacements) - 1; i >= 0; i-- {
+		r := replacements[i]
+		source = source[:r.start] + r.value + source[r.end:]
+	}
+	return []byte(source), nil
 }

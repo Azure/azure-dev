@@ -17,6 +17,9 @@ func resolvedOwnerOnlyTestTempDir(t *testing.T) string {
 	dir := t.TempDir()
 	resolved, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Chmod(resolved, 0o700))
+	}
 	return resolved
 }
 

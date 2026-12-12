@@ -5,8 +5,76 @@
 
 package osutil
 
-import "os"
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+)
 
 func createOwnerOnly(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, PermissionFileOwnerOnly)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, PermissionFileOwnerOnly)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		closeErr := file.Close()
+		removeErr := os.Remove(path)
+		return nil, errors.Join(fmt.Errorf("verifying owner-only file permissions: %w", err), closeErr, removeErr)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+		closeErr := file.Close()
+		removeErr := os.Remove(path)
+		return nil, errors.Join(
+			fmt.Errorf("filesystem does not enforce owner-only file permissions: mode %04o", info.Mode().Perm()),
+			closeErr,
+			removeErr,
+		)
+	}
+	return file, nil
 }
+
+// VerifyOwnerOnlyDirectory rejects directories where another user could replace
+// a private file by modifying its parent entry. A root-owned sticky directory is
+// safe for per-user files because the sticky bit restricts unlink/rename.
+func VerifyOwnerOnlyDirectory(path string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolving private file directory: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return fmt.Errorf("resolving private file directory symlinks: %w", err)
+	}
+	for _, start := range []string{filepath.Clean(absolute), filepath.Clean(resolved)} {
+		for current := start; ; current = filepath.Dir(current) {
+			info, statErr := os.Stat(current)
+			if statErr != nil {
+				return fmt.Errorf("checking private file directory: %w", statErr)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("private file parent is not a directory")
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || (stat.Uid != uint32(os.Geteuid()) && stat.Uid != 0) {
+				return fmt.Errorf(
+					"directory %s is not owned by the current user or root; refusing to create a private snapshot there",
+					current,
+				)
+			}
+			if info.Mode().Perm()&0o022 != 0 && !(info.Mode()&os.ModeSticky != 0 && stat.Uid == 0) {
+				return fmt.Errorf("directory %s is writable by other users; refusing to create a private snapshot there", current)
+			}
+			parent := filepath.Dir(current)
+			if parent == current {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func openOwnerOnlyPathLock(path string) (*os.File, error) { return os.Open(path) }

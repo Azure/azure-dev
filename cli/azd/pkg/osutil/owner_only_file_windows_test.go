@@ -42,6 +42,13 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 		nil, nil, parentDACL, nil,
 	))
 
+	assertPersistentACLs := func(t *testing.T, f *os.File) {
+		t.Helper()
+		var flags uint32
+		require.NoError(t, windows.GetVolumeInformationByHandle(windows.Handle(f.Fd()), nil, 0, nil, nil, &flags, nil, 0))
+		require.NotZero(t, flags&windows.FILE_PERSISTENT_ACLS, "volume must enforce persistent ACLs")
+	}
+
 	assertOwnerOnly := func(t *testing.T, path string) {
 		t.Helper()
 
@@ -80,6 +87,7 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 		require.Equal(t, path, f.Name())
 		defer f.Close()
 
+		assertPersistentACLs(t, f)
 		assertOwnerOnly(t, path)
 	})
 
@@ -89,6 +97,42 @@ func TestCreateOwnerOnly_WindowsDACL(t *testing.T) {
 		require.Equal(t, dir, filepath.Dir(f.Name()))
 		defer f.Close()
 
+		assertPersistentACLs(t, f)
 		assertOwnerOnly(t, f.Name())
 	})
+}
+
+func TestOpenOwnerOnlyPathLockPreventsPathReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "locked.txt")
+	file, err := CreateOwnerOnly(path)
+	require.NoError(t, err)
+	_, err = file.WriteString("private")
+	require.NoError(t, err)
+	lock, err := OpenOwnerOnlyPathLock(path)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	defer lock.Close()
+
+	replacement := path + ".replacement"
+	require.Error(t, os.Rename(path, replacement), "open lock must prevent rename")
+	require.Error(t, os.Remove(path), "open lock must prevent unlink")
+}
+
+func TestVerifyOwnerOnlyDirectoryRejectsOtherUserWriteAccess(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shared")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	descriptor, err := windows.SecurityDescriptorFromString(
+		"D:P(A;;FA;;;" + user.User.Sid.String() + ")(A;;WD;;;WD)(A;;DC;;;WD)",
+	)
+	require.NoError(t, err)
+	dacl, _, err := descriptor.DACL()
+	require.NoError(t, err)
+	require.NoError(t, windows.SetNamedSecurityInfo(
+		dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		nil, nil, dacl, nil,
+	))
+	require.Error(t, VerifyOwnerOnlyDirectory(dir))
 }

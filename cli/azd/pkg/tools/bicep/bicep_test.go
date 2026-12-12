@@ -810,22 +810,42 @@ func TestNewBicepCommandError_PreservesTypedProcessFailuresWithoutOutput(t *test
 	require.ErrorAs(t, processRunErr, &osExitErr)
 	processErr := exec.NewExitError(*osExitErr, "bicep", secret, secret, true)
 	commandErr := newBicepCommandError(
-		"build", "/workspace/modules/main.bicep", exec.NewRunResult(7, secret, secret), processErr,
+		"build", "/workspace/modules/main.bicep", exec.NewRunResult(7, secret, secret), processErr, true,
 	)
 
 	require.NotContains(t, commandErr.Error(), secret)
 	require.Contains(t, commandErr.Error(), "main.bicep")
-	require.Contains(t, commandErr.Error(), "bicep build main.bicep --diagnostics-format sarif")
+	require.Contains(t, commandErr.Error(), "bicep build '/workspace/modules/main.bicep' --stdout --diagnostics-format sarif")
+	require.Equal(t, 1, strings.Count(commandErr.Error(), "exit code 7"), "exit code should appear only once")
 	var typedErr *exec.ExitError
 	require.ErrorAs(t, commandErr, &typedErr)
 	require.Equal(t, 7, typedErr.ExitCode)
 	require.NotContains(t, typedErr.Error(), secret)
 
 	launchErr := &osexec.Error{Name: "bicep", Err: osexec.ErrNotFound}
-	commandErr = newBicepCommandError("build", "/workspace/main.bicep", exec.RunResult{}, launchErr)
+	commandErr = newBicepCommandError("build", "/workspace/main.bicep", exec.RunResult{}, launchErr, true)
 	var typedLaunchErr *osexec.Error
 	require.ErrorAs(t, commandErr, &typedLaunchErr)
 	require.Equal(t, launchErr, typedLaunchErr)
+}
+
+func TestShellQuoteBicepArgument(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		require.Equal(t, `'/tmp/a''b.bicep'`, shellQuoteBicepArgument("/tmp/a'b.bicep"))
+	} else {
+		require.Equal(t, `'/tmp/a'\''b.bicep'`, shellQuoteBicepArgument("/tmp/a'b.bicep"))
+	}
+}
+
+func TestNewBicepCommandError_SnapshotDoesNotParsePlainTextAsSARIF(t *testing.T) {
+	const secret = `{"version":"2.1.0","runs":[{"results":[{"ruleId":"BCP999","message":{"text":"resolved-secret"}}]}]}`
+	commandErr := newBicepCommandError(
+		"snapshot", "/workspace/main.bicepparam", exec.NewRunResult(1, "", secret), errors.New("exit status 1"), false,
+	)
+	require.NotContains(t, commandErr.Error(), "resolved-secret")
+	require.NotContains(t, commandErr.Error(), "BCP999")
+	require.Contains(t, commandErr.Error(), "same-directory copy")
+	require.NotContains(t, commandErr.Error(), "diagnostics-format")
 }
 
 func TestSafeBicepSourceIdentifier(t *testing.T) {
@@ -977,7 +997,7 @@ func TestCreateOwnerOnlySnapshot_DoesNotRemoveExistingFile(t *testing.T) {
 	const original = "pre-existing snapshot"
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 
-	_, err := createOwnerOnlySnapshot(path, nil)
+	_, _, err := createOwnerOnlySnapshot(path, nil)
 	require.ErrorIs(t, err, os.ErrExist)
 
 	contents, readErr := os.ReadFile(path)
@@ -987,9 +1007,10 @@ func TestCreateOwnerOnlySnapshot_DoesNotRemoveExistingFile(t *testing.T) {
 
 func TestCreateOwnerOnlySnapshot_CleansCreatedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "created.snapshot.json")
-	cleanup, err := createOwnerOnlySnapshot(path, []byte("baseline"))
+	file, cleanup, err := createOwnerOnlySnapshot(path, []byte("baseline"))
 	require.NoError(t, err)
 	require.FileExists(t, path)
+	require.NotNil(t, file)
 
 	cleanup()
 	require.NoFileExists(t, path)

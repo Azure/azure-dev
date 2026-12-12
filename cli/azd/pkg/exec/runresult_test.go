@@ -295,12 +295,23 @@ func TestExitError_UnwrapsAdditionalFailures(t *testing.T) {
 
 func TestExitError_WithoutOutput(t *testing.T) {
 	osExitErr := makeOSExitError(t)
-	original := NewExitError(osExitErr, "go", "secret stdout", "secret stderr", true)
-	sanitized := original.(*ExitError).WithoutOutput()
+	osExitErr.Stderr = []byte("embedded secret stderr")
+	causeExitErr := makeOSExitError(t)
+	causeExitErr.Stderr = []byte("wrapped secret stderr")
+	cause := errors.Join(&causeExitErr, context.Canceled)
+	original := newExitError(osExitErr, "go", "secret stdout", "secret stderr", true, cause)
+	sanitized := original.WithoutOutput()
 
 	require.NotContains(t, sanitized.Error(), "secret")
-	require.Equal(t, original.(*ExitError).ExitCode, sanitized.ExitCode)
-	require.Equal(t, original.(*ExitError).Interrupted(), sanitized.Interrupted())
+	require.Empty(t, sanitized.err.Stderr, "embedded os/exec stderr must be removed")
+	require.Equal(t, original.ExitCode, sanitized.ExitCode)
+	require.Equal(t, original.Interrupted(), sanitized.Interrupted())
+	require.ErrorIs(t, sanitized, context.Canceled)
+	require.NotErrorIs(t, sanitized, &causeExitErr)
+	var sanitizedCause *osexec.ExitError
+	require.ErrorAs(t, sanitized, &sanitizedCause, "underlying process classification must remain discoverable")
+	require.Empty(t, sanitizedCause.Stderr, "wrapped process stderr must be removed")
+	require.NotSame(t, &causeExitErr, sanitizedCause)
 	var typedErr *ExitError
 	require.ErrorAs(t, error(sanitized), &typedErr)
 }

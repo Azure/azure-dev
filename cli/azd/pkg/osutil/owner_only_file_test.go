@@ -60,3 +60,45 @@ func TestCreateOwnerOnlyTemp(t *testing.T) {
 		require.Equal(t, PermissionFileOwnerOnly, info.Mode().Perm())
 	}
 }
+
+func TestVerifyOwnerOnlyDirectoryRejectsSharedWritableDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses non-delete-shareable file handles")
+	}
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o777))
+	require.Error(t, VerifyOwnerOnlyDirectory(dir))
+}
+
+func TestVerifyOwnerOnlyDirectoryAcceptsPrivateDirectory(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, VerifyOwnerOnlyDirectory(dir))
+}
+
+func TestVerifyOwnerOnlyDirectoryChecksAncestors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses non-delete-shareable file handles")
+	}
+	base := t.TempDir()
+	shared := filepath.Join(base, "shared")
+	require.NoError(t, os.Mkdir(shared, 0o700))
+	require.NoError(t, os.Chmod(shared, 0o777))
+	private := filepath.Join(shared, "private")
+	require.NoError(t, os.Mkdir(private, 0o700))
+	require.Error(t, VerifyOwnerOnlyDirectory(private), "an unsafe ancestor can replace the entire private directory")
+}
+
+func TestVerifyOwnerOnlyDirectoryChecksSymlinkParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has a separate ACL-based directory check")
+	}
+	base := t.TempDir()
+	target := filepath.Join(base, "private-target")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	shared := filepath.Join(base, "shared")
+	require.NoError(t, os.Mkdir(shared, 0o700))
+	require.NoError(t, os.Chmod(shared, 0o777))
+	link := filepath.Join(shared, "project-link")
+	require.NoError(t, os.Symlink(target, link))
+	require.Error(t, VerifyOwnerOnlyDirectory(link), "the writable lexical parent must also be checked")
+}

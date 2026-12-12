@@ -4,6 +4,8 @@
 package exec
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 
@@ -122,5 +124,24 @@ func (e *ExitError) WithoutOutput() *ExitError {
 	copy.stdOut = ""
 	copy.stdErr = ""
 	copy.outputAvailable = false
+	// os/exec.ExitError.Stderr is exported and may contain Cmd.Output's
+	// captured stderr. Rebuild it rather than copying the original value.
+	copy.err = exec.ExitError{ProcessState: e.err.ProcessState}
+	// Do not retain an arbitrary cause chain: it may unwrap to another
+	// output-bearing *os/exec.ExitError. Preserve only cancellation state.
+	var causes []error
+	var processErr *exec.ExitError
+	if errors.As(e.cause, &processErr) {
+		// Keep the process error discoverable through errors.As, but never
+		// retain its captured stderr or an arbitrary wrapper around it.
+		causes = append(causes, &exec.ExitError{ProcessState: processErr.ProcessState})
+	}
+	if errors.Is(e.cause, context.Canceled) {
+		causes = append(causes, context.Canceled)
+	}
+	if errors.Is(e.cause, context.DeadlineExceeded) {
+		causes = append(causes, context.DeadlineExceeded)
+	}
+	copy.cause = errors.Join(causes...)
 	return &copy
 }

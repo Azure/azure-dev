@@ -52,3 +52,10 @@ func CreateOwnerOnlyTemp(dir, pattern string) (*os.File, error) {
 
 	return nil, &os.PathError{Op: "createtemp", Path: filepath.Join(dir, pattern), Err: os.ErrExist}
 }
+
+// OpenOwnerOnlyPathLock holds an existing owner-only file open while a child
+// process accesses it. On Windows it prevents delete/rename sharing; on Unix,
+// callers must first verify the parent directory with VerifyOwnerOnlyDirectory.
+func OpenOwnerOnlyPathLock(path string) (*os.File, error) {
+	return openOwnerOnlyPathLock(path)
+}

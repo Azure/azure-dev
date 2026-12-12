@@ -6,11 +6,14 @@
 package osutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
+	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 func createOwnerOnly(path string) (*os.File, error) {
@@ -40,6 +43,25 @@ func createOwnerOnly(path string) (*os.File, error) {
 		return nil, err
 	}
 
+	info, err := file.Stat()
+	if err != nil {
+		closeErr := file.Close()
+		removeErr := os.Remove(stagedPath)
+		cleanupDir()
+		return nil, errors.Join(fmt.Errorf("verifying owner-only file permissions: %w", err), closeErr, removeErr)
+	}
+	stat, ok := info.Sys().(*unix.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+		closeErr := file.Close()
+		removeErr := os.Remove(stagedPath)
+		cleanupDir()
+		return nil, errors.Join(
+			fmt.Errorf("filesystem does not enforce owner-only file permissions: mode %04o", info.Mode().Perm()),
+			closeErr,
+			removeErr,
+		)
+	}
+
 	// Hard-link publication is atomic and fails if path already exists. The
 	// staging directory is under the destination parent, so both names share
 	// a filesystem and the file's protected ACL is preserved.
@@ -57,16 +79,15 @@ func createOwnerOnly(path string) (*os.File, error) {
 	// The original descriptor still refers to the unlinked staging name. Return
 	// a close-on-exec duplicate whose Name is the published path so callers that
 	// remove or reopen File.Name() operate on the actual file.
-	fd, err := syscall.Dup(int(file.Fd()))
+	fd, err := unix.FcntlInt(file.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		_ = file.Close()
 		_ = os.Remove(path)
 		cleanupDir()
 		return nil, fmt.Errorf("duplicating published owner-only file handle: %w", err)
 	}
-	syscall.CloseOnExec(fd)
 	if err := file.Close(); err != nil {
-		_ = syscall.Close(fd)
+		_ = unix.Close(fd)
 		_ = os.Remove(path)
 		cleanupDir()
 		return nil, err
@@ -74,3 +95,51 @@ func createOwnerOnly(path string) (*os.File, error) {
 	cleanupDir()
 	return os.NewFile(uintptr(fd), path), nil
 }
+
+// VerifyOwnerOnlyDirectory rejects writable directories and directories with
+// inherited ACL entries that could permit another user to replace private files.
+func VerifyOwnerOnlyDirectory(path string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolving private file directory: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return fmt.Errorf("resolving private file directory symlinks: %w", err)
+	}
+	for _, start := range []string{filepath.Clean(absolute), filepath.Clean(resolved)} {
+		for current := start; ; current = filepath.Dir(current) {
+			info, statErr := os.Stat(current)
+			if statErr != nil {
+				return fmt.Errorf("checking private file directory: %w", statErr)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("private file parent is not a directory")
+			}
+			stat, ok := info.Sys().(*unix.Stat_t)
+			if !ok || (stat.Uid != uint32(os.Geteuid()) && stat.Uid != 0) {
+				return fmt.Errorf(
+					"directory %s is not owned by the current user or root; refusing to create a private snapshot there",
+					current,
+				)
+			}
+			if info.Mode().Perm()&0o022 != 0 && !(info.Mode()&os.ModeSticky != 0 && stat.Uid == 0) {
+				return fmt.Errorf("directory %s is writable by other users; refusing to create a private snapshot there", current)
+			}
+			output, lsErr := exec.Command("/bin/ls", "-lde", current).CombinedOutput()
+			if lsErr != nil {
+				return fmt.Errorf("checking directory ACLs: %w", lsErr)
+			}
+			if len(strings.Split(strings.TrimSpace(string(output)), "\n")) > 1 {
+				return fmt.Errorf("directory %s has ACL entries; refusing to create a private snapshot there", current)
+			}
+			parent := filepath.Dir(current)
+			if parent == current {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func openOwnerOnlyPathLock(path string) (*os.File, error) { return os.Open(path) }

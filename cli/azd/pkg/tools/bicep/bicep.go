@@ -294,12 +294,13 @@ func safeBicepSourceIdentifier(path string) string {
 // which can contain values resolved from the process environment. ExitCode preserves the
 // command's status for callers that need to distinguish failure types.
 type BicepCommandError struct {
-	Command     string
-	SourceFile  string
-	ExitCode    int
-	HasExitCode bool
-	Diagnostics []string
-	Cause       error
+	Command        string
+	SourceFile     string
+	sourceFilePath string
+	ExitCode       int
+	HasExitCode    bool
+	Diagnostics    []string
+	Cause          error
 }
 
 func (e *BicepCommandError) Error() string {
@@ -313,25 +314,39 @@ func (e *BicepCommandError) Error() string {
 	if e.SourceFile != "" {
 		message += fmt.Sprintf(" (source: %s)", e.SourceFile)
 	}
-	if e.SourceFile != "" {
-		message += fmt.Sprintf(
-			". Run 'bicep %s %s --diagnostics-format sarif' locally with the same environment to see full compiler diagnostics.",
-			e.Command,
-			e.SourceFile,
-		)
-	} else {
-		message += ". Run the corresponding Bicep command locally with --diagnostics-format sarif " +
-			"to see full compiler diagnostics."
-	}
 	if e.Cause != nil {
-		message += ": " + e.Cause.Error()
+		var exitErr *exec.ExitError
+		if !errors.As(e.Cause, &exitErr) {
+			message += ": " + e.Cause.Error()
+		}
+	}
+	switch e.Command {
+	case "build", "build-params":
+		message += fmt.Sprintf(
+			". Retry locally with 'bicep %s %s --stdout --diagnostics-format sarif' "+
+				"using the same environment to inspect compiler diagnostics.",
+			e.Command,
+			shellQuoteBicepArgument(e.sourceFilePath),
+		)
+	case "snapshot":
+		message += ". Retry 'bicep snapshot' on a same-directory copy of the input file with the " +
+			"original options and environment; this keeps the existing snapshot baseline intact."
 	}
 	return message
 }
 
+func shellQuoteBicepArgument(value string) string {
+	if runtime.GOOS == "windows" {
+		// PowerShell single-quoted strings escape an apostrophe by doubling it.
+		return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	}
+	// POSIX shells escape an apostrophe by ending, escaping, and reopening quotes.
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
 func (e *BicepCommandError) Unwrap() error { return e.Cause }
 
-func newBicepCommandError(command, sourceFile string, result exec.RunResult, runErr error) error {
+func newBicepCommandError(command, sourceFile string, result exec.RunResult, runErr error, parseSARIF bool) error {
 	// Preserve process classification and launch failures, but never retain the
 	// command runner's captured compiler output in the returned error chain.
 	var cause error
@@ -348,13 +363,18 @@ func newBicepCommandError(command, sourceFile string, result exec.RunResult, run
 	if sourceFile != "" {
 		sourceIdentifier = safeBicepSourceIdentifier(sourceFile)
 	}
+	var diagnostics []string
+	if parseSARIF {
+		diagnostics = safeBicepDiagnosticSummaries(extractBicepSARIF(result.Stderr))
+	}
 	return &BicepCommandError{
-		Command:     command,
-		SourceFile:  sourceIdentifier,
-		ExitCode:    result.ExitCode,
-		HasExitCode: result.ExitCode >= 0 && result.ExitCode != 0,
-		Diagnostics: safeBicepDiagnosticSummaries(extractBicepSARIF(result.Stderr)),
-		Cause:       cause,
+		Command:        command,
+		SourceFile:     sourceIdentifier,
+		sourceFilePath: sourceFile,
+		ExitCode:       result.ExitCode,
+		HasExitCode:    result.ExitCode >= 0 && result.ExitCode != 0,
+		Diagnostics:    diagnostics,
+		Cause:          cause,
 	}
 }
 
@@ -490,7 +510,7 @@ func (cli *Cli) Build(ctx context.Context, file string) (BuildResult, error) {
 	buildRes, err := cli.runCommand(ctx, nil, args...)
 
 	if err != nil {
-		return BuildResult{}, newBicepCommandError("build", file, buildRes, err)
+		return BuildResult{}, newBicepCommandError("build", file, buildRes, err, true)
 	}
 
 	diagnostics := extractBicepSARIF(buildRes.Stderr)
@@ -518,7 +538,7 @@ func (cli *Cli) BuildBicepParam(ctx context.Context, file string, env []string) 
 	buildRes, err := cli.runCommand(ctx, env, args...)
 
 	if err != nil {
-		return BuildResult{}, newBicepCommandError("build-params", file, buildRes, err)
+		return BuildResult{}, newBicepCommandError("build-params", file, buildRes, err, true)
 	}
 
 	diagnostics := extractBicepSARIF(buildRes.Stderr)
@@ -632,6 +652,9 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	// Always snapshot a same-directory copy so validation cannot overwrite a
 	// user's baseline and relative `using` paths continue to resolve.
 	inputDir := filepath.Dir(file)
+	if err := osutil.VerifyOwnerOnlyDirectory(inputDir); err != nil {
+		return nil, fmt.Errorf("using directory for private Bicep snapshot: %w", err)
+	}
 	inputExt := filepath.Ext(file)
 	content, err := os.ReadFile(file)
 	if err != nil {
@@ -642,6 +665,7 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		return nil, fmt.Errorf("creating temporary bicepparam file: %w", err)
 	}
 	snapshotInput := tmp.Name()
+	defer tmp.Close()
 	defer func() {
 		if err := os.Remove(snapshotInput); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("warning: failed to remove temporary bicepparam file %s: %v", snapshotInput, err)
@@ -651,35 +675,44 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		tmp.Close()
 		return nil, fmt.Errorf("writing temporary bicepparam file: %w", err)
 	}
+	if err := tmp.Sync(); err != nil {
+		return nil, fmt.Errorf("syncing temporary bicepparam file: %w", err)
+	}
+	inputLock, err := osutil.OpenOwnerOnlyPathLock(snapshotInput)
+	if err != nil {
+		return nil, fmt.Errorf("locking temporary bicepparam file: %w", err)
+	}
+	defer inputLock.Close()
 	if err := tmp.Close(); err != nil {
-		return nil, fmt.Errorf("closing temporary bicepparam file: %w", err)
+		return nil, fmt.Errorf("closing temporary bicepparam writer: %w", err)
 	}
 
 	snapshotFile := strings.TrimSuffix(snapshotInput, filepath.Ext(snapshotInput)) + ".snapshot.json"
 	if opts.Mode != "validate" {
 		// Reserve the output path before Bicep writes environment-derived values.
-		cleanup, createErr := createOwnerOnlySnapshot(snapshotFile, nil)
+		_, cleanupSnapshot, createErr := createOwnerOnlySnapshot(snapshotFile, nil)
 		if createErr != nil {
 			return nil, fmt.Errorf("creating private snapshot file: %w", createErr)
 		}
-		defer cleanup()
+		defer cleanupSnapshot()
 	} else {
-		// Copy the original validate-mode baseline beside the temporary input.
+		// Validate reads an existing baseline and does not create one. Preserve
+		// that behavior, but copy an existing baseline into a protected file.
 		originalSnapshot := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
 		baseline, readErr := os.ReadFile(originalSnapshot)
 		if readErr == nil {
-			cleanup, createErr := createOwnerOnlySnapshot(snapshotFile, baseline)
+			_, cleanupSnapshot, createErr := createOwnerOnlySnapshot(snapshotFile, baseline)
 			if createErr != nil {
 				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", createErr)
 			}
-			defer cleanup()
+			defer cleanupSnapshot()
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
 		}
 	}
 	args[1] = snapshotInput
 	if result, err := cli.runCommand(ctx, opts.Env, args...); err != nil {
-		return nil, newBicepCommandError("snapshot", file, result, err)
+		return nil, newBicepCommandError("snapshot", file, result, err, false)
 	}
 
 	data, err := os.ReadFile(snapshotFile)
@@ -693,31 +726,42 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	return data, nil
 }
 
-// createOwnerOnlySnapshot creates a private snapshot output and returns cleanup only after
-// exclusive creation succeeds. This prevents cleanup from deleting a pre-existing file when
-// the output path collides with another file.
-func createOwnerOnlySnapshot(path string, contents []byte) (func(), error) {
+// createOwnerOnlySnapshot creates a private snapshot output and holds a path lock until cleanup.
+// Exclusive creation prevents cleanup from deleting a pre-existing file on collision.
+func createOwnerOnlySnapshot(path string, contents []byte) (*os.File, func(), error) {
 	file, err := osutil.CreateOwnerOnly(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-
+	cleanupFile := func() {
+		_ = file.Close()
+		_ = os.Remove(path)
+	}
+	if _, err := file.Write(contents); err != nil {
+		cleanupFile()
+		return nil, nil, err
+	}
+	if err := file.Sync(); err != nil {
+		cleanupFile()
+		return nil, nil, err
+	}
+	lock, err := osutil.OpenOwnerOnlyPathLock(path)
+	if err != nil {
+		cleanupFile()
+		return nil, nil, fmt.Errorf("locking private snapshot file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = lock.Close()
+		_ = os.Remove(path)
+		return nil, nil, err
+	}
 	cleanup := func() {
+		_ = lock.Close()
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("warning: failed to remove snapshot file %s: %v", path, err)
 		}
 	}
-	if _, err := file.Write(contents); err != nil {
-		_ = file.Close()
-		cleanup()
-		return nil, err
-	}
-	if err := file.Close(); err != nil {
-		cleanup()
-		return nil, err
-	}
-
-	return cleanup, nil
+	return lock, cleanup, nil
 }
 
 type bicepSARIFLog struct {

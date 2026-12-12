@@ -6,8 +6,10 @@
 package osutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -41,7 +43,7 @@ func createOwnerOnly(path string) (*os.File, error) {
 	handle, err := windows.CreateFile(
 		pathPtr,
 		windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		attributes,
 		windows.CREATE_NEW,
 		windows.FILE_ATTRIBUTE_NORMAL,
@@ -51,5 +53,129 @@ func createOwnerOnly(path string) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 
+	cleanupOnFailure := func(cause error) error {
+		closeErr := windows.CloseHandle(handle)
+		removeErr := windows.DeleteFile(pathPtr)
+		return errors.Join(cause, closeErr, removeErr)
+	}
+	var volumeFlags uint32
+	if err := windows.GetVolumeInformationByHandle(handle, nil, 0, nil, nil, &volumeFlags, nil, 0); err != nil {
+		return nil, fmt.Errorf("checking filesystem ACL support for %s: %w", path, cleanupOnFailure(err))
+	}
+	if volumeFlags&windows.FILE_PERSISTENT_ACLS == 0 {
+		return nil, fmt.Errorf("filesystem for %s does not support persistent access-control lists: %w", path,
+			cleanupOnFailure(errors.New("owner-only ACL enforcement is unavailable")))
+	}
+
 	return os.NewFile(uintptr(handle), path), nil
+}
+
+func openOwnerOnlyPathLock(path string) (*os.File, error) {
+	pathPtr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	handle, err := windows.CreateFile(
+		pathPtr,
+		0, // Metadata-only handle: blocks delete sharing without restricting child read/write access.
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}
+
+// VerifyOwnerOnlyDirectory checks every ancestor because write access to an ancestor
+// can allow a different user to rename the directory containing the private files.
+// It fails closed for ACL entries that grant write/delete rights to any principal
+// other than the current user, LocalSystem, or Administrators.
+func VerifyOwnerOnlyDirectory(path string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolving private file directory: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return fmt.Errorf("resolving private file directory reparse points: %w", err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return fmt.Errorf("getting current user: %w", err)
+	}
+	trusted := map[string]bool{
+		user.User.Sid.String(): true,
+		"S-1-5-18":             true, // LocalSystem
+		"S-1-5-32-544":         true, // Builtin Administrators
+		"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464": true, // TrustedInstaller
+	}
+	const unsafeDirectoryAccess = uint32(
+		0x00000002 | 0x00000040 | 0x00010000 | 0x00040000 | 0x00080000 | 0x40000000 | 0x10000000,
+	)
+	for _, start := range []string{filepath.Clean(absolute), filepath.Clean(resolved)} {
+		for current := start; ; current = filepath.Dir(current) {
+			info, statErr := os.Stat(current)
+			if statErr != nil {
+				return fmt.Errorf("checking private file directory: %w", statErr)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("private file parent is not a directory")
+			}
+			sd, aclErr := windows.GetNamedSecurityInfo(
+				current, windows.SE_FILE_OBJECT,
+				windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION,
+			)
+			if aclErr != nil {
+				return fmt.Errorf("checking directory access-control list: %w", aclErr)
+			}
+			if sd == nil {
+				return fmt.Errorf("directory %s has no security descriptor; refusing to create a private snapshot there", current)
+			}
+			owner, _, ownerErr := sd.Owner()
+			if ownerErr != nil || owner == nil || !trusted[owner.String()] {
+				return fmt.Errorf("directory %s is not owned by the current user or a trusted system principal", current)
+			}
+			acl, _, aclErr := sd.DACL()
+			if aclErr != nil {
+				return fmt.Errorf("reading directory access-control list: %w", aclErr)
+			}
+			if acl == nil {
+				return fmt.Errorf("directory %s has a null DACL; refusing to create a private snapshot there", current)
+			}
+			for i := uint32(0); i < uint32(acl.AceCount); i++ {
+				var ace *windows.ACCESS_ALLOWED_ACE
+				if err := windows.GetAce(acl, i, &ace); err != nil {
+					return fmt.Errorf("reading directory ACL entry: %w", err)
+				}
+				if ace.Header.AceFlags&0x08 != 0 {
+					continue
+				} // inherit-only
+				if ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+					continue
+				}
+				if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+					return fmt.Errorf("directory %s has an unsupported ACL entry; refusing to assume it is safe", current)
+				}
+				if ace.Mask&windows.ACCESS_MASK(unsafeDirectoryAccess) == 0 {
+					continue
+				}
+				sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+				if !trusted[sid.String()] {
+					return fmt.Errorf(
+						"directory %s grants other users write or delete access; refusing to create a private snapshot there",
+						current,
+					)
+				}
+			}
+			parent := filepath.Dir(current)
+			if parent == current {
+				break
+			}
+		}
+	}
+	return nil
 }

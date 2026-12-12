@@ -17,7 +17,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -34,9 +33,15 @@ import (
 // user).
 var Version semver.Version = semver.MustParse("0.49.2")
 
+// Bicep diagnostics identify a warning by either a compiler code (BCP###) or a
+// linter rule ID (for example no-unused-params). Both are fixed identifiers that
+// never contain environment-derived values, unlike the message text after them.
+const bicepWarningID = `(BCP[0-9]{3}|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)`
+
 var (
-	bicepWarningPattern         = regexp.MustCompile(`(?i)\bWarning\s+(BCP[0-9]{3})\b`)
-	bicepWarningLocationPattern = regexp.MustCompile(`\(([0-9]+),([0-9]+)\)\s*:\s*Warning\s+(BCP[0-9]{3})\b`)
+	bicepWarningPattern         = regexp.MustCompile(`(?i)\bWarning\s+` + bicepWarningID + `\s*:`)
+	bicepWarningLocationPattern = regexp.MustCompile(
+		`\(([0-9]+),([0-9]+)\)\s*:\s*Warning\s+` + bicepWarningID + `\s*:`)
 )
 
 // Cli is a wrapper around the bicep CLI.
@@ -599,6 +604,10 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		if closeErr := reserved.Close(); closeErr != nil {
 			return nil, fmt.Errorf("closing private snapshot file: %w", closeErr)
 		}
+		// 0o600 does not restrict access on Windows, where the file would inherit the directory's ACL.
+		if aclErr := restrictToCurrentUser(snapshotFile); aclErr != nil {
+			return nil, fmt.Errorf("restricting snapshot file access: %w", aclErr)
+		}
 	}
 	if opts.Mode == "validate" {
 		// Validate mode reads the baseline adjacent to its input instead of
@@ -609,6 +618,9 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		if readErr == nil {
 			if writeErr := os.WriteFile(snapshotFile, baseline, 0o600); writeErr != nil {
 				return nil, fmt.Errorf("copying snapshot baseline for validate mode: %w", writeErr)
+			}
+			if aclErr := restrictToCurrentUser(snapshotFile); aclErr != nil {
+				return nil, fmt.Errorf("restricting snapshot file access: %w", aclErr)
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("reading snapshot baseline for validate mode: %w", readErr)
@@ -633,15 +645,15 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 // logSafeBicepWarnings preserves useful lint diagnostics in debug logs without
 // logging compiler text, which can contain values resolved from the environment.
 func logSafeBicepWarnings(stderr string) {
-	debug, err := strconv.ParseBool(os.Getenv("AZD_DEBUG"))
-	if err != nil || !debug || strings.TrimSpace(stderr) == "" {
+	if strings.TrimSpace(stderr) == "" {
 		return
 	}
 
 	seen := make(map[string]struct{})
 	for _, line := range strings.Split(stderr, "\n") {
 		if match := bicepWarningLocationPattern.FindStringSubmatch(line); len(match) == 4 {
-			message := fmt.Sprintf("Bicep warning %s at line %s, column %s", strings.ToUpper(match[3]), match[1], match[2])
+			message := fmt.Sprintf(
+				"Bicep warning %s at line %s, column %s", normalizeBicepWarningID(match[3]), match[1], match[2])
 			if _, ok := seen[message]; !ok {
 				seen[message] = struct{}{}
 				log.Printf("%s", message)
@@ -649,13 +661,22 @@ func logSafeBicepWarnings(stderr string) {
 			continue
 		}
 		for _, match := range bicepWarningPattern.FindAllStringSubmatch(line, -1) {
-			message := fmt.Sprintf("Bicep warning %s", strings.ToUpper(match[1]))
+			message := fmt.Sprintf("Bicep warning %s", normalizeBicepWarningID(match[1]))
 			if _, ok := seen[message]; !ok {
 				seen[message] = struct{}{}
 				log.Printf("%s", message)
 			}
 		}
 	}
+}
+
+// normalizeBicepWarningID upper-cases compiler codes (BCP037) and keeps linter rule IDs
+// (no-unused-params) in their canonical lower-case form.
+func normalizeBicepWarningID(id string) string {
+	if strings.HasPrefix(strings.ToUpper(id), "BCP") {
+		return strings.ToUpper(id)
+	}
+	return strings.ToLower(id)
 }
 
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -488,7 +489,9 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 		output := strings.TrimSuffix(args.Args[1], filepath.Ext(args.Args[1])) + ".snapshot.json"
 		info, statErr := os.Stat(output)
 		require.NoError(t, statErr)
-		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		if runtime.GOOS != "windows" {
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		}
 		require.NoError(t, os.WriteFile(output, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
@@ -766,7 +769,6 @@ func TestAzdBicepPath(t *testing.T) {
 }
 
 func TestLogSafeBicepWarnings_RedactsDiagnosticText(t *testing.T) {
-	t.Setenv("AZD_DEBUG", "true")
 	var output bytes.Buffer
 	previous := log.Writer()
 	log.SetOutput(&output)
@@ -780,7 +782,6 @@ func TestLogSafeBicepWarnings_RedactsDiagnosticText(t *testing.T) {
 }
 
 func TestBuildBicepParam_LogsOnlySafeWarningMetadata(t *testing.T) {
-	t.Setenv("AZD_DEBUG", "true")
 	writeFakeBicep(t)
 	mockContext := mocks.NewMockContext(t.Context())
 	const secret = "resolved-environment-secret"
@@ -801,4 +802,19 @@ func TestBuildBicepParam_LogsOnlySafeWarningMetadata(t *testing.T) {
 	require.Contains(t, output.String(), "Bicep warning BCP037 at line 8, column 4")
 	require.NotContains(t, output.String(), secret)
 	require.NotContains(t, output.String(), "/tmp/main.bicepparam")
+}
+
+func TestLogSafeBicepWarnings_PreservesLinterRuleIDs(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	logSafeBicepWarnings(
+		"/tmp/main.bicep(3,7) : Warning no-unused-params: Parameter \"secret-value\" is declared but never used. " +
+			"[https://aka.ms/bicep/linter/no-unused-params]\n")
+	log.SetOutput(previous)
+
+	logged := output.String()
+	require.Contains(t, logged, "Bicep warning no-unused-params at line 3, column 7")
+	require.NotContains(t, logged, "secret-value")
+	require.NotContains(t, logged, "/tmp/main.bicep")
 }

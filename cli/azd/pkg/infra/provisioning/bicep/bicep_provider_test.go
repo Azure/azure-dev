@@ -3408,7 +3408,10 @@ func TestValidateErrors(t *testing.T) {
 		paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
 		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
 		validator := newProvisionValidator(paramFile, p.bicepCli, nil, "", nil)
-		raw := azure.RawArmTemplate(`{"$schema":"x","contentVersion":"1.0","resources":[{"type":"Microsoft.Resources/deployments","name":"x","apiVersion":"2020-10-01"}]}`)
+		raw := azure.RawArmTemplate(
+			`{"$schema":"x","contentVersion":"1.0",` +
+				`"resources":[{"type":"Microsoft.Resources/deployments",` +
+				`"name":"x","apiVersion":"2020-10-01"}]}`)
 
 		var output bytes.Buffer
 		previous := log.Writer()

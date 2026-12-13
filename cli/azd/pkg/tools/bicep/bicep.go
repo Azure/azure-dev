@@ -555,6 +555,9 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 	}
 
 	if _, err := cli.runner.Run(ctx, runArgs); err != nil {
+		if len(opts.Env) > 0 {
+			return nil, &snapshotCommandError{cause: err}
+		}
 		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
 	}
 
@@ -572,6 +575,21 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 
 	return data, nil
 }
+
+// snapshotCommandError suppresses subprocess diagnostics that may contain environment values.
+// Unwrap preserves cancellation and exit-error classification for callers.
+type snapshotCommandError struct {
+	cause error
+}
+
+func (e *snapshotCommandError) Error() string {
+	if exitErr, ok := errors.AsType[*exec.ExitError](e.cause); ok {
+		return fmt.Sprintf("failed running bicep snapshot (exit code %d)", exitErr.ExitCode)
+	}
+	return "failed running bicep snapshot"
+}
+
+func (e *snapshotCommandError) Unwrap() error { return e.cause }
 
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {
 	runArgs := exec.NewRunArgs(cli.path, args...)

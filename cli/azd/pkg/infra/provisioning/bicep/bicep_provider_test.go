@@ -3537,6 +3537,21 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		})
 		p.path = paramFile
 		p.mode = bicepparamMode
+		p.compileBicepMemoryCache = nil
+		compiledOutput, err := json.Marshal(compiledBicepParamResult{
+			TemplateJson:   string(rawTemplate),
+			ParametersJson: `{"parameters":{}}`,
+		})
+		require.NoError(t, err)
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "build-params"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			return exec.NewRunResult(0, string(compiledOutput), ""), nil
+		})
+		compiled, err := p.compileBicep(t.Context())
+		require.NoError(t, err)
+		// A second principal lookup would fail. Validation must reuse the compiled environment.
+		p.curPrincipal = &errCurrentPrincipal{}
 
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(),
@@ -3556,6 +3571,7 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		require.Equal(t, "login-demo", valCtx.SnapshotResources[0].Name)
 
 		envMap := envFromSlice(capturedSnapshotEnv)
+		require.Equal(t, compiled.BicepparamEnv, capturedSnapshotEnv)
 		require.Equal(t, "login-demo", envMap["CUSTOM_SITE_NAME"])
 		require.Equal(t, "11111111-1111-1111-1111-111111111111", envMap[environment.PrincipalIdEnvVarName])
 	})
@@ -3590,6 +3606,19 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		p.path = paramFile
 		p.mode = bicepparamMode
 		p.curPrincipal = &errCurrentPrincipal{}
+		p.compileBicepMemoryCache = nil
+		compiledOutput, err := json.Marshal(compiledBicepParamResult{
+			TemplateJson:   string(rawTemplate),
+			ParametersJson: `{"parameters":{}}`,
+		})
+		require.NoError(t, err)
+		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+			return len(args.Args) > 0 && args.Args[0] == "build-params"
+		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+			return exec.NewRunResult(0, string(compiledOutput), ""), nil
+		})
+		compiled, err := p.compileBicep(t.Context())
+		require.NoError(t, err)
 
 		valCtx, canceled, err := p.validateProvision(
 			t.Context(),
@@ -3607,59 +3636,9 @@ func TestRunLocalProvisionValidation_BicepparamEnv(t *testing.T) {
 		require.NotNil(t, valCtx)
 
 		envMap := envFromSlice(capturedSnapshotEnv)
+		require.Equal(t, compiled.BicepparamEnv, capturedSnapshotEnv)
 		require.Equal(t, "explicit-principal-id", envMap[environment.PrincipalIdEnvVarName])
 		require.Equal(t, "ok-site", envMap["CUSTOM_SITE_NAME"])
-	})
-
-	t.Run("stillForwardsEnvWhenPrincipalIdLookupFails", func(t *testing.T) {
-		mockContext := mocks.NewMockContext(t.Context())
-		prepareBicepMocks(mockContext)
-
-		dir := t.TempDir()
-		paramFile := filepath.Join(dir, "main.bicepparam")
-		require.NoError(t, os.WriteFile(paramFile, []byte("using './main.bicep'\n"), 0o600))
-		snapshotFile := filepath.Join(dir, "main.snapshot.json")
-
-		var capturedSnapshotEnv []string
-		mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
-			return len(args.Args) > 0 && args.Args[0] == "snapshot"
-		}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-			capturedSnapshotEnv = args.Env
-			require.NoError(t, os.WriteFile(
-				snapshotFile,
-				[]byte(`{"predictedResources":[{"type":"Microsoft.Storage/storageAccounts",`+
-					`"apiVersion":"2023-01-01","name":"okname"}]}`),
-				0o600,
-			))
-			return exec.NewRunResult(0, "", ""), nil
-		})
-
-		p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{
-			"CUSTOM_SITE_NAME": "ok-site",
-		})
-		p.path = paramFile
-		p.mode = bicepparamMode
-		p.curPrincipal = &errCurrentPrincipal{}
-
-		valCtx, canceled, err := p.validateProvision(
-			t.Context(),
-			nil,
-			paramFile,
-			rawTemplate,
-			azure.ArmParameters{},
-			nil,
-			nil,
-			false,
-			true,
-		)
-		require.NoError(t, err)
-		require.False(t, canceled)
-		require.NotNil(t, valCtx)
-
-		envMap := envFromSlice(capturedSnapshotEnv)
-		require.Equal(t, "ok-site", envMap["CUSTOM_SITE_NAME"])
-		_, hasPrincipal := envMap[environment.PrincipalIdEnvVarName]
-		require.False(t, hasPrincipal)
 	})
 }
 

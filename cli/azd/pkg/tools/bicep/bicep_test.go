@@ -507,6 +507,25 @@ func TestSnapshot_CommandFails(t *testing.T) {
 	require.Contains(t, err.Error(), "failed running bicep snapshot")
 }
 
+func TestSnapshot_CommandFailureWithEnvDoesNotExposeDiagnostics(t *testing.T) {
+	writeFakeBicep(t)
+	paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	failure := errors.New("diagnostic contains sensitive-value")
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		return exec.NewRunResult(1, "sensitive-value", "sensitive-value"), failure
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithEnv([]string{"SECRET=sensitive-value"}))
+	require.ErrorIs(t, err, failure)
+	require.EqualError(t, err, "failed running bicep snapshot")
+}
+
 func TestSnapshot_MissingSnapshotFile(t *testing.T) {
 	writeFakeBicep(t)
 	dir := t.TempDir()

@@ -133,12 +133,7 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 
 	// If src path is absolute, convert it to relative path compared to the azd project path
 	if a.flags.src != "" && filepath.IsAbs(a.flags.src) {
-		projectResponse, err := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
-		if err != nil {
-			return fmt.Errorf("failed to get project path: %w", err)
-		}
-
-		relPath, err := filepath.Rel(projectResponse.Project.Path, a.flags.src)
+		relPath, err := filepath.Rel(a.projectConfig.Path, a.flags.src)
 		if err != nil {
 			return fmt.Errorf("failed to convert src path to relative path: %w", err)
 		}
@@ -240,22 +235,7 @@ func (a *InitFromCodeAction) ensureProject(ctx context.Context) (*azdext.Project
 
 		fmt.Println("Let's get your project initialized.")
 
-		// Derive an environment name when the user didn't pass --environment.
-		// from-code runs in the user's existing code directory, so the
-		// default uses the cwd basename.
-		envName := a.flags.env
-		if envName == "" {
-			cwd, cwdErr := os.Getwd()
-			base := "agent"
-			if cwdErr == nil {
-				base = filepath.Base(cwd)
-			}
-			base = sanitizeAgentName(base)
-			if len(base) > 59 {
-				base = strings.TrimRight(base[:59], "-")
-			}
-			envName = base + "-dev"
-		}
+		envName := deriveEnvName(a.flags, ".")
 
 		// Scaffold a minimal project locally via azd-core. Runs in cwd
 		// (no -C) since from-code starts inside the user's existing code

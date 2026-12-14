@@ -84,13 +84,21 @@ func TestPromptProjectLayoutUsesCurrentProject(t *testing.T) {
 	require.NoError(t, os.MkdirAll(cwd, 0o750))
 
 	existing, target, rel, source, err := promptProjectLayout(
-		&azdext.ProjectConfig{Path: cwd}, nil, cwd, "assistant",
+		&azdext.ProjectConfig{Path: cwd}, cwd, "assistant",
 	)
 	require.NoError(t, err)
 	require.True(t, existing)
 	require.Equal(t, ".", target)
 	require.Equal(t, "assistant", rel)
-	require.Equal(t, filepath.Join(projectRoot, "nested", "assistant"), source)
-	_, _, _, _, err = promptProjectLayout(&azdext.ProjectConfig{Path: projectRoot}, nil, cwd, "assistant")
-	require.Error(t, err)
+	require.Equal(t, filepath.Join(cwd, "assistant"), source)
+
+	_, _, _, _, err = promptProjectLayout(&azdext.ProjectConfig{Path: projectRoot}, cwd, "assistant")
+	require.ErrorContains(t, err, "outside the resolved azd project")
+
+	existing, target, rel, source, err = promptProjectLayout(nil, cwd, "assistant")
+	require.NoError(t, err)
+	require.False(t, existing)
+	require.Equal(t, "assistant", target)
+	require.Equal(t, ".", rel)
+	require.Equal(t, ".", source)
 }

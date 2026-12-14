@@ -36,7 +36,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
-	"github.com/azure/azure-dev/cli/azd/pkg/input"
 	"github.com/azure/azure-dev/cli/azd/pkg/osutil"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 
@@ -122,11 +121,6 @@ type initFlags struct {
 	// raiPolicy selects the Responsible AI policy a prompt or managed agent
 	// binds to. Empty means "ask" (or, with --no-prompt, attach nothing).
 	raiPolicy string
-}
-
-// AiProjectResourceConfig represents the configuration for an AI project resource
-type AiProjectResourceConfig struct {
-	Models []map[string]any `json:"models,omitempty"`
 }
 
 type InitAction struct {
@@ -326,39 +320,6 @@ func validateInitAgentName(name string) (string, error) {
 	}
 
 	return name, nil
-}
-
-// absolutizeRelativeTemplatePaths converts the template pointer to absolute
-// when it refers to a local path so it remains valid after ensureProject
-// changes into a newly created project directory. URLs and already-absolute
-// paths are left unchanged. Errors here are surfaced because they indicate a
-// problem the user can fix (e.g. invalid pathname).
-//
-// Note: flags.src is intentionally left unchanged. It is the output target
-// for the downloaded agent definition (defaults to src/<agent-id> inside the
-// project). InitAction.Run rewrites absolute --src values relative to the
-// project root via filepath.Rel; converting a user-supplied relative --src
-// to absolute before ensureProject changes into the new project folder would
-// cause that rewrite to produce a "..\<src>" path that escapes the project
-// directory.
-func absolutizeRelativeTemplatePaths(flags *initFlags) error {
-	if flags.templatePointer == "" {
-		return nil
-	}
-	if strings.HasPrefix(flags.templatePointer, "http://") ||
-		strings.HasPrefix(flags.templatePointer, "https://") {
-		return nil
-	}
-	if filepath.IsAbs(flags.templatePointer) {
-		return nil
-	}
-
-	abs, err := filepath.Abs(flags.templatePointer)
-	if err != nil {
-		return fmt.Errorf("resolve template path: %w", err)
-	}
-	flags.templatePointer = abs
-	return nil
 }
 
 func folderNameStrippingParenSuffix(title string) string {
@@ -1014,18 +975,24 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 
 			flags.agentNameExplicit = cmd.Flags().Changed("agent-name")
 
-			var projectResponse *azdext.GetProjectResponse
-			var projectErr error
+			var existingProject *azdext.ProjectConfig
+			var existingServices []projectAgentService
 			if !userProvidedTemplate {
-				projectResponse, projectErr = getInitProject(ctx, azdClient)
-				if projectErr == nil && projectResponse.GetProject() != nil {
-					if err := requireBYOAKSProjectFeature(projectResponse.GetProject(), noticeWriter); err != nil {
+				if projectResponse, projectErr := getInitProject(ctx, azdClient); projectErr == nil &&
+					projectResponse.GetProject() != nil {
+					existingProject = projectResponse.GetProject()
+					if err := requireBYOAKSProjectFeature(existingProject, noticeWriter); err != nil {
 						return err
 					}
-					if err := requireProjectPreviewFeatures(projectResponse.GetProject(), noticeWriter); err != nil {
+					if err := requireProjectPreviewFeatures(existingProject, noticeWriter); err != nil {
 						return err
 					}
-					if err := validateExistingProjectAgentServices(projectResponse.GetProject()); err != nil {
+					var err error
+					existingServices, err = projectAgentServicesFrom(
+						existingProject.GetServices(),
+						existingProject.GetPath(),
+					)
+					if err != nil {
 						return err
 					}
 				}
@@ -1122,9 +1089,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 			endValidation()
 
 			if flags.image != "" {
-				targetDir, folderDisplay := fastPathProjectTarget(
-					projectResponse.GetProject(), projectErr, flags.agentName,
-				)
+				targetDir, folderDisplay := fastPathProjectTarget(existingProject, flags.agentName)
 				action := &InitFromCodeAction{
 					azdClient:         azdClient,
 					flags:             flags,
@@ -1139,16 +1104,14 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 				return ejectInfraAfterInit(ctx, infraProvider, azdClient)
 			}
 			if isPromptVoice {
-				targetDir, folderDisplay := fastPathProjectTarget(
-					projectResponse.GetProject(), projectErr, flags.agentName,
-				)
+				targetDir, folderDisplay := fastPathProjectTarget(existingProject, flags.agentName)
 				if err := runInitVoice(ctx, flags, azdClient, targetDir, folderDisplay, noticeWriter); err != nil {
 					return err
 				}
 				return ejectInfraAfterInit(ctx, infraProvider, azdClient)
 			}
 
-			if projectErr != nil || projectResponse.GetProject() == nil {
+			if existingProject == nil {
 				endValidation = inittelemetry.Start(ctx, inittelemetry.InputValidation)
 				checkDir := flags.src
 				if checkDir == "" {
@@ -1175,34 +1138,21 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 			// `--no-prompt --deploy-mode code --runtime ...` in a repo that
 			// already declares an agent would silently no-op instead of
 			// honoring the flags the caller passed.
-			if !voiceSpecified && canReuseExistingAgentConfiguration(
-				flags,
-				false,
-				cmd.Flags().Changed("src"),
-			) {
-				detection, err := detectProjectAgentServices(ctx, azdClient)
+			if !voiceSpecified && existingProject != nil && len(existingServices) > 0 &&
+				canReuseExistingAgentConfiguration(flags, false, cmd.Flags().Changed("src")) &&
+				!positionalSourceOptsOutOfReuse(flags.src, existingProject.GetPath(), existingServices) {
+				useExisting, err := confirmProjectAgentReuse(ctx, azdClient, flags.noPrompt, existingServices)
 				if err != nil {
 					return err
 				}
-				if len(detection.services) > 0 &&
-					!positionalSourceOptsOutOfReuse(
-						flags.src,
-						detection.projectRoot,
-						detection.services,
-					) {
-					useExisting, err := confirmProjectAgentReuse(ctx, azdClient, flags.noPrompt, detection.services)
-					if err != nil {
+				if useExisting {
+					recordInitProject(ctx, existingProject)
+					if err := runReuseProjectAgentServices(
+						ctx, flags, azdClient, existingServices,
+					); err != nil {
 						return err
 					}
-					if useExisting {
-						recordInitProject(ctx, detection.project)
-						if err := runReuseProjectAgentServices(
-							ctx, flags, azdClient, detection.services,
-						); err != nil {
-							return err
-						}
-						return ejectInfraAfterInit(ctx, infraProvider, azdClient)
-					}
+					return ejectInfraAfterInit(ctx, infraProvider, azdClient)
 				}
 			}
 
@@ -1309,9 +1259,7 @@ from code-deploy ZIP packaging (uses .gitignore syntax).`,
 					}
 					flags.agentName = resolvedName
 
-					targetDir, folderDisplay := fastPathProjectTarget(
-						projectResponse.GetProject(), projectErr, resolvedName,
-					)
+					targetDir, folderDisplay := fastPathProjectTarget(existingProject, resolvedName)
 					if err := runInitVoice(ctx, flags, azdClient, targetDir, folderDisplay, noticeWriter); err != nil {
 						if exterrors.IsCancellation(err) {
 							return exterrors.Cancelled("initialization was cancelled")
@@ -1553,10 +1501,9 @@ func validateInitHarnessFlag(cmd *cobra.Command, harness string) error {
 
 func fastPathProjectTarget(
 	projectConfig *azdext.ProjectConfig,
-	projectErr error,
 	agentName string,
 ) (string, string) {
-	if projectErr == nil && projectConfig != nil {
+	if projectConfig != nil {
 		return ".", ""
 	}
 	targetDir := sanitizeAgentName(agentName)
@@ -1613,9 +1560,7 @@ func promptInitModeForVoice(
 	ctx context.Context, client *azdext.AzdClient, noPrompt, voiceSpecified bool,
 	voiceInputErr error,
 ) (string, error) {
-	// The command's earlier validation permits this path only with an existing
-	// project or explicit input when no-prompt is set.
-	mode, err := promptInitMode(ctx, client, noPrompt, true)
+	mode, err := promptInitMode(ctx, client, noPrompt)
 	if err != nil {
 		return "", err
 	}
@@ -1713,25 +1658,6 @@ func validateInitKindHarness(requestedKind agentKindChoice, rawKind, harness str
 			fmt.Sprintf("unknown --kind value %q", rawKind),
 			"supported values are: hosted, prompt, prompt-voice",
 		)
-	}
-	return nil
-}
-
-func validateInitInstructions(
-	requestedKind agentKindChoice,
-	rawKind string,
-	instructions string,
-	isPromptVoice bool,
-) error {
-	if strings.TrimSpace(instructions) == "" {
-		return nil
-	}
-	if requestedKind == AgentKindChoiceHosted || isPromptVoice {
-		return promptOnlyInstructionsError()
-	}
-	if strings.TrimSpace(rawKind) != "" &&
-		requestedKind != AgentKindChoicePrompt {
-		return promptOnlyInstructionsError()
 	}
 	return nil
 }
@@ -2158,14 +2084,6 @@ func (a *InitAction) addVoiceAgentToProject(
 ) error {
 	defer inittelemetry.Start(ctx, inittelemetry.ProjectConfiguration)()
 
-	if targetDir == "." {
-		if cwd, err := os.Getwd(); err == nil && a.projectConfig != nil && a.projectConfig.Path != "" {
-			if relPath, err := filepath.Rel(a.projectConfig.Path, cwd); err == nil && relPath != "." {
-				targetDir = filepath.ToSlash(relPath)
-			}
-		}
-	}
-
 	if voiceDef == nil {
 		return fmt.Errorf("voice agent definition is required")
 	}
@@ -2549,14 +2467,6 @@ func buildCollisionMessage(
 	}
 }
 
-// nextAvailableName finds the next unused name by appending -2, -3, etc.
-// Returns the candidate name, directory, and service name.
-func (a *InitAction) nextAvailableName(
-	agentId string,
-) (string, string, string, error) {
-	return a.nextAvailableNameInDir(agentId, "src", true)
-}
-
 func (a *InitAction) nextAvailableNameInDir(
 	agentId string,
 	parentDir string,
@@ -2618,7 +2528,7 @@ func downloadGithubManifest(
 
 func downloadDirectoryContents(
 	ctx context.Context, hostname string, repoSlug string, dirPath string, rootDirPath string, branch string,
-	localPath string, ghCli githubContentAPI, console input.Console,
+	localPath string, ghCli githubContentAPI,
 ) error {
 
 	// Get directory contents using GitHub API
@@ -2682,7 +2592,7 @@ func downloadDirectoryContents(
 			}
 
 			// Recursively download directory contents
-			if err := downloadDirectoryContents(ctx, hostname, repoSlug, itemPath, rootDirPath, branch, itemLocalPath, ghCli, console); err != nil {
+			if err := downloadDirectoryContents(ctx, hostname, repoSlug, itemPath, rootDirPath, branch, itemLocalPath, ghCli); err != nil {
 				return fmt.Errorf("failed to download subdirectory %s: %w", itemPath, err)
 			}
 		}
@@ -2985,24 +2895,6 @@ func validateDeployMode(deployMode string) error {
 			"Use --deploy-mode container or --deploy-mode code",
 		)
 	}
-}
-
-// formatCreatedFolderMessage builds the user-facing message shown after a new
-// project folder is created. It computes a cross-platform relative display path
-// and optionally notes the original template title when the folder name differs.
-func formatCreatedFolderMessage(originalCwd, createdFolder, createdFromTitle string) string {
-	displayPath := createdFolder
-	if relPath, err := filepath.Rel(originalCwd, createdFolder); err == nil {
-		displayPath = filepath.ToSlash(relPath)
-	}
-
-	msg := fmt.Sprintf("\nYour project has been created in %s", displayPath)
-	if createdFromTitle != "" && filepath.Base(createdFolder) != createdFromTitle {
-		msg += fmt.Sprintf(" (from template %q)", createdFromTitle)
-	}
-	msg += fmt.Sprintf("\n  cd %s\n", displayPath)
-
-	return msg
 }
 
 // initA2AHelp is removed from help while the A2A preview is off.

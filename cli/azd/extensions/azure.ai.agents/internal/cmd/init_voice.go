@@ -97,7 +97,7 @@ func runInitVoice(
 	if err != nil {
 		return fmt.Errorf("resolving current directory: %w", err)
 	}
-	serviceDir, _, err := voiceServiceLayout(projectConfig.GetPath(), cwd, agentName)
+	serviceDir, err := voiceServiceLayout(projectConfig.GetPath(), cwd, agentName)
 	if err != nil {
 		return err
 	}
@@ -192,20 +192,19 @@ func resolveVoiceProjectResourceID(
 	return configuredProjectID, nil
 }
 
-func voiceServiceLayout(projectPath, cwd, agentName string) (string, string, error) {
+func voiceServiceLayout(projectPath, cwd, agentName string) (string, error) {
 	projectRoot, err := filepath.Abs(projectPath)
 	if err != nil {
-		return "", "", fmt.Errorf("resolving project root: %w", err)
+		return "", fmt.Errorf("resolving project root: %w", err)
 	}
 	if !sameInitSourceDirectory(projectRoot, cwd) {
-		return "", "", exterrors.Validation(
+		return "", exterrors.Validation(
 			exterrors.CodeInvalidParameter,
 			"current directory is outside the resolved azd project",
 			"run the command from the project directory",
 		)
 	}
-	serviceRelPath := filepath.Join("src", agentName)
-	return filepath.Join(projectRoot, serviceRelPath), filepath.ToSlash(serviceRelPath), nil
+	return filepath.Join(projectRoot, "src", agentName), nil
 }
 
 func voiceDefinitionForInit(flags *initFlags, agentName string) *agent_yaml.VoiceAgent {

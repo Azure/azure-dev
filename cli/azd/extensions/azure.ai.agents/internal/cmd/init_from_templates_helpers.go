@@ -196,17 +196,10 @@ var voiceInitChoice = &azdext.SelectChoice{
 // In no-prompt mode explicit inputs select the from-code flow. Voice is only
 // selectable interactively (or via --kind prompt-voice in no-prompt mode).
 // Returns initModeFromCode, initModeTemplate, or initModeVoice.
-func promptInitMode(ctx context.Context, azdClient *azdext.AzdClient, noPrompt bool, hasInput ...bool) (string, error) {
+func promptInitMode(ctx context.Context, azdClient *azdext.AzdClient, noPrompt bool) (string, error) {
 	defer inittelemetry.Start(ctx, inittelemetry.InitModeSelection)()
 
 	if noPrompt {
-		if len(hasInput) == 0 || !hasInput[0] {
-			return "", exterrors.Validation(
-				exterrors.CodeInvalidParameter,
-				"non-interactive initialization requires explicit inputs",
-				"pass --src <dir>, --deploy-mode <code|container>, or another agent input",
-			)
-		}
 		return initModeFromCode, nil
 	}
 	empty, err := dirIsEmpty(".")

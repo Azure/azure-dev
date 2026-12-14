@@ -261,9 +261,8 @@ func TestDetectProjectAgentServicesIgnoresParent(t *testing.T) {
 	require.NoError(t, os.Mkdir(child, 0o700))
 	t.Chdir(child)
 	// A nil client proves discovery does not even attempt the host request.
-	detection, err := detectProjectAgentServices(t.Context(), nil)
-	require.NoError(t, err)
-	require.Empty(t, detection.services)
+	_, err := getInitProject(t.Context(), nil)
+	require.ErrorIs(t, err, azdext.ErrProjectNotFound)
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, manifest, string(content))

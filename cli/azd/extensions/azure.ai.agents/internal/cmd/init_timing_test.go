@@ -101,7 +101,7 @@ func TestInitStepTimingSuccessRetryAndCancellation(t *testing.T) {
 func TestInitStepTimingNonInteractive(t *testing.T) {
 	t.Chdir(t.TempDir())
 	ctx, timing := inittelemetry.NewContext(t.Context())
-	mode, err := promptInitMode(ctx, nil, true, true)
+	mode, err := promptInitMode(ctx, nil, true)
 	require.NoError(t, err)
 	assert.Equal(t, initModeFromCode, mode)
 	name, err := resolveInitAgentName(ctx, nil, &initFlags{

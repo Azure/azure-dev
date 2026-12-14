@@ -82,7 +82,7 @@ func runInitManaged(
 	settings := project.DefaultPromptAgentSettings()
 
 	// Decide where the project lives and where the agent definition goes within it.
-	projectResponse, projectErr := getInitProject(ctx, azdClient)
+	projectResponse, _ := getInitProject(ctx, azdClient)
 	folderName := sanitizeAgentName(agentName)
 	if folderName == "" || folderName == "." || folderName == ".." || strings.ContainsAny(folderName, `/\`) {
 		return exterrors.Validation(
@@ -97,7 +97,7 @@ func runInitManaged(
 		return fmt.Errorf("resolving current directory: %w", err)
 	}
 	existingProject, projectTargetDir, serviceRelPath, serviceSourceDir, err := promptProjectLayout(
-		projectResponse.GetProject(), projectErr, cwd, folderName,
+		projectResponse.GetProject(), cwd, folderName,
 	)
 	if err != nil {
 		return err
@@ -252,11 +252,10 @@ func runInitManaged(
 
 func promptProjectLayout(
 	projectConfig *azdext.ProjectConfig,
-	projectErr error,
 	cwd string,
 	folderName string,
 ) (bool, string, string, string, error) {
-	if projectErr != nil || projectConfig == nil {
+	if projectConfig == nil {
 		return false, folderName, ".", ".", nil
 	}
 	projectRoot, err := filepath.Abs(projectConfig.GetPath())

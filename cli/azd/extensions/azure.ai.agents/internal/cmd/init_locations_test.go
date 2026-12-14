@@ -166,7 +166,7 @@ func TestFetchHostedAgentRegionsFromURL_Success(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	regions, err := fetchAgentRegionsFromURL(t.Context(), http.DefaultClient, server.URL)
+	regions, err := fetchAgentRegionsManifest(t.Context(), http.DefaultClient, server.URL, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"eastus2", "westus3", "swedencentral"}, regions)
 }
@@ -179,7 +179,7 @@ func TestFetchHostedAgentRegionsFromURL_NormalizesEntries(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	regions, err := fetchAgentRegionsFromURL(t.Context(), http.DefaultClient, server.URL)
+	regions, err := fetchAgentRegionsManifest(t.Context(), http.DefaultClient, server.URL, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"eastus2", "westus3"}, regions)
 }
@@ -192,7 +192,7 @@ func TestFetchHostedAgentRegionsFromURL_HTTPError(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := fetchAgentRegionsFromURL(t.Context(), http.DefaultClient, server.URL)
+	_, err := fetchAgentRegionsManifest(t.Context(), http.DefaultClient, server.URL, false)
 	require.Error(t, err)
 }
 
@@ -204,7 +204,7 @@ func TestFetchHostedAgentRegionsFromURL_MalformedJSON(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := fetchAgentRegionsFromURL(t.Context(), http.DefaultClient, server.URL)
+	_, err := fetchAgentRegionsManifest(t.Context(), http.DefaultClient, server.URL, false)
 	require.Error(t, err)
 }
 
@@ -216,7 +216,7 @@ func TestFetchHostedAgentRegionsFromURL_EmptyManifest(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := fetchAgentRegionsFromURL(t.Context(), http.DefaultClient, server.URL)
+	_, err := fetchAgentRegionsManifest(t.Context(), http.DefaultClient, server.URL, false)
 	require.Error(t, err)
 }
 
@@ -229,7 +229,7 @@ func TestFetchHostedAgentRegionsFromURL_RespectsTimeout(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	start := time.Now()
-	_, err := fetchAgentRegionsFromURL(t.Context(), http.DefaultClient, server.URL)
+	_, err := fetchAgentRegionsManifest(t.Context(), http.DefaultClient, server.URL, false)
 	elapsed := time.Since(start)
 
 	require.Error(t, err)
@@ -317,7 +317,7 @@ func TestFetchHostedAgentRegionsFromURL_RejectsOversizedManifest(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := fetchAgentRegionsFromURL(t.Context(), http.DefaultClient, server.URL)
+	_, err := fetchAgentRegionsManifest(t.Context(), http.DefaultClient, server.URL, false)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "byte limit")
 }
@@ -369,7 +369,7 @@ func TestSupportedRegionsForInit_FallsBackToEmbeddedOnFetchError(t *testing.T) {
 	got, err := supportedRegionsForInit(t.Context())
 	require.NoError(t, err)
 
-	want, err := parseEmbeddedHostedAgentRegions()
+	want, err := parseAgentRegionsManifest(embeddedHostedAgentRegionsJSON)
 	require.NoError(t, err)
 	require.NotEmpty(t, want)
 	require.Equal(t, want, got)
@@ -378,7 +378,7 @@ func TestSupportedRegionsForInit_FallsBackToEmbeddedOnFetchError(t *testing.T) {
 func TestParseEmbeddedHostedAgentRegions_NotEmpty(t *testing.T) {
 	t.Parallel()
 
-	regions, err := parseEmbeddedHostedAgentRegions()
+	regions, err := parseAgentRegionsManifest(embeddedHostedAgentRegionsJSON)
 	require.NoError(t, err)
 	require.NotEmpty(t, regions, "embedded fallback manifest must contain at least one region")
 }

@@ -418,6 +418,7 @@ package cmd
 
 import (
     "context"
+    "os"
 
     "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
@@ -434,14 +435,9 @@ func handlePostProvision(ctx context.Context, client *azdext.AzdClient, args *az
     logger := azdext.NewLogger("tagger.postprovision")
     logger.Info("auto-tagging resources after provision", "project", args.Project.Name)
 
-    current, err := client.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
-    if err != nil {
-        logger.Warn("could not read environment", "error", err)
-        return nil // Non-fatal: don't block provisioning
-    }
-
+    // azd sets AZD_ENVIRONMENT to the environment the user selected, such as with -e.
     envResp, err := client.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
-        Name: current.GetEnvironment().GetName(),
+        Name: os.Getenv("AZD_ENVIRONMENT"),
     })
     if err != nil {
         logger.Warn("could not read environment values", "error", err)
@@ -463,6 +459,8 @@ func handlePostProvision(ctx context.Context, client *azdext.AzdClient, args *az
 - `NewListenCommand` + configure callback for clean lifecycle registration.
 - Project event handlers receive project metadata in `ProjectEventArgs`. Reuse
   the host's azd client from `host.Client()` when the handler needs host APIs.
+- Read `AZD_ENVIRONMENT` to get the environment the user asked for, such as
+  `azd provision -e prod`. `GetCurrent` returns the saved default instead.
 - Non-fatal error handling — the handler logs warnings but doesn't block the
   parent azd workflow.
 

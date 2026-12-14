@@ -25,7 +25,7 @@ azd config unset alpha.all
 
 ### In CI/CD
 
-Set an environment variable for each feature. Uppercase the feature ID and replace dots `.` with underscores `_`:
+Set an environment variable for each feature. Uppercase the entire feature ID and replace dots with underscores.
 
 ```bash
 # For the feature ID aks.helm:
@@ -56,5 +56,3 @@ When implementing a new alpha feature:
 4. Document the flag in help text or docs so interested users can discover it
 
 For stage definitions and graduation criteria, see [Feature Stages](feature-stages.md).
-
-For the original toggle design, see the [Alpha Feature Toggle Design](../../cli/azd/docs/design/alpha-features.md).

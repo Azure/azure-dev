@@ -446,7 +446,7 @@ func TestProvisionValidationWarning_Confirmation(t *testing.T) {
 			raw := azure.RawArmTemplate(
 				`{"$schema":"x","contentVersion":"1.0","resources":[{"type":"Microsoft.Web/sites"}]}`)
 			_, canceled, err := provider.traceLocalProvisionValidation(
-				t.Context(), nil, filepath.Join(t.TempDir(), "main.bicepparam"),
+				t.Context(), nil,
 				raw, azure.ArmParameters{}, false)
 			if tt.wantEOF {
 				require.ErrorIs(t, err, io.EOF)

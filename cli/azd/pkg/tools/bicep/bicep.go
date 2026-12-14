@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 
@@ -468,8 +467,6 @@ type SnapshotOptions struct {
 	Location string
 	// DeploymentName is the deployment name to use.
 	DeploymentName string
-	// Env specifies additional environment variables (in KEY=VALUE form) to pass to `bicep snapshot`.
-	Env []string
 }
 
 // NewSnapshotOptions returns a zero-valued SnapshotOptions ready for building.
@@ -513,15 +510,10 @@ func (o SnapshotOptions) WithDeploymentName(deploymentName string) SnapshotOptio
 	return o
 }
 
-// WithEnv sets additional environment variables (in KEY=VALUE form) for the `bicep snapshot` process.
-func (o SnapshotOptions) WithEnv(env []string) SnapshotOptions {
-	o.Env = slices.Clone(env)
-	return o
-}
-
 // Snapshot runs `bicep snapshot <file>` and reads the resulting snapshot file.
 // The bicep CLI produces a `<basename>.snapshot.json` file next to the input .bicepparam file.
-// This method reads the snapshot content into a byte slice and removes the generated file.
+// Overwrite mode expects an unused path in caller-owned staging and removes generated output.
+// Validate mode reads but does not delete the existing baseline.
 // If the snapshot file is not produced, it returns an error.
 func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions) ([]byte, error) {
 	if err := cli.ensureInstalledOnce(ctx); err != nil {
@@ -548,48 +540,68 @@ func (cli *Cli) Snapshot(ctx context.Context, file string, opts SnapshotOptions)
 		args = append(args, "--deployment-name", opts.DeploymentName)
 	}
 
-	runArgs := exec.NewRunArgs(cli.path, args...)
-	if len(opts.Env) > 0 {
-		// The environment can hold secrets, which the runner would otherwise print in debug logs.
-		runArgs = runArgs.WithEnv(opts.Env).WithDebugLogging(false)
-	}
-
-	if _, err := cli.runner.Run(ctx, runArgs); err != nil {
-		if len(opts.Env) > 0 {
-			return nil, &snapshotCommandError{cause: err}
-		}
-		return nil, fmt.Errorf("failed running bicep snapshot: %w", err)
-	}
-
-	// The snapshot output file is <file-without-ext>.snapshot.json in the same directory.
 	snapshotFile := strings.TrimSuffix(file, filepath.Ext(file)) + ".snapshot.json"
+	validate := strings.EqualFold(opts.Mode, "validate")
+	if !validate {
+		if _, err := os.Lstat(snapshotFile); !os.IsNotExist(err) {
+			return nil, fmt.Errorf("bicep snapshot requires an unused output path")
+		}
+	}
+
+	// Bicep can include resolved parameter values in diagnostics even with no explicit environment overrides.
+	runArgs := exec.NewRunArgs(cli.path, args...).WithShell(false).WithDebugLogging(false)
+	result, err := cli.runner.Run(ctx, runArgs)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, safeSnapshotError(result, err)
+	}
 
 	data, err := os.ReadFile(snapshotFile)
 	if err != nil {
 		return nil, fmt.Errorf("reading snapshot file %s: %w", snapshotFile, err)
 	}
 
-	if err := os.Remove(snapshotFile); err != nil {
-		log.Printf("warning: failed to remove snapshot file %s: %v", snapshotFile, err)
+	if !validate {
+		if err := os.Remove(snapshotFile); err != nil {
+			log.Print("warning: failed to remove temporary bicep snapshot")
+		}
 	}
 
 	return data, nil
 }
 
-// snapshotCommandError suppresses subprocess diagnostics that may contain environment values.
-// Unwrap preserves cancellation and exit-error classification for callers.
-type snapshotCommandError struct {
-	cause error
-}
+// Match only the compiler's diagnostic code field, never the file name or message.
+var snapshotDiagnosticPattern = regexp.MustCompile(`(?m)\)\s*:\s*(?:Error|Warning) (BCP[0-9]{3}):`)
 
-func (e *snapshotCommandError) Error() string {
-	if exitErr, ok := errors.AsType[*exec.ExitError](e.cause); ok {
-		return fmt.Sprintf("failed running bicep snapshot (exit code %d)", exitErr.ExitCode)
+func safeSnapshotError(result exec.RunResult, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.Canceled) {
+			return context.Canceled
+		}
+		return context.DeadlineExceeded
 	}
-	return "failed running bicep snapshot"
-}
 
-func (e *snapshotCommandError) Unwrap() error { return e.cause }
+	message := "failed running bicep snapshot"
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		message += fmt.Sprintf(" (exit code %d)", exitErr.ExitCode)
+	} else if result.ExitCode > 0 {
+		message += fmt.Sprintf(" (exit code %d)", result.ExitCode)
+	}
+	var codes []string
+	seen := make(map[string]bool)
+	for _, match := range snapshotDiagnosticPattern.FindAllStringSubmatch(result.Stderr, 12) {
+		if !seen[match[1]] {
+			codes = append(codes, match[1])
+			seen[match[1]] = true
+		}
+	}
+	if len(codes) > 0 {
+		message += "; compiler diagnostics: " + strings.Join(codes, ", ")
+	}
+	return errors.New(message)
+}
 
 func (cli *Cli) runCommand(ctx context.Context, env []string, args ...string) (exec.RunResult, error) {
 	runArgs := exec.NewRunArgs(cli.path, args...)

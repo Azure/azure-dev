@@ -378,18 +378,13 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 func TestSnapshotOptionsBuilder(t *testing.T) {
 	t.Parallel()
 
-	inputEnv := []string{"CUSTOM_SITE_NAME=login-demo"}
 	opts := NewSnapshotOptions().
 		WithMode("validate").
 		WithTenantID("tid").
 		WithSubscriptionID("sid").
 		WithResourceGroup("rg").
 		WithLocation("eastus2").
-		WithDeploymentName("dep").
-		WithEnv(inputEnv)
-
-	// Mutating the caller slice should not affect SnapshotOptions.
-	inputEnv[0] = "MUTATED=1"
+		WithDeploymentName("dep")
 
 	require.Equal(t, "validate", opts.Mode)
 	require.Equal(t, "tid", opts.TenantID)
@@ -397,7 +392,6 @@ func TestSnapshotOptionsBuilder(t *testing.T) {
 	require.Equal(t, "rg", opts.ResourceGroup)
 	require.Equal(t, "eastus2", opts.Location)
 	require.Equal(t, "dep", opts.DeploymentName)
-	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo"}, opts.Env)
 
 	// NewSnapshotOptions returns zero value.
 	zero := NewSnapshotOptions()
@@ -434,13 +428,12 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 		WithSubscriptionID("sid").
 		WithResourceGroup("rg").
 		WithLocation("eastus").
-		WithDeploymentName("dep").
-		WithEnv([]string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"})
+		WithDeploymentName("dep")
 
 	data, err := cli.Snapshot(t.Context(), paramFile, opts)
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
-	require.Equal(t, []string{"CUSTOM_SITE_NAME=login-demo", "AZURE_PRINCIPAL_ID=principal-123"}, capturedEnv)
+	require.Nil(t, capturedEnv)
 	require.NotNil(t, capturedDebugLogging)
 	require.False(t, *capturedDebugLogging, "environment values must not reach debug logs")
 
@@ -507,7 +500,7 @@ func TestSnapshot_CommandFails(t *testing.T) {
 	require.Contains(t, err.Error(), "failed running bicep snapshot")
 }
 
-func TestSnapshot_CommandFailureWithEnvDoesNotExposeDiagnostics(t *testing.T) {
+func TestSnapshot_CommandFailureKeepsOnlyDiagnosticCodes(t *testing.T) {
 	writeFakeBicep(t)
 	paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
 	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
@@ -517,13 +510,38 @@ func TestSnapshot_CommandFailureWithEnvDoesNotExposeDiagnostics(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		return exec.NewRunResult(1, "sensitive-value", "sensitive-value"), failure
+		return exec.NewRunResult(1, "sensitive-value", "main.bicepparam(2,5) : Error BCP057: sensitive-value"), failure
 	})
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
-	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithEnv([]string{"SECRET=sensitive-value"}))
-	require.ErrorIs(t, err, failure)
-	require.EqualError(t, err, "failed running bicep snapshot")
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
+	require.NotErrorIs(t, err, failure)
+	require.EqualError(t, err, "failed running bicep snapshot (exit code 1); compiler diagnostics: BCP057")
+}
+
+func TestSnapshot_PreservesBaseline(t *testing.T) {
+	writeFakeBicep(t)
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+	snapshotFile := filepath.Join(dir, "main.snapshot.json")
+	require.NoError(t, os.WriteFile(snapshotFile, []byte("baseline"), 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	mockContext.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
+		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		require.Equal(t, []string{"snapshot", paramFile, "--mode", "validate"}, args.Args)
+		return exec.NewRunResult(0, "", ""), nil
+	})
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
+	require.ErrorContains(t, err, "unused output path")
+	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithMode("validate"))
+	require.NoError(t, err)
+	require.Equal(t, "baseline", string(data))
+	require.FileExists(t, snapshotFile)
 }
 
 func TestSnapshot_MissingSnapshotFile(t *testing.T) {

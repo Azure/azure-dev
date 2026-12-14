@@ -100,15 +100,18 @@ func deployModesFromEnv() []string {
 
 // runner holds the per-mode state for one golden-path run.
 type runner struct {
-	t          *testing.T
-	mode       string
-	testDir    string
-	agentName  string
-	env        []string
-	projectDir string
-	subID      string
-	envName    string
-	c          *console
+	t                  *testing.T
+	mode               string
+	testDir            string
+	configDir          string
+	agentName          string
+	model              string
+	forceCreateProject bool
+	env                []string
+	projectDir         string
+	subID              string
+	envName            string
+	c                  *console
 }
 
 // newRunner prepares an isolated working directory, a private AZD_CONFIG_DIR
@@ -152,6 +155,7 @@ func newRunner(t *testing.T, mode string) *runner {
 		t:         t,
 		mode:      mode,
 		testDir:   testDir,
+		configDir: configDir,
 		agentName: fmt.Sprintf("e2e-%s-%s", mode, shortHash(mode)),
 		env:       env,
 	}
@@ -528,7 +532,7 @@ func (r *runner) dispatchPrompt(screen, prompt string) error {
 
 	// Model select — "Select a model" (promptForAlternativeModel etc.).
 	case has("select a model"):
-		r.selectByText(screen, "gpt-4o-mini")
+		r.selectByText(screen, r.selectedModel())
 
 	// Deployment version / SKU / capacity — azd-core's PromptAiDeployment renders
 	// these exact picker messages; accept defaults. Match the full message rather
@@ -1075,7 +1079,15 @@ func currentSelectionHas(screen, target string) bool {
 
 // createProject reports whether the run should create a fresh Foundry project.
 func (r *runner) createProject() bool {
-	return envTrue("E2E_CREATE_PROJECT")
+	return r.forceCreateProject || envTrue("E2E_CREATE_PROJECT")
+}
+
+// selectedModel returns the model to select in interactive init pickers.
+func (r *runner) selectedModel() string {
+	if r.model != "" {
+		return r.model
+	}
+	return "gpt-4o-mini"
 }
 
 // findProjectDir returns the first immediate subdirectory of testDir that

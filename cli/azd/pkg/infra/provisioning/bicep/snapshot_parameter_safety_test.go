@@ -72,6 +72,8 @@ func TestSnapshotParameterSafety(t *testing.T) {
 
 func TestSnapshotNestedSecureParameters(t *testing.T) {
 	t.Parallel()
+	const emptyListType = `{"type":"array","items":{"type":"secureString"}}`
+	const objectWithList = `"type":"secureObject","properties":{"secureList":` + emptyListType + `}`
 	const root = `{"parameters":{"parent":{"type":"secureString"}},"resources":%s}`
 	const deployment = `{"type":"Microsoft.Resources/deployments","properties":{
         "template":{"parameters":{"child":%s},"resources":%s},"parameters":%s}}`
@@ -84,6 +86,11 @@ func TestSnapshotNestedSecureParameters(t *testing.T) {
 			{"parent secure parameter", `{"type":"secureString"}`,
 				`{"child":{"value":"[parameters('parent')]"}}`, false},
 			{"non-secret empty defaults", `{"type":"secureObject","defaultValue":{}}`, `{}`, false},
+			{"empty child list", emptyListType, `{"child":{"value":[]}}`, false},
+			{"object with empty child list", `{` + objectWithList + `}`,
+				`{"child":{"value":{"secureList":[]}}}`, false},
+			{"default object with empty child list", `{` + objectWithList + `,"defaultValue":{"secureList":[]}}`,
+				`{}`, false},
 			{"literal default", `{"type":"secureString","defaultValue":"synthetic"}`, `{}`, true},
 			{"literal binding", `{"type":"secureString"}`, `{"child":{"value":"synthetic"}}`, true},
 		} {

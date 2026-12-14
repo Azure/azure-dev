@@ -26,7 +26,8 @@ func ValidateSettingName(name string) error {
 		return nil
 	default:
 		return invalid("unsupported_setting",
-			"Supported setting names are CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION, and CU_ON_EXISTS (case-sensitive).")
+			"Supported setting names are CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION, "+
+				"and CU_ON_EXISTS (case-sensitive).")
 	}
 }
 

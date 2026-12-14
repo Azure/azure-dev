@@ -27,6 +27,18 @@ overrides:
   - filename: "README.md"
     words:
       - projectless
+  - filename: "docs/usage.md"
+    words:
+      - versionid
+  - filename: "internal/analysis/url_index.go"
+    words:
+      - saoid
+      - scid
+      - skdutid
+      - skoid
+      - sktid
+      - suoid
+      - versionid
   - filename: "cu-rest-client/polling.go"
     words:
       - notstarted

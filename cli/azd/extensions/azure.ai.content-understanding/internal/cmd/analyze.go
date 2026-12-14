@@ -96,8 +96,10 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 	flags.StringVar(&options.output.File, "output-file", "", "Save one result to this file")
 	flags.StringVarP(&options.output.Directory, "output-dir", "d", "", "Save source-relative result files in this directory")
 	flags.StringVar(&options.output.Existing, "on-existing", "",
-		"Existing results: error, skip, reuse, reanalyze (default: CU_ON_EXISTS from process > azd environment > user config > error)")
-	flags.StringVar(&options.output.ResultFile, "result-json-file", "", "Save or reuse complete result JSON at this exact path")
+		"Existing results: error, skip, reuse, reanalyze "+
+			"(default: CU_ON_EXISTS from process > azd environment > user config > error)")
+	flags.StringVar(&options.output.ResultFile, "result-json-file", "",
+		"Save or reuse complete result JSON at this exact path")
 	flags.StringVar(&options.output.ResultDirectory, "result-json-dir", "", "Directory for complete result JSON")
 	flags.BoolVar(&options.output.NoResult, "no-result-json", false, "Do not save or read complete result JSON")
 	flags.BoolVarP(&options.reuse, "reuse", "u", false, "Reuse a saved result (same as --on-existing reuse)")
@@ -150,7 +152,8 @@ func runAnalyzeCommand(
 		return commandError("invalid_concurrency", "--concurrency must be between 1 and 32.", "Use -j 1 through -j 32.")
 	}
 	for _, name := range []string{
-		"file", "source", "url", "analyzer", "output-file", "output-dir", "report-file", "result-json-file", "result-json-dir",
+		"file", "source", "url", "analyzer",
+		"output-file", "output-dir", "report-file", "result-json-file", "result-json-dir",
 	} {
 		if cmd.Flags().Changed(name) && cmd.Flags().Lookup(name).Value.String() == "" {
 			return commandError("empty_analyze_option",

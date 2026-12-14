@@ -186,7 +186,8 @@ func (i urlIndex) load() (urlIndexState, []byte, error) {
 		return urlIndexState{Schema: urlIndexSchema, Entries: map[string]urlEntry{}}, nil, nil
 	}
 	if indexErr != nil || keyErr != nil {
-		return urlIndexState{}, nil, fmt.Errorf("URL index and key must both be accessible: %w", errors.Join(indexErr, keyErr))
+		return urlIndexState{}, nil, fmt.Errorf("URL index and key must both be accessible: %w",
+			errors.Join(indexErr, keyErr))
 	}
 	key, err := hex.DecodeString(string(keyText))
 	if err != nil || len(key) != sha256.Size {
@@ -195,7 +196,7 @@ func (i urlIndex) load() (urlIndexState, []byte, error) {
 	var state urlIndexState
 	if err := json.Unmarshal(index, &state); err != nil || state.Schema != urlIndexSchema ||
 		state.Entries == nil || state.KeyID != resultDigest(key) {
-		return urlIndexState{}, nil, errors.New("invalid URL index or nonmatching key")
+		return urlIndexState{}, nil, errors.New("invalid URL index or mismatched key")
 	}
 	for id, entry := range state.Entries {
 		if !validDigest(id) || !filepath.IsAbs(entry.Path) || !filepath.IsLocal(entry.Name) ||
@@ -366,7 +367,8 @@ func (i urlIndex) claim(ctx context.Context, source urlSource, scope string, des
 			for _, other := range state.Entries {
 				if pathsOverlap(pathKey(other.Path, dir), pathKey(desired.Path, dir)) ||
 					sameExistingFile(other.Path, desired.Path) {
-					return fmt.Errorf("destination %q was reserved by another URL; retry with a different destination", desired.Path)
+					return fmt.Errorf("destination %q was reserved by another URL; retry with a different destination",
+						desired.Path)
 				}
 			}
 			exists, err := localio.Check(desired.Path)
@@ -374,7 +376,8 @@ func (i urlIndex) claim(ctx context.Context, source urlSource, scope string, des
 				return err
 			}
 			if exists {
-				return fmt.Errorf("destination %q is already occupied; move the file or choose another destination", desired.Path)
+				return fmt.Errorf("destination %q is already occupied; move the file or choose another destination",
+					desired.Path)
 			}
 			entry = desired
 			state.Entries[id] = entry

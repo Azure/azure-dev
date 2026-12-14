@@ -38,14 +38,16 @@ type remoteTarget struct {
 // PlanResults determines all intended destinations without writing files or creating index state.
 func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Plan, error) {
 	if options.File != "" && (len(inputs) != 1 || options.Directory != "") {
-		return Plan{}, invalid("invalid_output_file", "--output-file requires one input and cannot be combined with --output-dir.")
+		return Plan{}, invalid("invalid_output_file",
+			"--output-file requires one input and cannot be combined with --output-dir.")
 	}
 	if options.ResultFile != "" && (len(inputs) != 1 || options.ResultDirectory != "") {
 		return Plan{}, invalid("invalid_result_json_file",
 			"--result-json-file requires one input and cannot be combined with --result-json-dir.")
 	}
 	if options.NoResult && (options.Existing == "reuse" || options.ResultFile != "" || options.ResultDirectory != "") {
-		return Plan{}, invalid("conflicting_analyze_options", "--no-result-json cannot be used with reuse or result destinations.")
+		return Plan{}, invalid("conflicting_analyze_options",
+			"--no-result-json cannot be used with reuse or result destinations.")
 	}
 	wd, err := os.Getwd()
 	if err != nil {
@@ -95,7 +97,8 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			target.err = invalid("missing_output_directory", "Multiple inputs containing a URL require --output-dir.")
 		}
 		if !filepath.IsLocal(relative) {
-			target.err = invalid("invalid_relative_output", "Source-relative result paths must stay within the output directory.")
+			target.err = invalid("invalid_relative_output",
+				"Source-relative result paths must stay within the output directory.")
 			continue
 		}
 		if options.NoResult {

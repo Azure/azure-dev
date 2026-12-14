@@ -139,7 +139,7 @@ func layoutLine(line string, width int) (rows, col int) {
 	for len(line) > 0 {
 		var cluster string
 		// uniseg treats East Asian ambiguous characters such as "─" as narrow, matching how
-		// most terminals draw them. Over-counting rows would erase scrollback above the table.
+		// most terminals draw them. Over-counting rows would erase output above the table.
 		var w int
 		cluster, line, w, state = uniseg.FirstGraphemeClusterInString(line, state)
 		if cluster == "\n" || cluster == "\r\n" {

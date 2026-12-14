@@ -43,7 +43,7 @@ Separating Phase 2 lets us deliver cleanup quickly for the primary `azd ai agent
 
 | Scenario | `azd down` behavior |
 | --- | --- |
-| **Deleting a new Foundry project created by `azd`** | After the user confirms teardown once (or passes `--force`), `azd` asks Foundry to delete the agents in the project being removed before deleting the Azure resources. Covers hosted, prompt, voice, and workflow agents, including older deployments created before this update. |
+| **Deleting a new Foundry project created by `azd`** | After the user confirms teardown once (or passes `--force`; `--purge` alone still prompts first), `azd` asks Foundry to delete the agents in the project being removed before deleting the Azure resources. Deleting an agent removes all its versions and ends active sessions, since the entire project is being deleted anyway. Covers hosted, prompt, voice, and workflow agents, including older deployments created before this update. |
 | **Reusing an existing Foundry project** | `azd down` keeps the existing project intact and does **not** automatically delete any agents or identities inside it. Prints a clear reminder with the manual cleanup command: `azd ai agent delete <name> --force`. |
 | **Shared resource group** | When the resource group is not exclusively owned by `azd`, agent cleanup is limited to the Foundry project associated with the current environment so unrelated projects in the same resource group are not touched. |
 | **User cancels, runs non-interactively without `--force`, or tears down an unrelated layer (`azd down <other-layer>`)** | Leave all agents and identities untouched. |
@@ -56,13 +56,6 @@ Phase 1 also includes two related user-facing improvements:
 
 - **Post-teardown cleanup restored:** Completing `azd down` cleans up associated items such as Teams Activity Bots, local agent session state, and stale local identity records for the deleted project.
 - **Cleaner manual delete and future reused-project support:** `azd ai agent delete` also clears saved local Entra identity records, and new deployments begin recording whether this environment originally created the agent so opt-in cleanup for reused projects can be considered in the future.
-
-## Key product rules and trade-offs
-
-- **Single confirmation and cancel safety:** Users confirm `azd down` once. Agents are never deleted before confirmation succeeds (or `--force` is passed), so canceling or interrupting leaves all live agents intact. Passing `--purge` without `--force` still prompts for confirmation first.
-- **Active sessions and multiple versions:** Deleting an agent removes all its versions and ends active sessions. Because `azd down` is about to delete the entire Foundry project anyway, `azd` proceeds rather than leaving orphaned Entra identities behind.
-- **Teardown is never blocked:** If agent cleanup is skipped or fails, `azd` always continues deleting the Azure infrastructure so customers can reliably stop Azure billing.
-- **Reused projects stay safe by default:** In Phase 1, `azd down` never automatically removes agents from a Foundry project it is preserving, avoiding accidental deletion of shared or pre-existing agents.
 
 ## What remains outside `azd` (platform limitations)
 

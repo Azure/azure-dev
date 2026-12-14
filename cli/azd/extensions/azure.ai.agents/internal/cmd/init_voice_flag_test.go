@@ -268,10 +268,16 @@ func TestImageProtocolsFailBeforeHostOrFilesystemAccess(t *testing.T) {
 
 func TestVoiceServiceLayoutAnchorsUnderProjectRoot(t *testing.T) {
 	t.Parallel()
-	cwd := filepath.Join(t.TempDir(), "nested", "work")
+	projectRoot := t.TempDir()
+	cwd := filepath.Join(projectRoot, "nested", "work")
+	require.NoError(t, os.MkdirAll(cwd, 0o700))
 
-	sourceDir := voiceServiceLayout(cwd, "voice-agent")
+	sourceDir, err := voiceServiceLayout(cwd, cwd, "voice-agent")
+	require.NoError(t, err)
 	require.Equal(t, filepath.Join(cwd, "src", "voice-agent"), sourceDir)
+
+	_, err = voiceServiceLayout(projectRoot, cwd, "voice-agent")
+	require.ErrorContains(t, err, "outside the resolved azd project")
 }
 
 func TestNormalizeVoiceServiceDirectory(t *testing.T) {

@@ -140,101 +140,6 @@ func TestSanitizeAgentName(t *testing.T) {
 	}
 }
 
-func TestExtractSubscriptionId(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		resourceId string
-		expected   string
-	}{
-		{
-			name:       "standard resource id",
-			resourceId: "/subscriptions/12345-abcde/resourceGroups/myRg/providers/Microsoft.CognitiveServices/accounts/myAccount",
-			expected:   "12345-abcde",
-		},
-		{
-			name:       "project resource id",
-			resourceId: "/subscriptions/sub-id-123/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acct/projects/proj",
-			expected:   "sub-id-123",
-		},
-		{
-			name:       "case insensitive subscriptions",
-			resourceId: "/Subscriptions/CASE-ID/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acct",
-			expected:   "CASE-ID",
-		},
-		{
-			name:       "empty string",
-			resourceId: "",
-			expected:   "",
-		},
-		{
-			name:       "no subscriptions segment",
-			resourceId: "/resourceGroups/myRg/providers/Microsoft.CognitiveServices/accounts/myAccount",
-			expected:   "",
-		},
-		{
-			name:       "subscriptions at end with no value",
-			resourceId: "/subscriptions",
-			expected:   "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractSubscriptionId(tt.resourceId)
-			if result != tt.expected {
-				t.Errorf("extractSubscriptionId(%q) = %q, want %q", tt.resourceId, result, tt.expected)
-			}
-		})
-	}
-}
-
-func TestExtractResourceGroup(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		resourceId string
-		expected   string
-	}{
-		{
-			name:       "standard resource id",
-			resourceId: "/subscriptions/sub-123/resourceGroups/myResourceGroup/providers/Microsoft.CognitiveServices/accounts/myAccount",
-			expected:   "myResourceGroup",
-		},
-		{
-			name:       "case insensitive resourceGroups",
-			resourceId: "/subscriptions/sub-123/ResourceGroups/MyRG/providers/Microsoft.CognitiveServices/accounts/acct",
-			expected:   "MyRG",
-		},
-		{
-			name:       "empty string",
-			resourceId: "",
-			expected:   "",
-		},
-		{
-			name:       "no resourceGroups segment",
-			resourceId: "/subscriptions/sub-123/providers/Microsoft.CognitiveServices/accounts/acct",
-			expected:   "",
-		},
-		{
-			name:       "resourceGroups at end with no value",
-			resourceId: "/subscriptions/sub-123/resourceGroups",
-			expected:   "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractResourceGroup(tt.resourceId)
-			if result != tt.expected {
-				t.Errorf("extractResourceGroup(%q) = %q, want %q", tt.resourceId, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestWriteAgentIgnoreToSrcDir(t *testing.T) {
 	t.Parallel()
 
@@ -292,6 +197,36 @@ func TestInitFromCodeAddToProjectRejectsUnqualifiedImage(t *testing.T) {
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	require.Empty(t, server.added)
+}
+
+func TestInitFromCodeAddToProjectRebasesDotRelativeToProjectRoot(t *testing.T) {
+	projectRoot := resolvedTempDir(t)
+	cwd := filepath.Join(projectRoot, "src", "chat")
+	require.NoError(t, os.MkdirAll(cwd, 0o700))
+	t.Chdir(cwd)
+
+	server := &recordingProjectServer{}
+	client := newProjectRecorderClient(t, server)
+	action := &InitFromCodeAction{
+		azdClient:     client,
+		projectConfig: &azdext.ProjectConfig{Path: projectRoot},
+		environment:   &azdext.Environment{Name: "dev"},
+		flags:         &initFlags{noPrompt: true},
+	}
+	definition := &agent_yaml.ContainerAgent{
+		AgentDefinition: agent_yaml.AgentDefinition{
+			Kind: agent_yaml.AgentKindHosted,
+			Name: "chat-agent",
+		},
+	}
+
+	err := action.addToProject(t.Context(), ".", definition, true)
+	require.NoError(t, err)
+
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	require.Len(t, server.added, 1)
+	require.Equal(t, "src/chat", server.added[0].GetRelativePath())
 }
 
 func TestCreateDefinitionFromLocalAgent_NoPromptMissingAzureContextDefers(t *testing.T) {

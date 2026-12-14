@@ -185,12 +185,6 @@ func (cache *agentRegionsCache) runRegionsFetch(ctx context.Context, fetch *regi
 	close(fetch.done)
 }
 
-// parseEmbeddedHostedAgentRegions decodes the embedded build-time manifest used
-// as a fallback when the live fetch fails.
-func parseEmbeddedHostedAgentRegions() ([]string, error) {
-	return parseAgentRegionsManifest(embeddedHostedAgentRegionsJSON)
-}
-
 func parseAgentRegionsManifest(data []byte) ([]string, error) {
 	return parseAgentRegions(data, false)
 }
@@ -235,10 +229,6 @@ func supportedModelLocations(ctx context.Context, modelLocations []string) ([]st
 	}
 
 	return result, nil
-}
-
-func fetchAgentRegionsFromURL(ctx context.Context, httpClient *http.Client, url string) ([]string, error) {
-	return fetchAgentRegionsManifest(ctx, httpClient, url, false)
 }
 
 func fetchAgentRegionsManifest(ctx context.Context, httpClient *http.Client, url string, allowEmpty bool) ([]string, error) {

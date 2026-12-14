@@ -235,22 +235,7 @@ func (a *InitFromCodeAction) ensureProject(ctx context.Context) (*azdext.Project
 
 		fmt.Println("Let's get your project initialized.")
 
-		// Derive an environment name when the user didn't pass --environment.
-		// from-code runs in the user's existing code directory, so the
-		// default uses the cwd basename.
-		envName := a.flags.env
-		if envName == "" {
-			cwd, cwdErr := os.Getwd()
-			base := "agent"
-			if cwdErr == nil {
-				base = filepath.Base(cwd)
-			}
-			base = sanitizeAgentName(base)
-			if len(base) > 59 {
-				base = strings.TrimRight(base[:59], "-")
-			}
-			envName = base + "-dev"
-		}
+		envName := deriveEnvName(a.flags, ".")
 
 		// Scaffold a minimal project locally via azd-core. Runs in cwd
 		// (no -C) since from-code starts inside the user's existing code
@@ -814,6 +799,14 @@ func (a *InitFromCodeAction) addToProject(
 	agentServiceName := strings.ReplaceAll(agentName, " ", "")
 	if a.serviceNameOverride != "" {
 		agentServiceName = a.serviceNameOverride
+	}
+	// Resolve "." relative to an explicitly selected project root if needed.
+	if targetDir == "." {
+		if cwd, err := os.Getwd(); err == nil && a.projectConfig != nil && a.projectConfig.Path != "" {
+			if relPath, err := filepath.Rel(a.projectConfig.Path, cwd); err == nil && relPath != "." {
+				targetDir = filepath.ToSlash(relPath)
+			}
+		}
 	}
 
 	var agentConfig = project.ServiceTargetAgentConfig{}

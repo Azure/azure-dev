@@ -79,18 +79,24 @@ func TestValidateManagedNoPromptInputs(t *testing.T) {
 }
 
 func TestPromptProjectLayoutUsesCurrentProject(t *testing.T) {
-	cwd := filepath.Join(t.TempDir(), "nested")
+	projectRoot := t.TempDir()
+	cwd := filepath.Join(projectRoot, "nested")
 	require.NoError(t, os.MkdirAll(cwd, 0o750))
 
-	existing, target, rel, source := promptProjectLayout(
-		&azdext.ProjectConfig{Path: cwd}, "assistant",
+	existing, target, rel, source, err := promptProjectLayout(
+		&azdext.ProjectConfig{Path: cwd}, cwd, "assistant",
 	)
+	require.NoError(t, err)
 	require.True(t, existing)
 	require.Equal(t, ".", target)
 	require.Equal(t, "assistant", rel)
 	require.Equal(t, filepath.Join(cwd, "assistant"), source)
 
-	existing, target, rel, source = promptProjectLayout(nil, "assistant")
+	_, _, _, _, err = promptProjectLayout(&azdext.ProjectConfig{Path: projectRoot}, cwd, "assistant")
+	require.ErrorContains(t, err, "outside the resolved azd project")
+
+	existing, target, rel, source, err = promptProjectLayout(nil, cwd, "assistant")
+	require.NoError(t, err)
 	require.False(t, existing)
 	require.Equal(t, "assistant", target)
 	require.Equal(t, ".", rel)

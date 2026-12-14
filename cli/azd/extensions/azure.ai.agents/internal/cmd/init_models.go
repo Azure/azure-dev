@@ -503,14 +503,6 @@ func (a *modelSelector) resolveOrPromptModelDeployment(
 	}
 }
 
-func (a *modelSelector) promptAiDeploymentWithFallback(
-	ctx context.Context,
-	modelName string,
-	location string,
-) (*azdext.PromptAiDeploymentResponse, error) {
-	return a.promptAiDeploymentWithAllowedSkus(ctx, modelName, location, nil)
-}
-
 type fallbackPromptResolution struct {
 	clampedCandidate *azdext.AiModelDeployment
 	scopeCandidate   bool
@@ -1184,22 +1176,4 @@ func (a *modelSelector) promptForModelLocationMismatch(
 
 		return selectedModel, currentLocation, nil
 	}
-}
-
-// envValueSetter writes a single key-value pair to the azd environment.
-type envValueSetter func(ctx context.Context, key, value string) error
-
-// persistFirstDeploymentName persists the first deployment's name as
-// AZURE_AI_MODEL_DEPLOYMENT_NAME so templates and agent code can reference it.
-// It is a no-op when the deployments slice is empty.
-func persistFirstDeploymentName(
-	ctx context.Context,
-	setEnv envValueSetter,
-	deployments []project.Deployment,
-) error {
-	if len(deployments) == 0 {
-		return nil
-	}
-
-	return setEnv(ctx, "AZURE_AI_MODEL_DEPLOYMENT_NAME", deployments[0].Name)
 }

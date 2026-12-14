@@ -958,7 +958,6 @@ func (p *BicepProvider) Deploy(ctx context.Context) (*provisioning.DeployResult,
 		valCtx, canceled, validationErr = p.validateProvision(
 			ctx,
 			deployment,
-			p.path,
 			planned.RawArmTemplate,
 			planned.Parameters,
 			deploymentTags,
@@ -2461,8 +2460,6 @@ type compileBicepResult struct {
 	Template       azure.ArmTemplate
 	// Parameters are populated either by compiling a .bicepparam (automatically) or by azd after compiling a .bicep file.
 	Parameters azure.ArmParameters
-	// BicepparamEnv is the environment passed to build-params during compilation.
-	BicepparamEnv []string
 }
 
 // compileBicep compiles the bicep module at the given path and returns the compiled ARM template and parameters.
@@ -2474,14 +2471,12 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 
 	var compiled string
 	var parameters azure.ArmParameters
-	var bicepparamEnv []string
 
 	if p.mode == bicepparamMode {
 		azdEnv, err := p.bicepparamEnv(ctx)
 		if err != nil {
 			return nil, err
 		}
-		bicepparamEnv = slices.Clone(azdEnv)
 		compiledResult, err := p.bicepCli.BuildBicepParam(ctx, p.path, azdEnv)
 		if err != nil {
 			return nil, fmt.Errorf("failed to compile bicepparam template: %w", err)
@@ -2570,7 +2565,6 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 		RawArmTemplate: rawTemplate,
 		Template:       template,
 		Parameters:     parameters,
-		BicepparamEnv:  bicepparamEnv,
 	}
 
 	return p.compileBicepMemoryCache, nil
@@ -2680,7 +2674,6 @@ func resolveProvisionValidationGates(userConfig config.Config) (skipValidation b
 func (p *BicepProvider) validateProvision(
 	ctx context.Context,
 	target infra.Deployment,
-	modulePath string,
 	armTemplate azure.RawArmTemplate,
 	armParameters azure.ArmParameters,
 	tags map[string]*string,
@@ -2690,7 +2683,7 @@ func (p *BicepProvider) validateProvision(
 ) (valCtx *validationContext, canceled bool, err error) {
 	// Local (client-side) provision validation, traced under the validation.provision event.
 	valCtx, canceled, err = p.traceLocalProvisionValidation(
-		ctx, target, modulePath, armTemplate, armParameters, skipLocalValidation)
+		ctx, target, armTemplate, armParameters, skipLocalValidation)
 	if err != nil || canceled {
 		return valCtx, canceled, err
 	}
@@ -2706,7 +2699,7 @@ func (p *BicepProvider) validateProvision(
 }
 
 // bicepparamEnv builds the environment variable slice passed to Bicep CLI invocations that
-// evaluate a .bicepparam file (`bicep build-params`, `bicep snapshot`), injecting
+// compile a .bicepparam file, injecting
 // AZURE_PRINCIPAL_ID when it is not already set in the azd environment.
 func (p *BicepProvider) bicepparamEnv(ctx context.Context) ([]string, error) {
 	if p.env == nil {
@@ -2733,7 +2726,6 @@ func (p *BicepProvider) bicepparamEnv(ctx context.Context) ([]string, error) {
 func (p *BicepProvider) traceLocalProvisionValidation(
 	ctx context.Context,
 	target infra.Deployment,
-	modulePath string,
 	armTemplate azure.RawArmTemplate,
 	armParameters azure.ArmParameters,
 	skipLocalValidation bool,
@@ -2759,7 +2751,7 @@ func (p *BicepProvider) traceLocalProvisionValidation(
 		return nil, false, nil
 	}
 
-	return p.runLocalProvisionValidation(ctx, span, target, modulePath, armTemplate, armParameters)
+	return p.runLocalProvisionValidation(ctx, span, target, armTemplate, armParameters)
 }
 
 // runLocalProvisionValidation executes azd's local (client-side) provision validation
@@ -2770,7 +2762,6 @@ func (p *BicepProvider) runLocalProvisionValidation(
 	ctx context.Context,
 	span tracing.Span,
 	target infra.Deployment,
-	modulePath string,
 	armTemplate azure.RawArmTemplate,
 	armParameters azure.ArmParameters,
 ) (valCtx *validationContext, canceled bool, err error) {
@@ -2782,13 +2773,7 @@ func (p *BicepProvider) runLocalProvisionValidation(
 	if envLocation == "" {
 		envLocation = strings.ToLower(p.env.GetLocation())
 	}
-	var snapshotEnv []string
-	if filepath.Ext(modulePath) == ".bicepparam" && p.compileBicepMemoryCache != nil {
-		snapshotEnv = slices.Clone(p.compileBicepMemoryCache.BicepparamEnv)
-	}
-
-	validator := newProvisionValidator(
-		modulePath, p.bicepCli, target, envLocation, snapshotEnv)
+	validator := newProvisionValidator(p.bicepCli, target, envLocation)
 
 	// Register the role assignment permission check so it runs as part of the
 	// validation pipeline. The check inspects whether the template contains

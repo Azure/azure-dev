@@ -972,30 +972,23 @@ does not lose the signal.
 #### Foundry telemetry reporter
 
 Microsoft Foundry extensions should use the shared reporter from
-`pkg/foundry/telemetry` instead of repeating generated-client error handling in
-each independently released extension:
+`cli/shared/foundry/telemetry` with an azd gRPC adapter in their own
+`internal/telemetry` package:
 
 ```go
-import "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
-
-reporter := telemetry.NewReporter(client.Telemetry(), nil)
-reporter.Report(ctx, telemetry.Event{
-    Name: "deploy.completed",
-    Attributes: map[string]string{
-        "deploy.mode": "container",
-    },
-})
+reporter := extensionTelemetry.NewReporter(client.Telemetry())
+reporter.Report(ctx, extensionTelemetry.DeployCompleted(mode))
 ```
 
-The reporter applies a one-second timeout, never retries, and never returns an
-error to product code. Rejected reports, unavailable hosts, and transport
-failures cannot change command behavior. Debug diagnostics contain only the
-event name and gRPC status code, never attribute values or raw transport error
-details.
+Here `extensionTelemetry` is the extension's local adapter and event-builder
+package. The shared reporter applies a one-second default timeout, never
+retries, and never returns an error to product code. The adapter owns the gRPC
+request and response handling and logs only the event name and status code on
+RPC failure. It must not log attribute values or raw transport error details.
 
-The shared reporter owns transport behavior only. Event names, attribute keys,
-and bounded values remain owned and reviewed by each Foundry extension. Use
-`telemetry.Options` to provide a shorter timeout or an `azdext.Logger` in tests.
+Event names, attribute keys, and bounded values remain owned and reviewed by
+each Foundry extension. See [Extension telemetry](extension-telemetry.md#reporting-an-event)
+for the reporting and governance rules.
 
 ### ConfigHelper
 

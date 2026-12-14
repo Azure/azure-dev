@@ -6,7 +6,7 @@ package cmd
 import (
 	"context"
 
-	"google.golang.org/grpc/status"
+	"azureaidataset/internal/telemetry"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
@@ -25,24 +25,5 @@ func reportUsage(ctx context.Context, event foundryTelemetry.Event) {
 	}
 	defer azdClient.Close()
 
-	client := azdClient.Telemetry()
-	if client == nil {
-		return
-	}
-	logger := azdext.NewLogger("foundry.telemetry")
-	reporter := foundryTelemetry.NewReporter(func(ctx context.Context, event foundryTelemetry.Event) error {
-		response, err := client.ReportUsage(ctx, &azdext.ReportUsageRequest{
-			EventName:  event.Name,
-			Attributes: event.Attributes,
-		})
-		if err != nil {
-			logger.Debug("telemetry event was not reported", "event", event.Name, "code", status.Code(err).String())
-			return err
-		}
-		if response == nil {
-			logger.Debug("telemetry event returned an empty response", "event", event.Name)
-		}
-		return nil
-	}, nil)
-	reporter.Report(ctx, event)
+	telemetry.NewReporter(azdClient.Telemetry()).Report(ctx, event)
 }

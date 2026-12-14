@@ -18,7 +18,10 @@ func NewReporter(client azdext.TelemetryServiceClient) foundryTelemetry.Reporter
 	if client == nil {
 		return foundryTelemetry.NewReporter(nil, nil)
 	}
-	logger := azdext.NewLogger("foundry.telemetry")
+	return newReporter(client, azdext.NewLogger("foundry.telemetry"))
+}
+
+func newReporter(client azdext.TelemetryServiceClient, logger *azdext.Logger) foundryTelemetry.Reporter {
 	return foundryTelemetry.NewReporter(func(ctx context.Context, event foundryTelemetry.Event) error {
 		response, err := client.ReportUsage(ctx, &azdext.ReportUsageRequest{
 			EventName:  event.Name,

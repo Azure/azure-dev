@@ -8,7 +8,7 @@ import (
 
 	"azureaiinspector/internal/telemetry"
 
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 )
 
 // ReportUsageFunc records one extension-owned usage event.

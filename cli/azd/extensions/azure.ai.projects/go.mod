@@ -13,7 +13,7 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions/v2 v2.0.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage v1.8.1
 	github.com/azure/azure-dev/cli/azd v1.37.0
-	github.com/azure/azure-dev/cli/shared/foundry v0.2.0
+	github.com/azure/azure-dev/cli/shared/foundry v0.2.1
 	github.com/drone/envsubst v1.0.3 // indirect
 	github.com/fatih/color v1.19.0
 	github.com/google/uuid v1.6.0

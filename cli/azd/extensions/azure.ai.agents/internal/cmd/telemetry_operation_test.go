@@ -23,7 +23,7 @@ import (
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	contracts "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

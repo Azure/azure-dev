@@ -24,7 +24,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
 	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
 	"github.com/google/uuid"
 )
@@ -43,7 +42,7 @@ func (p *FoundryProvisioningProvider) reportAgentHosting(
 		return
 	}
 	if hosting, err := byoHostingParameter(source); err == nil && hosting.Enabled {
-		foundryTelemetry.NewReporter(p.azdClient.Telemetry(), nil).Report(
+		projectTelemetry.NewReporter(p.azdClient.Telemetry()).Report(
 			context.WithoutCancel(ctx),
 			projectTelemetry.AgentHostingSelected(
 				projectTelemetry.AgentHostingModeBYOAKS,

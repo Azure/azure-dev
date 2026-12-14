@@ -4,9 +4,87 @@
 package telemetry
 
 import (
+	"bytes"
+	"context"
 	"maps"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 )
+
+type usageClient struct {
+	response *azdext.ReportUsageResponse
+	err      error
+	requests []*azdext.ReportUsageRequest
+}
+
+func (client *usageClient) ReportUsage(
+	_ context.Context,
+	request *azdext.ReportUsageRequest,
+	_ ...grpc.CallOption,
+) (*azdext.ReportUsageResponse, error) {
+	client.requests = append(client.requests, request)
+	return client.response, client.err
+}
+
+func TestReporterLogsStatusWithoutSensitiveDetails(t *testing.T) {
+	t.Parallel()
+
+	const attributeValue = "synthetic private attribute"
+	const errorDetail = "synthetic private RPC error"
+	event := foundryTelemetry.Event{
+		Name:       "local_client.route.selected",
+		Attributes: map[string]string{"route": attributeValue},
+	}
+	for _, test := range []struct {
+		name     string
+		response *azdext.ReportUsageResponse
+		err      error
+		message  string
+		code     string
+	}{
+		{
+			name:    "RPC failure",
+			err:     status.Error(codes.InvalidArgument, errorDetail),
+			message: "telemetry event was not reported",
+			code:    "code=InvalidArgument",
+		},
+		{name: "empty response", message: "telemetry event returned an empty response"},
+		{name: "not accepted", response: &azdext.ReportUsageResponse{Accepted: false}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var logs bytes.Buffer
+			client := &usageClient{response: test.response, err: test.err}
+			logger := azdext.NewLogger("test", azdext.LoggerOptions{Debug: true, Writer: &logs})
+			newReporter(client, logger).Report(t.Context(), event)
+
+			require.Len(t, client.requests, 1)
+			require.Equal(t, event.Name, client.requests[0].GetEventName())
+			require.Equal(t, event.Attributes, client.requests[0].GetAttributes())
+			output := logs.String()
+			if test.message == "" {
+				require.Empty(t, output)
+				return
+			}
+			require.Contains(t, output, test.message)
+			require.Contains(t, output, event.Name)
+			if test.code != "" {
+				require.Contains(t, output, test.code)
+			} else {
+				require.NotContains(t, output, "code=")
+			}
+			require.NotContains(t, output, attributeValue)
+			require.NotContains(t, output, errorDetail)
+		})
+	}
+}
 
 func TestAgentInvokeSelectedWireContract(t *testing.T) {
 	t.Parallel()

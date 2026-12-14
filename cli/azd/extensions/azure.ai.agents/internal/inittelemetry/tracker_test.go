@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"

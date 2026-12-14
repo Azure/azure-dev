@@ -31,7 +31,7 @@ import (
 	"azureaiagent/internal/telemetry"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -164,7 +164,7 @@ func runRun(ctx context.Context, flags *runFlags, noPrompt bool) error {
 	suppressClient := flags.noInspector || flags.noClient || protocolOnly
 	reportLocalClientRouteSelected(
 		ctx,
-		foundryTelemetry.NewReporter(azdClient.Telemetry(), nil),
+		telemetry.NewReporter(azdClient.Telemetry()),
 		activityProfile,
 		suppressClient,
 	)

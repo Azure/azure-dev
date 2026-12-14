@@ -332,11 +332,11 @@ structured-message API to retain RBAC warnings; `postdeploy` and project
 listeners remain stable.
 
 Extension code reports best-effort usage events through the shared
-`pkg/foundry/telemetry` reporter. Extension-owned event builders remain in
-`internal/telemetry`:
+`cli/shared/foundry/telemetry` reporter. The azd transport adapter and
+extension-owned event builders live in `internal/telemetry`:
 
 ```go
-reporter := foundryTelemetry.NewReporter(azdClient.Telemetry(), nil)
+reporter := extensionTelemetry.NewReporter(azdClient.Telemetry())
 reporter.Report(ctx, extensionTelemetry.LocalClientRouteSelected(route))
 ```
 

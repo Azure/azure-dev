@@ -9,11 +9,12 @@ Requires azd 1.37.0 or later. Deployment preview uses the stable v1 API.
 ## Extension telemetry API
 
 Extension code can report best-effort usage events through the shared
-`pkg/foundry/telemetry` package:
+`cli/shared/foundry/telemetry` package and the azd transport adapter in
+`internal/telemetry`:
 
 ```go
-reporter := telemetry.NewReporter(azdClient.Telemetry(), nil)
-reporter.Report(ctx, telemetry.Event{
+reporter := extensionTelemetry.NewReporter(azdClient.Telemetry())
+reporter.Report(ctx, foundryTelemetry.Event{
   Name: "project.operation.completed",
   Attributes: map[string]string{
     "operation": "provision",

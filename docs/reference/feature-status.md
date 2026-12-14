@@ -7,6 +7,7 @@ Current maturity status of Azure Developer CLI features. See [Feature Stages](..
 | Feature | Stage |
 |---|---|
 | `add` | Beta |
+| [`ai models validate` (extension, canary only)](../../cli/azd/extensions/azure.ai.models/docs/installation-guide.md#53-validate-a-local-managed-compute-model-package-preview) | Preview |
 | `auth` | Stable |
 | `config` | Stable |
 | `deploy` | Stable |

@@ -15,6 +15,11 @@ examples:
     - name: create
       description: Upload and register a custom model.
       usage: azd ai models create --source ./model.safetensors --name my-model --base-model FW-DeepSeek-V3.1
+    - name: validate
+      description: Check a local FullWeight model package for managed compute before uploading weights.
+      usage: >-
+        azd ai models validate --target managed-compute --weight-type FullWeight
+        --base-model "azureml://registries/azureml/models/example/versions/4" --source "./model"
     - name: list
       description: List all custom models.
       usage: azd ai models list

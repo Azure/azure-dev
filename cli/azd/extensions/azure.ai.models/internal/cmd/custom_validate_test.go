@@ -1,0 +1,169 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"azure.ai.models/internal/preflight"
+)
+
+const (
+	labelFixture = "azureml://registries/azureml/models/base/labels/latest"
+	baseFixture  = "azureml://registries/azureml/models/base/versions/4"
+)
+
+type fakeValidationAPI struct {
+	prepared    preflight.PrepareResponse
+	assessed    preflight.AssessResponse
+	prepare     preflight.PrepareRequest
+	payload     preflight.Payload
+	assessCalls int
+}
+
+func (f *fakeValidationAPI) PrepareModelValidation(
+	_ context.Context, request preflight.PrepareRequest,
+) (preflight.PrepareResponse, error) {
+	f.prepare = request
+	return f.prepared, nil
+}
+
+func (f *fakeValidationAPI) AssessModelValidation(
+	_ context.Context, payload preflight.Payload,
+) (preflight.AssessResponse, error) {
+	f.payload = payload
+	f.assessCalls++
+	return f.assessed, nil
+}
+
+func TestValidateJSONOutcomes(t *testing.T) {
+	dir := t.TempDir()
+	pkg, err := preflight.OpenPackage(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pkg.Close()
+	for _, tc := range []struct {
+		status, tokenizer string
+		want              int
+	}{
+		{"validated", "pass", 0},
+		{"validated_with_warnings", "warning", 2},
+		{"mismatch", "fail", 3},
+		{"unverified", "incomplete", 4},
+		{"future_status", "pass", 4},
+		{"validated", "future_check", 4},
+	} {
+		t.Run(tc.status+"/"+tc.tokenizer, func(t *testing.T) {
+			report, err := json.Marshal(map[string]any{
+				"status": tc.status, "resolvedBase": baseFixture, "additionalServerField": true,
+				"checks": map[string]string{
+					"package": "pass", "configuration": "pass", "weightStructure": "pass", "tokenizer": tc.tokenizer,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			api := &fakeValidationAPI{
+				prepared: preflight.PrepareResponse{Ready: new(true), ResolvedBase: baseFixture},
+				assessed: preflight.AssessResponse{Assessed: new(true), Result: report},
+			}
+			var out, progress bytes.Buffer
+			err = runValidation(t.Context(), &out, &progress, api, pkg, validationFlags{
+				target: preflight.Target, weightType: preflight.WeightType, baseModel: labelFixture,
+				source: dir, output: "json",
+			}, "")
+			if code, ok := ValidationExitCode(err); code != tc.want || ok != (tc.want != 0) || (tc.want == 0 && err != nil) {
+				t.Fatalf("want exit %d, got code %d, outcome=%v, error=%v", tc.want, code, ok, err)
+			}
+			var result validationOutput
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil || !result.Assessed ||
+				result.RequestedBase != labelFixture || result.ExitCode != tc.want ||
+				!bytes.Contains(result.Result, []byte(`"additionalServerField":true`)) ||
+				result.Source.MetadataBytesSent != len(api.payload.Body) {
+				t.Fatalf("unexpected JSON output: %s (%v)", out.String(), err)
+			}
+			if progress.Len() != 0 || api.assessCalls != 1 ||
+				api.prepare.BaseModel != labelFixture || !bytes.Contains(api.payload.Body, []byte(baseFixture)) {
+				t.Fatal("validation did not pin the requested label or wrote non-report output")
+			}
+		})
+	}
+}
+
+func TestValidateSkipsAssessForExcludedBaseOrMalformedHeader(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("not-a-header"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := preflight.OpenPackage(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pkg.Close()
+	flags := validationFlags{target: preflight.Target, weightType: preflight.WeightType, baseModel: labelFixture, output: "json"}
+	api := &fakeValidationAPI{prepared: preflight.PrepareResponse{Ready: new(false), Reason: "BaseExcluded"}}
+	var out bytes.Buffer
+	err = runValidation(t.Context(), &out, io.Discard, api, pkg, flags, "")
+	if code, ok := ValidationExitCode(err); !ok || code != 4 || api.assessCalls != 0 {
+		t.Fatalf("unexpected exclusion outcome: %v", err)
+	}
+	var result validationOutput
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.Assessed ||
+		result.Reason != "BaseExcluded" || result.Source.MetadataBytesSent != 0 {
+		t.Fatalf("unexpected exclusion result: %s", out.String())
+	}
+	api.prepared = preflight.PrepareResponse{Ready: new(true), ResolvedBase: baseFixture}
+	out.Reset()
+	err = runValidation(t.Context(), &out, io.Discard, api, pkg, flags, "")
+	if _, outcome := ValidationExitCode(err); outcome || err == nil ||
+		!strings.Contains(err.Error(), "model.safetensors") || out.Len() != 0 || api.assessCalls != 0 {
+		t.Fatalf("unsafe extraction did not stop the command: %v", err)
+	}
+}
+
+func TestValidateRejectsLocalInputsBeforeCanaryAccess(t *testing.T) {
+	for _, tc := range []struct {
+		flag, value, message string
+	}{
+		{"--target", "fireworks", "--target must be managed-compute"},
+		{"--weight-type", "LoRA", "--weight-type must be FullWeight"},
+		{"--base-model", "FW-model", "--base-model must be azureml://"},
+		{"--source", "https://example.test/weights?sig=secret", "--source must be a local model folder"},
+		{"--project-endpoint", "", "--project-endpoint cannot be empty"},
+		{"--save-payload", "", "--save-payload cannot be empty"},
+		{"--output", "table", "--output must be text or json"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			cmd := NewRootCommand()
+			cmd.SetArgs([]string{
+				"validate", "--target", "managed-compute", "--weight-type", "FullWeight",
+				"--base-model", baseFixture, "--source", "does-not-exist", tc.flag, tc.value,
+			})
+			err := cmd.ExecuteContext(t.Context())
+			if err == nil || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), "sig=secret") {
+				t.Fatalf("unexpected argument error: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateNoPromptRequiresResolvableEndpoint(t *testing.T) {
+	t.Setenv("AZD_SERVER", "")
+	err := resolveProjectEndpointWithOptions(t.Context(), &customFlags{}, false, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "--project-endpoint") {
+		t.Fatalf("expected a noninteractive endpoint error, got %v", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		t.Fatal("validation should report missing configuration, not cancellation")
+	}
+}

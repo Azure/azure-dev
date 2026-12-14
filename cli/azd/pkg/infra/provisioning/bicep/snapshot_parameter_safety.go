@@ -68,7 +68,8 @@ func snapshotParameterIndex(schema *snapshotTemplateSchema) (map[string]snapshot
 		if _, exists := entries[key]; exists {
 			return nil, errUnsafeSnapshotParameters
 		}
-		entries[key] = snapshotParameterInfo{name, snapshotMayBeSecure(param, schema.Definitions, make(map[string]bool)), param}
+		sensitive := snapshotMayBeSecure(param, schema.Definitions, make(map[string]bool))
+		entries[key] = snapshotParameterInfo{name, sensitive, param}
 	}
 	return entries, nil
 }
@@ -209,14 +210,14 @@ func checkNestedSnapshotResources(raw json.RawMessage, parent map[string]snapsho
 			return err
 		}
 		for _, info := range child {
-			if info.sensitive && info.schema != nil && snapshotConfidentialValue(info.schema.Default, info.schema) {
+			if info.sensitive && info.schema != nil && snapshotChildConfidentialValue(info.schema.Default, info.schema) {
 				return errUnsafeSnapshotParameters
 			}
 		}
 		for name, binding := range deployment.Parameters {
 			info, known := child[strings.ToLower(name)]
 			if !snapshotNonNull(binding.Value) ||
-				(known && (!info.sensitive || !snapshotConfidentialValue(binding.Value, info.schema))) {
+				(known && (!info.sensitive || !snapshotChildConfidentialValue(binding.Value, info.schema))) {
 				continue
 			}
 			// A direct reference to an already classified secure parent carries no literal.
@@ -255,6 +256,51 @@ func snapshotConfidentialValue(raw json.RawMessage, schema *snapshotParameterSch
 		}
 	}
 	return true
+}
+
+// snapshotChildConfidentialValue also accepts empty container literals whose
+// keys are fixed by the child schema. It does not evaluate ARM expressions.
+func snapshotChildConfidentialValue(raw json.RawMessage, schema *snapshotParameterSchema) bool {
+	if !snapshotConfidentialValue(raw, schema) {
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	return !snapshotEmptyContainer(decoder, schema)
+}
+
+func snapshotEmptyContainer(decoder *json.Decoder, schema *snapshotParameterSchema) bool {
+	if schema == nil || schema.Ref != "" {
+		return false
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(schema.Type) {
+	case "array":
+		if token != json.Delim('[') || decoder.More() {
+			return false
+		}
+		close, err := decoder.Token()
+		return err == nil && close == json.Delim(']')
+	case "object", "secureobject":
+		if token != json.Delim('{') {
+			return false
+		}
+		seen := make(map[string]bool)
+		for decoder.More() {
+			field, err := decoder.Token()
+			name, ok := field.(string)
+			if err != nil || !ok || seen[name] || !snapshotEmptyContainer(decoder, schema.Properties[name]) {
+				return false
+			}
+			seen[name] = true
+		}
+		close, err := decoder.Token()
+		return err == nil && close == json.Delim('}')
+	default:
+		return false
+	}
 }
 
 func snapshotMayBeSecure(

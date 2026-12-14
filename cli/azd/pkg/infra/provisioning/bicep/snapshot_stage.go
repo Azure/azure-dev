@@ -100,7 +100,8 @@ func snapshotParameters(params azure.ArmParameters, unresolved map[string]bool) 
 			return "", fmt.Errorf("cannot represent an ARM parameter name in Bicep")
 		}
 		if unresolved[name] {
-			fmt.Fprintf(&content, "param %s = sys.externalInput('azd.secureParameter', %s)\n", name, snapshotBicepString(name))
+			fmt.Fprintf(&content, "param %s = sys.externalInput('azd.secureParameter', %s)\n",
+				name, snapshotBicepString(name))
 			continue
 		}
 		param := params[name]

@@ -225,6 +225,7 @@ overrides:
       - Incompat
   - filename: pkg/tools/dotnet/dotnet.go
     words:
+      - FEFF
       - MSBUILDDISABLENODEREUSE
   - filename: pkg/output/pretty_table.go
     words:

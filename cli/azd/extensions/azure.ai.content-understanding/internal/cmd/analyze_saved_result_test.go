@@ -153,6 +153,73 @@ func TestAnalyzeRejectsURLUserInfoWithoutDisclosingIt(t *testing.T) {
 	assert.NoDirExists(t, "cu-results")
 }
 
+func TestAnalyzeURLBatchRequiresOutputDirectoryForWholeInvocation(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		flags      []string
+		checkSaved bool
+	}{
+		{name: "default"},
+		{name: "result directory", flags: []string{"--result-json-dir", "saved"}, checkSaved: true},
+		{name: "opt out", flags: []string{"--no-result-json"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := savedResultFixture(t)
+			local := schemaFile(t, "local")
+			report := filepath.Join(testutil.TempDir(t), "report.json")
+			args := []string{local, "https://example.com/remote.pdf", "--report-file", report}
+			args = append(args, test.flags...)
+
+			_, _, err := f.execute(t.Context(), args...)
+			require.ErrorContains(t, err, "--output-dir")
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+			assert.NoFileExists(t, local+".result.json")
+			assert.NoDirExists(t, "cu-results")
+			assert.NoFileExists(t, report)
+			if test.checkSaved {
+				assert.NoDirExists(t, "saved")
+			}
+		})
+	}
+}
+
+func TestAnalyzeReportOmitsUnavailableUsage(t *testing.T) {
+	for _, test := range []struct {
+		name, usage string
+		present     bool
+	}{
+		{name: "absent"},
+		{name: "null", usage: `,"usage":null`},
+		{name: "zero values", usage: `,"usage":{"tokens":0}`, present: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := savedResultFixture(t)
+			f.client.call = func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+				response := `{"result":{"analyzerId":"prebuilt-image","contents":[]}` + test.usage + `}`
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(response)}, nil
+			}
+			input := schemaFile(t, "input")
+			report := filepath.Join(testutil.TempDir(t), "report.json")
+			_, _, err := f.execute(t.Context(), input, "--usage", "--report-file", report, "-o", "json")
+			require.NoError(t, err)
+
+			body, err := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
+			require.NoError(t, err)
+			var decoded struct {
+				Results []map[string]json.RawMessage `json:"results"`
+			}
+			require.NoError(t, json.Unmarshal(body, &decoded))
+			require.Len(t, decoded.Results, 1)
+			usage, found := decoded.Results[0]["usage"]
+			assert.Equal(t, test.present, found)
+			if test.present {
+				assert.JSONEq(t, `{"tokens":0}`, string(usage))
+			}
+		})
+	}
+}
+
 func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)

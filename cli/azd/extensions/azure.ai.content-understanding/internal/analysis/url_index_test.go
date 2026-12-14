@@ -5,6 +5,9 @@ package analysis
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"path/filepath"
@@ -147,4 +150,64 @@ func TestURLIndexEntryLockWaitsAndCancels(t *testing.T) {
 	lock, err = index.lockEntry(ctx, source, dir)
 	require.NoError(t, err)
 	require.NoError(t, lock.Close())
+}
+
+func TestURLIndexLoadWaitsForFirstInitialization(t *testing.T) {
+	ctx := t.Context()
+	index := newURLIndex(testutil.TempDir(t), testutil.TempDir(t))
+	lock, err := localio.Lock(ctx, index.path+".lock")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Close() })
+
+	key := make([]byte, sha256.Size)
+	key[0] = 1
+	require.NoError(t, localio.Write(index.keyPath, []byte(hex.EncodeToString(key)), false))
+	type loadResult struct {
+		state urlIndexState
+		key   []byte
+		err   error
+	}
+	loaded := make(chan loadResult, 1)
+	go func() {
+		state, key, err := index.loadConsistent(ctx)
+		loaded <- loadResult{state, key, err}
+	}()
+
+	select {
+	case result := <-loaded:
+		require.FailNow(t, "load returned before first initialization completed", "%v", result.err)
+	case <-time.After(75 * time.Millisecond):
+	}
+
+	body, err := json.Marshal(urlIndexState{
+		Schema: urlIndexSchema, KeyID: resultDigest(key), Entries: map[string]urlEntry{},
+	})
+	require.NoError(t, err)
+	require.NoError(t, localio.Write(index.path, body, false))
+	require.NoError(t, lock.Close())
+
+	select {
+	case result := <-loaded:
+		require.NoError(t, result.err)
+		assert.Equal(t, key, result.key)
+		assert.Equal(t, urlIndexSchema, result.state.Schema)
+	case <-time.After(time.Second):
+		t.Fatal("load did not continue after first initialization completed")
+	}
+}
+
+func TestURLDryRunDoesNotCreateIndexLockFiles(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	inputs := []Input{{
+		Reference: "https://example.com/invoice.pdf",
+		URL:       "https://example.com/invoice.pdf",
+		Relative:  "invoice.pdf",
+	}}
+	_, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", LLMInput: true},
+		DryRun:        true,
+	})
+	require.NoError(t, err)
+	assert.NoDirExists(t, filepath.Join(workDir, urlResultDirectory))
 }

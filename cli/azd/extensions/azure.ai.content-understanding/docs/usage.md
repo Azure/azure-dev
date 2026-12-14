@@ -239,7 +239,9 @@ a document-body section or wrap the Markdown in JSON. Without the flag, Markdown
 contains no additional CLI usage metadata. JSON stdout with `--usage` retains
 the existing `{result, usage}` wrapper; saved JSON retains the complete service
 response, including any service-provided usage regardless of the flag.
-Execution summaries and requested outcome reports also retain usage when requested.
+Execution summaries and requested outcome reports include usage when requested
+and present in the service response. V2 reports omit missing or `null` usage
+while retaining zero-valued usage objects.
 
 To extract only the first content's Markdown body, without YAML front matter,
 install `jq` and use:
@@ -358,7 +360,9 @@ expect `succeeded`. The default batch report goes in `--output-dir`, then
 this location and enables reporting for a single input. Reports are never
 overwritten.
 - Without an output directory, local batches write beside their inputs with
-  pretty automatically disabled. Batches containing URLs require an output directory.
+  pretty automatically disabled. An invocation with multiple inputs that
+  includes a URL requires `--output-dir`; `--result-json-dir` and
+  `--no-result-json` do not change this requirement.
 - A requested report records successes, failures, and skipped inputs. Partial
   failures or cancellation return nonzero while retaining completed result
   files and the requested report. Reports never overwrite existing files.

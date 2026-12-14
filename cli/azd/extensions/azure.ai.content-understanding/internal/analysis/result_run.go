@@ -4,6 +4,7 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -168,7 +169,10 @@ func executeResult(
 		return fail("", errors.New(safeDiagnostic(err)))
 	}
 	if options.Usage {
-		record.Usage = usage
+		trimmed := bytes.TrimSpace(usage)
+		if len(trimmed) != 0 && !bytes.Equal(trimmed, []byte("null")) {
+			record.Usage = usage
+		}
 	}
 	if out.Path == nil {
 		if options.Usage && !plan.LLMInput {

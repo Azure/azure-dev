@@ -172,6 +172,10 @@ func runAnalyzeCommand(
 	if err != nil {
 		return err
 	}
+	options.output.DryRun = options.dryRun
+	if err := analysis.ValidateBatchOutputDirectory(inputs, options.output.Directory); err != nil {
+		return err
+	}
 	if err := resolveAnalyzePolicy(cmd, extCtx, options); err != nil {
 		return err
 	}

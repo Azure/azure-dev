@@ -20,6 +20,7 @@ type ResultOptions struct {
 	OutputOptions
 	ResultFile, ResultDirectory string
 	NoResult, ExplicitPolicy    bool
+	DryRun                      bool
 }
 
 type resultTarget struct {
@@ -36,8 +37,23 @@ type remoteTarget struct {
 	generatedOutput bool
 }
 
-// PlanResults determines all intended destinations without writing files or creating index state.
+// ValidateBatchOutputDirectory rejects URL batches that lack an output directory.
+func ValidateBatchOutputDirectory(inputs []Input, directory string) error {
+	if len(inputs) > 1 && directory == "" {
+		for _, input := range inputs {
+			if input.URL != "" {
+				return invalid("missing_output_directory", "Multiple inputs containing a URL require --output-dir.")
+			}
+		}
+	}
+	return nil
+}
+
+// PlanResults determines all intended destinations without writing results or creating index state.
 func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Plan, error) {
+	if err := ValidateBatchOutputDirectory(inputs, options.Directory); err != nil {
+		return Plan{}, err
+	}
 	if options.File != "" && (len(inputs) != 1 || options.Directory != "") {
 		return Plan{}, invalid("invalid_output_file",
 			"--output-file requires one input and cannot be combined with --output-dir.")
@@ -94,8 +110,6 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			out.Path = new(filepath.Join(options.Directory, relative) + suffix)
 		case len(inputs) > 1 && input.Path != "":
 			out.Path = new(input.Path + suffix)
-		case len(inputs) > 1 && input.URL != "":
-			target.err = invalid("missing_output_directory", "Multiple inputs containing a URL require --output-dir.")
 		}
 		if !filepath.IsLocal(relative) {
 			target.err = invalid("invalid_relative_output",
@@ -141,7 +155,11 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			continue
 		}
 		if !loaded {
-			state, key, indexErr = index.load()
+			if options.DryRun {
+				state, key, indexErr = index.load()
+			} else {
+				state, key, indexErr = index.loadConsistent(ctx)
+			}
 			loaded = true
 		}
 		if indexErr != nil {

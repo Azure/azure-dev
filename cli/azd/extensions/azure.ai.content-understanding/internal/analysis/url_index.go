@@ -208,6 +208,15 @@ func (i urlIndex) load() (urlIndexState, []byte, error) {
 	return state, key, nil
 }
 
+func (i urlIndex) loadConsistent(ctx context.Context) (state urlIndexState, key []byte, err error) {
+	lock, err := localio.Lock(ctx, i.path+".lock")
+	if err != nil {
+		return urlIndexState{}, nil, err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	return i.load()
+}
+
 func readPrivateIndexFile(path string) ([]byte, error) {
 	body, info, err := localio.ReadBounded(path, 8*1024*1024)
 	if err != nil {

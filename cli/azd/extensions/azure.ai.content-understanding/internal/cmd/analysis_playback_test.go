@@ -80,8 +80,8 @@ func TestRecordedAnalysisCommands(t *testing.T) {
 							require.NoError(t, err)
 							assert.Equal(t, wanted, saved, "saved result retains the entire recorded envelope")
 							wanted = []any{map[string]any{
-								"input": input, "status": "succeeded", "analyzerId": test.analyzer,
-								"output": output, "usage": nil,
+								"input": input, "status": "analyzed", "analyzerId": test.analyzer,
+								"output": output, "result_json_path": output,
 							}}
 						}
 						actual, err := recordedJSON(stdout.Bytes())
@@ -101,8 +101,9 @@ func TestRecordedAnalysisDefaultLLMInput(t *testing.T) {
 		root := newRecordedCommand(t, transport, "prebuilt-layout")
 		input := filepath.Join(testutil.TempDir(t), "invoice.pdf")
 		require.NoError(t, os.WriteFile(input, []byte(recordedBinaryInput), 0o600))
-		root.SetArgs([]string{"analyze", input, "--analyzer", "prebuilt-layout", "--no-prompt", "--pretty=false",
-			"--endpoint", "https://sanitized.services.ai.azure.com", "--api-version", cuclient.DefaultAPIVersion})
+		args := []string{"analyze", input, "--analyzer", "prebuilt-layout", "--no-prompt",
+			"--endpoint", "https://sanitized.services.ai.azure.com", "--api-version", cuclient.DefaultAPIVersion}
+		root.SetArgs(append(args, "--pretty=false"))
 		var stdout, stderr bytes.Buffer
 		root.SetOut(&stdout)
 		root.SetErr(&stderr)
@@ -112,11 +113,37 @@ func TestRecordedAnalysisDefaultLLMInput(t *testing.T) {
 		var envelope struct {
 			Result json.RawMessage `json:"result"`
 		}
-		require.NoError(t, json.Unmarshal(fixture.Interactions[len(fixture.Interactions)-1].Response.Body, &envelope))
+		terminal := fixture.Interactions[len(fixture.Interactions)-1].Response.Body
+		require.NoError(t, json.Unmarshal(terminal, &envelope))
 		expected, err := analysis.RenderLLM(envelope.Result)
 		require.NoError(t, err)
 		assert.Equal(t, expected+"\n", stdout.String())
 		assert.False(t, json.Valid(stdout.Bytes()))
+
+		// #nosec G304 -- Reads the sidecar in the test's private directory.
+		saved, err := os.ReadFile(input + ".result.json")
+		require.NoError(t, err)
+		wanted, err := recordedJSON(terminal)
+		require.NoError(t, err)
+		actual, err := recordedJSON(saved)
+		require.NoError(t, err)
+		assert.Equal(t, wanted, actual, "the sidecar preserves the complete response")
+
+		offline := &recordedTransport{} // No recorded interactions: any request fails.
+		reuse := newRecordedCommand(t, offline, "prebuilt-layout")
+		output := filepath.Join(filepath.Dir(input), "reused.md")
+		stdout.Reset()
+		stderr.Reset()
+		reuse.SetOut(&stdout)
+		reuse.SetErr(&stderr)
+		reuse.SetArgs(append(args, "-u", "--output-file", output))
+		require.NoError(t, reuse.ExecuteContext(t.Context()))
+		require.NoError(t, offline.complete())
+		assert.Contains(t, stderr.String(), "Reused saved result")
+		// #nosec G304 -- Reads the Markdown written in the test's private directory.
+		rendered, err := os.ReadFile(output)
+		require.NoError(t, err)
+		assert.Equal(t, expected, string(rendered))
 	})
 }
 
@@ -180,7 +207,7 @@ func TestAnalyzeServiceFailureReachesTerminalAndReport(t *testing.T) {
 					require.NoError(t, transport.complete())
 					assert.Empty(t, stdout.String())
 					assert.Empty(t, stderr.String())
-					expectedMessages := append([]string{"Input 1:", "0 succeeded, 1 failed, 0 skipped"}, sample.expected...)
+					expectedMessages := append([]string{"Input 1:", "1 analysis input(s) failed"}, sample.expected...)
 					for _, expected := range expectedMessages {
 						assert.Contains(t, err.Error(), expected)
 					}
@@ -202,7 +229,7 @@ func TestAnalyzeServiceFailureReachesTerminalAndReport(t *testing.T) {
 						} `json:"results"`
 					}
 					require.NoError(t, json.Unmarshal(body, &saved))
-					assert.Equal(t, "cu-cli/analyze-report/v1", saved.Schema)
+					assert.Equal(t, "cu-cli/analyze-report/v2", saved.Schema)
 					require.Len(t, saved.Results, 1)
 					assert.Equal(t, input, saved.Results[0].Input)
 					assert.Equal(t, "failed", saved.Results[0].Status)
@@ -264,7 +291,7 @@ func TestRecordedAnalysisDefaultPrettyInvoice(t *testing.T) {
 		}
 		entries, err := os.ReadDir(filepath.Dir(input))
 		require.NoError(t, err)
-		assert.Len(t, entries, 1, "streamed previews must not create result files")
+		assert.Len(t, entries, 2, "analysis persists the complete JSON even when presentation is streamed")
 	})
 }
 
@@ -279,6 +306,9 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		first.Request.Headers["Content-Type"] = "application/json"
 		transport := &recordedTransport{fixture: fixture}
 		root := newRecordedCommand(t, transport, "prebuilt-layout")
+		t.Chdir(testutil.TempDir(t))
+		t.Setenv("XDG_CONFIG_HOME", testutil.TempDir(t))
+		t.Setenv("APPDATA", testutil.TempDir(t))
 		args := []string{"analyze", "--url", "https://example.com/sample_invoice.pdf",
 			"--analyzer", "prebuilt-layout", "-o", "json", "--no-prompt",
 			"--endpoint", "https://sanitized.services.ai.azure.com", "--api-version", cuclient.DefaultAPIVersion}

@@ -174,8 +174,8 @@ func TestAnalyzeLocalBatchOutputDestinations(t *testing.T) {
 						output = filepath.Join(outputDirectory, filepath.Base(input)) + suffix
 					}
 					assert.Equal(t, analysis.Record{
-						Input: input, Status: "succeeded", Analyzer: fixture.analyzer,
-						Output: &output, Usage: json.RawMessage("null"),
+						Input: input, Status: "analyzed", Analyzer: fixture.analyzer,
+						Output: &output,
 					}, records[index])
 					// #nosec G304 -- Result paths are in this test's private directory.
 					saved, err := os.ReadFile(output)

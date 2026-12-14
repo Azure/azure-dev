@@ -29,6 +29,33 @@ func Check(path string) (exists bool, err error) {
 	return checkFile(parent.Root, filepath.Base(path))
 }
 
+// CheckWritable checks a destination and, outside previews, attempts a private staging write.
+func CheckWritable(path string, preview bool) (err error) {
+	defer protectError(&err)
+	parentPath := filepath.Dir(path)
+	parent, err := openDirectory(parentPath, !preview)
+	for preview && errors.Is(err, fs.ErrNotExist) {
+		next := filepath.Dir(parentPath)
+		if next == parentPath {
+			break
+		}
+		parentPath = next
+		parent, err = openDirectory(parentPath, false)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, parent.Close()) }()
+	if preview {
+		return directoryWritable(parent.Root)
+	}
+	stage, err := newStaging(parent.Root)
+	if err != nil {
+		return err
+	}
+	return stage.cleanup()
+}
+
 // MakeExecutable marks a published script executable without following replacement symlinks.
 func MakeExecutable(path string) (err error) {
 	defer protectError(&err)
@@ -63,40 +90,53 @@ func MakeExecutable(path string) (err error) {
 }
 
 // Read reads one existing regular UTF-8/state file through the same anchored directory rules as Write.
-func Read(path string) (body []byte, err error) {
+func Read(path string) ([]byte, error) {
+	body, _, err := ReadBounded(path, 8*1024*1024)
+	return body, err
+}
+
+// ReadBounded returns a regular UTF-8 file and the metadata of the same opened file.
+func ReadBounded(path string, limit int64) (body []byte, info fs.FileInfo, err error) {
 	defer protectError(&err)
 	parent, err := openDirectory(filepath.Dir(path), false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { err = errors.Join(err, parent.Close()) }()
-	info, err := parent.Lstat(filepath.Base(path))
+	name := filepath.Base(path)
+	expected, err := parent.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("state must be a regular file")
+	if !expected.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("state must be a regular file")
 	}
-	if err := guardFile(parent.Root, filepath.Base(path)); err != nil {
-		return nil, err
+	if err := guardFile(parent.Root, name); err != nil {
+		return nil, nil, err
 	}
-	file, err := parent.Open(filepath.Base(path))
+	file, err := parent.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
 	actual, err := file.Stat()
-	if err != nil || !os.SameFile(info, actual) {
-		return nil, fmt.Errorf("state changed while opening")
-	}
-	body, err = io.ReadAll(io.LimitReader(file, 8*1024*1024+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(body) > 8*1024*1024 || !utf8.Valid(body) {
-		return nil, fmt.Errorf("state must be bounded UTF-8 text")
+	if !os.SameFile(expected, actual) {
+		return nil, nil, fmt.Errorf("state changed while opening")
 	}
-	return body, nil
+	if actual.Size() > limit || limit <= 0 {
+		return nil, nil, fmt.Errorf("state exceeds the read limit")
+	}
+	body, err = io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(body)) > limit || !utf8.Valid(body) {
+		return nil, nil, fmt.Errorf("state must be bounded UTF-8 text")
+	}
+	return body, actual, nil
 }
 
 func checkFile(parent *os.Root, name string) (bool, error) {

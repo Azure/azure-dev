@@ -198,7 +198,7 @@ func TestAnalyzeRenderedPreviewKeepsReportContract(t *testing.T) {
 	require.NoError(t, err)
 	var parsed map[string]any
 	require.NoError(t, json.Unmarshal(report, &parsed))
-	assert.Equal(t, "cu-cli/analyze-report/v1", parsed["schema"])
+	assert.Equal(t, "cu-cli/analyze-report/v2", parsed["schema"])
 	assert.Equal(t, "llm-input", parsed["result_view"])
 	assert.NotContains(t, string(report), "Preview only")
 }

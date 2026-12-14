@@ -11,7 +11,21 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
+
+func tryLock(file *os.File) (bool, error) {
+	err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) //nolint:gosec // File descriptor fits in int.
+	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func directoryWritable(root *os.Root) error {
+	return unix.Access(root.Name(), unix.W_OK|unix.X_OK)
+}
 
 func guardDirectory(root *os.Root, leaf bool) (io.Closer, error) {
 	file, err := root.Open(".")

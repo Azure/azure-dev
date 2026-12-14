@@ -316,8 +316,42 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
 
 - Batch concurrency defaults to 4; `--concurrency` accepts 1-32.
 - More than 50 selected inputs require confirmation or explicit `--yes`.
-- Existing results fail by default. Use `--on-existing skip` to keep them or
-  `--on-existing reanalyze` to replace them.
+- Analysis saves the complete service response as `<input>.result.json` by
+  default, even when Markdown is printed. For URLs the default directory is
+  `./cu-results/`. Use `--result-json-file` for an exact single-input path,
+  `--result-json-dir` for a directory, or `--no-result-json` to opt out. JSON
+  written to an explicit output destination also serves as the saved result
+  unless you set a separate result destination.
+- With the default policy, an existing result JSON alone skips the input with
+  a warning; a conflicting requested output fails it. With
+  `--on-existing skip`, an existing output skips the input. If only a local
+  result JSON exists, `skip` validates it and renders the missing output without
+  another analysis. It does not read saved URL results.
+- Use `-u` or `--on-existing reuse` to render from a matching saved result.
+  A miss, outdated local result, invalid JSON, or analyzer mismatch fails
+  without sending an analysis request. Use `-f` / `--force` (equivalent to
+  `--on-existing reanalyze`) to analyze again and replace the saved result
+  after success. This may incur charges; it does not control service-side
+  caching. Use only one policy selector.
+
+For URL inputs, reuse must be selected on the command line. The CLI keeps a
+local index under `./cu-results/`; rerun from the same working directory and
+select the same result destination. Standard Azure Blob URLs mirror the
+account, container, and blob path without SAS parameters, and distinguish
+`versionid` and `snapshot`. Other URLs use host/path filenames with numeric
+suffixes when names collide. Their query strings affect the keyed fingerprint,
+not the filename. The index never stores the full URL. This does not hide
+host/path information or change shell history or the raw service response.
+Reuse does not check URL freshness. If saving the JSON succeeded but the final
+index update failed, `-u` can recover only when the file matches the digest
+recorded before publication.
+
+Batch reports use `cu-cli/analyze-report/v2`, with `analyzed`, `reused`,
+`skipped`, and `failed` replacing the v1 outcome counts; scripts must not
+expect `succeeded`. The default batch report goes in `--output-dir`, then
+`--result-json-dir`, then the working directory. `--report-file` overrides
+this location and enables reporting for a single input. Reports are never
+overwritten.
 - Without an output directory, local batches write beside their inputs with
   pretty automatically disabled. Batches containing URLs require an output directory.
 - A requested report records successes, failures, and skipped inputs. Partial
@@ -582,8 +616,10 @@ or prints credential values.
 
 Use `azd ai cu env-var list` to inspect currently set supported process inputs with sensitive
 values redacted. It does not dump saved azd environment settings or unrelated
-variables. `CU_ON_EXISTS` supplies the analysis existing-result policy when
-`--on-existing` is absent. Legacy `FOUNDRY_ENDPOINT` values are not an alias for
+variables. When no policy flag is passed, the CLI checks process `CU_ON_EXISTS`,
+the selected azd environment (`azd env set CU_ON_EXISTS skip`), and user defaults
+(`azd ai cu config set CU_ON_EXISTS reuse`), in that order. Configured `reuse`
+applies only to local inputs. Legacy `FOUNDRY_ENDPOINT` values are not an alias for
 `CU_ENDPOINT` in service-command configuration. Infrastructure choices are
 generated from flags into Bicep parameters and azd environment config; see
 [provisioning settings](provisioning.md#generated-post-provision-behavior).
@@ -605,7 +641,7 @@ or process scope inputs.
 | `CU_API_VERSION` | Service API version; defaults to `2025-11-01`. |
 | `CU_DEFAULT_ANALYZER` | Analysis default; `prebuilt-layout` when no override is configured. |
 | `CU_API_KEY` | Optional process-only resource key for CU data-plane requests; unset means Entra ID. Always redacted. |
-| `CU_ON_EXISTS` | Existing-result policy: `error` (default), `skip`, or `reanalyze`; `--on-existing` takes precedence. |
+| `CU_ON_EXISTS` | Existing-result policy: `error` (default), `skip`, `reuse` (local only when configured), or `reanalyze`. Explicit policy flags take precedence. |
 | `AZD_ENVIRONMENT` | Project-environment selection; `--environment` takes precedence. |
 | `AZURE_TENANT_ID` | Entra user-access tenant; not looked up in API-key mode. |
 | `AZURE_SUBSCRIPTION_ID` | Azure resource scope and Entra tenant lookup. |

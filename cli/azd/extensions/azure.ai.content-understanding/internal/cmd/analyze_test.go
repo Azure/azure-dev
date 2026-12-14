@@ -58,10 +58,14 @@ type analyzeFixture struct {
 	openErr       error
 	promptErr     error
 	onPrompt      func()
+	persist       bool
 }
 
 func newAnalyzeFixture(t *testing.T) *analyzeFixture {
 	t.Helper()
+	t.Chdir(testutil.TempDir(t))
+	t.Setenv("XDG_CONFIG_HOME", testutil.TempDir(t))
+	t.Setenv("APPDATA", testutil.TempDir(t))
 	for _, key := range []string{"AZD_DEBUG", "AZD_NO_PROMPT", "AZD_ENVIRONMENT", "AZD_CWD"} {
 		t.Setenv(key, "")
 	}
@@ -105,7 +109,11 @@ func (f *analyzeFixture) execute(ctx context.Context, args ...string) (string, s
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs(append([]string{"analyze"}, args...))
+	invocation := []string{"analyze"}
+	if !f.persist {
+		invocation = append(invocation, "--no-result-json")
+	}
+	root.SetArgs(append(invocation, args...))
 	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
 }
@@ -273,6 +281,7 @@ func TestAnalyzeInvalidInputsFailBeforeSession(t *testing.T) {
 
 func TestAnalyzeDryRunRedactedNoWritesNoRequests(t *testing.T) {
 	f := newAnalyzeFixture(t)
+	f.persist = true
 	directory := filepath.Join(testutil.TempDir(t), "not-created")
 	report := filepath.Join(directory, "report.json")
 	stdout, stderr, err := f.execute(t.Context(),
@@ -294,8 +303,8 @@ func TestAnalyzeDryRunRedactedNoWritesNoRequests(t *testing.T) {
 	assert.True(t, plan.DryRun)
 	assert.Equal(t, "prebuilt-image", plan.Analyzer)
 	require.Len(t, plan.Outputs, 1)
-	assert.Equal(t, "https://example.com/a.pdf?REDACTED", plan.Outputs[0].Input)
-	assert.Equal(t, filepath.Join(directory, "a.pdf.result.json"), plan.Outputs[0].Output)
+	assert.Equal(t, "example.com/a.pdf", plan.Outputs[0].Input)
+	assert.Equal(t, filepath.Join(directory, "example_com_a.pdf.result.json"), plan.Outputs[0].Output)
 	assert.NotContains(t, stdout, "secret-signature")
 	assert.NotContains(t, stdout, "secret-fragment")
 	assert.Empty(t, f.prompts)
@@ -332,7 +341,9 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 			stdout, stderr, err := f.execute(t.Context(), args...)
 			if test.wantErr {
 				require.Error(t, err)
-				assert.Zero(t, f.opens)
+				if test.env != "error" {
+					assert.Zero(t, f.opens)
+				}
 			} else {
 				require.NoError(t, err)
 				_, err := os.Stat(report)
@@ -343,7 +354,11 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 			} else {
 				assert.True(t, json.Valid([]byte(stdout)))
 			}
-			assert.Empty(t, stderr)
+			if test.calls > 0 || test.wantErr {
+				assert.Empty(t, stderr)
+			} else {
+				assert.Contains(t, stderr, "already exists")
+			}
 			assert.Equal(t, test.calls, f.client.calls.Load())
 			// #nosec G304 -- Reads only this test's private temporary output.
 			body, err := os.ReadFile(output)
@@ -353,6 +368,29 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 			} else {
 				assert.Equal(t, "existing", string(body))
 			}
+		})
+	}
+}
+
+func TestAnalyzeForcePolicy(t *testing.T) {
+	for _, alias := range []string{"-f", "--force"} {
+		t.Run(alias, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			t.Setenv("CU_ON_EXISTS", "skip")
+			source := schemaFile(t, "input")
+			target := schemaFile(t, "existing")
+			args := []string{source, "--output-file", target, "-o", "json", alias}
+			_, _, err := f.execute(t.Context(), append(args, "--on-existing", "skip")...)
+			require.ErrorContains(t, err, "cannot be combined")
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+
+			_, _, err = f.execute(t.Context(), args...)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, f.client.calls.Load())
+			body, err := os.ReadFile(target) // #nosec G304 -- Reads a private test fixture.
+			require.NoError(t, err)
+			assert.JSONEq(t, analyzeEnvelope, string(body))
 		})
 	}
 }

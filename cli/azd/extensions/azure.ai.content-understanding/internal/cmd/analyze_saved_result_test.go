@@ -1,0 +1,166 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/testutil"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const savedEnvelope = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-image",` +
+	`"contents":[{"kind":"image","mimeType":"image/png","markdown":"Picture"}]},` +
+	`"usage":{"imageUnits":1},"unknown":true}`
+
+func savedResultFixture(t *testing.T) *analyzeFixture {
+	t.Helper()
+	f := newAnalyzeFixture(t)
+	f.persist = true
+	f.client.call = func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(savedEnvelope)}, nil
+	}
+	return f
+}
+
+func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	_, _, err := f.execute(t.Context(), input, "-o", "json")
+	require.NoError(t, err)
+	path := input + ".result.json"
+	body, err := os.ReadFile(path) // #nosec G304 -- Reads the test's private saved result.
+	require.NoError(t, err)
+	assert.Equal(t, savedEnvelope, string(body))
+
+	report := filepath.Join(testutil.TempDir(t), "report.json")
+	stdout, stderr, err := f.execute(t.Context(), input, "--on-existing", "skip", "--report-file", report, "--pretty=false")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "Picture")
+	assert.Contains(t, stderr, "Reused saved result")
+	body, err = os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"reused": 1`)
+	assert.NotContains(t, string(body), `"succeeded"`)
+	stdout, _, err = f.execute(t.Context(), input, "-u", "-o", "json")
+	require.NoError(t, err)
+	assert.JSONEq(t, savedEnvelope, stdout)
+
+	for _, tt := range []struct {
+		name, data, want string
+	}{
+		{"invalid", "not-json", "not a complete"},
+		{"wrong-analyzer", strings.Replace(savedEnvelope, "prebuilt-image", "prebuilt-invoice", 1), "different analyzer"},
+		{"stale", savedEnvelope, "older than the source"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(path, []byte(tt.data), 0o600))
+			if tt.name == "stale" {
+				future := time.Now().Add(time.Hour)
+				require.NoError(t, os.Chtimes(input, future, future))
+			}
+			_, _, err := f.execute(t.Context(), input, "--on-existing", "skip")
+			require.ErrorContains(t, err, tt.want)
+			assert.ErrorContains(t, err, "-f/--force")
+			assert.EqualValues(t, 1, f.client.calls.Load())
+		})
+	}
+}
+
+func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
+	f := savedResultFixture(t)
+	dir := testutil.TempDir(t)
+	const first = "https://example.com/invoice.pdf?sig=private-A"
+	const second = "https://example.com/invoice.pdf?sig=private-B"
+	_, _, err := f.execute(t.Context(), first, second, "-o", "json", "-d", dir)
+	require.NoError(t, err)
+	for _, name := range []string{"example_com_invoice.pdf.result.json", "example_com_invoice_1.pdf.result.json"} {
+		body, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- Reads a fixed test file.
+		require.NoError(t, err)
+		assert.JSONEq(t, savedEnvelope, string(body))
+	}
+	reports, err := filepath.Glob(filepath.Join(dir, "cu-analyze-report-*.json"))
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	report, err := os.ReadFile(reports[0]) // #nosec G304 -- Reads the report in the test directory.
+	require.NoError(t, err)
+	assert.Contains(t, string(report), `"analyzed": 2`)
+	assert.NotContains(t, string(report), "private-")
+	index, err := os.ReadFile(filepath.Join("cu-results", ".cu-url-index.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(index), "private-")
+
+	stdout, stderr, err := f.execute(t.Context(), second, "-u", "--result-json-dir", dir, "-o", "json")
+	require.NoError(t, err)
+	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.Contains(t, stderr, "example_com_invoice_1.pdf.result.json")
+	assert.Contains(t, stderr, "freshness was not checked")
+	t.Setenv("CU_ON_EXISTS", "reuse")
+	_, _, err = f.execute(t.Context(), second, "--result-json-dir", dir)
+	require.ErrorContains(t, err, "pass -u explicitly")
+	_, _, err = f.execute(t.Context(), "https://example.com/invoice.pdf?sig=different", "-u", "--result-json-dir", dir)
+	require.ErrorContains(t, err, "no indexed URL result")
+	assert.EqualValues(t, 2, f.client.calls.Load())
+}
+
+func TestAnalyzeReportConflictDryRunStillShowsPlan(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	report := schemaFile(t, "existing")
+	stdout, stderr, err := f.execute(t.Context(), input, "--dry-run", "--report-file", report, "-o", "json")
+	require.ErrorContains(t, err, "report file already exists")
+	assert.Contains(t, stderr, "schema file.json")
+	assert.Contains(t, stdout, `"status": "analyzed"`)
+	assert.NoFileExists(t, input+".result.json")
+	assert.Zero(t, f.client.calls.Load())
+}
+
+func TestAnalyzeDryRunShowsExistingOutput(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	output := schemaFile(t, "existing output")
+	stdout, _, err := f.execute(t.Context(), input, "--output-file", output, "--on-existing", "skip", "--dry-run")
+	require.NoError(t, err)
+	var preview struct {
+		Outputs []struct {
+			Exists bool   `json:"exists"`
+			Status string `json:"status"`
+		} `json:"outputs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &preview))
+	require.Len(t, preview.Outputs, 1)
+	assert.True(t, preview.Outputs[0].Exists)
+	assert.Equal(t, "skipped", preview.Outputs[0].Status)
+	assert.NoFileExists(t, input+".result.json")
+	assert.Zero(t, f.client.calls.Load())
+}
+
+func TestAnalyzeReportPublicationFailureKeepsResult(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	report := filepath.Join(testutil.TempDir(t), "report.json")
+	analyze := f.client.call
+	f.client.call = func(ctx context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		if err := os.WriteFile(report, []byte("occupied during analysis"), 0o600); err != nil {
+			return cuclient.AnalyzeResponse{}, err
+		}
+		return analyze(ctx, request)
+	}
+	_, stderr, err := f.execute(t.Context(), input, "--report-file", report, "-o", "json")
+	require.ErrorContains(t, err, "Cannot save the analysis report")
+	assert.Contains(t, stderr, "report.json")
+	saved, err := os.ReadFile(input + ".result.json") // #nosec G304 -- Reads from the test's private directory.
+	require.NoError(t, err)
+	assert.JSONEq(t, savedEnvelope, string(saved))
+	assert.EqualValues(t, 1, f.client.calls.Load())
+}

@@ -17,7 +17,7 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 		Use: "config", Short: "Manage CU user defaults without an azd project",
 		Long: "Manage CU defaults in azd user configuration under extensions.ai-content-understanding.\n" +
 			"Uses the same store as azd config, without requiring an azd project or sign-in.\n" +
-			"Supported names: CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION (case-sensitive).\n" +
+			"Supported names: CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION, CU_ON_EXISTS (case-sensitive).\n" +
 			"These commands show stored user defaults, not effective settings; use doctor for effective values and sources.",
 	}
 	for _, spec := range []struct {

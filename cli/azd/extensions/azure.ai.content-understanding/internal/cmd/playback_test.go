@@ -367,6 +367,7 @@ var recordedCommandCases = []struct {
 func newRecordedCommand(t *testing.T, transport *recordedTransport, analyzer string) *cobra.Command {
 	t.Helper()
 	_ = newDefaultsFixture(t)
+	t.Setenv("CU_ON_EXISTS", "error")
 	credential := &recordedCredential{}
 	opens, closes := 0, 0
 	t.Cleanup(func() {

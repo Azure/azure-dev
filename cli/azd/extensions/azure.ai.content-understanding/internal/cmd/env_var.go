@@ -50,9 +50,9 @@ var environmentVariables = []environmentVariableSpec{
 		Sensitive: true,
 	},
 	{
-		Name: "CU_ON_EXISTS", Description: "Policy for analysis output files that already exist.",
-		Values: "error, skip, or reanalyze", Default: "error",
-		Scope: "analyze", Precedence: "--on-existing > process",
+		Name: "CU_ON_EXISTS", Description: "Policy for existing analysis outputs; configured reuse applies only to local inputs.",
+		Values: "error, skip, reuse, or reanalyze", Default: "error",
+		Scope: "analyze", Precedence: "explicit policy flags > process > azd environment > user config",
 	},
 	{
 		Name: "CU_DISABLE_AUTO_CONFIG", Description: "Skip automatic CU configuration after provisioning, not model setup.",

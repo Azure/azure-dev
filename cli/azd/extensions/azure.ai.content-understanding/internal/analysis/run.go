@@ -29,13 +29,15 @@ type RunOptions struct {
 }
 
 type Record struct {
-	Input    string          `json:"input"`
-	Status   string          `json:"status"`
-	Analyzer string          `json:"analyzerId,omitempty"`
-	Output   *string         `json:"output"`
-	Usage    json.RawMessage `json:"usage,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Input      string          `json:"input"`
+	Status     string          `json:"status"`
+	Analyzer   string          `json:"analyzerId,omitempty"`
+	Output     *string         `json:"output"`
+	ResultPath *string         `json:"result_json_path,omitempty"`
+	Usage      json.RawMessage `json:"usage,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	Stage      string          `json:"stage,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }
 
 type Execution struct {
@@ -90,6 +92,9 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	}
 	if options.Mode != cuclient.AnalysisModeAsync && options.Mode != cuclient.AnalysisModeInline {
 		return Execution{}, invalid("invalid_analysis_mode", "Select async or inline analysis.")
+	}
+	if plan.targets != nil {
+		return executeResults(ctx, client, &plan, options)
 	}
 	result := Execution{Records: make([]Record, len(plan.Outputs))}
 	inputs := make([]Input, len(plan.Outputs))
@@ -246,18 +251,28 @@ func analyzeWithProgress(
 func analyzeOne(
 	ctx context.Context, client cuclient.Client, input Input, llm bool, options RunOptions,
 ) (any, json.RawMessage, error) {
+	response, err := requestAnalysis(ctx, client, input, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	return presentResponse(response, llm, options.Usage)
+}
+
+func requestAnalysis(
+	ctx context.Context, client cuclient.Client, input Input, options RunOptions,
+) (cuclient.AnalyzeResponse, error) {
 	request := cuclient.AnalyzeRequest{
 		AnalyzerID: options.Analyzer, Mode: options.Mode, Input: cuclient.Input{URL: input.URL},
 	}
 	var file *os.File
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return cuclient.AnalyzeResponse{}, err
 	}
 	if input.Path != "" {
 		var err error
 		file, err = input.Open()
 		if err != nil {
-			return nil, nil, err
+			return cuclient.AnalyzeResponse{}, err
 		}
 		request.Input.Body, request.Input.ContentType = file, "application/octet-stream"
 	}
@@ -269,9 +284,10 @@ func analyzeOne(
 	if file != nil {
 		err = errors.Join(err, file.Close())
 	}
-	if err != nil {
-		return nil, nil, err
-	}
+	return response, err
+}
+
+func presentResponse(response cuclient.AnalyzeResponse, llm, includeUsage bool) (any, json.RawMessage, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(response.JSON, &envelope); err != nil || envelope == nil {
 		return nil, nil, invalidAnalysisResponse()
@@ -289,7 +305,7 @@ func analyzeOne(
 	}
 	if llm {
 		var requestedUsage json.RawMessage
-		if options.Usage {
+		if includeUsage {
 			requestedUsage = usage
 		}
 		text, err := renderLLM(envelope["result"], requestedUsage)
@@ -337,7 +353,10 @@ func makeReport(analyzer string, llm bool, records []Record) report {
 		case "failed":
 			summary.Counts.Failed++
 		}
-		summary.Results[index] = reportRecord(record)
+		summary.Results[index] = reportRecord{
+			Input: record.Input, Status: record.Status, Analyzer: record.Analyzer, Output: record.Output,
+			Usage: record.Usage, Reason: record.Reason, Error: record.Error,
+		}
 	}
 	return summary
 }

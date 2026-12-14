@@ -100,12 +100,12 @@ func TestInlineAnalysisWithoutMIMETypeThroughCommand(t *testing.T) {
 				require.NoError(t, err)
 				var result struct {
 					Counts struct {
-						Succeeded int `json:"succeeded"`
-						Failed    int `json:"failed"`
+						Analyzed int `json:"analyzed"`
+						Failed   int `json:"failed"`
 					} `json:"counts"`
 				}
 				require.NoError(t, json.Unmarshal(body, &result))
-				assert.Equal(t, 1, result.Counts.Succeeded)
+				assert.Equal(t, 1, result.Counts.Analyzed)
 				assert.Zero(t, result.Counts.Failed)
 			})
 		}

@@ -33,13 +33,21 @@ type Plan struct {
 	Existing string
 	Report   string
 	LLMInput bool
+
+	workingDir string
+	targets    []resultTarget
+	reportErr  error
 }
 
 type DryRunOutput struct {
-	Input   string  `json:"input"`
-	Output  *string `json:"output"`
-	Exists  bool    `json:"exists"`
-	Skipped bool    `json:"skipped"`
+	Input          string  `json:"input"`
+	Output         *string `json:"output"`
+	ResultJSONPath *string `json:"result_json_path"`
+	Status         string  `json:"status,omitempty"`
+	Exists         bool    `json:"exists"`
+	Skipped        bool    `json:"skipped"`
+	Reason         string  `json:"reason,omitempty"`
+	Error          string  `json:"error,omitempty"`
 }
 
 type DryRun struct {

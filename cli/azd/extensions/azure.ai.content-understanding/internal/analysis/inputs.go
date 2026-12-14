@@ -192,7 +192,8 @@ func Discover(ctx context.Context, options InputOptions) ([]Input, error) {
 				return nil
 			}
 			if strings.HasPrefix(entry.Name(), ".") || strings.HasSuffix(entry.Name(), ".result.json") ||
-				strings.HasSuffix(entry.Name(), ".result.md") {
+				strings.HasSuffix(entry.Name(), ".result.md") ||
+				strings.HasPrefix(entry.Name(), "cu-analyze-report-") && strings.HasSuffix(entry.Name(), ".json") {
 				return nil
 			}
 			relative, err := filepath.Rel(path, entryPath)

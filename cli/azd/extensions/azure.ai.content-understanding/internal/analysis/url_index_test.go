@@ -1,0 +1,148 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package analysis
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"azure.ai.content-understanding/internal/localio"
+	"azure.ai.content-understanding/internal/testutil"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestURLNamingAndIdentity(t *testing.T) {
+	first, err := describeURL("https://example.com/invoice.pdf?id=A#unused")
+	require.NoError(t, err)
+	second, err := describeURL("https://example.com/invoice.pdf?id=B")
+	require.NoError(t, err)
+	same, err := describeURL("https://example.com/invoice.pdf?id=A#other")
+	require.NoError(t, err)
+	assert.Equal(t, "example_com_invoice.pdf", first.basename)
+	assert.Equal(t, "example.com/invoice.pdf", first.label)
+	assert.Equal(t, first, same)
+	assert.NotEqual(t, first.identity, second.identity)
+
+	const blob = "https://contosostorage.blob.core.windows.net/invoices/2026/december/invoice-001.pdf"
+	initial, err := describeURL(blob + "?sv=2024-11-04&sig=first")
+	require.NoError(t, err)
+	rotated, err := describeURL(blob + "?sig=second&sv=2024-11-04")
+	require.NoError(t, err)
+	assert.Equal(t, initial, rotated)
+	assert.Equal(t, filepath.Join("contosostorage", "invoices", "2026", "december", "invoice-001.pdf"),
+		initial.blobPath)
+	version, err := describeURL(blob + "?versionid=2026-12-10T09:00:00.0000000Z&sig=second")
+	require.NoError(t, err)
+	snapshot, err := describeURL(blob + "?snapshot=2026-12-10T09:00:00.0000000Z")
+	require.NoError(t, err)
+	assert.Contains(t, version.blobPath, "@v-2026-12-10T09-00-00.0000000Z")
+	assert.Contains(t, snapshot.blobPath, "@s-2026-12-10T09-00-00.0000000Z")
+	assert.NotEqual(t, version.identity, snapshot.identity)
+	for _, query := range []string{"?id=other", "?snapshot=invalid", "?sig=one&sig=two"} {
+		fallback, err := describeURL(blob + query)
+		require.NoError(t, err)
+		assert.Empty(t, fallback.blobPath)
+	}
+}
+
+func TestURLIndexAllocatesStablePrivateMappings(t *testing.T) {
+	ctx := t.Context()
+	workDir, privateDir := testutil.TempDir(t), testutil.TempDir(t)
+	index := newURLIndex(workDir, privateDir)
+	dir := filepath.Join(workDir, urlResultDirectory)
+	a, err := describeURL("https://example.com/invoice.pdf?sig=private-A")
+	require.NoError(t, err)
+	b, err := describeURL("https://example.com/invoice.pdf?sig=private-B")
+	require.NoError(t, err)
+	occupied := filepath.Join(dir, a.basename+resultJSONSuffix)
+	require.NoError(t, localio.Write(occupied, []byte("unindexed"), false))
+	one, err := index.reserve(ctx, a, dir, dir, "", nil)
+	require.NoError(t, err)
+	two, err := index.reserve(ctx, b, dir, dir, "", nil)
+	require.NoError(t, err)
+	again, err := index.reserve(ctx, b, dir, dir, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "example_com_invoice_1.pdf", one.entry.Name)
+	assert.Equal(t, "example_com_invoice_2.pdf", two.entry.Name)
+	assert.Equal(t, two, again)
+	body, err := localio.Read(index.path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), "private-")
+	assert.NotContains(t, string(body), "https://")
+}
+
+func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
+	ctx := t.Context()
+	firstIndex := newURLIndex(testutil.TempDir(t), testutil.TempDir(t))
+	secondIndex := newURLIndex(testutil.TempDir(t), testutil.TempDir(t))
+	dir := testutil.TempDir(t)
+	a, err := describeURL("https://example.com/invoice.pdf?id=A")
+	require.NoError(t, err)
+	b, err := describeURL("https://example.com/invoice.pdf?id=B")
+	require.NoError(t, err)
+	first, err := firstIndex.reserve(ctx, a, dir, dir, "", nil)
+	require.NoError(t, err)
+	second, err := secondIndex.reserve(ctx, b, dir, dir, "", nil)
+	require.NoError(t, err)
+	require.Equal(t, first.entry.Path, second.entry.Path)
+
+	firstResult := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"A"}}`)
+	secondResult := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"B"}}`)
+	require.NoError(t, first.publishResult(ctx, firstResult, false))
+	require.ErrorIs(t, second.publishResult(ctx, secondResult, false), fs.ErrExist)
+
+	saved, err := localio.Read(first.entry.Path)
+	require.NoError(t, err)
+	assert.Equal(t, firstResult, saved)
+	state, _, err := secondIndex.load()
+	require.NoError(t, err)
+	pending := state.Entries[second.id]
+	_, err = readSavedResult(ctx, first.entry.Path, Input{}, "prebuilt-invoice", &second)
+	require.ErrorContains(t, err, "does not match the indexed result")
+	_, err = (urlEntry{}).verifyResult(saved)
+	require.Error(t, err)
+
+	// Simulate publication success followed by an interrupted index completion.
+	require.NoError(t, localio.Write(second.entry.Path, secondResult, true))
+	_, err = readSavedResult(ctx, second.entry.Path, Input{}, "wrong-analyzer", &second)
+	require.ErrorContains(t, err, "different analyzer")
+	state, _, err = secondIndex.load()
+	require.NoError(t, err)
+	assert.Equal(t, pending, state.Entries[second.id])
+	loaded, err := readSavedResult(ctx, second.entry.Path, Input{}, "prebuilt-invoice", &second)
+	require.NoError(t, err)
+	assert.Equal(t, secondResult, []byte(loaded.raw))
+	state, _, err = secondIndex.load()
+	require.NoError(t, err)
+	assert.Empty(t, state.Entries[second.id].Expected)
+	assert.Equal(t, resultDigest(secondResult), state.Entries[second.id].Digest)
+}
+
+func TestURLIndexEntryLockWaitsAndCancels(t *testing.T) {
+	ctx := t.Context()
+	dir := testutil.TempDir(t)
+	index := newURLIndex(dir, testutil.TempDir(t))
+	source, err := describeURL("https://example.com/input.pdf")
+	require.NoError(t, err)
+	_, err = index.reserve(ctx, source, dir, dir, "", nil)
+	require.NoError(t, err)
+	lock, err := index.lockEntry(ctx, source, dir)
+	require.NoError(t, err)
+	first := lock
+	t.Cleanup(func() { _ = first.Close() })
+	wait, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	_, err = index.lockEntry(wait, source, dir)
+	require.True(t, errors.Is(err, context.DeadlineExceeded), "got %v", err)
+	require.NoError(t, lock.Close())
+	lock, err = index.lockEntry(ctx, source, dir)
+	require.NoError(t, err)
+	require.NoError(t, lock.Close())
+}

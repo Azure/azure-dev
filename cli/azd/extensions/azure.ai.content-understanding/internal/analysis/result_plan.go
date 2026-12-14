@@ -1,0 +1,351 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package analysis
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"azure.ai.content-understanding/internal/localio"
+)
+
+// ResultOptions describes the saved envelope independently of the presentation destinations.
+type ResultOptions struct {
+	OutputOptions
+	ResultFile, ResultDirectory string
+	NoResult, ExplicitPolicy    bool
+}
+
+type resultTarget struct {
+	resultPath *string
+	remote     *remoteTarget
+	err        error
+}
+
+type remoteTarget struct {
+	index           urlIndex
+	source          urlSource
+	scope, name     string
+	generatedOutput bool
+}
+
+// PlanResults determines all intended destinations without writing files or creating index state.
+func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Plan, error) {
+	if options.File != "" && (len(inputs) != 1 || options.Directory != "") {
+		return Plan{}, invalid("invalid_output_file", "--output-file requires one input and cannot be combined with --output-dir.")
+	}
+	if options.ResultFile != "" && (len(inputs) != 1 || options.ResultDirectory != "") {
+		return Plan{}, invalid("invalid_result_json_file",
+			"--result-json-file requires one input and cannot be combined with --result-json-dir.")
+	}
+	if options.NoResult && (options.Existing == "reuse" || options.ResultFile != "" || options.ResultDirectory != "") {
+		return Plan{}, invalid("conflicting_analyze_options", "--no-result-json cannot be used with reuse or result destinations.")
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return Plan{}, fmt.Errorf("resolve current working directory: %w", err)
+	}
+	plan := Plan{
+		Existing: options.Existing, LLMInput: options.LLMInput, Report: options.Report,
+		workingDir: wd, targets: make([]resultTarget, len(inputs)), Outputs: make([]Output, len(inputs)),
+	}
+	if plan.Report == "" && len(inputs) > 1 {
+		dir := "."
+		if options.Directory != "" {
+			dir = options.Directory
+		} else if options.ResultDirectory != "" {
+			dir = options.ResultDirectory
+		}
+		plan.Report = filepath.Join(dir, "cu-analyze-report-"+time.Now().UTC().Format("20060102T150405.000000000Z")+".json")
+	}
+	privateDir, configErr := os.UserConfigDir()
+	index := newURLIndex(wd, filepath.Join(privateDir, "azd", "content-understanding"))
+	var (
+		state    urlIndexState
+		key      []byte
+		indexErr error
+		loaded   bool
+	)
+	claimed := map[string]bool{}
+	for n, input := range inputs {
+		if err := ctx.Err(); err != nil {
+			return Plan{}, err
+		}
+		out, target := &plan.Outputs[n], &plan.targets[n]
+		out.Input = input
+		relative := input.Relative
+		suffix := resultJSONSuffix
+		if options.LLMInput {
+			suffix = ".result.md"
+		}
+		switch {
+		case options.File != "":
+			out.Path = new(filepath.Clean(options.File))
+		case options.Directory != "":
+			out.Path = new(filepath.Join(options.Directory, relative) + suffix)
+		case len(inputs) > 1 && input.Path != "":
+			out.Path = new(input.Path + suffix)
+		case len(inputs) > 1 && input.URL != "":
+			target.err = invalid("missing_output_directory", "Multiple inputs containing a URL require --output-dir.")
+		}
+		if !filepath.IsLocal(relative) {
+			target.err = invalid("invalid_relative_output", "Source-relative result paths must stay within the output directory.")
+			continue
+		}
+		if options.NoResult {
+			continue
+		}
+		var exact, dir string
+		switch {
+		case options.ResultFile != "":
+			exact = options.ResultFile
+		case options.ResultDirectory != "":
+			dir = options.ResultDirectory
+		case !options.LLMInput && options.File != "":
+			exact = options.File
+		case !options.LLMInput && options.Directory != "":
+			dir = options.Directory
+		case input.URL == "":
+			exact = input.Path + resultJSONSuffix
+		default:
+			dir = filepath.Join(wd, urlResultDirectory)
+		}
+		if input.URL == "" {
+			if exact == "" {
+				exact = filepath.Join(dir, relative) + resultJSONSuffix
+			}
+			target.resultPath = new(filepath.Clean(exact))
+			continue
+		}
+		if options.Existing == "reuse" && !options.ExplicitPolicy {
+			target.err = invalid("configured_url_reuse", "Configuration cannot reuse a URL result; pass -u explicitly.")
+			continue
+		}
+		if configErr != nil {
+			target.err = fmt.Errorf("resolve private CLI storage: %w", configErr)
+			continue
+		}
+		source, err := describeURL(input.URL)
+		if err != nil {
+			target.err = err
+			continue
+		}
+		if !loaded {
+			state, key, indexErr = index.load()
+			loaded = true
+		}
+		if indexErr != nil {
+			target.err = indexErr
+			continue
+		}
+		dir, err = filepath.Abs(dir)
+		if err != nil {
+			target.err = err
+			continue
+		}
+		scope := "dir:" + pathKey(dir, wd)
+		if exact != "" {
+			// Preserve the explicitly supplied spelling of the path on case-insensitive filesystems.
+			exact, err = filepath.Abs(exact)
+			if err != nil {
+				target.err = err
+				continue
+			}
+			scope = "file:" + pathKey(exact, wd)
+		}
+		id := urlEntryID(key, source, scope)
+		if options.Existing == "reuse" && state.Entries[id].Path == "" {
+			target.err = fmt.Errorf("no indexed URL result; use -f/--force to analyze again if needed")
+			continue
+		}
+		entry, err := chooseURLEntry(state.Entries, id, source, dir, exact, claimed)
+		if err != nil {
+			target.err = err
+			continue
+		}
+		target.resultPath = new(entry.Path)
+		target.remote = &remoteTarget{
+			index: index, source: source, scope: scope, name: entry.Name,
+			generatedOutput: options.Directory != "",
+		}
+		claimed[pathKey(entry.Path, wd)] = true
+		if options.Directory != "" {
+			out.Path = new(filepath.Join(options.Directory, entry.Name) + suffix)
+		}
+	}
+	validateResultPaths(&plan, inputs, index)
+	return plan, nil
+}
+
+func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
+	type owner struct {
+		n    int
+		path string
+	}
+	var paths []owner
+	for n, out := range plan.Outputs {
+		target := &plan.targets[n]
+		for _, path := range []*string{target.resultPath, out.Path} {
+			if path == nil || (path == out.Path && sharedResult(out, *target, plan)) {
+				continue
+			}
+			key := pathKey(*path, plan.workingDir)
+			if aliasesIndex(*path, plan.workingDir, index) ||
+				AliasesInput(*path, inputs, plan.workingDir) {
+				target.err = fmt.Errorf("destination %q aliases an input or reserved state", *path)
+				continue
+			}
+			for _, other := range paths {
+				if pathsOverlap(key, pathKey(other.path, plan.workingDir)) || sameExistingFile(*path, other.path) {
+					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.path)
+					target.err, plan.targets[other.n].err = conflict, conflict
+				}
+			}
+			paths = append(paths, owner{n, *path})
+		}
+	}
+	if plan.Report == "" {
+		return
+	}
+	if AliasesInput(plan.Report, inputs, plan.workingDir) || aliasesIndex(plan.Report, plan.workingDir, index) {
+		plan.reportErr = fmt.Errorf("report path aliases an input or reserved state")
+		return
+	}
+	reportKey := pathKey(plan.Report, plan.workingDir)
+	for _, path := range paths {
+		if pathsOverlap(reportKey, pathKey(path.path, plan.workingDir)) || sameExistingFile(plan.Report, path.path) {
+			plan.reportErr = fmt.Errorf("report path conflicts with %q", path.path)
+			return
+		}
+	}
+	exists, err := localio.Check(plan.Report)
+	if exists {
+		err = errors.New("report file already exists")
+	}
+	plan.reportErr = err
+}
+
+func aliasesIndex(path, wd string, index urlIndex) bool {
+	key := pathKey(path, wd)
+	for _, state := range []string{
+		index.path, index.keyPath, index.path + ".lock", filepath.Join(filepath.Dir(index.path), ".cu-url-locks"),
+	} {
+		if pathsOverlap(key, pathKey(state, wd)) || sameExistingFile(path, state) {
+			return true
+		}
+	}
+	return false
+}
+
+func sharedResult(out Output, target resultTarget, plan *Plan) bool {
+	return !plan.LLMInput && out.Path != nil && target.resultPath != nil &&
+		pathKey(*out.Path, plan.workingDir) == pathKey(*target.resultPath, plan.workingDir)
+}
+
+// CheckDestinations rejects unsafe single-input paths or unusable report destinations before opening a session.
+func (p Plan) CheckDestinations() error {
+	if err := p.checkReport(true); err != nil {
+		return err
+	}
+	if len(p.targets) != 1 || p.Report != "" {
+		return nil
+	}
+	out, target := p.Outputs[0], p.targets[0]
+	if target.err != nil {
+		return invalid("invalid_result_destination", target.err.Error())
+	}
+	for _, path := range []*string{target.resultPath, out.Path} {
+		if path != nil {
+			if _, err := localio.Check(*path); err != nil {
+				return invalid("invalid_result_destination", fmt.Sprintf("unsafe destination %q: %s", *path, err))
+			}
+		}
+	}
+	return nil
+}
+
+func pathsOverlap(a, b string) bool {
+	sep := string(filepath.Separator)
+	return a == b || strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
+}
+
+func sameExistingFile(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
+}
+
+func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason string, outputExists bool, err error) {
+	if target.err != nil {
+		return "failed", "", false, target.err
+	}
+	check := func(path *string) (bool, error) {
+		if path == nil {
+			return false, nil
+		}
+		exists, err := localio.Check(*path)
+		if err != nil {
+			return false, fmt.Errorf("inspect destination %q: %w", *path, err)
+		}
+		return exists, nil
+	}
+	resultExists, err := check(target.resultPath)
+	if err != nil {
+		return "failed", "", false, err
+	}
+	shared := sharedResult(out, target, plan)
+	outputExists = shared && resultExists
+	if !shared {
+		outputExists, err = check(out.Path)
+		if err != nil {
+			return "failed", "", false, err
+		}
+	}
+	switch plan.Existing {
+	case "skip":
+		if outputExists {
+			return "skipped", "requested output already exists", true, nil
+		}
+		if resultExists && target.remote != nil {
+			return "skipped", "result JSON already exists; use -u to reuse it", false, nil
+		}
+		if resultExists {
+			return "reused", "", false, nil
+		}
+	case "error":
+		if outputExists && !shared {
+			return "failed", "", true, fmt.Errorf(
+				"requested output already exists: %q; choose another output or use -f", *out.Path)
+		}
+		if resultExists {
+			reason := "result JSON already exists; use -u to reuse or -f to analyze again"
+			if target.remote == nil {
+				reason += ", or set CU_ON_EXISTS=reuse"
+			}
+			return "skipped", reason, outputExists, nil
+		}
+	case "reuse":
+		if outputExists && !shared {
+			return "failed", "", true, fmt.Errorf("requested output already exists: %q; choose another output", *out.Path)
+		}
+		if !resultExists {
+			return "failed", "", false, errors.New("no saved result JSON; use -f to analyze again if needed")
+		}
+		return "reused", "", outputExists, nil
+	case "reanalyze":
+		if outputExists && !shared && target.remote != nil && target.remote.generatedOutput {
+			return "failed", "", true, fmt.Errorf(
+				"generated output %q already exists; choose an exact --output-file", *out.Path)
+		}
+	}
+	return "analyzed", "", outputExists, nil
+}

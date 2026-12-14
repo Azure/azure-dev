@@ -16,20 +16,28 @@ Two gaps combine to cause this:
 - **Foundry service gap:** Deleting an Azure resource group or Foundry project does not currently trigger automatic service-side cleanup of agent identities in Microsoft Entra.
 - **`azd` CLI gap:** `azd down` deletes Azure infrastructure without asking Foundry to delete the agents while the project is still alive. When customers reuse an existing Foundry project that `azd down` preserves, the project is never deleted at all, so `azd` is the only tool aware of the agents it deployed.
 
-**Why this matters to customers:** Orphaned Entra identities clutter the tenant, trigger security or governance alerts, and often require Microsoft Entra administrator permissions to clean up manually after the Foundry project is already gone.
-
 **Key design principle (no Microsoft Graph permissions required):** Developers frequently lack Microsoft Graph or Entra administrator rights to delete applications or service principals directly. Instead of calling Microsoft Graph, `azd` asks Foundry to delete the agents while the Foundry project is still live using the user's normal Foundry permissions, letting Foundry remove the Entra instance identities on the backend.
 
 ## Rollout scope
 
-To deliver relief quickly for the main Foundry customer journey without delaying on custom infrastructure teardown flows, we propose shipping in two phases:
+Propose a two-phase rollout:
 
 | Phase | Projects covered | Customer impact and guidance |
 | --- | --- | --- |
-| **Phase 1 (this proposal)** | Managed Foundry projects (`infra.provider: microsoft.foundry`), covering both the default `azd ai agent init` experience and ejected Bicep (`azd ai agent init --infra` / `--infra=bicep`). | Automatically cleans up agents during `azd down` when the Foundry project is being deleted. Requires updating to a minimum `azd` CLI version so teardown warnings and post-teardown cleanup work reliably. |
+| **Phase 1 (this proposal)** | Managed Foundry projects (`infra.provider: microsoft.foundry`), covering both the default `azd ai agent init` experience and ejected Bicep (`azd ai agent init --infra` / `--infra=bicep`). | Automatically cleans up agents during `azd down` when the Foundry project is being deleted. |
 | **Phase 2 (future, if still needed)** | Projects using custom `bicep` or `terraform` infrastructure providers, including `azd ai agent init --infra=terraform`. | Until Phase 2 ships (or Foundry enables automatic service-side cleanup on project deletion), customers on these setups should run `azd ai agent delete <name> --force` before `azd down`. |
 
-If Foundry enables service-side identity cleanup on project deletion before Phase 2 starts, Phase 2 may no longer be needed.
+### Why Bicep and Terraform are deferred to Phase 2
+
+Managed Foundry projects (`microsoft.foundry`) are orchestrated by the Foundry extension, which already owns the confirmation prompt and teardown sequence before deleting the resource group, so agent cleanup fits cleanly right after the user confirms.
+
+By contrast, custom `bicep` and `terraform` projects bypass the Foundry extension and run through **`azd` core's built-in infrastructure providers**, which do not understand Foundry agents. Supporting them safely is blocked by three `azd` core limitations:
+
+- **No post-confirmation, pre-delete hook in `azd` core:** Today, `azd down` does not run pre-delete or post-delete extension hooks, and each built-in provider handles its own confirmation prompt inside teardown. Deleting agents *before* confirmation would break cancel safety (choosing **No** or canceling would still wipe live agents). Supporting cleanup safely requires adding a new confirmed pre-delete hook between `azd` core and extensions.
+- **No shared resource handoff from `azd` core to extensions:** Built-in `bicep` and `terraform` providers only inspect generic Azure deployments or Terraform state. `azd` core does not currently pass the confirmed list of Foundry projects about to be deleted to extensions before infrastructure deletion begins.
+- **Terraform controls its own confirmation prompt:** In interactive mode (without `--force`), `azd` core delegates directly to `terraform destroy`, which asks the user for `yes/no` itself. `azd` cannot safely delete agents before `terraform destroy` runs without reworking `azd` core's Terraform teardown experience (generating a destroy plan, taking over confirmation inside `azd`, cleaning up agents, and then applying the saved plan).
+
+Separating Phase 2 lets us deliver cleanup quickly for the primary `azd ai agent init` and `--infra=bicep` journeys while keeping `azd` core changes minimal. If Foundry enables service-side identity cleanup on project deletion before Phase 2 starts, Phase 2 may no longer be needed.
 
 ## Proposed user experience (Phase 1)
 

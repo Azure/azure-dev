@@ -75,12 +75,13 @@ identity fields — a key of `extension.id` is recorded as `ext.extension.id`.
 ## Reporting an event
 
 Microsoft Foundry extensions should use the shared reporter in
-`cli/shared/foundry/telemetry` with an extension-local azd transport adapter.
-Command and provider code call the adapter rather than the generated gRPC client:
+`pkg/foundry/telemetry` instead of calling the generated gRPC client directly:
 
 ```go
-reporter := extensionTelemetry.NewReporter(client.Telemetry())
-reporter.Report(ctx, sharedTelemetry.Event{
+import "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+
+reporter := telemetry.NewReporter(client.Telemetry(), nil)
+reporter.Report(ctx, telemetry.Event{
   Name: "deploy.completed",
   Attributes: map[string]string{
     "deploy.mode": "container",
@@ -89,12 +90,10 @@ reporter.Report(ctx, sharedTelemetry.Event{
 })
 ```
 
-In this example, `extensionTelemetry` is the extension's `internal/telemetry`
-package, and `sharedTelemetry` is `github.com/azure/azure-dev/cli/shared/foundry/telemetry`.
-`Report` is best effort, has no return value, and uses a one-second timeout by
-default without retrying. The adapter treats `Accepted: false` as a normal result
-and logs only the event name and gRPC status code on RPC failure, never attribute
-values or raw transport error details. Each Foundry
+`Report` is best effort and has no return value. It applies a one-second
+timeout by default, does not retry, treats `Accepted: false` as a normal result, and writes
+only the event name and gRPC status code to the debug log when reporting fails.
+It never logs attribute values or raw transport error details. Each Foundry
 extension should keep its approved event builders and bounded value types in
 the extension that owns those product semantics, and declare each attribute in
 the shared field inventory.

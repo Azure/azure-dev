@@ -419,19 +419,33 @@ func (r *urlReservation) setEntry(ctx context.Context, entry urlEntry) error {
 	return err
 }
 
-func (r *urlReservation) publishResult(ctx context.Context, data []byte, replace bool) error {
+func (r *urlReservation) publishResult(ctx context.Context, data []byte, replace bool) (warning string, err error) {
+	path := r.entry.Path
+	if replace {
+		exists, err := localio.Check(path)
+		if err != nil {
+			return "", err
+		}
+		replace = exists
+		if exists {
+			old, _, readErr := localio.ReadBounded(path, maxSavedResultBytes)
+			if _, digestErr := r.entry.verifyResult(old); readErr != nil || digestErr != nil {
+				warning = fmt.Sprintf("Replaced unverified URL result %q.", path)
+			}
+		}
+	}
 	next := r.entry
 	next.Expected = resultDigest(data)
 	if err := r.setEntry(ctx, next); err != nil {
-		return fmt.Errorf("record the expected digest for %q: %w", r.entry.Path, err)
+		return "", fmt.Errorf("record the expected digest for %q: %w", path, err)
 	}
-	if err := localio.Write(r.entry.Path, data, replace); err != nil {
-		return fmt.Errorf("publish result %q: %w", r.entry.Path, err)
+	if err := localio.Write(path, data, replace); err != nil {
+		return "", fmt.Errorf("publish result %q: %w", path, err)
 	}
 	if err := r.complete(ctx); err != nil {
-		return fmt.Errorf("result saved to %q but the URL index could not be completed; use -u: %w", r.entry.Path, err)
+		return warning, fmt.Errorf("result saved to %q but the URL index could not be completed; use -u: %w", path, err)
 	}
-	return nil
+	return warning, nil
 }
 
 func (r *urlReservation) complete(ctx context.Context) error {

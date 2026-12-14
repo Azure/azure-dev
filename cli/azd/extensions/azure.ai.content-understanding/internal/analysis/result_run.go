@@ -86,9 +86,7 @@ func executeResult(
 	var reservation *urlReservation
 	if target.remote != nil && (status == "analyzed" || status == "reused") {
 		remote := target.remote
-		var reserveErr error
-		r, reserveErr := remote.reserve(ctx, plan.Existing == "reuse", *target.resultPath)
-		if reserveErr != nil {
+		if _, reserveErr := remote.reserve(ctx, plan.Existing == "reuse", *target.resultPath); reserveErr != nil {
 			return fail("", reserveErr)
 		}
 		lock, lockErr := remote.index.lockEntry(ctx, remote.source, remote.scope)
@@ -96,11 +94,12 @@ func executeResult(
 			return fail("", lockErr)
 		}
 		defer lock.Close()
-		r, reserveErr = remote.lookup(*target.resultPath)
-		if reserveErr != nil {
-			return fail("", reserveErr)
+		r, lookupErr := remote.lookup(*target.resultPath)
+		if lookupErr != nil {
+			return fail("", lookupErr)
 		}
 		reservation = &r
+		target.completed = r.entry.Digest != ""
 		status, reason, _, err = outcomeFor(plan, out, target)
 		if err != nil {
 			return fail("", err)
@@ -138,25 +137,6 @@ func executeResult(
 			}
 		}
 		replace := plan.Existing == "reanalyze"
-		if reservation != nil && replace && reservation.entry.Digest == "" {
-			// A pending reservation alone does not establish ownership of an occupied path.
-			exists, err := localio.Check(reservation.entry.Path)
-			if err != nil {
-				return fail("save-result-json", err)
-			}
-			if exists {
-				data, _, err := localio.ReadBounded(reservation.entry.Path, maxSavedResultBytes)
-				if err != nil {
-					return fail("save-result-json", err)
-				}
-				if _, err := reservation.entry.verifyResult(data); err != nil {
-					return fail("save-result-json", fmt.Errorf(
-						"cannot replace unverified URL result %q; choose another destination", reservation.entry.Path,
-					))
-				}
-			}
-			replace = exists
-		}
 		if options.Progress != nil {
 			if err := options.Progress(n, out.Input, true); err != nil {
 				return fail("", err)
@@ -174,7 +154,7 @@ func executeResult(
 		}
 		if target.resultPath != nil {
 			if reservation != nil {
-				err = reservation.publishResult(ctx, response.JSON, replace)
+				record.Warning, err = reservation.publishResult(ctx, response.JSON, replace)
 			} else {
 				err = localio.Write(*target.resultPath, response.JSON, replace)
 			}
@@ -201,7 +181,7 @@ func executeResult(
 	}
 	if !shared {
 		replace := status == "analyzed" && plan.Existing == "reanalyze" &&
-			(target.remote == nil || !target.remote.generatedOutput)
+			(target.remote == nil || !target.remote.generatedOutput || target.completed)
 		if raw, ok := payload.(json.RawMessage); ok {
 			err = localio.Write(*out.Path, raw, replace)
 		} else {
@@ -312,7 +292,11 @@ func newResultReport(plan *Plan, analyzer string, records []Record) resultReport
 	}
 	for i, record := range records {
 		out.Counts[record.Status]++
-		out.Results[i] = resultReportRecord(record)
+		out.Results[i] = resultReportRecord{
+			Input: record.Input, Status: record.Status, Analyzer: record.Analyzer, Output: record.Output,
+			ResultPath: record.ResultPath, Usage: record.Usage, Reason: record.Reason, Stage: record.Stage,
+			Error: record.Error,
+		}
 	}
 	return out
 }

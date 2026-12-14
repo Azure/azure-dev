@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -103,8 +104,6 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 	flags.StringVar(&options.output.ResultDirectory, "result-json-dir", "", "Directory for complete result JSON")
 	flags.BoolVar(&options.output.NoResult, "no-result-json", false, "Do not save or read complete result JSON")
 	flags.BoolVarP(&options.reuse, "reuse", "u", false, "Reuse a saved result (same as --on-existing reuse)")
-	// Cobra requires a long name for a short alias. The supported shorthand is documented above.
-	_ = flags.MarkHidden("reuse")
 	flags.BoolVarP(&options.force, "force", "f", false,
 		"Analyze again (same as --on-existing reanalyze; may incur charges)")
 	flags.BoolVar(&options.dryRun, "dry-run", false,
@@ -248,6 +247,11 @@ func runAnalyzeCommand(
 			})
 		})
 	for _, record := range execution.Records {
+		if record.Warning != "" {
+			if writeErr := writeWarning(cmd, extCtx.OutputFormat, record.Warning); writeErr != nil {
+				return errors.Join(err, writeErr)
+			}
+		}
 		if (record.Status == "skipped" || record.Status == "reused") && record.Reason != "" {
 			if _, writeErr := fmt.Fprintln(cmd.ErrOrStderr(), record.Reason); writeErr != nil {
 				return fmt.Errorf("write result notice: %w", writeErr)

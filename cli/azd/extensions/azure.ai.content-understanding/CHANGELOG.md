@@ -1,5 +1,20 @@
 # Release History
 
+## Unreleased
+
+### Features Added
+
+- Save complete `azd ai cu analyze` responses by default. Use `--reuse` (`-u`)
+  to render a saved result without another analysis, `--force` (`-f`) to
+  analyze again, or `--no-result-json` to opt out of saving.
+  [[#11169]](https://github.com/Azure/azure-dev/pull/11169)
+
+### Breaking Changes
+
+- Batch analysis reports now use `cu-cli/analyze-report/v2` and replace the
+  `succeeded` count with `analyzed` and `reused`.
+  [[#11169]](https://github.com/Azure/azure-dev/pull/11169)
+
 ## 0.1.2-preview (2026-11-12)
 
 ### Features Added

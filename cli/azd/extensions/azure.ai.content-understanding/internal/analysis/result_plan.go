@@ -25,6 +25,7 @@ type ResultOptions struct {
 type resultTarget struct {
 	resultPath *string
 	remote     *remoteTarget
+	completed  bool
 	err        error
 }
 
@@ -173,6 +174,7 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			continue
 		}
 		target.resultPath = new(entry.Path)
+		target.completed = entry.Digest != ""
 		target.remote = &remoteTarget{
 			index: index, source: source, scope: scope, name: entry.Name,
 			generatedOutput: options.Directory != "",
@@ -330,7 +332,8 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 				"requested output already exists: %q; choose another output or use -f", *out.Path)
 		}
 		if resultExists {
-			reason := "result JSON already exists; use -u to reuse or -f to analyze again"
+			reason := fmt.Sprintf(
+				"result JSON already exists at %q; use -u to reuse or -f to analyze again", *target.resultPath)
 			if target.remote == nil {
 				reason += ", or set CU_ON_EXISTS=reuse"
 			}
@@ -345,9 +348,9 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 		return "reused", "", outputExists, nil
 	case "reanalyze":
-		if outputExists && !shared && target.remote != nil && target.remote.generatedOutput {
+		if outputExists && !shared && target.remote != nil && target.remote.generatedOutput && !target.completed {
 			return "failed", "", true, fmt.Errorf(
-				"generated output %q already exists; choose an exact --output-file", *out.Path)
+				"generated output %q already exists; move it or choose an exact --output-file", *out.Path)
 		}
 	}
 	return "analyzed", "", outputExists, nil

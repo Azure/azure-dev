@@ -327,7 +327,7 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   `--on-existing skip`, an existing output skips the input. If only a local
   result JSON exists, `skip` validates it and renders the missing output without
   another analysis. It does not read saved URL results.
-- Use `-u` or `--on-existing reuse` to render from a matching saved result.
+- Use `-u` / `--reuse` or `--on-existing reuse` to render from a matching saved result.
   A miss, outdated local result, invalid JSON, or analyzer mismatch fails
   without sending an analysis request. Use `-f` / `--force` (equivalent to
   `--on-existing reanalyze`) to analyze again and replace the saved result
@@ -345,6 +345,11 @@ host/path information or change shell history or the raw service response.
 Reuse does not check URL freshness. If saving the JSON succeeded but the final
 index update failed, `-u` can recover only when the file matches the digest
 recorded before publication.
+URLs with embedded user information are rejected. After a successful analysis,
+`--force` replaces an unverifiable file at a reserved result path and warns on
+stderr. An existing, separate generated output is replaced only if the URL
+already has a completed index entry. Otherwise, move the output or choose an
+exact `--output-file`.
 
 Batch reports use `cu-cli/analyze-report/v2`, with `analyzed`, `reused`,
 `skipped`, and `failed` replacing the v1 outcome counts; scripts must not

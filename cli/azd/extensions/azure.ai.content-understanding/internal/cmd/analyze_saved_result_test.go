@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,10 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	body, err := os.ReadFile(path) // #nosec G304 -- Reads the test's private saved result.
 	require.NoError(t, err)
 	assert.Equal(t, savedEnvelope, string(body))
+	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, path)
+	assert.Contains(t, stderr, "use -u")
 
 	report := filepath.Join(testutil.TempDir(t), "report.json")
 	stdout, stderr, err := f.execute(t.Context(), input, "--on-existing", "skip", "--report-file", report, "--pretty=false")
@@ -77,10 +82,81 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	}
 }
 
+func TestAnalyzeForceURLGeneratedOutput(t *testing.T) {
+	f := savedResultFixture(t)
+	dir := testutil.TempDir(t)
+	const source = "https://example.com/invoice.pdf"
+	path := filepath.Join(dir, "example_com_invoice.pdf.result.md")
+	require.NoError(t, os.WriteFile(path, []byte("occupied"), 0o600))
+
+	_, _, err := f.execute(t.Context(), source, "-d", dir, "-f")
+	require.ErrorContains(t, err, "generated output")
+	assert.Zero(t, f.client.calls.Load())
+	assert.NoFileExists(t, filepath.Join(dir, "example_com_invoice_1.pdf.result.md"))
+
+	alternate := testutil.TempDir(t)
+	_, _, err = f.execute(t.Context(), source, "-d", alternate)
+	require.NoError(t, err)
+	_, _, err = f.execute(t.Context(), source, "-d", dir, "--force")
+	require.NoError(t, err)
+	body, err := os.ReadFile(path) // #nosec G304 -- Reads from the test's private directory.
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "Picture")
+	assert.EqualValues(t, 2, f.client.calls.Load())
+}
+
+func TestAnalyzeForceReplacesUnverifiedReservedResultAfterSuccess(t *testing.T) {
+	f := savedResultFixture(t)
+	const source = "https://example.com/invoice.pdf"
+	path := filepath.Join(testutil.TempDir(t), "saved.json")
+	analyze := f.client.call
+	f.client.call = func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		return cuclient.AnalyzeResponse{}, errors.New("analysis unavailable")
+	}
+	_, _, err := f.execute(t.Context(), source, "--result-json-file", path)
+	require.ErrorContains(t, err, "check the input, authentication, and service availability")
+	require.NoError(t, os.WriteFile(path, []byte("unverified result"), 0o600))
+
+	_, stderr, err := f.execute(t.Context(), source, "--result-json-file", path, "--force")
+	require.ErrorContains(t, err, "check the input, authentication, and service availability")
+	assert.NotContains(t, stderr, "Replaced unverified")
+	body, err := os.ReadFile(path) // #nosec G304 -- Reads from the test's private directory.
+	require.NoError(t, err)
+	assert.Equal(t, "unverified result", string(body))
+
+	f.client.call = analyze
+	stdout, stderr, err := f.execute(t.Context(), source, "--result-json-file", path, "--force", "-o", "json")
+	require.NoError(t, err)
+	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.Contains(t, stderr, "Warning: Replaced unverified URL result")
+	assert.Contains(t, stderr, filepath.Base(path))
+	stdout, _, err = f.execute(t.Context(), source, "--result-json-file", path, "--reuse", "-o", "json")
+	require.NoError(t, err)
+	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.EqualValues(t, 3, f.client.calls.Load())
+}
+
+func TestAnalyzeHelpShowsReuse(t *testing.T) {
+	f := savedResultFixture(t)
+	stdout, _, err := f.execute(t.Context(), "--help")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "-u, --reuse")
+}
+
+func TestAnalyzeRejectsURLUserInfoWithoutDisclosingIt(t *testing.T) {
+	f := savedResultFixture(t)
+	const source = "https://private-user:private-password@example.com/input.pdf?sig=private-query#private-fragment"
+	stdout, stderr, err := f.execute(t.Context(), source)
+	require.Error(t, err)
+	assert.NotContains(t, stdout+stderr+err.Error(), "private-")
+	assert.Zero(t, f.client.calls.Load())
+	assert.NoDirExists(t, "cu-results")
+}
+
 func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)
-	const first = "https://example.com/invoice.pdf?sig=private-A"
+	const first = "https://example.com/invoice.pdf?sig=private-A#private-fragment"
 	const second = "https://example.com/invoice.pdf?sig=private-B"
 	_, _, err := f.execute(t.Context(), first, second, "-o", "json", "-d", dir)
 	require.NoError(t, err)

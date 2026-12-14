@@ -38,6 +38,7 @@ type Record struct {
 	Reason     string          `json:"reason,omitempty"`
 	Stage      string          `json:"stage,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	Warning    string          `json:"-"`
 }
 
 type Execution struct {

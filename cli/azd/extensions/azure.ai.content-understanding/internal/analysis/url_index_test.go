@@ -95,8 +95,10 @@ func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
 
 	firstResult := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"A"}}`)
 	secondResult := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"B"}}`)
-	require.NoError(t, first.publishResult(ctx, firstResult, false))
-	require.ErrorIs(t, second.publishResult(ctx, secondResult, false), fs.ErrExist)
+	_, err = first.publishResult(ctx, firstResult, false)
+	require.NoError(t, err)
+	_, err = second.publishResult(ctx, secondResult, false)
+	require.ErrorIs(t, err, fs.ErrExist)
 
 	saved, err := localio.Read(first.entry.Path)
 	require.NoError(t, err)

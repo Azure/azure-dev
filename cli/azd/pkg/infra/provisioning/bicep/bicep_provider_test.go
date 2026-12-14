@@ -3407,8 +3407,8 @@ func TestValidateErrors(t *testing.T) {
 		// Minimal valid ARM template so parseTemplate succeeds.
 		raw := azure.RawArmTemplate(
 			`{"$schema":"x","contentVersion":"1.0",` +
-				`"resources":[{"type":"Microsoft.Resources/deployments",` +
-				`"name":"x","apiVersion":"2020-10-01"}]}`)
+				`"resources":[{"type":"Microsoft.Storage/storageAccounts",` +
+				`"name":"x","apiVersion":"2023-05-01"}]}`)
 
 		pre := newProvisionValidator(p.bicepCli, nil, "")
 		_, results, err := pre.validate(
@@ -3439,8 +3439,8 @@ func TestValidateErrors(t *testing.T) {
 
 		raw := azure.RawArmTemplate(
 			`{"$schema":"x","contentVersion":"1.0",` +
-				`"parameters":{"foo":{"type":"string"}},"resources":[{"type":"Microsoft.Resources/deployments",` +
-				`"name":"x","apiVersion":"2020-10-01"}]}`)
+				`"parameters":{"foo":{"type":"string"}},"resources":[{"type":"Microsoft.Storage/storageAccounts",` +
+				`"name":"x","apiVersion":"2023-05-01"}]}`)
 
 		pre := newProvisionValidator(p.bicepCli, nil, "eastus2")
 		_, results, err := pre.validate(

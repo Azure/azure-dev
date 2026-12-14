@@ -4,6 +4,8 @@
 package bicep
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
@@ -16,30 +18,31 @@ func TestSnapshotParameterSafety(t *testing.T) {
 		name, template string
 		params         azure.ArmParameters
 		unsafe         bool
+		unresolved     string
 	}{
 		{"plain value", `{"parameters":{"name":{"type":"string"}}}`,
-			azure.ArmParameters{"name": {Value: "synthetic"}}, false},
+			azure.ArmParameters{"name": {Value: "synthetic"}}, false, ""},
 		{"secure string case-insensitive", `{"parameters":{"Secret":{"type":"secureString"}}}`,
-			azure.ArmParameters{"secret": {Value: "synthetic"}}, true},
+			azure.ArmParameters{"secret": {Value: "synthetic"}}, false, "Secret"},
 		{"secure object", `{"parameters":{"p":{"type":"secureObject"}}}`,
-			azure.ArmParameters{"p": {Value: map[string]string{"fixture": "example"}}}, true},
+			azure.ArmParameters{"p": {Value: map[string]string{"fixture": "example"}}}, false, "p"},
 		{"secure literal default", `{"parameters":{"p":{"type":"securestring","defaultValue":"synthetic"}}}`,
-			nil, true},
+			nil, false, "p"},
 		{"no populated secure value", `{"parameters":{"p":{"type":"securestring","defaultValue":null}}}`,
-			nil, false},
+			nil, false, ""},
 		{"secure reference with escaped name",
 			`{"parameters":{"p":{"$ref":"#/definitions/a~1b"}},"definitions":{"a/b":{"type":"secureObject"}}}`,
-			azure.ArmParameters{"p": {Value: map[string]string{"fixture": "example"}}}, true},
+			azure.ArmParameters{"p": {Value: map[string]string{"fixture": "example"}}}, false, "p"},
 		{"nested secure array",
 			`{"parameters":{"p":{"type":"object","properties":{` +
-				`"children":{"type":"array","items":{"type":"securestring"}}}}}`,
-			azure.ArmParameters{"p": {Value: map[string]any{"children": []string{"synthetic"}}}}, true},
+				`"children":{"type":"array","items":{"type":"securestring"}}}}}}`,
+			azure.ArmParameters{"p": {Value: map[string]any{"children": []string{"synthetic"}}}}, false, "p"},
 		{"unknown ref", `{"parameters":{"p":{"$ref":"#/definitions/missing"}}}`,
-			azure.ArmParameters{"p": {Value: "synthetic"}}, true},
+			azure.ArmParameters{"p": {Value: "synthetic"}}, false, "p"},
 		{"undeclared populated input", `{"parameters":{}}`,
-			azure.ArmParameters{"p": {Value: "synthetic"}}, true},
+			azure.ArmParameters{"p": {Value: "synthetic"}}, true, ""},
 		{"only key vault reference", `{"parameters":{"p":{"type":"securestring"}}}`,
-			azure.ArmParameters{"p": {KeyVaultReference: &azure.KeyVaultParameterReference{}}}, false},
+			azure.ArmParameters{"p": {KeyVaultReference: &azure.KeyVaultParameterReference{}}}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -50,8 +53,79 @@ func TestSnapshotParameterSafety(t *testing.T) {
 				require.Empty(t, path)
 				require.Nil(t, cleanup)
 			} else {
-				require.NoError(t, checkSnapshotParameterSafety(template, tc.params))
+				staged, params, unresolved, err := prepareSnapshotInputs(template, tc.params)
+				require.NoError(t, err)
+				if tc.unresolved == "" {
+					require.Empty(t, unresolved)
+					require.Equal(t, template, staged)
+					require.Equal(t, len(tc.params), len(params))
+				} else {
+					require.Equal(t, map[string]bool{tc.unresolved: true}, unresolved)
+					require.Empty(t, params)
+					require.NotContains(t, string(staged), "synthetic")
+					require.NotContains(t, string(staged), "defaultValue")
+				}
 			}
 		})
 	}
+}
+
+func TestSnapshotNestedSecureParameters(t *testing.T) {
+	t.Parallel()
+	const root = `{"parameters":{"parent":{"type":"secureString"}},"resources":%s}`
+	const deployment = `{"type":"Microsoft.Resources/deployments","properties":{
+        "template":{"parameters":{"child":%s},"resources":%s},"parameters":%s}}`
+	for _, form := range []string{`[%s]`, `{"module":%s}`} {
+		for _, tc := range []struct {
+			name, schema, binding string
+			rejected              bool
+		}{
+			{"no binding", `{"type":"secureString"}`, `{}`, false},
+			{"parent secure parameter", `{"type":"secureString"}`,
+				`{"child":{"value":"[parameters('parent')]"}}`, false},
+			{"non-secret empty defaults", `{"type":"secureObject","defaultValue":{}}`, `{}`, false},
+			{"literal default", `{"type":"secureString","defaultValue":"synthetic"}`, `{}`, true},
+			{"literal binding", `{"type":"secureString"}`, `{"child":{"value":"synthetic"}}`, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				child := fmt.Sprintf(deployment, tc.schema, `[]`, tc.binding)
+				// Exercise more than one depth as well as the two collection forms.
+				outer := fmt.Sprintf(deployment, `{"type":"string"}`, fmt.Sprintf(form, child), `{}`)
+				if tc.name == "parent secure parameter" {
+					outer = child
+				}
+				template := azure.RawArmTemplate(fmt.Sprintf(root, fmt.Sprintf(form, outer)))
+				staged, _, _, err := prepareSnapshotInputs(template, nil)
+				if tc.rejected {
+					require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+					require.Empty(t, staged)
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, template, staged)
+				}
+			})
+		}
+	}
+}
+
+func TestSnapshotRootSecureDefaultsAndOverrides(t *testing.T) {
+	t.Parallel()
+	template := azure.RawArmTemplate(`{"parameters":{
+    "s":{"type":"secureString","defaultValue":""},
+    "o":{"type":"secureObject","defaultValue":{}},
+    "q":{"type":"secureString","defaultValue":"synthetic-unused"},
+    "p":{"type":"secureString","defaultValue":"synthetic-replaced"}
+ }}`)
+	params := azure.ArmParameters{"p": {Value: "synthetic-supplied"}, "q": {Value: ""}}
+	staged, sanitized, unresolved, err := prepareSnapshotInputs(template, params)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"p": true}, unresolved)
+	require.Equal(t, azure.ArmParameters{"q": {Value: ""}}, sanitized)
+	require.Equal(t, "synthetic-supplied", params["p"].Value)
+	require.NotContains(t, string(staged), "synthetic")
+	var schema snapshotTemplateSchema
+	require.NoError(t, json.Unmarshal(staged, &schema))
+	require.JSONEq(t, `""`, string(schema.Parameters["s"].Default))
+	require.JSONEq(t, `{}`, string(schema.Parameters["o"].Default))
 }

@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
@@ -33,28 +35,202 @@ type snapshotParameterSchema struct {
 	} `json:"discriminator"`
 }
 
-// Secure values and secure defaults must not reach disk, even in a private directory.
-func checkSnapshotParameterSafety(template azure.RawArmTemplate, params azure.ArmParameters) error {
-	var schema struct {
-		Parameters  map[string]*snapshotParameterSchema `json:"parameters"`
-		Definitions map[string]*snapshotParameterSchema `json:"definitions"`
-	}
-	if err := json.Unmarshal(template, &schema); err != nil {
-		return errUnsafeSnapshotParameters
-	}
-	sensitive := make(map[string]bool, len(schema.Parameters))
+type snapshotTemplateSchema struct {
+	Parameters  map[string]*snapshotParameterSchema `json:"parameters"`
+	Definitions map[string]*snapshotParameterSchema `json:"definitions"`
+	Resources   json.RawMessage                     `json:"resources"`
+}
+
+type snapshotDeploymentResource struct {
+	Type       string          `json:"type"`
+	Resources  json.RawMessage `json:"resources"`
+	Properties json.RawMessage `json:"properties"`
+}
+
+type snapshotDeploymentProperties struct {
+	Template     *snapshotTemplateSchema `json:"template"`
+	TemplateLink json.RawMessage         `json:"templateLink"`
+	Parameters   map[string]struct {
+		Value json.RawMessage `json:"value"`
+	} `json:"parameters"`
+}
+
+type snapshotParameterInfo struct {
+	name      string
+	sensitive bool
+	schema    *snapshotParameterSchema
+}
+
+func snapshotParameterIndex(schema *snapshotTemplateSchema) (map[string]snapshotParameterInfo, error) {
+	entries := make(map[string]snapshotParameterInfo, len(schema.Parameters))
 	for name, param := range schema.Parameters {
 		key := strings.ToLower(name)
-		mayBeSecure := snapshotMayBeSecure(param, schema.Definitions, make(map[string]bool))
-		sensitive[key] = sensitive[key] || mayBeSecure
-		if param != nil && mayBeSecure && snapshotNonNull(param.Default) {
-			return errUnsafeSnapshotParameters
+		if _, exists := entries[key]; exists {
+			return nil, errUnsafeSnapshotParameters
+		}
+		entries[key] = snapshotParameterInfo{name, snapshotMayBeSecure(param, schema.Definitions, make(map[string]bool)), param}
+	}
+	return entries, nil
+}
+
+// Omit confidential root values from the snapshot, not from the actual deployment.
+// Bicep represents them as unresolved external inputs without reading or writing the values.
+func prepareSnapshotInputs(
+	template azure.RawArmTemplate, params azure.ArmParameters,
+) (azure.RawArmTemplate, azure.ArmParameters, map[string]bool, error) {
+	var schema snapshotTemplateSchema
+	if err := json.Unmarshal(template, &schema); err != nil {
+		return nil, nil, nil, errUnsafeSnapshotParameters
+	}
+	index, err := snapshotParameterIndex(&schema)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := checkNestedSnapshotResources(schema.Resources, index); err != nil {
+		return nil, nil, nil, err
+	}
+
+	sanitized := maps.Clone(params)
+	if sanitized == nil {
+		sanitized = make(azure.ArmParameters)
+	}
+	unresolved := make(map[string]bool)
+	overrides := make(map[string]bool, len(params))
+	for name, param := range params {
+		key := strings.ToLower(name)
+		if overrides[key] {
+			return nil, nil, nil, errUnsafeSnapshotParameters
+		}
+		overrides[key] = true
+		info, known := index[key]
+		if !known && param.Value != nil {
+			return nil, nil, nil, errUnsafeSnapshotParameters
+		}
+		if info.sensitive && param.Value != nil && param.KeyVaultReference == nil {
+			value, err := json.Marshal(param.Value)
+			if err != nil {
+				return nil, nil, nil, errUnsafeSnapshotParameters
+			}
+			if snapshotConfidentialValue(value, info.schema) {
+				delete(sanitized, name)
+				unresolved[info.name] = true
+			}
 		}
 	}
-	for name, value := range params {
-		secure, known := sensitive[strings.ToLower(name)]
-		if value.Value != nil && (secure || !known) {
+
+	var doc map[string]json.RawMessage
+	var declarations map[string]json.RawMessage
+	var field string
+	for key, info := range index {
+		if !info.sensitive || info.schema == nil || !snapshotConfidentialValue(info.schema.Default, info.schema) {
+			continue
+		}
+		if doc == nil {
+			if err := json.Unmarshal(template, &doc); err != nil {
+				return nil, nil, nil, errUnsafeSnapshotParameters
+			}
+			for name := range doc {
+				if strings.EqualFold(name, "parameters") {
+					if field != "" {
+						return nil, nil, nil, errUnsafeSnapshotParameters
+					}
+					field = name
+				}
+			}
+			if err := json.Unmarshal(doc[field], &declarations); err != nil {
+				return nil, nil, nil, errUnsafeSnapshotParameters
+			}
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(declarations[info.name], &fields); err != nil {
+			return nil, nil, nil, errUnsafeSnapshotParameters
+		}
+		for name := range fields {
+			if strings.EqualFold(name, "defaultValue") {
+				delete(fields, name)
+			}
+		}
+		declarations[info.name], err = json.Marshal(fields)
+		if err != nil {
+			return nil, nil, nil, errUnsafeSnapshotParameters
+		}
+		if !overrides[key] {
+			unresolved[info.name] = true
+		}
+	}
+	if doc != nil {
+		doc[field], err = json.Marshal(declarations)
+		if err != nil {
+			return nil, nil, nil, errUnsafeSnapshotParameters
+		}
+		template, err = json.Marshal(doc)
+		if err != nil {
+			return nil, nil, nil, errUnsafeSnapshotParameters
+		}
+	}
+	return template, sanitized, unresolved, nil
+}
+
+var snapshotParameterPassthrough = regexp.MustCompile(`(?i)^\[parameters\('([a-z_][a-z0-9_]*)'\)\]$`)
+
+// Both ARM resource collections (arrays and symbolic-name objects) can contain inline deployments.
+func checkNestedSnapshotResources(raw json.RawMessage, parent map[string]snapshotParameterInfo) error {
+	raw = bytes.TrimSpace(raw)
+	if !snapshotNonNull(raw) {
+		return nil
+	}
+	var resources []snapshotDeploymentResource
+	if raw[0] == '{' {
+		var named map[string]snapshotDeploymentResource
+		if err := json.Unmarshal(raw, &named); err != nil {
 			return errUnsafeSnapshotParameters
+		}
+		for _, resource := range named {
+			resources = append(resources, resource)
+		}
+	} else if err := json.Unmarshal(raw, &resources); err != nil {
+		return errUnsafeSnapshotParameters
+	}
+	for _, resource := range resources {
+		if err := checkNestedSnapshotResources(resource.Resources, parent); err != nil {
+			return err
+		}
+		if !strings.EqualFold(resource.Type, "Microsoft.Resources/deployments") {
+			continue
+		}
+		var deployment snapshotDeploymentProperties
+		if json.Unmarshal(resource.Properties, &deployment) != nil || deployment.Template == nil ||
+			snapshotNonNull(deployment.TemplateLink) {
+			// A linked or opaque child template cannot be classified locally.
+			return errUnsafeSnapshotParameters
+		}
+		child, err := snapshotParameterIndex(deployment.Template)
+		if err != nil {
+			return err
+		}
+		for _, info := range child {
+			if info.sensitive && info.schema != nil && snapshotConfidentialValue(info.schema.Default, info.schema) {
+				return errUnsafeSnapshotParameters
+			}
+		}
+		for name, binding := range deployment.Parameters {
+			info, known := child[strings.ToLower(name)]
+			if !snapshotNonNull(binding.Value) ||
+				(known && (!info.sensitive || !snapshotConfidentialValue(binding.Value, info.schema))) {
+				continue
+			}
+			// A direct reference to an already classified secure parent carries no literal.
+			var expression string
+			if known && json.Unmarshal(binding.Value, &expression) == nil {
+				match := snapshotParameterPassthrough.FindStringSubmatch(expression)
+				if len(match) == 2 && parent[strings.ToLower(match[1])].sensitive {
+					continue
+				}
+			}
+			return errUnsafeSnapshotParameters
+		}
+		if err := checkNestedSnapshotResources(deployment.Template.Resources, child); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -63,6 +239,22 @@ func checkSnapshotParameterSafety(template azure.RawArmTemplate, params azure.Ar
 func snapshotNonNull(raw json.RawMessage) bool {
 	value := bytes.TrimSpace(raw)
 	return len(value) != 0 && !bytes.Equal(value, []byte("null"))
+}
+
+func snapshotConfidentialValue(raw json.RawMessage, schema *snapshotParameterSchema) bool {
+	if !snapshotNonNull(raw) {
+		return false
+	}
+	if schema != nil {
+		switch strings.ToLower(schema.Type) {
+		case "securestring":
+			return !bytes.Equal(bytes.TrimSpace(raw), []byte(`""`))
+		case "secureobject":
+			var value map[string]json.RawMessage
+			return json.Unmarshal(raw, &value) != nil || len(value) != 0
+		}
+	}
+	return true
 }
 
 func snapshotMayBeSecure(

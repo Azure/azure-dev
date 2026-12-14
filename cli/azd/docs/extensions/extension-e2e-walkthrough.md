@@ -418,26 +418,21 @@ package cmd
 
 import (
     "context"
-    "fmt"
 
     "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
 // configureListen is called by NewListenCommand to register event handlers.
 func configureListen(host *azdext.ExtensionHost) {
-    host.WithProjectEventHandler("postprovision", handlePostProvision)
+    client := host.Client()
+    host.WithProjectEventHandler("postprovision", func(ctx context.Context, args *azdext.ProjectEventArgs) error {
+        return handlePostProvision(ctx, client, args)
+    })
 }
 
-func handlePostProvision(ctx context.Context, args *azdext.ProjectEventArgs) error {
+func handlePostProvision(ctx context.Context, client *azdext.AzdClient, args *azdext.ProjectEventArgs) error {
     logger := azdext.NewLogger("tagger.postprovision")
     logger.Info("auto-tagging resources after provision", "project", args.Project.Name)
-
-    ctx = azdext.WithAccessToken(ctx)
-    client, err := azdext.NewAzdClient()
-    if err != nil {
-        return fmt.Errorf("creating azd client: %w", err)
-    }
-    defer client.Close()
 
     current, err := client.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
     if err != nil {
@@ -466,8 +461,8 @@ func handlePostProvision(ctx context.Context, args *azdext.ProjectEventArgs) err
 **Key patterns demonstrated:**
 
 - `NewListenCommand` + configure callback for clean lifecycle registration.
-- Project event handlers receive project metadata in `ProjectEventArgs`; create
-  an azd gRPC client with `azdext.NewAzdClient` when the handler needs host APIs.
+- Project event handlers receive project metadata in `ProjectEventArgs`. Reuse
+  the host's azd client from `host.Client()` when the handler needs host APIs.
 - Non-fatal error handling — the handler logs warnings but doesn't block the
   parent azd workflow.
 

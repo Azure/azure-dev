@@ -1,6 +1,7 @@
 # Alpha Features
 
-Alpha features are experimental. The `azd` team may change or remove them. You can enable individual alpha features or all of them at once.
+This page covers how to turn alpha features on and off, find them, and add new ones. For what alpha features promise,
+see the [alpha feature toggle design](../../cli/azd/docs/design/alpha-features.md).
 
 ## Enabling Alpha Features
 
@@ -39,12 +40,6 @@ azd config list-alpha
 ```
 
 This lists all currently available experimental features and their enabled/disabled status.
-
-## What to Expect
-
-- **No stability guarantees** — APIs, behavior, and configuration may change without notice
-- **Possible removal** — Features may be pulled entirely if the approach does not work out
-- **Feedback welcome** — Alpha features exist to collect signal; report issues and share impressions
 
 ## Adding a New Alpha Feature
 

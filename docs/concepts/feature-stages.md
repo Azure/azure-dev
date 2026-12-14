@@ -6,14 +6,9 @@ azd uses a three-stage lifecycle to graduate features from experimental to fully
 
 ### Alpha
 
-- Behind a feature flag — must be explicitly opted into
-- Enable per-feature: `azd config set alpha.<name> on`
-- Enable all: `azd config set alpha.all on`
-- In CI: set `AZD_ALPHA_ENABLE_<NAME>=true`
-- No stability guarantees — may be removed or redesigned
-- No commitment to advance to beta; "it didn't work" and removing the code is a valid outcome
-- Recommended only for non-business-critical use
-- Discoverable via `azd config list-alpha`
+- Behind a feature flag that people must opt into
+- For what alpha promises, see the [alpha feature toggle design](../../cli/azd/docs/design/alpha-features.md)
+- To turn features on or list them, see [Alpha Features](alpha-features.md)
 
 ### Beta
 

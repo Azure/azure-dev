@@ -523,12 +523,12 @@ func TestCycles_DirectSymlinkAliasAndDocumentSelfCycle(t *testing.T) {
 	cyclicMap := map[string]any{"name": "cycle"}
 	cyclicMap["self"] = cyclicMap
 	_, err = root.Resolve(cyclicMap)
-	requireInvalidFileRef(t, err, "cyclic in-memory")
+	requireInvalidFileRef(t, err, "nesting exceeds maximum depth")
 
 	cyclicSlice := []any{nil}
 	cyclicSlice[0] = cyclicSlice
 	_, err = root.Resolve(map[string]any{"items": cyclicSlice})
-	requireInvalidFileRef(t, err, "cyclic in-memory")
+	requireInvalidFileRef(t, err, "nesting exceeds maximum depth")
 
 	// Symlink alias cycle must be caught by os.SameFile identity even via a different path.
 	writeTextFixture(t, dir, "alias-origin.yaml", "name: origin\nnext:\n  $ref: ./alias-link.yaml\n")

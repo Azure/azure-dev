@@ -65,35 +65,6 @@ func TestUnix_FIFORejectedWithoutHanging(t *testing.T) {
 	})
 }
 
-func TestUnix_OpenRegularHandleClearsNonblockFlag(t *testing.T) {
-	dir := t.TempDir()
-	writeTextFixture(t, dir, "agents/a.yaml", "name: a\n")
-
-	root, err := Open(dir)
-	require.NoError(t, err)
-	defer root.Close()
-
-	target, err := root.containPath("agents/a.yaml", "", "file path")
-	require.NoError(t, err)
-
-	file, _, err := openRegularHandle(root.osRoot, target)
-	require.NoError(t, err)
-	defer file.Close()
-
-	rawConn, err := file.SyscallConn()
-	require.NoError(t, err)
-
-	var (
-		flags    int
-		fcntlErr error
-	)
-	require.NoError(t, rawConn.Control(func(fd uintptr) {
-		flags, fcntlErr = unix.FcntlInt(fd, unix.F_GETFL, 0)
-	}))
-	require.NoError(t, fcntlErr)
-	assert.Zero(t, flags&unix.O_NONBLOCK, "O_NONBLOCK must be cleared after regular-file verification")
-}
-
 func TestUnix_PermissionDeniedPreservesSentinelWithoutHostPath(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses chmod 0o000 permission checks")

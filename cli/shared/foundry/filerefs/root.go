@@ -85,15 +85,9 @@ type Document struct {
 }
 
 // Open opens projectRoot as a handle-confined directory for reading files and resolving $ref
-// includes. It fails closed on unsupported platforms and rejects empty, invalid, or non-directory
-// project roots without echoing host paths in returned errors.
+// includes. It rejects empty, invalid, or non-directory project roots without echoing host paths
+// in returned errors.
 func Open(projectRoot string) (*Root, error) {
-	if !platformSupported() {
-		return nil, ferrors.InvalidFileRefInternal(
-			"handle-confined file resolution is not supported on this platform",
-		)
-	}
-
 	trimmed := strings.TrimSpace(projectRoot)
 	if trimmed == "" {
 		return nil, ferrors.InvalidFileRefValidation(
@@ -424,6 +418,34 @@ func isRootedWithoutVolume(p string) bool {
 		return false
 	}
 	return (p[0] == '\\' || p[0] == '/') && filepath.VolumeName(p) == ""
+}
+
+// openRegularHandle verifies target is a regular file inside osRoot before and after opening it,
+// preventing non-regular files (directories, FIFOs, devices) from being opened or read.
+func openRegularHandle(osRoot *os.Root, target containedPath) (*os.File, os.FileInfo, error) {
+	statInfo, err := osRoot.Stat(target.relOS)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !statInfo.Mode().IsRegular() {
+		return nil, nil, errNotRegularFile
+	}
+
+	file, err := osRoot.Open(target.relOS)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, nil, errNotRegularFile
+	}
+	return file, info, nil
 }
 
 // readAndCloseRegularHandle reads up to the configured per-file and optional aggregate byte

@@ -469,7 +469,7 @@ project: ./src/root
 	requireInvalidFileRefInternal(t, err, "project root is not open")
 }
 
-func TestResolve_MapAnyAnyAndWhitespaceRebasing(t *testing.T) {
+func TestResolve_WhitespaceRebasing(t *testing.T) {
 	dir := t.TempDir()
 	writeTextFixture(t, dir, "agents/base.yaml", `
 name: base
@@ -478,22 +478,9 @@ instructions: "  https://example.com/guide.md  "
 blankProject: "   "
 absInstr: "  /abs/prompt.md  "
 `)
-	writeTextFixture(t, dir, "agents/mixed-ref.yaml", `
-nested:
-  $ref: ./base.yaml
-  1: numeric-sibling
-`)
-	writeTextFixture(t, dir, "agents/mixed-nonref.yaml", `
-nested:
-  1: alpha
-  project: ../src/from-mixed
-  child:
-    $ref: ./base.yaml
-`)
 
-	// Pure-string map[any]any containing $ref resolves normally.
 	got, err := Resolve(map[string]any{
-		"item": map[any]any{
+		"item": map[string]any{
 			"$ref": "./agents/base.yaml",
 			"name": "overridden",
 		},
@@ -505,18 +492,6 @@ nested:
 	assert.Equal(t, "  https://example.com/guide.md  ", item["instructions"])
 	assert.Equal(t, "   ", item["blankProject"])
 	assert.Equal(t, "  /abs/prompt.md  ", item["absInstr"])
-
-	// Mixed non-string sibling keys on a $ref object fail explicitly instead of silently skipping $ref.
-	_, err = Resolve(map[string]any{"$ref": "./agents/mixed-ref.yaml"}, dir)
-	requireInvalidFileRef(t, err, "$ref object keys must be strings")
-
-	// Non-$ref map[any]any resolves nested $ref children and rebases string path keys.
-	mixedGot, err := Resolve(map[string]any{"$ref": "./agents/mixed-nonref.yaml"}, dir)
-	require.NoError(t, err)
-	nested := requireType[map[any]any](t, mixedGot["nested"])
-	assert.Equal(t, "alpha", nested[1])
-	assert.Equal(t, "src/from-mixed", nested["project"])
-	assert.Equal(t, "base", requireType[map[string]any](t, nested["child"])["name"])
 }
 
 func TestReadFile_PreservesRawBytesAndUTF8BOM(t *testing.T) {

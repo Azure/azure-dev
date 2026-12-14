@@ -4,12 +4,9 @@
 package filerefs
 
 import (
-	"cmp"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -119,14 +116,13 @@ func (d *Document) Resolve(opts ...Option) (map[string]any, error) {
 }
 
 type resolver struct {
-	root             *Root
-	ownedRoot        bool
-	projectRoot      string
-	opts             *resolveOptions
-	resolvedRefs     int
-	totalReadBytes   int64
-	remainingNodes   int
-	activeContainers map[uintptr]struct{}
+	root           *Root
+	ownedRoot      bool
+	projectRoot    string
+	opts           *resolveOptions
+	resolvedRefs   int
+	totalReadBytes int64
+	remainingNodes int
 }
 
 func newResolver(root *Root, projectRoot string, opts *resolveOptions) *resolver {
@@ -135,11 +131,10 @@ func newResolver(root *Root, projectRoot string, opts *resolveOptions) *resolver
 		nodeBudget = root.maxDecodedNodes
 	}
 	return &resolver{
-		root:             root,
-		projectRoot:      projectRoot,
-		opts:             opts,
-		remainingNodes:   nodeBudget,
-		activeContainers: map[uintptr]struct{}{},
+		root:           root,
+		projectRoot:    projectRoot,
+		opts:           opts,
+		remainingNodes: nodeBudget,
 	}
 }
 
@@ -174,27 +169,14 @@ func (res *resolver) close() {
 	}
 }
 
-func (res *resolver) enterContainer(ptr uintptr, containerDepth int) (func(), error) {
+func checkContainerDepth(containerDepth int) error {
 	if containerDepth > defaultMaxYAMLDepth {
-		return nil, ferrors.InvalidFileRefValidation(
+		return ferrors.InvalidFileRefValidation(
 			fmt.Sprintf("configuration nesting exceeds maximum depth of %d", defaultMaxYAMLDepth),
 			"Reduce nesting depth in the configuration.",
 		)
 	}
-	if ptr != 0 {
-		if _, active := res.activeContainers[ptr]; active {
-			return nil, ferrors.InvalidFileRefValidation(
-				"cyclic in-memory configuration container detected",
-				"Remove circular references from the configuration structure.",
-			)
-		}
-		res.activeContainers[ptr] = struct{}{}
-	}
-	return func() {
-		if ptr != 0 {
-			delete(res.activeContainers, ptr)
-		}
-	}, nil
+	return nil
 }
 
 func (res *resolver) consumeEntryBudget() error {
@@ -242,21 +224,19 @@ func (res *resolver) resolveValue(
 		if typed == nil {
 			return map[string]any(nil), nil
 		}
-		leave, err := res.enterContainer(reflect.ValueOf(typed).Pointer(), containerDepth)
-		if err != nil {
+		if err := checkContainerDepth(containerDepth); err != nil {
 			return nil, err
 		}
-		defer leave()
 
 		if _, isRef := typed[refKey]; isRef {
 			return res.resolveRef(typed, baseRelDir, chain, refDepth, containerDepth)
 		}
 
 		out := make(map[string]any, len(typed))
-		for _, key := range slices.Sorted(maps.Keys(typed)) {
+		for key, child := range typed {
 			resolvedChild, err := res.resolveMapEntry(
 				key,
-				typed[key],
+				child,
 				baseRelDir,
 				chain,
 				refDepth,
@@ -268,76 +248,13 @@ func (res *resolver) resolveValue(
 			out[key] = resolvedChild
 		}
 		return out, nil
-	case map[any]any:
-		if typed == nil {
-			return map[any]any(nil), nil
-		}
-		leave, err := res.enterContainer(reflect.ValueOf(typed).Pointer(), containerDepth)
-		if err != nil {
-			return nil, err
-		}
-		defer leave()
-
-		if _, isRef := typed[refKey]; isRef {
-			strMap := make(map[string]any, len(typed))
-			for key, child := range typed {
-				strKey, ok := key.(string)
-				if !ok {
-					return nil, ferrors.InvalidFileRefValidation(
-						fmt.Sprintf("%s object keys must be strings, got %T", refKey, key),
-						fmt.Sprintf("Use string keys for all fields in an object containing %s.", refKey),
-					)
-				}
-				strMap[strKey] = child
-			}
-			return res.resolveRef(strMap, baseRelDir, chain, refDepth, containerDepth)
-		}
-
-		out := make(map[any]any, len(typed))
-		for _, key := range sortedAnyMapKeys(typed) {
-			child := typed[key]
-			var (
-				resolvedChild any
-				childErr      error
-			)
-			if strKey, ok := key.(string); ok {
-				resolvedChild, childErr = res.resolveMapEntry(
-					strKey,
-					child,
-					baseRelDir,
-					chain,
-					refDepth,
-					containerDepth+1,
-				)
-			} else {
-				resolvedChild, childErr = res.resolveValue(
-					child,
-					baseRelDir,
-					chain,
-					refDepth,
-					containerDepth+1,
-				)
-			}
-			if childErr != nil {
-				return nil, childErr
-			}
-			out[key] = resolvedChild
-		}
-		return out, nil
 	case []any:
 		if typed == nil {
 			return []any(nil), nil
 		}
-		// Only track non-empty slices; empty slices can share Go's zero-size base address.
-		var slicePtr uintptr
-		if len(typed) > 0 {
-			slicePtr = reflect.ValueOf(typed).Pointer()
-		}
-		leave, err := res.enterContainer(slicePtr, containerDepth)
-		if err != nil {
+		if err := checkContainerDepth(containerDepth); err != nil {
 			return nil, err
 		}
-		defer leave()
 
 		out := make([]any, len(typed))
 		for i, item := range typed {
@@ -351,28 +268,6 @@ func (res *resolver) resolveValue(
 	default:
 		return v, nil
 	}
-}
-
-func sortedAnyMapKeys(m map[any]any) []any {
-	keys := make([]any, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b any) int {
-		aStr, aIsStr := a.(string)
-		bStr, bIsStr := b.(string)
-		switch {
-		case aIsStr && bIsStr:
-			return cmp.Compare(aStr, bStr)
-		case aIsStr:
-			return -1
-		case bIsStr:
-			return 1
-		default:
-			return cmp.Compare(fmt.Sprintf("%T:%v", a, a), fmt.Sprintf("%T:%v", b, b))
-		}
-	})
-	return keys
 }
 
 func (res *resolver) resolveMapEntry(
@@ -498,13 +393,13 @@ func (res *resolver) resolveRef(
 
 	// Overlay sibling keys shallowly. Siblings belong to the directive's file, so they resolve
 	// and rebase against baseRelDir and the caller's chain rather than the loaded file.
-	for _, key := range slices.Sorted(maps.Keys(directive)) {
+	for key, child := range directive {
 		if key == refKey {
 			continue
 		}
 		resolvedChild, err := res.resolveMapEntry(
 			key,
-			directive[key],
+			child,
 			baseRelDir,
 			chain,
 			refDepth,

@@ -171,10 +171,6 @@ func (r *Root) relWithinOpenedRoot(cleaned string) (string, bool) {
 	return "", false
 }
 
-func platformSupported() bool {
-	return true
-}
-
 func normalizeRootInput(p string) (string, error) {
 	if stripped, ok := stripWindowsVerbatimPrefix(p); ok {
 		return stripped, nil
@@ -309,22 +305,4 @@ func finalPathFromFile(file *os.File) (string, error) {
 		return "", callErr
 	}
 	return resolved, nil
-}
-
-func openRegularHandle(osRoot *os.Root, target containedPath) (*os.File, os.FileInfo, error) {
-	file, err := osRoot.Open(target.relOS)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, nil, err
-	}
-	if !info.Mode().IsRegular() {
-		_ = file.Close()
-		return nil, nil, errNotRegularFile
-	}
-	return file, info, nil
 }

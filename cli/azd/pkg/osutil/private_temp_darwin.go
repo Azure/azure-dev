@@ -41,7 +41,7 @@ func mkdirPrivateTempUnder(parent string) (string, error) {
 	}
 	// macOS ls -e displays each ACL entry on a separate line. Checking just
 	// mode bits or the trailing '+' is insufficient if extended attributes exist.
-	cmd := exec.Command("/bin/ls", "-b", "-d", "-e", parent)
+	cmd := exec.Command("/bin/ls", "-b", "-d", "-l", "-e", parent)
 	cmd.Env = []string{"LC_ALL=C"}
 	acl, err := cmd.Output()
 	if err != nil {

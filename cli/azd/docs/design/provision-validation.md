@@ -50,7 +50,7 @@ Advantages of snapshots over manual template parsing:
 
 ### How Snapshots Are Generated
 
-1. **Check and stage the compiled inputs.** azd uses the ARM template and parameter values already resolved for deployment. If a populated value is declared secure, a secure default is present, or a populated input cannot be safely classified, azd skips the local snapshot rather than putting plaintext on disk. Key Vault references can remain references.
+1. **Check and stage the compiled inputs.** azd uses the ARM template and parameter values already resolved for deployment. For known root parameters that may contain secrets, azd omits nonempty secure defaults from the staged template and represents their values as unresolved Bicep external inputs. Key Vault references remain references. Other resources can still be validated, but checks cannot rely on properties derived from those unresolved inputs. azd skips local snapshot validation when it cannot safely stage the template, for example with literal secrets in nested deployments or unclassified inputs.
 2. **Generate the local parameters file.** In a verified private temporary directory, azd writes the compiled template and generates `deployment.bicepparam` against it. Ordinary values are rendered as Bicep expressions without a combined JSON file. The Bicep limit on individual string values still applies.
 3. **Run Bicep and read the snapshot.** The deployment target supplies `--subscription-id` and `--location` for subscription scope, or `--subscription-id` and `--resource-group` for resource group scope. azd reads `deployment.snapshot.json`, then removes the staging directory. It does not write to snapshot baselines in the project. On failure, azd logs available exit and compiler diagnostic codes, not raw subprocess output.
 4. **Parse predicted resources.** The snapshot's `predictedResources` array contains resolved types, names, locations, and properties. When no snapshot can be produced safely, local checks are skipped. Server-side ARM preflight is controlled separately.
@@ -58,7 +58,7 @@ Advantages of snapshots over manual template parsing:
 ```text
 Compiled ARM template + resolved deployment parameters
     |
-    +-- Check for plaintext secure inputs
+    +-- Omit known root secrets and check nested deployments
     |
     v
 Private staging: template.json + deployment.bicepparam
@@ -257,7 +257,7 @@ pkg/
 │   ├── role_assignment_check_test.go  # Tests for the role assignment check
 │   ├── snapshot_stage.go              # Private compiled inputs and parameters file
 │   ├── snapshot_stage_test.go         # Generation and Bicep snapshot tests
-│   ├── snapshot_parameter_safety.go   # Rejects plaintext secure inputs before staging
+│   ├── snapshot_parameter_safety.go   # Omits root secrets and checks nested deployments
 │   └── bicep_provider.go          # validateProvision() integration, checkRoleAssignmentPermissions
 ├── infra/provisioning/
 │   └── validation_dispatcher.go   # ValidationCheckDispatcher interface (DI decoupling)

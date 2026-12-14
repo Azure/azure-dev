@@ -16,6 +16,7 @@ import (
 func TestMkdirPrivateTempUnderDarwin(t *testing.T) {
 	t.Run("private parent", func(t *testing.T) {
 		parent := t.TempDir()
+		require.NoError(t, os.Chmod(parent, 0o700))
 		dir, err := mkdirPrivateTempUnder(parent)
 		require.NoError(t, err)
 		wantParent, err := filepath.EvalSymlinks(parent)
@@ -28,6 +29,7 @@ func TestMkdirPrivateTempUnderDarwin(t *testing.T) {
 
 	t.Run("reject inheritable ACL before staging", func(t *testing.T) {
 		parent := t.TempDir()
+		require.NoError(t, os.Chmod(parent, 0o700))
 		// Even an ACL granting access back to the same owner must not be inherited.
 		currentUser, err := user.Current()
 		require.NoError(t, err)

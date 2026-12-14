@@ -25,12 +25,17 @@ var snapshotParameterName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // stageSnapshot uses the deployment's compiled inputs, so Bicep does not have to resolve
 // imports or environment variables from a relocated copy of the source .bicepparam.
 func stageSnapshot(template azure.RawArmTemplate, params azure.ArmParameters) (string, func(), error) {
-	if err := checkSnapshotParameterSafety(template, params); err != nil {
-		return "", nil, err
-	}
-	content, err := snapshotParameters(params)
+	template, params, unresolved, err := prepareSnapshotInputs(template, params)
 	if err != nil {
 		return "", nil, err
+	}
+	content, err := snapshotParameters(params, unresolved)
+	if err != nil {
+		return "", nil, err
+	}
+
+	if len(unresolved) > 0 {
+		log.Print("provision validation: secure inputs remain unresolved in the local snapshot")
 	}
 
 	dir, err := osutil.MkdirPrivateTemp()
@@ -82,12 +87,21 @@ func writeSnapshotInput(root *os.Root, name string, data []byte) error {
 
 // Emit an expression for each value instead of loading an aggregate JSON file. Splitting
 // objects and arrays into their constituent literals avoids Bicep's limit on a single string.
-func snapshotParameters(params azure.ArmParameters) (string, error) {
+func snapshotParameters(params azure.ArmParameters, unresolved map[string]bool) (string, error) {
 	var content strings.Builder
 	content.WriteString("using './template.json'\n")
-	for _, name := range slices.Sorted(maps.Keys(params)) {
+	names := make(map[string]bool, len(params)+len(unresolved))
+	for name := range params {
+		names[name] = true
+	}
+	maps.Copy(names, unresolved)
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if !snapshotParameterName.MatchString(name) {
 			return "", fmt.Errorf("cannot represent an ARM parameter name in Bicep")
+		}
+		if unresolved[name] {
+			fmt.Fprintf(&content, "param %s = sys.externalInput('azd.secureParameter', %s)\n", name, snapshotBicepString(name))
+			continue
 		}
 		param := params[name]
 		if ref := param.KeyVaultReference; ref != nil {

@@ -179,3 +179,57 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 	require.True(t, ok)
 	require.Equal(t, "load:parse:600000:600000", tags["check"])
 }
+
+func TestSnapshotBicepWithUnresolvedSecureInputs(t *testing.T) {
+	binary := installedSnapshotBicep(t)
+	project := t.TempDir()
+	source := filepath.Join(project, "main.bicep")
+	require.NoError(t, os.WriteFile(source, []byte(`
+@secure()
+param password string
+@secure()
+param credentials object
+@secure()
+param privateDefault string = 'synthetic-default-marker'
+param location string
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'stagesynthetic'
+  location: location
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+}
+output unresolvedPassword string = password
+output unresolvedCredentials object = credentials
+output unresolvedDefault string = privateDefault
+`), 0o600))
+	raw, err := exec.CommandContext(t.Context(), binary, "build", source, "--stdout").Output()
+	require.NoError(t, err)
+	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), azure.ArmParameters{
+		"password":    {Value: "synthetic-password-marker"},
+		"credentials": {Value: map[string]string{"test": "synthetic-credentials-marker"}},
+		"location":    {Value: "eastus"},
+	})
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	out, err := exec.CommandContext(t.Context(), binary, "snapshot", path).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	for _, name := range []string{"template.json", "deployment.bicepparam", "deployment.snapshot.json"} {
+		content, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+		require.NoError(t, err)
+		require.NotContains(t, string(content), "synthetic-password-marker")
+		require.NotContains(t, string(content), "synthetic-credentials-marker")
+		require.NotContains(t, string(content), "synthetic-default-marker")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
+	require.NoError(t, err)
+	var snapshot struct {
+		snapshotResult
+		Outputs map[string]string `json:"outputs"`
+	}
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	require.Len(t, snapshot.PredictedResources, 1)
+	require.Equal(t, "stagesynthetic", snapshot.PredictedResources[0].Name)
+	for _, key := range []string{"unresolvedPassword", "unresolvedCredentials", "unresolvedDefault"} {
+		require.Contains(t, snapshot.Outputs[key], "externalInputs(")
+	}
+}

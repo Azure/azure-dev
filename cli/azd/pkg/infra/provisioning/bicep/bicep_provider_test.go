@@ -3439,7 +3439,7 @@ func TestValidateErrors(t *testing.T) {
 
 		raw := azure.RawArmTemplate(
 			`{"$schema":"x","contentVersion":"1.0",` +
-				`"resources":[{"type":"Microsoft.Resources/deployments",` +
+				`"parameters":{"foo":{"type":"string"}},"resources":[{"type":"Microsoft.Resources/deployments",` +
 				`"name":"x","apiVersion":"2020-10-01"}]}`)
 
 		pre := newProvisionValidator(p.bicepCli, nil, "eastus2")
@@ -3484,7 +3484,8 @@ func TestRunLocalProvisionValidation_UsesCompiledBicepparam(t *testing.T) {
 
 	armTemplate := azure.RawArmTemplate(
 		`{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",` +
-			`"contentVersion":"1.0.0.0","resources":[{"type":"Microsoft.Storage/storageAccounts"}]}`)
+			`"contentVersion":"1.0.0.0","parameters":{"siteName":{"type":"string"}},` +
+			`"resources":[{"type":"Microsoft.Storage/storageAccounts"}]}`)
 	mockContext.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
 		return len(args.Args) > 0 && args.Args[0] == "build-params"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
@@ -3506,9 +3507,9 @@ func TestRunLocalProvisionValidation_UsesCompiledBicepparam(t *testing.T) {
 		template, err := os.ReadFile(filepath.Join(stageDir, "template.json"))
 		require.NoError(t, err)
 		require.JSONEq(t, string(armTemplate), string(template))
-		values, err := os.ReadFile(filepath.Join(stageDir, "parameters.json"))
+		values, err := os.ReadFile(args.Args[1])
 		require.NoError(t, err)
-		require.JSONEq(t, `{"siteName":"ok-site"}`, string(values))
+		require.Contains(t, string(values), "param siteName = 'ok-site'")
 		snapshot := snapshotResult{PredictedResources: []armTemplateResource{{
 			Type: "Microsoft.Storage/storageAccounts", APIVersion: "2023-01-01", Name: "ok-site",
 		}}}

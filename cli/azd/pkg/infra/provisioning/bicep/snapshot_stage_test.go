@@ -9,9 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
+	"github.com/azure/azure-dev/cli/azd/pkg/tools"
+	bicepTool "github.com/azure/azure-dev/cli/azd/pkg/tools/bicep"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +31,8 @@ func TestStageSnapshotPreservesResolvedParameters(t *testing.T) {
 			SecretName: "secret-name",
 		}},
 	}
-	template := azure.RawArmTemplate(`{"resources":[]}`)
+	template := azure.RawArmTemplate(`{"parameters":{"azdSnapshotValues":{"type":"string"},
+		"number":{"type":"int"},"nested":{"type":"object"},"secret":{"type":"securestring"}},"resources":[]}`)
 	path, cleanup, err := stageSnapshot(template, params)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
@@ -40,24 +44,38 @@ func TestStageSnapshotPreservesResolvedParameters(t *testing.T) {
 	}
 	source, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Contains(t, string(source), "var azdSnapshotValues_ =")
-	require.Contains(t, string(source), "param number = azdSnapshotValues_.number")
+	require.Contains(t, string(source), `param azdSnapshotValues = 'name collision'`)
+	require.Contains(t, string(source), `param number = sys.json('9007199254740993')`)
 	require.Contains(t, string(source), "param secret = az.getSecret('sub', 'rg', 'vault', 'secret-name')")
-	values, err := os.ReadFile(filepath.Join(dir, "parameters.json"))
-	require.NoError(t, err)
-	require.Contains(t, string(values), `"number":9007199254740993`)
-	require.NotContains(t, string(values), "secret-name")
-	require.Contains(t, string(values), `"object-key":["quote'\n",null,true]`)
+	require.Contains(t, string(source), "'object-key': [")
+	require.NoFileExists(t, filepath.Join(dir, "parameters.json"))
 	original, err := os.ReadFile(filepath.Join(dir, "template.json"))
 	require.NoError(t, err)
 	require.Equal(t, []byte(template), original)
 }
 
-func TestSnapshotFromCompiledInputsWithBicep(t *testing.T) {
-	binary, err := exec.LookPath("bicep")
-	if err != nil || testing.Short() {
+func installedSnapshotBicep(t *testing.T) string {
+	t.Helper()
+	if testing.Short() {
 		t.Skip("requires the Bicep CLI and non-short mode")
 	}
+	binary, err := exec.LookPath("bicep")
+	if err != nil {
+		t.Skip("Bicep CLI not found on PATH")
+	}
+	versionOutput, err := exec.CommandContext(t.Context(), binary, "--version").Output()
+	if err != nil {
+		t.Skipf("cannot determine the installed Bicep CLI version: %v", err)
+	}
+	version, err := tools.ExtractVersion(string(versionOutput))
+	if err != nil || version.LT(bicepTool.Version) {
+		t.Skipf("requires Bicep CLI %s or later", bicepTool.Version)
+	}
+	return binary
+}
+
+func TestSnapshotFromCompiledInputsWithBicep(t *testing.T) {
+	binary := installedSnapshotBicep(t)
 	project := t.TempDir()
 	template := filepath.Join(project, "main.bicep")
 	sourceParameter := filepath.Join(project, "main.bicepparam")
@@ -107,4 +125,57 @@ param metadata = loadJsonContent('./values.json')
 	original, err := os.ReadFile(baseline)
 	require.NoError(t, err)
 	require.Equal(t, "original baseline", string(original))
+}
+
+func TestSnapshotBicepLargeParametersAndNames(t *testing.T) {
+	binary := installedSnapshotBicep(t)
+	dir := t.TempDir()
+	source := filepath.Join(dir, "main.bicep")
+	require.NoError(t, os.WriteFile(source, []byte(`
+param loadJsonContent string
+param json string
+param first object
+param second object
+var firstSize = length(first.data) * length(first.data[0])
+var secondSize = length(second.data) * length(second.data[0])
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'stagesynthetic'
+  location: 'eastus'
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+  tags: {
+    check: '${loadJsonContent}:${json}:${firstSize}:${secondSize}'
+  }
+}
+`), 0o600))
+	cmd := exec.CommandContext(t.Context(), binary, "build", source, "--stdout")
+	raw, err := cmd.Output()
+	require.NoError(t, err)
+	data := func(letter string) []string {
+		parts := make([]string, 30)
+		for i := range parts {
+			parts[i] = strings.Repeat(letter, 20_000)
+		}
+		return parts
+	}
+	params := azure.ArmParameters{
+		"loadJsonContent": {Value: "load"},
+		"json":            {Value: "parse"},
+		"first":           {Value: map[string]any{"data": data("a")}},
+		"second":          {Value: map[string]any{"data": data("b")}},
+	}
+	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), params)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	cmd = exec.CommandContext(t.Context(), binary, "snapshot", path)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	raw, err = os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
+	require.NoError(t, err)
+	var snapshot snapshotResult
+	require.NoError(t, json.Unmarshal(raw, &snapshot))
+	require.Len(t, snapshot.PredictedResources, 1)
+	tags, ok := snapshot.PredictedResources[0].Tags.Value()
+	require.True(t, ok)
+	require.Equal(t, "load:parse:600000:600000", tags["check"])
 }

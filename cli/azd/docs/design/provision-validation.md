@@ -50,42 +50,25 @@ Advantages of snapshots over manual template parsing:
 
 ### How Snapshots Are Generated
 
-1. **Determine the parameters file.** If the module path is a `.bicepparam` file, it is used directly. Otherwise, a temporary `.bicepparam` file is generated from the resolved ARM parameters using `generateBicepParam()`. This file is placed next to the source `.bicep` module so that relative `using` paths resolve correctly.
+1. **Check and stage the compiled inputs.** azd uses the ARM template and parameter values already resolved for deployment. If a populated value is declared secure, a secure default is present, or a populated input cannot be safely classified, azd skips the local snapshot rather than putting plaintext on disk. Key Vault references can remain references.
+2. **Generate the local parameters file.** In a verified private temporary directory, azd writes the compiled template and generates `deployment.bicepparam` against it. Ordinary values are rendered as Bicep expressions without a combined JSON file. The Bicep limit on individual string values still applies.
+3. **Run Bicep and read the snapshot.** The deployment target supplies `--subscription-id` and `--location` for subscription scope, or `--subscription-id` and `--resource-group` for resource group scope. azd reads `deployment.snapshot.json`, then removes the staging directory. It does not write to snapshot baselines in the project. On failure, azd logs available exit and compiler diagnostic codes, not raw subprocess output.
+4. **Parse predicted resources.** The snapshot's `predictedResources` array contains resolved types, names, locations, and properties. When no snapshot can be produced safely, local checks are skipped. Server-side ARM preflight is controlled separately.
 
-2. **Build snapshot options.** The deployment target (`infra.Deployment`) provides scope information:
-   - **Subscription-scoped deployments** → `--subscription-id` and `--location` flags.
-   - **Resource-group-scoped deployments** → `--subscription-id` and `--resource-group` flags.
-
-3. **Invoke `bicep snapshot`.** The Bicep CLI generates a `<basename>.snapshot.json` file. azd reads it into memory and deletes the temporary file.
-
-4. **Parse the snapshot.** The JSON output contains a `predictedResources` array — each entry is a fully resolved resource with type, apiVersion, name, location, properties, and so on.
-
-```
-┌──────────────────────────┐
-│  main.bicep              │
-│  + parameters            │
-└──────────┬───────────────┘
-           │
-    generateBicepParam()
-           │
-           ▼
-┌──────────────────────────┐
-│  validation-*.bicepparam  │  (temporary)
-└──────────┬───────────────┘
-           │
-    bicep snapshot --subscription-id ... --resource-group ...
-           │
-           ▼
-┌──────────────────────────┐
-│  validation-*.snapshot.json│
-│  {                       │
-│    "predictedResources": │
-│    [                     │
-│      { type, name, ... } │
-│      { type, name, ... } │
-│    ]                     │
-│  }                       │
-└──────────────────────────┘
+```text
+Compiled ARM template + resolved deployment parameters
+    |
+    +-- Check for plaintext secure inputs
+    |
+    v
+Private staging: template.json + deployment.bicepparam
+    |
+    +-- bicep snapshot
+    |
+    v
+Read deployment.snapshot.json -> predictedResources
+    |
+    +-- Remove the private staging directory
 ```
 
 ## Check Pipeline
@@ -272,7 +255,9 @@ pkg/
 │   ├── provision_validation.go          # Core pipeline, ARM types, parseTemplate, analyzeResources
 │   ├── provision_validation_test.go     # Unit tests for parsing, analysis, check pipeline
 │   ├── role_assignment_check_test.go  # Tests for the role assignment check
-│   ├── generate_bicep_param_test.go   # Tests for .bicepparam generation
+│   ├── snapshot_stage.go              # Private compiled inputs and parameters file
+│   ├── snapshot_stage_test.go         # Generation and Bicep snapshot tests
+│   ├── snapshot_parameter_safety.go   # Rejects plaintext secure inputs before staging
 │   └── bicep_provider.go          # validateProvision() integration, checkRoleAssignmentPermissions
 ├── infra/provisioning/
 │   └── validation_dispatcher.go   # ValidationCheckDispatcher interface (DI decoupling)

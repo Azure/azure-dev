@@ -4,6 +4,7 @@
 package bicep
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -24,7 +25,10 @@ var snapshotParameterName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // stageSnapshot uses the deployment's compiled inputs, so Bicep does not have to resolve
 // imports or environment variables from a relocated copy of the source .bicepparam.
 func stageSnapshot(template azure.RawArmTemplate, params azure.ArmParameters) (string, func(), error) {
-	content, values, err := snapshotParameters(params)
+	if err := checkSnapshotParameterSafety(template, params); err != nil {
+		return "", nil, err
+	}
+	content, err := snapshotParameters(params)
 	if err != nil {
 		return "", nil, err
 	}
@@ -39,15 +43,23 @@ func stageSnapshot(template azure.RawArmTemplate, params azure.ArmParameters) (s
 		}
 	}
 
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("opening private snapshot directory: %w", err)
+	}
+	defer root.Close()
+
 	for _, file := range []struct {
 		name string
 		data []byte
 	}{
 		{"template.json", template},
-		{"parameters.json", values},
 		{"deployment.bicepparam", []byte(content)},
 	} {
-		if err := os.WriteFile(filepath.Join(dir, file.name), file.data, osutil.PermissionFileOwnerOnly); err != nil {
+		err := writeSnapshotInput(root, file.name, file.data)
+		if err != nil {
+			root.Close()
 			cleanup()
 			return "", nil, fmt.Errorf("writing private snapshot input: %w", err)
 		}
@@ -55,30 +67,34 @@ func stageSnapshot(template azure.RawArmTemplate, params azure.ArmParameters) (s
 	return filepath.Join(dir, "deployment.bicepparam"), cleanup, nil
 }
 
-// Keep values in JSON so quotes, nested objects and numbers are not translated into Bicep literals.
-func snapshotParameters(params azure.ArmParameters) (string, []byte, error) {
+func writeSnapshotInput(root *os.Root, name string, data []byte) error {
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, osutil.PermissionFileOwnerOnly)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
+}
+
+// Emit an expression for each value instead of loading an aggregate JSON file. Splitting
+// objects and arrays into their constituent literals avoids Bicep's limit on a single string.
+func snapshotParameters(params azure.ArmParameters) (string, error) {
 	var content strings.Builder
 	content.WriteString("using './template.json'\n")
-	values := make(map[string]any)
-	var assignments strings.Builder
-	usedNames := make(map[string]bool, len(params))
-	for name := range params {
-		usedNames[strings.ToLower(name)] = true
-	}
-	resolvedName := "azdSnapshotValues"
-	for usedNames[strings.ToLower(resolvedName)] {
-		resolvedName += "_"
-	}
 	for _, name := range slices.Sorted(maps.Keys(params)) {
 		if !snapshotParameterName.MatchString(name) {
-			return "", nil, fmt.Errorf("cannot represent an ARM parameter name in Bicep")
+			return "", fmt.Errorf("cannot represent an ARM parameter name in Bicep")
 		}
 		param := params[name]
 		if ref := param.KeyVaultReference; ref != nil {
 			id, err := arm.ParseResourceID(ref.KeyVault.ID)
 			if err != nil || !strings.EqualFold(id.ResourceType.String(), "Microsoft.KeyVault/vaults") ||
 				id.SubscriptionID == "" || id.ResourceGroupName == "" || id.Name == "" {
-				return "", nil, fmt.Errorf("cannot represent a Key Vault parameter reference in Bicep")
+				return "", fmt.Errorf("cannot represent a Key Vault parameter reference in Bicep")
 			}
 			// Keep the reference, not the referenced value.
 			parts := []string{id.SubscriptionID, id.ResourceGroupName, id.Name, ref.SecretName}
@@ -88,21 +104,66 @@ func snapshotParameters(params azure.ArmParameters) (string, []byte, error) {
 			for i, part := range parts {
 				parts[i] = snapshotBicepString(part)
 			}
-			fmt.Fprintf(&assignments, "param %s = az.getSecret(%s)\n", name, strings.Join(parts, ", "))
+			fmt.Fprintf(&content, "param %s = az.getSecret(%s)\n", name, strings.Join(parts, ", "))
 			continue
 		}
-		values[name] = param.Value
-		fmt.Fprintf(&assignments, "param %s = %s.%s\n", name, resolvedName, name)
+		data, err := json.Marshal(param.Value)
+		if err != nil {
+			return "", fmt.Errorf("cannot serialize a parameter for local snapshot")
+		}
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			return "", fmt.Errorf("cannot read a serialized parameter for local snapshot")
+		}
+		fmt.Fprintf(&content, "param %s = ", name)
+		if err := writeSnapshotValue(&content, value); err != nil {
+			return "", err
+		}
+		content.WriteByte('\n')
 	}
-	if len(values) > 0 {
-		fmt.Fprintf(&content, "var %s = loadJsonContent('./parameters.json')\n", resolvedName)
+	return content.String(), nil
+}
+
+func writeSnapshotValue(content *strings.Builder, value any) error {
+	switch value := value.(type) {
+	case nil:
+		content.WriteString("null")
+	case bool:
+		fmt.Fprint(content, value)
+	case string:
+		// The Bicep evaluator limits individual string values to 131,072
+		// characters; fail safely if a value cannot be represented.
+		if len(value) > 131072 && len([]rune(value)) > 131072 {
+			return fmt.Errorf("a snapshot parameter string exceeds the Bicep expression limit")
+		}
+		content.WriteString(snapshotBicepString(value))
+	case json.Number:
+		fmt.Fprintf(content, "sys.json('%s')", value)
+	case []any:
+		content.WriteString("[\n")
+		for _, elem := range value {
+			if err := writeSnapshotValue(content, elem); err != nil {
+				return err
+			}
+			content.WriteByte('\n')
+		}
+		content.WriteByte(']')
+	case map[string]any:
+		content.WriteString("{\n")
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			fmt.Fprintf(content, "%s: ", snapshotBicepString(key))
+			if err := writeSnapshotValue(content, value[key]); err != nil {
+				return err
+			}
+			content.WriteByte('\n')
+		}
+		content.WriteByte('}')
+	default:
+		return fmt.Errorf("cannot represent a serialized parameter in Bicep")
 	}
-	content.WriteString(assignments.String())
-	data, err := json.Marshal(values)
-	if err != nil {
-		return "", nil, fmt.Errorf("cannot serialize parameters for local snapshot")
-	}
-	return content.String(), data, nil
+	return nil
 }
 
 func snapshotBicepString(value string) string {

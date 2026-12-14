@@ -18,6 +18,17 @@ import (
 // MkdirPrivateTemp sets a protected ACL at creation time. The directory's
 // files and subdirectories inherit access for the current user only.
 func MkdirPrivateTemp() (string, error) {
+	parent, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return "", err
+	}
+	if err := requirePersistentACLs(parent); err != nil {
+		return "", err
+	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return "", err
@@ -32,7 +43,7 @@ func MkdirPrivateTemp() (string, error) {
 	for range 10 {
 		var random [16]byte
 		rand.Read(random[:])
-		dir := filepath.Join(os.TempDir(), "azd-snapshot-"+hex.EncodeToString(random[:]))
+		dir := filepath.Join(parent, "azd-snapshot-"+hex.EncodeToString(random[:]))
 		path, err := windows.UTF16PtrFromString(dir)
 		if err != nil {
 			return "", err
@@ -45,7 +56,68 @@ func MkdirPrivateTemp() (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if err := verifyPrivateACL(dir, user.User.Sid); err != nil {
+			_ = os.Remove(dir)
+			return "", err
+		}
 		return dir, nil
 	}
 	return "", os.ErrExist
+}
+
+func requirePersistentACLs(parent string) error {
+	path, err := windows.UTF16PtrFromString(parent)
+	if err != nil {
+		return err
+	}
+	volume := make([]uint16, 32768)
+	if err := windows.GetVolumePathName(path, &volume[0], uint32(len(volume))); err != nil {
+		return err
+	}
+	var flags uint32
+	if err := windows.GetVolumeInformation(&volume[0], nil, 0, nil, nil, &flags, nil, 0); err != nil {
+		return err
+	}
+	if flags&windows.FILE_PERSISTENT_ACLS == 0 {
+		return errors.New("snapshot staging volume does not support persistent Windows ACLs")
+	}
+	return nil
+}
+
+func verifyPrivateACL(dir string, user *windows.SID) error {
+	attributes := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, attributes)
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	control, _, err := sd.Control()
+	if err != nil {
+		return err
+	}
+	rejected := errors.New("snapshot staging directory does not have the expected owner-only ACL")
+	if owner == nil || !owner.Equals(user) || dacl == nil || dacl.AceCount != 1 ||
+		control&windows.SE_DACL_PROTECTED == 0 {
+		return rejected
+	}
+	var ace *windows.ACCESS_ALLOWED_ACE
+	if err := windows.GetAce(dacl, 0, &ace); err != nil {
+		return err
+	}
+	if ace == nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+		return rejected
+	}
+	sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+	if !sid.Equals(user) || ace.Header.AceFlags&(windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE) !=
+		windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE {
+		return rejected
+	}
+	return nil
 }

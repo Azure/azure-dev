@@ -67,8 +67,10 @@ Even when `azd` deletes an agent through Foundry before tearing down the project
 - **How to avoid orphaned identities today (and for Phase 2 setups):**
   - Run `azd ai agent delete <name> --force` while the Foundry project is still live, then run `azd down`.
 
-## Decisions needed for PM sign-off
+## Open questions
 
-1. **Two-phase rollout:** Approve shipping `microsoft.foundry` projects first (Phase 1) and deferring custom `bicep` / `terraform` setups to Phase 2.
-2. **Reused projects:** Confirm leaving agents untouched with a manual cleanup hint in Phase 1 instead of prompting to delete agents inside a preserved project.
-3. **External messaging:** Confirm calling out in [#10964](https://github.com/Azure/azure-dev/issues/10964) and docs that Phase 1 cleans up **agent instance identities** (with Entra's 30-day recovery window), while **blueprints** and non-`azd` deletions still depend on Foundry service-side changes.
+Does this direction look good before we start implementing? Specifically:
+
+1. **Two-phase rollout:** Are we good starting with `microsoft.foundry` projects in Phase 1 and deferring custom `bicep` / `terraform` setups to Phase 2?
+2. **Reused projects:** Does it make sense to leave agents untouched and print a manual cleanup hint in Phase 1, rather than prompting to delete agents inside an existing project?
+3. **External messaging:** Are we aligned on calling out in [#10964](https://github.com/Azure/azure-dev/issues/10964) and docs that Phase 1 cleans up **agent instance identities** (with Entra's 30-day recovery window), while **blueprints** and non-`azd` deletions still depend on Foundry service-side changes?

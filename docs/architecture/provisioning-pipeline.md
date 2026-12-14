@@ -31,7 +31,7 @@ Client-side (local) validation that runs after compilation but before deployment
 
 The validation framework is pluggable — new checks can be added via `AddCheck()`.
 
-For Bicep, local validation uses the compiled template and resolved deployment parameters in a private temporary directory. It does not modify snapshot baselines in the project. Snapshot failures report an exit code and any available Bicep diagnostic codes without logging parameter values or compiler output.
+For Bicep, local validation uses the compiled template and resolved deployment parameters in a private temporary directory. If secure plaintext would have to be written, local snapshot validation is skipped. It does not modify snapshot baselines in the project. Snapshot failures report an exit code and any available Bicep diagnostic codes without logging parameter values or compiler output.
 
 **UX behavior:**
 

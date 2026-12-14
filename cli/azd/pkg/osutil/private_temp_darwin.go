@@ -4,20 +4,51 @@
 package osutil
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"syscall"
 )
 
-// MkdirPrivateTemp clears any inherited access before the directory contains data.
+// MkdirPrivateTemp uses the OS-managed per-user directory, not TMPDIR.
+// Require an already-private parent instead of removing inherited grants after creation.
 func MkdirPrivateTemp() (string, error) {
-	dir, err := os.MkdirTemp("", "azd-snapshot-")
+	out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	if err != nil {
+		return "", fmt.Errorf("locating the macOS user temporary directory: %w", err)
+	}
+	return mkdirPrivateTempUnder(string(bytes.TrimSpace(out)))
+}
+
+func mkdirPrivateTempUnder(parent string) (string, error) {
+	if !filepath.IsAbs(parent) {
+		return "", errors.New("macOS user temporary directory path is not absolute")
+	}
+	parent, err := filepath.EvalSymlinks(parent)
 	if err != nil {
 		return "", err
 	}
-	if err := exec.Command("/bin/chmod", "-N", dir).Run(); err != nil {
-		_ = os.Remove(dir)
-		return "", fmt.Errorf("clearing inherited access on private temporary directory: %w", err)
+	info, err := os.Stat(parent)
+	if err != nil {
+		return "", err
 	}
-	return dir, nil
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || owner.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("macOS snapshot staging requires an owner-only temporary parent")
+	}
+	// macOS ls -e displays each ACL entry on a separate line. Checking just
+	// mode bits or the trailing '+' is insufficient if extended attributes exist.
+	cmd := exec.Command("/bin/ls", "-b", "-d", "-e", parent)
+	cmd.Env = []string{"LC_ALL=C"}
+	acl, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("checking macOS temporary directory access: %w", err)
+	}
+	if bytes.Count(acl, []byte("\n")) != 1 {
+		return "", errors.New("macOS snapshot staging does not inherit access from a temporary parent ACL")
+	}
+	return os.MkdirTemp(parent, "azd-snapshot-")
 }

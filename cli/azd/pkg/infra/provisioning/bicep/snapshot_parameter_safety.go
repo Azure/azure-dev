@@ -259,7 +259,8 @@ func snapshotConfidentialValue(raw json.RawMessage, schema *snapshotParameterSch
 }
 
 // snapshotChildConfidentialValue also accepts empty container literals whose
-// keys are fixed by the child schema. It does not evaluate ARM expressions.
+// keys are fixed by the child schema or the Container Apps scaffold.
+// It does not evaluate ARM expressions.
 func snapshotChildConfidentialValue(raw json.RawMessage, schema *snapshotParameterSchema) bool {
 	if !snapshotConfidentialValue(raw, schema) {
 		return false
@@ -276,7 +277,8 @@ func snapshotEmptyContainer(decoder *json.Decoder, schema *snapshotParameterSche
 	if err != nil {
 		return false
 	}
-	switch strings.ToLower(schema.Type) {
+	kind := strings.ToLower(schema.Type)
+	switch kind {
 	case "array":
 		if token != json.Delim('[') || decoder.More() {
 			return false
@@ -291,7 +293,16 @@ func snapshotEmptyContainer(decoder *json.Decoder, schema *snapshotParameterSche
 		for decoder.More() {
 			field, err := decoder.Token()
 			name, ok := field.(string)
-			if err != nil || !ok || seen[name] || !snapshotEmptyContainer(decoder, schema.Properties[name]) {
+			if err != nil || !ok || seen[name] {
+				return false
+			}
+			member := schema.Properties[name]
+			// The Container Apps scaffold passes an untyped secureObject wrapper.
+			// Only its fixed key with an empty array is safe without a child schema.
+			if kind == "secureobject" && len(schema.Properties) == 0 && name == "secureList" {
+				member = &snapshotParameterSchema{Type: "array"}
+			}
+			if !snapshotEmptyContainer(decoder, member) {
 				return false
 			}
 			seen[name] = true

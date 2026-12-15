@@ -216,8 +216,11 @@ func Preflight() error {
 	repoRoot := filepath.Dir(filepath.Dir(azdDir))
 
 	// Check required tools are installed before running anything.
-	if err := requireTool("golangci-lint",
-		"go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"); err != nil {
+	lintInstall := "GOTOOLCHAIN=go1.27.5 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"
+	if runtime.GOOS == "windows" {
+		lintInstall = `$env:GOTOOLCHAIN="go1.27.5"; go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`
+	}
+	if err := requireTool("golangci-lint", lintInstall); err != nil {
 		return err
 	}
 	if err := requireTool("cspell", "npm install -g cspell@8.13.1"); err != nil {

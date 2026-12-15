@@ -71,6 +71,60 @@ func TestURLReservationFailurePreventsAnalysis(t *testing.T) {
 	assert.NoFileExists(t, *plan.targets[0].resultPath)
 }
 
+func TestDuplicateURLIdentitiesFailBeforeAnalysis(t *testing.T) {
+	tests := []struct {
+		name string
+		urls []string
+	}{
+		{
+			name: "fragment",
+			urls: []string{
+				"https://example.com/input.pdf#first",
+				"https://example.com/input.pdf#second",
+			},
+		},
+		{
+			name: "blob SAS",
+			urls: []string{
+				"https://contosostorage.blob.core.windows.net/container/input.pdf?sv=2024-11-04&sig=first",
+				"https://contosostorage.blob.core.windows.net/container/input.pdf?sig=second&sv=2024-11-04",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			workDir := testutil.TempDir(t)
+			t.Chdir(workDir)
+			inputs, err := Discover(t.Context(), InputOptions{URLs: test.urls})
+			require.NoError(t, err)
+			plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+				OutputOptions: OutputOptions{
+					Existing: "reanalyze", Directory: filepath.Join(workDir, "out"),
+				},
+			})
+			require.NoError(t, err)
+			require.Len(t, plan.targets, 2)
+			for _, target := range plan.targets {
+				require.ErrorContains(t, target.err, "same URL identity")
+			}
+
+			var calls atomic.Int32
+			client := fakeAnalysisClient{analyze: func(
+				context.Context, cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				calls.Add(1)
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+			}}
+			result, err := Execute(t.Context(), client, plan, runOptions())
+			requireCode(t, err, "analysis_failed")
+			require.Len(t, result.Records, 2)
+			assert.Equal(t, "failed", result.Records[0].Status)
+			assert.Equal(t, "failed", result.Records[1].Status)
+			assert.Zero(t, calls.Load())
+		})
+	}
+}
+
 func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
@@ -140,7 +194,9 @@ func TestURLCompletionFailureKeepsPublishedResultAndPendingDigest(t *testing.T) 
 	source, err := describeURL("https://example.com/input.pdf")
 	require.NoError(t, err)
 	directory := filepath.Join(workDir, urlResultDirectory)
-	reservation, err := index.reserve(ctx, source, directory, directory, "", nil)
+	reservation, err := index.claim(ctx, source, "test-scope", urlEntry{
+		Path: filepath.Join(directory, source.basename) + resultJSONSuffix, Name: source.basename,
+	})
 	require.NoError(t, err)
 	result := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[]}}`)
 

@@ -93,6 +93,7 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		loaded   bool
 	)
 	claimed := map[string]bool{}
+	seenURLIdentities := map[string]int{}
 	for n, input := range inputs {
 		if err := ctx.Err(); err != nil {
 			return Plan{}, err
@@ -183,6 +184,18 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			scope = "file:" + pathKey(exact, wd)
 		}
 		id := urlEntryID(key, source, scope)
+		if previous, found := seenURLIdentities[id]; found {
+			duplicateErr := fmt.Errorf(
+				"inputs %d and %d resolve to the same URL identity and result destination; remove the duplicate input or choose a different result destination",
+				previous+1, n+1,
+			)
+			target.err = errors.Join(target.err, duplicateErr)
+			plan.targets[previous].err = errors.Join(plan.targets[previous].err, duplicateErr)
+			target.resultPath = plan.targets[previous].resultPath
+			out.Path = plan.Outputs[previous].Path
+			continue
+		}
+		seenURLIdentities[id] = n
 		if options.Existing == "reuse" && state.Entries[id].Path == "" {
 			target.err = fmt.Errorf("no indexed URL result; use -f/--force to analyze again if needed")
 			continue
@@ -228,7 +241,8 @@ func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
 			for _, other := range paths {
 				if pathsOverlap(key, pathKey(other.path, plan.workingDir)) || sameExistingFile(*path, other.path) {
 					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.path)
-					target.err, plan.targets[other.n].err = conflict, conflict
+					target.err = errors.Join(target.err, conflict)
+					plan.targets[other.n].err = errors.Join(plan.targets[other.n].err, conflict)
 				}
 			}
 			paths = append(paths, owner{n, *path})
@@ -363,7 +377,8 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 		if resultExists {
 			reason := fmt.Sprintf(
-				"result JSON already exists at %q; use -u to reuse or -f to analyze again", *target.resultPath)
+				"result JSON already exists at %q; use -u or --on-existing reuse, -f/--force or --on-existing reanalyze",
+				*target.resultPath)
 			if target.remote == nil {
 				reason += ", or set CU_ON_EXISTS=reuse"
 			} else if target.remote.recoverable {

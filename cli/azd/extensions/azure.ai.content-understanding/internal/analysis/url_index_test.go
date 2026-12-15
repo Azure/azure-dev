@@ -56,25 +56,43 @@ func TestURLNamingAndIdentity(t *testing.T) {
 }
 
 func TestURLIndexAllocatesStablePrivateMappings(t *testing.T) {
-	ctx := t.Context()
-	workDir, privateDir := testutil.TempDir(t), testutil.TempDir(t)
-	index := newURLIndex(workDir, privateDir)
+	workDir := testutil.TempDir(t)
 	dir := filepath.Join(workDir, urlResultDirectory)
+	index := newURLIndex(workDir, testutil.TempDir(t))
 	a, err := describeURL("https://example.com/invoice.pdf?sig=private-A")
 	require.NoError(t, err)
 	b, err := describeURL("https://example.com/invoice.pdf?sig=private-B")
 	require.NoError(t, err)
 	occupied := filepath.Join(dir, a.basename+resultJSONSuffix)
 	require.NoError(t, localio.Write(occupied, []byte("unindexed"), false))
-	one, err := index.reserve(ctx, a, dir, dir, "", nil)
+	key := []byte("test URL index key")
+	entries := map[string]urlEntry{}
+	claimed := map[string]bool{}
+	scope := "dir:" + pathKey(dir, workDir)
+	idA := urlEntryID(key, a, scope)
+	one, err := chooseURLEntry(entries, idA, a, dir, "", claimed)
 	require.NoError(t, err)
-	two, err := index.reserve(ctx, b, dir, dir, "", nil)
+	assert.Equal(t, "example_com_invoice_1.pdf", one.Name)
+	entries[idA] = one
+	claimed[pathKey(one.Path, dir)] = true
+	idB := urlEntryID(key, b, scope)
+	two, err := chooseURLEntry(entries, idB, b, dir, "", claimed)
 	require.NoError(t, err)
-	again, err := index.reserve(ctx, b, dir, dir, "", nil)
+	assert.Equal(t, "example_com_invoice_2.pdf", two.Name)
+	entries[idB] = two
+	again, err := chooseURLEntry(entries, idB, b, dir, "", claimed)
 	require.NoError(t, err)
-	assert.Equal(t, "example_com_invoice_1.pdf", one.entry.Name)
-	assert.Equal(t, "example_com_invoice_2.pdf", two.entry.Name)
 	assert.Equal(t, two, again)
+
+	first, err := index.claim(t.Context(), a, scope, one)
+	require.NoError(t, err)
+	second, err := index.claim(t.Context(), b, scope, two)
+	require.NoError(t, err)
+	repeated, err := index.claim(t.Context(), b, scope, two)
+	require.NoError(t, err)
+	assert.Equal(t, first.entry, one)
+	assert.Equal(t, second.entry, two)
+	assert.Equal(t, second, repeated)
 	body, err := localio.Read(index.path)
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), "private-")
@@ -90,9 +108,13 @@ func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
 	require.NoError(t, err)
 	b, err := describeURL("https://example.com/invoice.pdf?id=B")
 	require.NoError(t, err)
-	first, err := firstIndex.reserve(ctx, a, dir, dir, "", nil)
+	first, err := firstIndex.claim(ctx, a, "test-scope", urlEntry{
+		Path: filepath.Join(dir, a.basename) + resultJSONSuffix, Name: a.basename,
+	})
 	require.NoError(t, err)
-	second, err := secondIndex.reserve(ctx, b, dir, dir, "", nil)
+	second, err := secondIndex.claim(ctx, b, "test-scope", urlEntry{
+		Path: filepath.Join(dir, b.basename) + resultJSONSuffix, Name: b.basename,
+	})
 	require.NoError(t, err)
 	require.Equal(t, first.entry.Path, second.entry.Path)
 
@@ -136,7 +158,9 @@ func TestURLIndexEntryLockWaitsAndCancels(t *testing.T) {
 	index := newURLIndex(dir, testutil.TempDir(t))
 	source, err := describeURL("https://example.com/input.pdf")
 	require.NoError(t, err)
-	_, err = index.reserve(ctx, source, dir, dir, "", nil)
+	_, err = index.claim(ctx, source, "test-scope", urlEntry{
+		Path: filepath.Join(dir, source.basename) + resultJSONSuffix, Name: source.basename,
+	})
 	require.NoError(t, err)
 	lock, err := index.lockEntry(ctx, source, dir)
 	require.NoError(t, err)

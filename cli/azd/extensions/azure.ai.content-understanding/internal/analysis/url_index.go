@@ -271,7 +271,9 @@ func (i urlIndex) update(
 			return errors.New("URL index is missing")
 		}
 		key = make([]byte, sha256.Size)
-		rand.Read(key)
+		if _, err := rand.Read(key); err != nil {
+			return err
+		}
 		state.KeyID = resultDigest(key)
 	}
 	if err := change(&state, key); err != nil {
@@ -417,23 +419,6 @@ func (i urlIndex) claim(ctx context.Context, source urlSource, scope string, des
 			state.Entries[id] = entry
 		}
 		reservation.id, reservation.entry = id, entry
-		return nil
-	})
-	return reservation, err
-}
-
-func (i urlIndex) reserve(
-	ctx context.Context, source urlSource, scope, directory, exact string, claimed map[string]bool,
-) (urlReservation, error) {
-	reservation := urlReservation{index: i}
-	err := i.update(ctx, true, func(state *urlIndexState, key []byte) error {
-		id := urlEntryID(key, source, scope)
-		entry, err := chooseURLEntry(state.Entries, id, source, directory, exact, claimed)
-		if err != nil {
-			return err
-		}
-		reservation.id, reservation.entry = id, entry
-		state.Entries[id] = entry
 		return nil
 	})
 	return reservation, err

@@ -155,6 +155,27 @@ func TestCUConfigUsesAzdUserStoreWithoutProjectOrAuthentication(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = executeRoot(t, "config", "get", "CU_ENDPOINT")
 	require.ErrorContains(t, err, "not set")
+
+	stdout, stderr, err = executeRoot(t, "config", "set", "CU_ON_EXISTS", "reuse")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.JSONEq(t, `{"CU_ON_EXISTS":"reuse"}`, stdout)
+	stdout, stderr, err = executeRoot(t, "config", "get", "CU_ON_EXISTS")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.JSONEq(t, `{"CU_ON_EXISTS":"reuse"}`, stdout)
+	stdout, stderr, err = executeRoot(t, "config", "list")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.JSONEq(t, `{
+		"CU_API_VERSION": "2027-01-01-preview",
+		"CU_DEFAULT_ANALYZER": "prebuilt-invoice",
+		"CU_ON_EXISTS": "reuse"
+	}`, stdout)
+	_, _, err = executeRoot(t, "config", "unset", "CU_ON_EXISTS")
+	require.NoError(t, err)
+	_, _, err = executeRoot(t, "config", "get", "CU_ON_EXISTS")
+	require.ErrorContains(t, err, "not set")
 }
 
 func TestCUConfigValidatesBeforeHostAccess(t *testing.T) {

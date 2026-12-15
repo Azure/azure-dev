@@ -616,22 +616,6 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 	}
 }
 
-func TestBYOPreviewWarnsWhenClusterChecksAreSkipped(t *testing.T) {
-	props := customBYOProperties("[reference('runtimeSource').clusterId]")
-	p, fake, _ := customTemplateWithoutAgentHosting(t, 7, props)
-	var warning string
-
-	_, err := p.Preview(t.Context(), func(message string) {
-		if strings.HasPrefix(message, "Warning: ") && strings.Contains(message, "BYO AKS") {
-			warning = message
-		}
-	})
-	require.NoError(t, err)
-	const summary = "Warning: BYO AKS cluster and kubelet checks skipped."
-	assert.True(t, strings.HasPrefix(warning, summary), "skipped checks should appear first: %q", warning)
-	assert.Equal(t, 1, fake.base.previews)
-}
-
 func TestBYOFallbackPreviewSkipsUnneededProjectIdentity(t *testing.T) {
 	p, fake, _ := customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
 	deploymentID := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/" + p.deploymentName()

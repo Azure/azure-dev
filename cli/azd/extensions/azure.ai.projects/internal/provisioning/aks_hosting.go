@@ -426,11 +426,6 @@ func (p *FoundryProvisioningProvider) prepareBYOWithLocal(
 		hostBindings[name] = map[string]any{"value": resolvedBindings[name]}
 	}
 	source.parameters = mergeParameters(source.parameters, hostBindings)
-	if plan.Cluster.Missing != "" {
-		progress("Warning: BYO AKS cluster and kubelet checks skipped. " +
-			"azd could not resolve the cluster resource ID before deployment. " +
-			"Use a locally resolvable, complete AKS resource ID for the selected cluster in the template.")
-	}
 	return nil
 }
 

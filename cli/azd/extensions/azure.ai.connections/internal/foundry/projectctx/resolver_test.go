@@ -152,17 +152,22 @@ func TestResolveEnvironmentIsStrict(t *testing.T) {
 
 type strictEnvironmentServer struct {
 	azdext.UnimplementedEnvironmentServiceServer
-	t      *testing.T
-	values map[string]string
-	err    error
-	calls  atomic.Int32
+	t           *testing.T
+	expectedEnv string
+	values      map[string]string
+	err         error
+	calls       atomic.Int32
 }
 
 func (s *strictEnvironmentServer) GetValues(
 	_ context.Context, request *azdext.GetEnvironmentRequest,
 ) (*azdext.KeyValueListResponse, error) {
 	s.calls.Add(1)
-	assert.Equal(s.t, "staging", request.GetName())
+	wantEnv := s.expectedEnv
+	if wantEnv == "" {
+		wantEnv = "staging"
+	}
+	assert.Equal(s.t, wantEnv, request.GetName())
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -389,4 +394,43 @@ func TestContainsGRPCCode_NonGRPCErrorReturnsFalse(t *testing.T) {
 	t.Parallel()
 	assert.False(t, containsGRPCCode(errors.New("plain"), 0))
 	assert.False(t, containsGRPCCode(nil, 0))
+}
+
+func TestResolveEnvironment_ProvisionHint(t *testing.T) {
+	for _, tt := range []struct {
+		envName string
+		want    string
+	}{
+		{"staging", "run `azd provision --environment staging` or "},
+		{"my-env", "run `azd provision --environment my-env` or "},
+		{"1.0", "run `azd provision --environment \"1.0\"` or "},
+		{"01", "run `azd provision --environment \"01\"` or "},
+		{"4gb", "run `azd provision --environment \"4gb\"` or "},
+		{"10s", "run `azd provision --environment \"10s\"` or "},
+		{"-my.env", "run `azd provision --environment \"-my.env\"` or "},
+		{"--", "run `azd provision --environment \"--\"` or "},
+		{"prod(west)", "run `azd provision --environment \"prod(west)\"` or "},
+		{"env-$HOME", ""},
+		{"prod\nwest", ""},
+	} {
+		t.Run(tt.envName, func(t *testing.T) {
+			environment := &strictEnvironmentServer{t: t, expectedEnv: tt.envName}
+			server := grpc.NewServer()
+			azdext.RegisterEnvironmentServiceServer(server, environment)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			go func() { _ = server.Serve(listener) }()
+			t.Cleanup(func() { server.Stop(); _ = listener.Close() })
+			t.Setenv("AZD_SERVER", listener.Addr().String())
+
+			_, err = ResolveEnvironment(t.Context(), tt.envName)
+			require.Error(t, err)
+			localErr, ok := errors.AsType[*azdext.LocalError](err)
+			require.True(t, ok)
+			require.Equal(t, exterrors.CodeMissingProjectEndpoint, localErr.Code)
+
+			assert.Equal(t, tt.want+
+				"set FOUNDRY_PROJECT_ENDPOINT (or AZURE_AI_PROJECT_ENDPOINT) in that azd environment", localErr.Suggestion)
+		})
+	}
 }

@@ -265,7 +265,6 @@ func TestPersistedConfigCannotUnlockPreviewGates(t *testing.T) {
 			}{
 				{[]string{"init", "--no-prompt", "--kind", "prompt", "--harness", "microsoft_copilot_preview"},
 					featureflags.ManagedHarness},
-				{[]string{"invoke", "--long-running", "--no-wait", "hello"}, featureflags.LongRunning},
 			} {
 				_, err := executeRoot(t, tc.args...)
 				require.ErrorContains(t, err, tc.feature.ID)
@@ -281,7 +280,7 @@ func TestPersistedConfigCannotUnlockPreviewGates(t *testing.T) {
 func TestIndependentPreviewGates(t *testing.T) {
 	clearPreviewProcess(t)
 	features := []featureflags.Feature{
-		featureflags.ManagedHarness, featureflags.A2A, featureflags.LongRunning,
+		featureflags.ManagedHarness, featureflags.A2A,
 	}
 	for _, enabled := range features {
 		t.Run(enabled.ID, func(t *testing.T) {
@@ -301,7 +300,7 @@ func TestIndependentPreviewGates(t *testing.T) {
 func TestPreviewGuidanceDoesNotExposeServiceOptIn(t *testing.T) {
 	clearPreviewProcess(t)
 	for _, feature := range []featureflags.Feature{
-		featureflags.ManagedHarness, featureflags.A2A, featureflags.LongRunning,
+		featureflags.ManagedHarness, featureflags.A2A,
 	} {
 		t.Run(feature.ID, func(t *testing.T) {
 			err := featureflags.RequireWithWriter(feature, io.Discard)
@@ -484,26 +483,60 @@ func TestPreviewMutationCommandsRejectDisabledServices(t *testing.T) {
 	}
 }
 
-func TestPreviewLongRunningDirectEndpoint(t *testing.T) {
-	clearPreviewProcess(t)
-	_, env := startPreviewCommandServer(t, nil, nil, nil)
-	endpoint := "https://acct.services.ai.azure.com/api/projects/proj/agents/agent/" +
-		"endpoint/protocols/openai/responses?api-version=v1"
-	for _, args := range [][]string{
-		{"--long-running"},
-		{"--long-running", "--no-wait"},
-	} {
-		all := append([]string{"invoke", "-e", "selected-env", "--agent-endpoint", endpoint}, args...)
-		_, err := executeRoot(t, append(all, "hello")...)
-		require.ErrorContains(t, err, "agents.long_running")
+func TestLongRunningGraduationIgnoresLegacyFlag(t *testing.T) {
+	const legacyFlag = "AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING"
+	for _, value := range []string{"unset", "false", "invalid", "true"} {
+		t.Run(value, func(t *testing.T) {
+			clearPreviewProcess(t)
+			t.Setenv(legacyFlag, value)
+			if value == "unset" {
+				require.NoError(t, os.Unsetenv(legacyFlag))
+			}
+			for _, tc := range []struct {
+				path []string
+				want []string
+			}{
+				{nil, []string{"\n  invocations"}},
+				{[]string{"invoke"}, []string{
+					"--long-running", "--no-wait", "Long-running Invocations", "Run the long task",
+				}},
+				{[]string{"invocations"}, []string{"show", "follow", "cancel"}},
+			} {
+				text, err := executeRoot(t, append(tc.path, "--help")...)
+				require.NoError(t, err)
+				for _, want := range tc.want {
+					require.Contains(t, text, want)
+				}
+				require.NotContains(t, text, legacyFlag)
+				require.NotContains(t, text, "agents.long_running")
+			}
+			for _, noWait := range []bool{false, true} {
+				root := NewRootCommand()
+				command, _, err := root.Find([]string{"invoke"})
+				require.NoError(t, err)
+				args := []string{"--long-running"}
+				if noWait {
+					args = append(args, "--no-wait")
+				}
+				require.NoError(t, command.ParseFlags(args))
+				var notice bytes.Buffer
+				command.SetOut(&notice)
+				command.SetErr(&notice)
+				command.SetContext(t.Context())
+				require.NoError(t, enforcePreviewFeatures(command, nil))
+				action := &InvokeAction{
+					flags: &invokeFlags{
+						protocol: "responses", message: "hello", longRunning: true, noWait: noWait,
+					},
+					endpoint: &parsedAgentEndpoint{}, credential: invokeUsageFailingCredential{},
+					resolvedRemoteContext: &remoteContext{name: "ordinary-http-endpoint"},
+					noticeWriter:          &notice,
+				}
+				require.ErrorContains(t, action.Run(t.Context()), "failed to get auth token")
+				require.Empty(t, notice.String())
+			}
+		})
 	}
-	require.Zero(t, env.reads.Load())
-	action := &InvokeAction{
-		flags:    &invokeFlags{protocol: "responses", message: "hello"},
-		endpoint: &parsedAgentEndpoint{}, credential: invokeUsageFailingCredential{},
-		resolvedRemoteContext: &remoteContext{name: "ordinary-http-endpoint"},
-	}
-	require.ErrorContains(t, action.Run(t.Context()), "failed to get auth token")
 }
 
 func TestPreviewAgentAddRejectsBeforeWrite(t *testing.T) {

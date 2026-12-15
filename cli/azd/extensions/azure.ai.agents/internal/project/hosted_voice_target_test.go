@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"azureaiagent/internal/pkg/agents/agent_api"
@@ -192,6 +194,41 @@ func TestResolveHostedVoiceTargetRejectsDifferentProject(t *testing.T) {
 		t.TempDir(),
 	)
 	require.ErrorContains(t, err, "different Foundry project")
+}
+
+func TestResolveHostedVoiceTargetNotDeployedHintShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	targetName := `voice's $(printf INJECTED) "target"`
+	targetProps, err := AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
+		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "remote-target"},
+	}, nil)
+	require.NoError(t, err)
+	target := &azdext.ServiceConfig{Name: targetName, Host: foundryAgentHost, AdditionalProperties: targetProps}
+	wrapper := &azdext.ServiceConfig{Name: "voice-wrapper", Host: foundryAgentHost, Uses: []string{targetName}}
+	_, err = resolveHostedVoiceTarget(
+		wrapper,
+		&agent_yaml.VoiceTargetAgent{Service: targetName},
+		map[string]*azdext.ServiceConfig{targetName: target},
+		map[string]string{},
+		t.TempDir(),
+	)
+	require.Error(t, err)
+
+	_, afterRun, found := strings.Cut(err.Error(), "run `")
+	require.True(t, found, "expected backtick-wrapped deploy hint in error: %q", err.Error())
+	cmd, _, found := strings.Cut(afterRun, "` (POSIX shell) or `azd deploy --all`")
+	require.True(t, found, "expected deploy hint suffix in error: %q", err.Error())
+
+	script := `azd() { printf '%s\n' "$@"; }; ` + cmd
+	// #nosec G204 -- test invokes system sh to verify deploy hint parses literally.
+	out, execErr := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+	require.NoError(t, execErr)
+	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	require.Equal(t, []string{"deploy", targetName}, lines)
 }
 
 func TestValidateHostedVoiceTarget(t *testing.T) {

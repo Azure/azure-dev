@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	extensionFields "github.com/azure/azure-dev/cli/azd/extensions/telemetry"
 	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/events"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
@@ -64,6 +65,15 @@ func TestTelemetryEventConstants(t *testing.T) {
 // rejected by TestNoRawTelemetryAttributes (below).
 func TestTelemetryFieldConstants(t *testing.T) {
 	t.Parallel()
+	t.Run("AgentMemorySnapshot", func(t *testing.T) {
+		t.Parallel()
+		field := extensionFields.AgentMemorySnapshot
+		require.Equal(t, "ext.agent.memory.snapshot", string(field.Key))
+		require.Equal(t, fields.SystemMetadata, field.Classification)
+		require.Equal(t, fields.FeatureInsight, field.Purpose)
+		require.Equal(t, "N/A", field.Endpoint)
+		require.False(t, field.IsMeasurement)
+	})
 	t.Run("ResourceFields", func(t *testing.T) {
 		t.Parallel()
 		require.Equal(t, "agency", fields.EnvModifierAgency)
@@ -401,6 +411,14 @@ func TestTelemetryFieldConstants(t *testing.T) {
 
 		dependencyCount := fields.ExtensionDependencyUpdateCount.Int(2)
 		require.Equal(t, "extension.dependency_update_count", string(dependencyCount.Key))
+
+		hostingMode := extensionFields.AgentHostingMode.String("byo_aks")
+		require.Equal(t, "ext.agent.hosting.mode", string(hostingMode.Key))
+		require.Equal(t, "byo_aks", hostingMode.Value.AsString())
+		require.Equal(t, fields.SystemMetadata, extensionFields.AgentHostingMode.Classification)
+		require.Equal(t, fields.FeatureInsight, extensionFields.AgentHostingMode.Purpose)
+		require.Equal(t, "N/A", extensionFields.AgentHostingMode.Endpoint)
+		require.False(t, extensionFields.AgentHostingMode.IsMeasurement)
 	})
 
 	// Provision validation telemetry fields (emitted by both the Bicep

@@ -8,14 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"azure.ai.connections/internal/exterrors"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+var plainEnvNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // ReadAzdHostedSourcesFunc is a package-level seam so tests can stub the
 // daemon-backed lookup without spinning up a real azd gRPC server.
@@ -59,11 +63,20 @@ func ResolveEnvironment(ctx context.Context, environmentName string) (*Resolved,
 		}
 		return &Resolved{Endpoint: endpoint, Source: SourceAzdEnv, AzdEnvName: environmentName}, nil
 	}
+	suggestion := "set FOUNDRY_PROJECT_ENDPOINT (or AZURE_AI_PROJECT_ENDPOINT) in that azd environment"
+	if azdcontext.IsValidEnvironmentName(environmentName) {
+		// azd environment names allow characters and PowerShell numeric/parameter tokens that need double quotes,
+		// but no characters that expand inside double quotes.
+		envArg := environmentName
+		if !plainEnvNameRE.MatchString(envArg) {
+			envArg = `"` + envArg + `"`
+		}
+		suggestion = fmt.Sprintf("run `azd provision --environment %s` or %s", envArg, suggestion)
+	}
 	return nil, exterrors.Dependency(
 		exterrors.CodeMissingProjectEndpoint,
 		fmt.Sprintf("azd environment %q has no Foundry project endpoint", environmentName),
-		fmt.Sprintf("run 'azd provision --environment %q' or set FOUNDRY_PROJECT_ENDPOINT "+
-			"(or AZURE_AI_PROJECT_ENDPOINT) in that azd environment", environmentName),
+		suggestion,
 	)
 }
 

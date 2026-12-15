@@ -110,7 +110,8 @@ func TestParameterResolverPromptsWithCombinedQuotaAndPersistsLocation(t *testing
 	before := proto.Clone(azureContext)
 	var mapping []string
 
-	value, prompted, err := resolver.ResolveParameter(t.Context(), azureContext, "aiDeploymentsLocation", values, &mapping)
+	value, prompted, err := resolver.ResolveParameter(
+		t.Context(), azureContext, "aiDeploymentsLocation_models", values, &mapping)
 	require.NoError(t, err)
 	require.Equal(t, "westus3", value)
 	require.True(t, prompted)
@@ -145,7 +146,7 @@ func TestParameterResolverReusesSavedLocationWithoutHostCalls(t *testing.T) {
 	before := maps.Clone(values)
 	var mapping []string
 
-	value, prompted, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation", values, &mapping)
+	value, prompted, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation_models", values, &mapping)
 	require.NoError(t, err)
 	require.Equal(t, "westus3", value)
 	require.False(t, prompted)
@@ -162,7 +163,7 @@ func TestAILocationsAreEntryLocal(t *testing.T) {
 	values := map[string]string{firstKey: "eastus2"}
 	var mapping []string
 
-	value, prompted, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation", values, &mapping)
+	value, prompted, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation_second", values, &mapping)
 	require.NoError(t, err)
 	require.Equal(t, "westus3", value)
 	require.True(t, prompted)
@@ -183,7 +184,7 @@ func TestAILocationPersistenceFailureIsNotCached(t *testing.T) {
 	before := maps.Clone(values)
 	var mapping []string
 
-	value, _, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation", values, &mapping)
+	value, _, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation_models", values, &mapping)
 	require.ErrorContains(t, err, "save failed")
 	require.Equal(t, codes.Internal, status.Code(err))
 	require.Nil(t, value)
@@ -192,7 +193,7 @@ func TestAILocationPersistenceFailureIsNotCached(t *testing.T) {
 
 	host.setErr = nil
 	mapping = nil
-	value, prompted, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation", values, &mapping)
+	value, prompted, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation_models", values, &mapping)
 	require.NoError(t, err)
 	require.Equal(t, "westus3", value)
 	require.True(t, prompted)
@@ -224,7 +225,7 @@ func TestAILocationPromptFailures(t *testing.T) {
 			before := maps.Clone(values)
 			var mapping []string
 
-			value, _, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation", values, &mapping)
+			value, _, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation_models", values, &mapping)
 			require.Error(t, err)
 			require.Nil(t, value)
 			require.Equal(t, before, values)
@@ -301,8 +302,8 @@ func TestParameterResolverLeavesUnmanagedParametersToBicep(t *testing.T) {
 		parameters []string
 		config     map[string]any
 	}{
-		{name: "no resource config", parameters: []string{"location", "aiDeploymentsLocation"}},
-		{name: "managed AI project", parameters: []string{"location"},
+		{name: "no resource config", parameters: []string{"location", "aiDeploymentsLocation_"}},
+		{name: "managed AI project", parameters: []string{"location", "aiDeploymentsLocation_other"},
 			config: map[string]any{"foundry": map[string]any{"type": string(AIProject)}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -338,8 +339,8 @@ func TestParameterResolverReconfigurationClearsAIRequirements(t *testing.T) {
 	require.Nil(t, resolver.requirements)
 	require.NotEqual(t, firstKey, resolver.locationKey)
 	var mapping []string
-	//nolint:lll
-	value, prompted, err := resolver.ResolveParameter(t.Context(), nil, "aiDeploymentsLocation", map[string]string{}, &mapping)
+	value, prompted, err := resolver.ResolveParameter(
+		t.Context(), nil, "aiDeploymentsLocation_second", map[string]string{}, &mapping)
 	require.NoError(t, err)
 	require.Nil(t, value)
 	require.False(t, prompted)

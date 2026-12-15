@@ -5,6 +5,8 @@
 // 1. Easier usage of lazy type resolvers and ability to register specific type instances
 // 2. Support for hierarchical/nested containers to resolve types from parent containers
 // 3. Helper methods for easier/streamlined usage of of the IoC container
+//
+// WARNING: a resolver must never register a new dependency into the container. See [NestedContainer].
 package ioc
 
 import (
@@ -13,6 +15,8 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
+	"slices"
+	"sync"
 
 	"github.com/golobby/container/v3"
 )
@@ -23,30 +27,46 @@ var (
 	containerErrorRegex *regexp.Regexp = regexp.MustCompile("container:")
 
 	ErrResolveInstance error = errors.New("failed resolving instance from container")
+	errInvalidResolver       = errors.New("container: the resolver must be a non-nil function with a return value")
 )
 
 // NestedContainer is an IoC container that support nested containers
 // Used for more complex registration scenarios such as scop based registration/resolution.
+// Registration and resolution are safe for concurrent use, except that concurrent first resolutions
+// of the same singleton are not synchronized.
+//
+// WARNING: a resolver must NEVER register a new dependency into the container. Finish registering
+// before you resolve. The resolution that's already running can't see the new registration.
 type NestedContainer struct {
-	inner          container.Container
+	// bindingsMu protects inner and scopedBindings. It is never held while a resolver runs.
+	bindingsMu sync.RWMutex
+
+	// scopedBindings are bindings that we'll "replay" when we clone and create a new scope under
+	// an existing container.
 	scopedBindings []*binding
+
+	// inner holds the current bindings. Registration publishes a modified copy, so a loaded map is never written.
+	inner container.Container
 }
 
 // Creates a new nested container from the specified parent container
 func NewNestedContainer(parent *NestedContainer) *NestedContainer {
+	if parent == nil {
+		return newNestedContainer(nil)
+	}
+	return newNestedContainer(parent.container())
+}
+
+func newNestedContainer(parentBindings container.Container) *NestedContainer {
 	current := container.New()
 
-	if parent != nil {
-		for registeredType, bindings := range parent.inner {
-			// Clone each binding map so registering in a child cannot overwrite
-			// the parent's or a sibling's registration for the same type.
-			current[registeredType] = maps.Clone(bindings)
-		}
+	for registeredType, bindings := range parentBindings {
+		// Clone each binding map so registering in a child cannot overwrite
+		// the parent's or a sibling's registration for the same type.
+		current[registeredType] = maps.Clone(bindings)
 	}
 
-	instance := &NestedContainer{
-		inner: current,
-	}
+	instance := &NestedContainer{inner: current}
 
 	RegisterInstance[ServiceLocator](instance, instance)
 
@@ -55,41 +75,162 @@ func NewNestedContainer(parent *NestedContainer) *NestedContainer {
 
 // Creates a new container with only registrations from the given container.
 func NewRegistrationsOnly(from *NestedContainer) *NestedContainer {
+	if from == nil {
+		return newRegistrationsOnly(nil)
+	}
+	return newRegistrationsOnly(from.container())
+}
+
+func newRegistrationsOnly(parentBindings container.Container) *NestedContainer {
 	current := container.New()
 
-	if from != nil {
-		// Reset all concrete instances by copying 'resolver' and 'isSingleton' fields
-		// Reflection is necessary since *container.binding is unexported
-		for key, value := range from.inner {
-			valueReflect := reflect.ValueOf(value)
-			newValue := reflect.MakeMapWithSize(valueReflect.Type(), len(value))
+	// Reset all concrete instances by copying 'resolver' and 'isSingleton' fields
+	// Reflection is necessary since *container.binding is unexported
+	for key, value := range parentBindings {
+		valueReflect := reflect.ValueOf(value)
+		newValue := reflect.MakeMapWithSize(valueReflect.Type(), len(value))
 
-			for name, binding := range value {
-				bindingVal := reflect.ValueOf(binding).Elem()
+		for name, binding := range value {
+			golobbyBinding := reflect.ValueOf(binding).Elem()       // get non-exported golobby container.binding type
+			newGoLobbyBinding := reflect.New(golobbyBinding.Type()) // create new instance of that type
 
-				newBinding := reflect.New(bindingVal.Type())
-				setUnexportedField(
-					newBinding.Elem().FieldByName("resolver"),
-					getUnexportedField(bindingVal.FieldByName("resolver")))
-				setUnexportedField(
-					newBinding.Elem().FieldByName("isSingleton"),
-					getUnexportedField(bindingVal.FieldByName("isSingleton")))
+			// HACK: these fields are not exported by golobby. We should work to remove these.
+			setUnexportedField(
+				newGoLobbyBinding.Elem().FieldByName("resolver"),
+				getUnexportedField(golobbyBinding.FieldByName("resolver")))
+			setUnexportedField(
+				newGoLobbyBinding.Elem().FieldByName("isSingleton"),
+				getUnexportedField(golobbyBinding.FieldByName("isSingleton")))
 
-				n := name
-				newValue.SetMapIndex(reflect.ValueOf(n), newBinding)
-			}
-
-			reflect.ValueOf(current).SetMapIndex(reflect.ValueOf(key), newValue)
+			newValue.SetMapIndex(reflect.ValueOf(name), newGoLobbyBinding)
 		}
+
+		reflect.ValueOf(current).SetMapIndex(reflect.ValueOf(key), newValue)
 	}
 
-	instance := &NestedContainer{
-		inner: current,
-	}
+	instance := &NestedContainer{inner: current}
 
 	RegisterInstance[ServiceLocator](instance, instance)
 
 	return instance
+}
+
+// containerResolver exposes resolution without allowing edits to the registration maps.
+// Resolving may still populate a binding's singleton cache.
+type containerResolver interface {
+	Resolve(instance any) error // See [container.Container.Resolve] for documentation.
+
+	// NamedResolve forwards on to [container.Container.NamedResolve].
+	// NOTE: this is golobby's version, which has the args switched from our ResolveNamed()!
+	NamedResolve(instance any, name string) error
+
+	Fill(structure any) error // See [container.Container.Fill] for documentation.
+	Call(resolver any) error  // See [container.Container.Call] for documentation.
+}
+
+// resolveOnlyContainer returns a snapshot for resolution only - you cannot register any new types with it.
+func (c *NestedContainer) resolveOnlyContainer() containerResolver {
+	return c.container()
+}
+
+// container returns the published map for copying into a child. Do not edit it in place.
+func (c *NestedContainer) container() container.Container {
+	c.bindingsMu.RLock()
+	currentContainer := c.inner
+	c.bindingsMu.RUnlock()
+
+	return currentContainer
+}
+
+// extractResolverType returns the first result type of a non-nil resolver function.
+// Valid resolver signatures are:
+//
+//	func() (T, error)
+//	func() T
+//
+// Both forms can also take dependency arguments. The helper returns nil for a
+// nil value, a non-function, or a function with no results.
+func extractResolverType(resolveFn any) reflect.Type {
+	resolver := reflect.ValueOf(resolveFn)
+	if resolver.Kind() != reflect.Func || resolver.IsNil() {
+		return nil
+	}
+
+	resolveType := resolver.Type()
+	if resolveType.NumOut() == 0 {
+		return nil
+	}
+
+	return resolveType.Out(0)
+}
+
+type registrationLifetime int
+
+const (
+	// lifetimeSingleton caches one instance that ordinary child scopes share with their parent.
+	lifetimeSingleton registrationLifetime = iota
+
+	// lifetimeScoped caches one instance per scope. Child scopes inherit the resolver, not the cached instance.
+	lifetimeScoped
+
+	// lifetimeTransient runs the resolver on every resolution without caching the result.
+	lifetimeTransient
+)
+
+// register adds a lazy resolver to a copy of the registration map and publishes it on success.
+// An empty name denotes an unnamed registration. Scoped resolvers are recorded for child scopes.
+func (c *NestedContainer) register(resolveFn any, name string, lifetime registrationLifetime) error {
+	resultType := extractResolverType(resolveFn)
+	if resultType == nil {
+		return errInvalidResolver
+	}
+
+	c.bindingsMu.Lock()
+	defer c.bindingsMu.Unlock()
+
+	clonedContainer := cloneForRegistration(c.inner, resultType)
+
+	if err := c.registerByLifetimeLocked(clonedContainer, resolveFn, name, lifetime); err != nil {
+		return err
+	}
+
+	c.inner = clonedContainer
+	return nil
+}
+
+// cloneForRegistration also copies the per-type map that golobby will modify.
+func cloneForRegistration(container container.Container, instanceType reflect.Type) container.Container {
+	cloned := maps.Clone(container)
+	if existing, ok := container[instanceType]; ok {
+		cloned[instanceType] = maps.Clone(existing)
+	}
+	return cloned
+}
+
+// registerByLifetimeLocked adds the resolver to the cloned map and records scoped registrations.
+// The caller must hold bindingsMu for writing.
+func (c *NestedContainer) registerByLifetimeLocked(
+	clonedContainer container.Container, resolveFn any, name string, lifetime registrationLifetime,
+) error {
+	switch lifetime {
+	case lifetimeSingleton:
+		if err := clonedContainer.NamedSingletonLazy(name, resolveFn); err != nil {
+			return err
+		}
+	case lifetimeScoped:
+		if err := clonedContainer.NamedSingletonLazy(name, resolveFn); err != nil {
+			return err
+		}
+		c.scopedBindings = append(c.scopedBindings, &binding{name: name, resolver: resolveFn})
+	case lifetimeTransient:
+		if err := clonedContainer.NamedTransientLazy(name, resolveFn); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("invalid registration lifetime: %d", lifetime)
+	}
+
+	return nil
 }
 
 func getUnexportedField(field reflect.Value) any {
@@ -104,84 +245,87 @@ func setUnexportedField(field reflect.Value, value any) {
 
 // Fill takes a structure and resolves fields with the tag `container:"type" or `container:"name"`.
 func (c *NestedContainer) Fill(structure any) error {
-	return c.inner.Fill(structure)
+	return c.resolveOnlyContainer().Fill(structure)
 }
 
 // Registers a resolver with a singleton lifetime
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterSingleton(resolveFn any) error {
-	return c.inner.SingletonLazy(resolveFn)
+	return c.register(resolveFn, "", lifetimeSingleton)
 }
 
 // Registers a resolver with a singleton lifetime
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterSingleton(resolveFn any) {
-	container.MustSingletonLazy(c.inner, resolveFn)
-}
-
-// Registers a resolver with a singleton lifetime and instantiates the instance
-// Instance is stored in container cache is used for future resolutions
-// Returns an error if the resolver cannot instantiate the type
-func (c *NestedContainer) RegisterSingletonAndInvoke(resolveFn any) error {
-	return c.inner.Singleton(resolveFn)
+	if err := c.RegisterSingleton(resolveFn); err != nil {
+		panic(err)
+	}
 }
 
 // Registers a named resolver with a singleton lifetime
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterNamedSingleton(name string, resolveFn any) error {
-	return c.inner.NamedSingletonLazy(name, resolveFn)
+	return c.register(resolveFn, name, lifetimeSingleton)
 }
 
 // Registers a named resolver with a singleton lifetime
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterNamedSingleton(name string, resolveFn any) {
-	container.MustNamedSingletonLazy(c.inner, name, resolveFn)
+	if err := c.RegisterNamedSingleton(name, resolveFn); err != nil {
+		panic(err)
+	}
 }
 
 // Registers a resolver with a transient lifetime (instance per resolution)
 // Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterTransient(resolveFn any) error {
-	return c.inner.TransientLazy(resolveFn)
+	return c.register(resolveFn, "", lifetimeTransient)
 }
 
 // Registers a named resolver with a singleton lifetime and instantiates the instance
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterTransient(resolveFn any) {
-	container.MustTransientLazy(c.inner, resolveFn)
-}
-
-// Registers a named resolver with a transient lifetime (instance per resolution)
-// Returns an error if the resolver is not valid
-func (c *NestedContainer) RegisterNamedTransient(name string, resolveFn any) error {
-	return c.inner.NamedTransientLazy(name, resolveFn)
-}
-
-// Registers a named resolver with a transient lifetime (instance per resolution)
-// Panics if the resolver is not valid
-func (c *NestedContainer) MustRegisterNamedTransient(name string, resolveFn any) {
-	container.MustNamedTransientLazy(c.inner, name, resolveFn)
-}
-
-// Registers a resolver with a scoped lifetime (instance per scope)
-// Ex: Each new cobra command will create a new scope
-// Scoped registrations are added as singletons in the current container then are reset in any new child containers
-// Returns an error if the resolver is not valid
-func (c *NestedContainer) RegisterScoped(resolveFn any) error {
-	if err := c.inner.SingletonLazy(resolveFn); err != nil {
-		return err
+	if err := c.RegisterTransient(resolveFn); err != nil {
+		panic(err)
 	}
+}
 
-	c.scopedBindings = append(c.scopedBindings, &binding{
-		resolver: resolveFn,
-	})
+// Registers a named resolver with a transient lifetime (instance per resolution)
+// Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
+func (c *NestedContainer) RegisterNamedTransient(name string, resolveFn any) error {
+	return c.register(resolveFn, name, lifetimeTransient)
+}
 
-	return nil
+// Registers a named resolver with a transient lifetime (instance per resolution)
+// Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
+func (c *NestedContainer) MustRegisterNamedTransient(name string, resolveFn any) {
+	if err := c.RegisterNamedTransient(name, resolveFn); err != nil {
+		panic(err)
+	}
+}
+
+// Registers a resolver with a scoped lifetime (instance per scope)
+// Ex: Each new cobra command will create a new scope
+// Scoped registrations are added as singletons in the current container then are reset in any new child containers
+// Returns an error if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
+func (c *NestedContainer) RegisterScoped(resolveFn any) error {
+	return c.register(resolveFn, "", lifetimeScoped)
 }
 
 // Registers a resolver with a scoped lifetime (instance per scope)
 // Ex: Each new cobra command will create a new scope
 // Scoped registrations are added as singletons in the current container then are reset in any new child containers
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterScoped(resolveFn any) {
 	if err := c.RegisterScoped(resolveFn); err != nil {
 		panic(err)
@@ -191,23 +335,16 @@ func (c *NestedContainer) MustRegisterScoped(resolveFn any) {
 // Registers a named resolver with a scoped lifetime (instance per scope)
 // Ex: Each new cobra command will create a new scope
 // Scoped registrations are added as singletons in the current container then are reset in any new child containers
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) RegisterNamedScoped(name string, resolveFn any) error {
-	if err := c.inner.NamedSingletonLazy(name, resolveFn); err != nil {
-		return err
-	}
-
-	c.scopedBindings = append(c.scopedBindings, &binding{
-		name:     name,
-		resolver: resolveFn,
-	})
-
-	return nil
+	return c.register(resolveFn, name, lifetimeScoped)
 }
 
 // Registers a named resolver with a scoped lifetime (instance per scope)
 // Ex: Each new cobra command will create a new scope
 // Scoped registrations are added as singletons in the current container then are reset in any new child containers
 // Panics if the resolver is not valid
+// WARNING: resolveFn must not register a new dependency into the container. See [NestedContainer].
 func (c *NestedContainer) MustRegisterNamedScoped(name string, resolveFn any) {
 	if err := c.RegisterNamedScoped(name, resolveFn); err != nil {
 		panic(err)
@@ -217,7 +354,7 @@ func (c *NestedContainer) MustRegisterNamedScoped(name string, resolveFn any) {
 // Resolves an instance for the specified type
 // Returns an error if the resolution fails
 func (c *NestedContainer) Resolve(instance any) error {
-	if err := c.inner.Resolve(instance); err != nil {
+	if err := c.resolveOnlyContainer().Resolve(instance); err != nil {
 		return inspectResolveError(err)
 	}
 
@@ -227,7 +364,7 @@ func (c *NestedContainer) Resolve(instance any) error {
 // Resolves a named instance for the specified type
 // Returns an error if the resolution fails
 func (c *NestedContainer) ResolveNamed(name string, instance any) error {
-	if err := c.inner.NamedResolve(instance, name); err != nil {
+	if err := c.resolveOnlyContainer().NamedResolve(instance, name); err != nil {
 		return inspectResolveError(err)
 	}
 
@@ -237,13 +374,13 @@ func (c *NestedContainer) ResolveNamed(name string, instance any) error {
 // Invokes the specified function and resolves any arguments specified
 // from the container resolver registrations
 func (c *NestedContainer) Invoke(resolver any) error {
-	return c.inner.Call(resolver)
+	return c.resolveOnlyContainer().Call(resolver)
 }
 
 // Registers a constructed instance of the specified type
 // Panics if the registration fails
 func RegisterInstance[F any](c *NestedContainer, instance F) {
-	container.MustSingletonLazy(c.inner, func() F {
+	c.MustRegisterSingleton(func() F {
 		return instance
 	})
 }
@@ -251,51 +388,47 @@ func RegisterInstance[F any](c *NestedContainer, instance F) {
 // Registers a named constructed instance of the specified type
 // Panics if the registration fails
 func RegisterNamedInstance[F any](c *NestedContainer, name string, instance F) {
-	container.MustNamedSingletonLazy(c.inner, name, func() F {
+	c.MustRegisterNamedSingleton(name, func() F {
 		return instance
 	})
 }
 
-// NewScope creates a new nested container with a relationship back to the parent container
-// Scoped registrations are converted to singleton registrations within the new nested container.
+// NewScope creates a child that shares ordinary singletons with its parent.
+// Scoped registrations get a fresh singleton in the child and remain scoped for descendants.
 func (c *NestedContainer) NewScope() (*NestedContainer, error) {
-	childContainer := NewNestedContainer(c)
+	parentBindings, scopedBindings := c.scopeSnapshot()
+	return replayScopedBindings(newNestedContainer(parentBindings), scopedBindings)
+}
 
-	for _, binding := range c.scopedBindings {
+// NewScopeRegistrationsOnly creates a child without sharing cached singleton instances.
+// Scoped registrations remain scoped for descendants.
+func (c *NestedContainer) NewScopeRegistrationsOnly() (*NestedContainer, error) {
+	parentBindings, scopedBindings := c.scopeSnapshot()
+	return replayScopedBindings(newRegistrationsOnly(parentBindings), scopedBindings)
+}
+
+func replayScopedBindings(childContainer *NestedContainer, scopedBindings []*binding) (*NestedContainer, error) {
+	for _, binding := range scopedBindings {
 		if binding.name == "" {
-			if err := childContainer.RegisterSingleton(binding.resolver); err != nil {
+			if err := childContainer.RegisterScoped(binding.resolver); err != nil {
 				return nil, err
 			}
 		} else {
-			if err := childContainer.RegisterNamedSingleton(binding.name, binding.resolver); err != nil {
+			if err := childContainer.RegisterNamedScoped(binding.name, binding.resolver); err != nil {
 				return nil, err
 			}
 		}
-		childContainer.scopedBindings = append(childContainer.scopedBindings, binding)
 	}
 
 	return childContainer, nil
 }
 
-// NewScopeRegistrationsOnly creates a new container with bindings deep copied from the container.
-// Scoped registrations are then activated as singletons within the new nested container.
-func (c *NestedContainer) NewScopeRegistrationsOnly() (*NestedContainer, error) {
-	childContainer := NewRegistrationsOnly(c)
+// scopeSnapshot captures the registration map and the scoped bindings to replay from the same state.
+func (c *NestedContainer) scopeSnapshot() (container.Container, []*binding) {
+	c.bindingsMu.RLock()
+	defer c.bindingsMu.RUnlock()
 
-	for _, binding := range c.scopedBindings {
-		if binding.name == "" {
-			if err := childContainer.RegisterSingleton(binding.resolver); err != nil {
-				return nil, err
-			}
-		} else {
-			if err := childContainer.RegisterNamedSingleton(binding.name, binding.resolver); err != nil {
-				return nil, err
-			}
-		}
-		childContainer.scopedBindings = append(childContainer.scopedBindings, binding)
-	}
-
-	return childContainer, nil
+	return c.inner, slices.Clone(c.scopedBindings)
 }
 
 // Inspects the specified error to determine whether the error is a

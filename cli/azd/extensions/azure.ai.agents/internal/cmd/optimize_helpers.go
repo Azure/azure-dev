@@ -23,6 +23,7 @@ import (
 	"azureaiagent/internal/pkg/agents/optconfig"
 	"azureaiagent/internal/pkg/agents/optimize_api"
 	"azureaiagent/internal/pkg/paths"
+	"azureaiagent/internal/shellcmd"
 
 	azdext "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
@@ -562,18 +563,21 @@ func warnBaselineAdvancementFailure(
 	serviceName, candidateID string,
 	err error,
 ) {
+	apply := shellcmd.Render("azd", "ai", "agent", "optimize", "apply", "--agent", serviceName, "--candidate", candidateID)
+	deploy := shellcmd.Render("azd", "deploy", serviceName)
+	guidance := "run `azd ai agent optimize apply` with the original agent and candidate arguments, then deploy the agent.\n"
+	if apply.Line != "" && deploy.Line != "" {
+		guidance = fmt.Sprintf("set this candidate as its baseline by running%s:\n  %s\n  %s\n",
+			apply.ShellSuffix(), apply.Line, deploy.Line)
+	}
 	fmt.Fprintf(writer, "%s", output.WithWarningFormat(
 		"WARNING: candidate %q was promoted for service %q, but the local optimization baseline "+
 			"could not be updated: %v\n"+
-			"Before starting the next optimization round, set this candidate as its baseline by running:\n"+
-			"  azd ai agent optimize apply --agent %q --candidate %q\n"+
-			"  azd deploy %q\n",
+			"Before starting the next optimization round, %s",
 		candidateID,
 		serviceName,
 		err,
-		serviceName,
-		candidateID,
-		serviceName,
+		guidance,
 	))
 }
 
@@ -693,6 +697,12 @@ func candidateDisplayName(name string, isBest bool) string {
 // candidate results table. When showEval/showStrategy are true the
 // respective columns are included.
 func candidateTableHeader(showEval, showStrategy bool) (header, sep string) {
+	return candidateTableHeaderWithCost(showEval, false, showStrategy)
+}
+
+// candidateTableHeaderWithCost is candidateTableHeader with an optional
+// per-task cost column placed before Strategy.
+func candidateTableHeaderWithCost(showEval, showCost, showStrategy bool) (header, sep string) {
 	header = fmt.Sprintf("  %-20s %8s", "Candidate", "Score")
 	sep = fmt.Sprintf("  %-20s %8s",
 		strings.Repeat("─", 20),
@@ -700,6 +710,10 @@ func candidateTableHeader(showEval, showStrategy bool) (header, sep string) {
 	if showEval {
 		header += "  Eval"
 		sep += "  " + strings.Repeat("─", 4)
+	}
+	if showCost {
+		header += fmt.Sprintf("  %10s", "Cost/task")
+		sep += "  " + strings.Repeat("─", 10)
 	}
 	if showStrategy {
 		header += "  Strategy"
@@ -716,6 +730,14 @@ func formatCandidateRow(
 	name string, score *float64, evalCell string,
 	strategyKeys []string, showEval, showStrategy bool,
 ) string {
+	return formatCandidateRowWithCost(name, score, nil, evalCell, strategyKeys, showEval, false, showStrategy)
+}
+
+// formatCandidateRowWithCost is formatCandidateRow with an optional per-task cost column in USD.
+func formatCandidateRowWithCost(
+	name string, score, costPerTask *float64, evalCell string,
+	strategyKeys []string, showEval, showCost, showStrategy bool,
+) string {
 	scoreText := "-"
 	if score != nil {
 		scoreText = fmt.Sprintf("%.3f", *score)
@@ -726,6 +748,13 @@ func formatCandidateRow(
 			evalCell = "-"
 		}
 		line += fmt.Sprintf("  %-4s", evalCell)
+	}
+	if showCost {
+		costText := "-"
+		if costPerTask != nil {
+			costText = fmt.Sprintf("$%.5f", *costPerTask)
+		}
+		line += fmt.Sprintf("  %10s", costText)
 	}
 	if showStrategy {
 		if len(strategyKeys) == 0 {

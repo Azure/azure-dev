@@ -44,6 +44,9 @@ type resolveEnvStubEnvServer struct {
 	valuesN      int
 	configSetN   int
 	configUnsetN int
+
+	configUnsetErr     error
+	configUnsetErrPath string
 }
 
 func (s *resolveEnvStubEnvServer) GetConfig(
@@ -76,6 +79,9 @@ func (s *resolveEnvStubEnvServer) UnsetConfig(
 	s.configUnsetN++
 	if s.configErr != nil {
 		return nil, s.configErr
+	}
+	if s.configUnsetErr != nil && (s.configUnsetErrPath == "" || s.configUnsetErrPath == req.Path) {
+		return nil, s.configUnsetErr
 	}
 	delete(s.config, req.Path)
 	return &azdext.EmptyResponse{}, nil

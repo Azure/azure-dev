@@ -103,6 +103,7 @@ configuration:
       then:
       - removeLabel:
           label: no-recent-activity
+      triggerOnOwnActions: false
       description: 
     - if:
       - payloadType: Issue_Comment
@@ -116,6 +117,7 @@ configuration:
       then:
       - removeLabel:
           label: no-recent-activity
+      triggerOnOwnActions: false
       description: 
     - if:
       - payloadType: Issues
@@ -259,6 +261,7 @@ configuration:
       then:
       - removeLabel:
           label: no-recent-activity
+      triggerOnOwnActions: false
       description: 
     - if:
       - payloadType: Pull_Request_Review
@@ -272,6 +275,7 @@ configuration:
       then:
       - removeLabel:
           label: no-recent-activity
+      triggerOnOwnActions: false
       description: 
     - if:
       - payloadType: Issue_Comment

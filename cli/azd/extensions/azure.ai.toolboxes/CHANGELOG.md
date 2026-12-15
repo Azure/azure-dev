@@ -1,5 +1,11 @@
 # Release History
 
+## 1.1.1 (2026-12-03)
+
+### Other Changes
+
+- [[#10953]](https://github.com/Azure/azure-dev/pull/10953) Update Azure Policy preflight checks and runtime policy error handling to use the shared Foundry policy package.
+
 ## 1.1.0 (2026-11-12)
 
 ### Features Added

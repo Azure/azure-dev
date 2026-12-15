@@ -398,8 +398,8 @@ func (p *Provider) Destroy(
 		return nil, &azdext.LocalError{
 			Message: "azure.resources does not support --purge", Code: "unsupported_purge", Category: "user",
 			Suggestion: "Omit --purge to retain soft-deleted resources. " +
-				"Use separately authored native Bicep infrastructure if you need purge support; " +
-				"azd infra gen cannot export resources provider configuration.",
+				"To switch the layer to native Bicep, run azd infra generate. " +
+				"Purge support in native Bicep depends on the resource type.",
 		}
 	}
 	if err := p.ensureEnv(ctx); err != nil {

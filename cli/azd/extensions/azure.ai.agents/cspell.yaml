@@ -26,6 +26,7 @@ words:
   - evaluatorgen
   - lookback
   - optconfig
+  - shellcmd
   - signup
   # Terms
   - Reprompt
@@ -106,6 +107,8 @@ words:
   - mcpservertoolneverrequireapprovalmode
   - mcpservertoolspecifyapprovalmode
   - purgeable
+  - proxyconnect
+  - userinfo
   - mypy
   - myregistry
   - normalises

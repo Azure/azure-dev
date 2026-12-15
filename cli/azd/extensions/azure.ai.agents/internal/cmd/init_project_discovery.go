@@ -18,14 +18,28 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// probeInitProject returns nil only for a project that has not been initialized.
+// probeInitProject returns a nil project without error only when the selected directory has no project manifest.
 func probeInitProject(ctx context.Context, client *azdext.AzdClient) (*azdext.ProjectConfig, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	root, err := initProjectRoot()
+	if errors.Is(err, azdext.ErrProjectNotFound) {
+		// Don't let the host discover and cache an ancestor before scaffolding.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	response, err := client.ProjectBeta().Get(ctx, &v1beta.EmptyRequest{})
 	if err == nil {
 		if response.GetProject() == nil {
 			return nil, exterrors.Dependency(
 				exterrors.CodeProjectNotFound, "the azd host returned no project configuration", "",
 			)
+		}
+		if response.GetProject().GetPath() == "" || !sameInitSourceDirectory(response.GetProject().GetPath(), root) {
+			return nil, fmt.Errorf("the azd host did not return the project in %q", root)
 		}
 		// Init still uses stable project types after discovery.
 		data, err := proto.Marshal(response.GetProject())
@@ -50,7 +64,12 @@ func probeInitProject(ctx context.Context, client *azdext.AzdClient) (*azdext.Pr
 	for _, detail := range status.Convert(err).Details() {
 		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == "azd.project" {
 			if info.GetReason() == "PROJECT_NOT_FOUND" {
-				return nil, nil
+				// The manifest was present before the RPC. Only scaffold if it is now absent.
+				if _, localErr := initProjectRoot(); errors.Is(localErr, azdext.ErrProjectNotFound) {
+					return nil, nil
+				} else if localErr != nil {
+					return nil, errors.Join(err, localErr)
+				}
 			}
 			break
 		}

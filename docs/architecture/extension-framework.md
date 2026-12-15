@@ -86,6 +86,8 @@ Extensions declare their capabilities in `extension.yaml`:
 | `framework-service-provider` | Add build/restore support for new languages |
 | `service-target-provider` | Add deployment support for new hosting targets |
 | `provisioning-provider` | Add custom infrastructure provisioning support |
+| `infra-generation-provider` (beta) | Write infrastructure sources and return a replacement provider entry for core to validate and save |
+| `add-provider` (beta) | Advertise add items over a stream. No `providers` entry is required. |
 | `metadata` | Provide metadata about commands and capabilities |
 
 ## Available gRPC Services
@@ -104,6 +106,8 @@ Extensions can access these azd services via gRPC:
 - **Follow-up (beta)** — Contribute command-level guidance from project lifecycle handlers; see the [SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#project-lifecycle-follow-up)
 - **Container** — Container registry operations
 - **Framework** — Framework service operations
+- **Infrastructure Generation (beta)** — Write infrastructure sources without provisioning initialization and return a replacement infrastructure entry that core validates and saves to `azure.yaml`. See [the SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta).
+- **Add Provider (beta)** — Discover and invoke extension-provided add items. This is protocol support only; [`azd add` routing](https://github.com/Azure/azure-dev/pull/11014) is separate. See [the SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#add-providers-beta).
 - **Service Target** — Deployment target operations
 
 Structured deploy messages use the stable event stream in azd 1.40.0 or
@@ -198,7 +202,7 @@ scaffolds for manual recovery, without trusting custom metadata or trailers.
 `azd deploy --preview` calls an optional `Preview` on each selected service target
 instead of packaging, publishing, and deploying. Service targets are not initialized
 and deploy hooks do not run; hosts without preview support are reported and skipped.
-The built-in App Service, Container Apps, Functions, Static Web Apps, AKS, and AI
+The built-in App Service, Container Apps, Functions, Static Web Apps, Storage, AKS, and AI
 endpoint hosts report the resolved Azure target and the deployment operation they
 would perform.
 

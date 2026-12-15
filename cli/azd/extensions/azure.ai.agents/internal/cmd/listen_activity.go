@@ -16,6 +16,7 @@ import (
 	"strings"
 	"text/template"
 
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/botservice"
 	"azureaiagent/internal/pkg/envkey"
@@ -87,8 +88,8 @@ func writeTeamsAppPackage(
 	)
 	if err != nil {
 		log.Printf(
-			"postdeploy: Teams app packaging via service failed (falling back to manual guide): %v",
-			err,
+			"postdeploy: Teams app packaging via service failed (falling back to manual guide): %s",
+			exterrors.SafeErrorMessage(err),
 		)
 		removeOwnedTeamsAppPackage(packagePath, markerPath)
 		return ""

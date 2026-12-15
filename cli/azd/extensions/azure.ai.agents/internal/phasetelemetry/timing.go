@@ -13,8 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"azureaiagent/internal/telemetry"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -84,17 +85,28 @@ type step struct {
 
 // Timing owns one invocation-local attempt; provider instances never store it.
 type Timing struct {
-	mu       sync.Mutex
-	now      func() time.Time
-	started  time.Time
-	name     Name
-	scope    Scope
-	attempt  string
-	reporter foundryTelemetry.Reporter
-	steps    []step
-	dropped  int
-	finished bool
-	timedOut bool
+	mu             sync.Mutex
+	now            func() time.Time
+	started        time.Time
+	name           Name
+	scope          Scope
+	attempt        string
+	reporter       foundryTelemetry.Reporter
+	steps          []step
+	dropped        int
+	finished       bool
+	timedOut       bool
+	memorySnapshot bool
+}
+
+// MemorySnapshot marks a resolved hosted deployment that enables snapshots.
+func (t *Timing) MemorySnapshot(enabled *bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.name != Deploy || t.scope != Provider || t.finished {
+		return
+	}
+	t.memorySnapshot = enabled != nil && *enabled
 }
 
 // Timeout marks an observed business polling deadline without changing its error.
@@ -111,7 +123,7 @@ func Reporter(client *azdext.AzdClient) foundryTelemetry.Reporter {
 	if client == nil {
 		return nil
 	}
-	return foundryTelemetry.NewReporter(client.Telemetry(), nil)
+	return telemetry.NewReporter(client.Telemetry())
 }
 
 // HostReporter creates a telemetry-only client for a command whose action owns
@@ -172,6 +184,7 @@ func (t *Timing) End(ctx context.Context, err error) {
 	steps := append([]step(nil), t.steps...)
 	dropped := t.dropped
 	timedOut := t.timedOut
+	memorySnapshot := t.memorySnapshot
 	t.mu.Unlock()
 	if t.reporter == nil {
 		return
@@ -185,19 +198,36 @@ func (t *Timing) End(ctx context.Context, err error) {
 	if result == "error" && timedOut {
 		result = "timeout"
 	}
-	t.reporter.Report(reportCtx, foundryTelemetry.Event{
-		Name: "agent.phase.completed",
-		Attributes: map[string]string{
-			"agent.phase.name":               string(t.name),
-			"agent.phase.scope":              string(t.scope),
-			"agent.phase.attempt_id":         t.attempt,
-			"agent.phase.start_time":         t.started.UTC().Format(time.RFC3339Nano),
-			"agent.phase.end_time":           ended.UTC().Format(time.RFC3339Nano),
-			"agent.phase.duration_ms":        milliseconds(ended.Sub(t.started)),
-			"agent.phase.outcome":            result,
-			"agent.phase.step.dropped_count": strconv.Itoa(dropped),
-		},
-	})
+	if memorySnapshot {
+		t.reporter.Report(reportCtx, foundryTelemetry.Event{
+			Name: "agent.phase.completed",
+			Attributes: map[string]string{
+				"agent.phase.name":               string(t.name),
+				"agent.phase.scope":              string(t.scope),
+				"agent.phase.attempt_id":         t.attempt,
+				"agent.phase.start_time":         t.started.UTC().Format(time.RFC3339Nano),
+				"agent.phase.end_time":           ended.UTC().Format(time.RFC3339Nano),
+				"agent.phase.duration_ms":        milliseconds(ended.Sub(t.started)),
+				"agent.phase.outcome":            result,
+				"agent.phase.step.dropped_count": strconv.Itoa(dropped),
+				"agent.memory.snapshot":          "true",
+			},
+		})
+	} else {
+		t.reporter.Report(reportCtx, foundryTelemetry.Event{
+			Name: "agent.phase.completed",
+			Attributes: map[string]string{
+				"agent.phase.name":               string(t.name),
+				"agent.phase.scope":              string(t.scope),
+				"agent.phase.attempt_id":         t.attempt,
+				"agent.phase.start_time":         t.started.UTC().Format(time.RFC3339Nano),
+				"agent.phase.end_time":           ended.UTC().Format(time.RFC3339Nano),
+				"agent.phase.duration_ms":        milliseconds(ended.Sub(t.started)),
+				"agent.phase.outcome":            result,
+				"agent.phase.step.dropped_count": strconv.Itoa(dropped),
+			},
+		})
+	}
 	for i, step := range steps {
 		if reportCtx.Err() != nil {
 			azdext.NewLogger("phase.telemetry").Debug("phase timing reporting deadline reached")

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -75,6 +75,27 @@ func TestPhaseAndStepsUseActualTimesAndOneAttempt(t *testing.T) {
 	require.Equal(t, "7.000", reporter.events[1].Attributes["agent.phase.step.duration_ms"])
 	require.Equal(t, "5.000", reporter.events[2].Attributes["agent.phase.step.start_offset_ms"])
 	require.Equal(t, "4.000", reporter.events[2].Attributes["agent.phase.step.duration_ms"])
+}
+
+func TestMemorySnapshotMarkerRequiresProviderDeploy(t *testing.T) {
+	for _, test := range []struct {
+		name  Name
+		scope Scope
+	}{
+		{Publish, Provider},
+		{Deploy, Command},
+	} {
+		t.Run(string(test.name)+"/"+string(test.scope), func(t *testing.T) {
+			reporter := &recordingReporter{}
+			ctx, phase := Begin(t.Context(), test.name, test.scope, reporter)
+			phase.MemorySnapshot(new(true))
+			phase.End(ctx, nil)
+
+			require.Len(t, reporter.events, 1)
+			require.Equal(t, "agent.phase.completed", reporter.events[0].Name)
+			require.NotContains(t, reporter.events[0].Attributes, "agent.memory.snapshot")
+		})
+	}
 }
 
 func TestOutcomesAndCancellationPreserveBusinessErrorsAndTrace(t *testing.T) {

@@ -352,13 +352,12 @@ func TestBYOPrepareFeatureGateUsesProcessEnvironment(t *testing.T) {
 				require.NoError(t, err)
 				assert.Subset(t, fake.reads, []string{
 					offlineClusterID,
-					"/subscriptions/target-sub/providers/Microsoft.Authorization/roleDefinitions",
 					suppliedHostingID,
 					suppliedWorkloadID,
 				}, fake.reads)
 				assert.Equal(t, map[string]any{"value": suppliedHostingPrincipal}, source.parameters["hostingPrincipalId"])
 				assert.Equal(t, map[string]any{"value": suppliedWorkloadPrincipal}, source.parameters["workloadPrincipalId"])
-				assert.Contains(t, source.parameters, "federatedIdentityRoleDefinitionId")
+				assert.NotContains(t, source.parameters, "federatedIdentityRoleDefinitionId")
 			} else {
 				requireBYOFeatureNotEnabled(t, err)
 				assert.Nil(t, p.credential)

@@ -29,6 +29,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -126,29 +128,6 @@ func validateStandaloneEjectArgs(cmd *cobra.Command, args []string) error {
 	)
 }
 
-// ensureDefaultInfraModule refuses a custom infra.module. Eject writes
-// main.bicep/main.parameters.json or main.tfvars.json, while azd derives those
-// filenames from infra.module and would ignore the generated entry point or
-// parameter file.
-func ensureDefaultInfraModule(rawYAML []byte) error {
-	config, err := readDeclaredInfraConfig(rawYAML)
-	if err != nil {
-		return err
-	}
-
-	if config.Module == "" || config.Module == "main" || config.Module == "./main" {
-		return nil
-	}
-
-	return exterrors.Validation(
-		exterrors.CodeInfraEjectCustomModule,
-		fmt.Sprintf("azure.yaml selects infrastructure module %q via `infra.module`; `--infra` "+
-			"generates the default main module and cannot preserve that entry point", config.Module),
-		fmt.Sprintf("run `azd ai agent init` without --infra to keep module %q, or remove "+
-			"`infra.module` first if you want the generated main module to replace it", config.Module),
-	)
-}
-
 // standaloneEjectConflictingInputs returns every changed input the standalone
 // eject branch cannot honor. Global execution controls remain valid; everything
 // else is assumed to belong to init so newly-added flags fail safe instead of
@@ -203,12 +182,20 @@ func parseInfraProvider(value string) (string, error) {
 	}
 }
 
-// readProjectAzureYAML reads azure.yaml from projectRoot, reporting a missing
-// file as the structured CodeInfraEjectAzureYamlMissing refusal so every eject
-// entry point surfaces the same code for the same condition.
+// projectAzureYAMLPath follows the host's preference when both names exist.
+func projectAzureYAMLPath(projectRoot string) string {
+	path := filepath.Join(projectRoot, "azure.yaml")
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		return path
+	}
+	return filepath.Join(projectRoot, "azure.yml")
+}
+
+// readProjectAzureYAML reads the project manifest, reporting a missing file as
+// CodeInfraEjectAzureYamlMissing consistently across eject entry points.
 func readProjectAzureYAML(projectRoot string) ([]byte, error) {
 	//nolint:gosec // G304: azure.yaml under the caller-supplied azd project root
-	raw, err := os.ReadFile(filepath.Join(projectRoot, "azure.yaml"))
+	raw, err := os.ReadFile(projectAzureYAMLPath(projectRoot))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, exterrors.Validation(
@@ -223,10 +210,6 @@ func readProjectAzureYAML(projectRoot string) ([]byte, error) {
 
 	return raw, nil
 }
-
-// defaultInfraDirName is the directory eject writes into, and the directory an
-// azd project uses when it does not declare `infra.path`.
-const defaultInfraDirName = "infra"
 
 // hasFoundryServiceForEject reports whether azure.yaml at projectRoot already
 // declares the Foundry provisioning service that eject synthesizes from.
@@ -289,144 +272,14 @@ func readDeclaredInfraConfig(rawYAML []byte) (declaredInfraConfig, error) {
 	return doc.Infra, nil
 }
 
-// normalizeInfraPath mirrors azd core's project-path normalization before
-// comparing a declared path with the default ./infra directory.
-func normalizeInfraPath(path string) string {
-	if strings.Contains(path, "\\") && !strings.Contains(path, "/") {
-		path = strings.ReplaceAll(path, "\\", "/")
-	}
-	return filepath.Clean(filepath.FromSlash(path))
-}
-
-// ensureDefaultInfraPath refuses when azure.yaml points the project's
-// infrastructure somewhere other than ./infra/ via `infra.path`.
-//
-// Eject always writes ./infra/, and the Terraform path additionally stamps
-// `infra.provider: terraform` and drops `infra.path` so azd-core provisions the
-// generated module. On a project that declares its own `infra.path`, that
-// combination aims provisioning at the Foundry-only template and leaves the
-// directory the user actually maintains orphaned on disk.
-//
-// The refusal is about the declaration, not the directory: ./infra/ being absent
-// proves nothing when the project's IaC deliberately lives elsewhere, so
-// ensureInfraDirAbsent alone would wave this project through.
-func ensureDefaultInfraPath(rawYAML []byte) error {
-	config, err := readDeclaredInfraConfig(rawYAML)
-	if err != nil {
-		return err
-	}
-
-	declared := config.Path
-	if declared == "" || normalizeInfraPath(declared) == defaultInfraDirName {
-		return nil
-	}
-
-	return exterrors.Validation(
-		exterrors.CodeInfraEjectCustomInfraPath,
-		fmt.Sprintf("azure.yaml points this project's infrastructure at %q via `infra.path`; "+
-			"`--infra` writes a self-contained Foundry template to ./infra/ and cannot take "+
-			"over infrastructure the project already owns", declared),
-		fmt.Sprintf("run `azd ai agent init` without --infra to add the agent while %q stays the "+
-			"project's infrastructure, or remove `infra.path` from azure.yaml first if you want "+
-			"the generated ./infra/ to replace it", declared),
-	)
-}
-
-// ensureNoInfraLayers refuses projects that use infra.layers. Eject generates
-// one self-contained Foundry module under ./infra and cannot preserve layer
-// paths, dependency ordering, hooks, or provider inheritance.
-func ensureNoInfraLayers(rawYAML []byte) error {
-	config, err := readDeclaredInfraConfig(rawYAML)
-	if err != nil {
-		return err
-	}
-	if len(config.Layers) == 0 {
-		return nil
-	}
-
-	return exterrors.Validation(
-		exterrors.CodeInfraEjectLayersUnsupported,
-		fmt.Sprintf("azure.yaml declares %d infrastructure layer(s); `--infra` generates one "+
-			"self-contained Foundry template and cannot preserve layered provisioning", len(config.Layers)),
-		"run `azd ai agent init` without --infra to keep the existing layers, or remove "+
-			"`infra.layers` first if you want the generated ./infra/ template to replace them",
-	)
-}
-
-// ensureCompatibleInfraProvider refuses a Bicep eject when azure.yaml selects a
-// different provisioning provider. Bicep eject intentionally leaves
-// infra.provider unchanged, so azd would continue dispatching to that provider
-// and ignore the generated files.
-func ensureCompatibleInfraProvider(rawYAML []byte, requestedProvider string) error {
-	config, err := readDeclaredInfraConfig(rawYAML)
-	if err != nil {
-		return err
-	}
-
-	if requestedProvider != project.BicepProviderName {
-		return nil
-	}
-
-	declared := config.Provider
-	if declared == "" ||
-		declared == project.BicepProviderName ||
-		declared == project.FoundryProviderName {
-		return nil
-	}
-
-	suggestion := "change or remove `infra.provider` before ejecting Bicep"
-	if declared == project.TerraformProviderName {
-		suggestion = "use `azd ai agent init --infra=terraform` to generate Terraform, " +
-			"or change/remove `infra.provider` before ejecting Bicep"
-	}
-
-	return exterrors.Validation(
-		exterrors.CodeInfraEjectProviderConflict,
-		fmt.Sprintf("azure.yaml uses `infra.provider: %s`, but `--infra=bicep` generates Bicep "+
-			"without changing the provider; azd would continue using %s and ignore the generated files",
-			declared, declared),
-		suggestion,
-	)
-}
-
-// ensureInfraDirAbsent refuses when projectRoot already contains ./infra/.
-// Eject writes the whole tree or nothing, so it never merges into or overwrites
-// what is already there.
-//
-// Eject leaves no marker behind, so nothing at this point can tell prior eject
-// output apart from infrastructure the user authored for the project's other
-// services — a plain "delete ./infra/" would be destructive advice half the
-// time. The suggestion therefore covers both cases and leads with the
-// non-destructive one.
-func ensureInfraDirAbsent(projectRoot string) error {
-	// Lstat makes any directory entry count, including a dangling symlink.
-	// Eject must never replace a user-owned path whose target happens to be
-	// missing.
-	if _, err := os.Lstat(filepath.Join(projectRoot, defaultInfraDirName)); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("stat infra directory: %w", err)
-	}
-
-	return exterrors.Validation(
-		exterrors.CodeInfraEjectExists,
-		"`./infra/` already exists",
-		"if you authored ./infra/, keep it and run `azd ai agent init` without --infra: "+
-			"--infra synthesizes a self-contained Foundry template and cannot merge into "+
-			"infrastructure you already own. If a previous --infra run generated it, "+
-			"delete ./infra/ and run the command again to regenerate it from azure.yaml",
-	)
-}
-
 // infraGate is how `azd ai agent init --infra` should behave for the azd
-// project (if any) that contains the current directory.
+// project (if any) in the current directory.
 type infraGate struct {
 	// standaloneEject is true when an existing project already declares a
 	// Foundry service, so eject runs on its own and skips the init prompts.
 	standaloneEject bool
 	// projectRoot is the resolved azd project root. Empty when the current
-	// directory is not inside a project yet.
+	// directory has no project yet.
 	projectRoot string
 }
 
@@ -442,7 +295,7 @@ type infraGate struct {
 // Infrastructure compatibility is handled by the layer-aware eject planner.
 // The gate only decides whether init must add a Foundry service first.
 func resolveInfraGate(provider string) (infraGate, error) {
-	projectRoot, err := azdext.GetProjectDir()
+	projectRoot, err := initProjectRoot()
 	if errors.Is(err, azdext.ErrProjectNotFound) {
 		return infraGate{}, nil
 	}
@@ -468,9 +321,7 @@ func resolveInfraGate(provider string) (infraGate, error) {
 	return infraGate{projectRoot: projectRoot}, nil
 }
 
-// ejectInfraAfterInit ejects from the azd project containing the current
-// directory. Init may create or discover a project above cwd, so use the same
-// upward project resolution as the rest of azd.
+// ejectInfraAfterInit ejects from the project in the current directory.
 func ejectInfraAfterInit(ctx context.Context, provider string, clients ...*azdext.AzdClient) error {
 	var client *azdext.AzdClient
 	if len(clients) > 0 {
@@ -510,7 +361,7 @@ func ejectInfraAfterInitWithProjectLookup(
 	if provider == "" {
 		return nil
 	}
-	projectRoot, err := azdext.GetProjectDir()
+	projectRoot, err := initProjectRoot()
 	if errors.Is(err, azdext.ErrProjectNotFound) {
 		return nil
 	}
@@ -789,7 +640,7 @@ func writeInfraEject(projectRoot, provider string, prepared *infraEjectPreparati
 		return err
 	}
 	if plan.updatedYAML != nil {
-		yamlPath := filepath.Join(projectRoot, "azure.yaml")
+		yamlPath := projectAzureYAMLPath(projectRoot)
 		unchanged, err := azureYAMLUnchanged(yamlPath, prepared.rawYAML)
 		if err != nil {
 			rollback()
@@ -2378,6 +2229,10 @@ func writeExistingProjectTfvarsFile(
 func readInfraEjectEnvironment(ctx context.Context, azdClient *azdext.AzdClient) (map[string]string, error) {
 	current, err := synthesis.CurrentEnvironment(ctx, azdClient)
 	if err != nil {
+		if st, ok := status.FromError(err); os.Getenv("AZD_ENVIRONMENT") == "" && ok &&
+			st.Code() == codes.Unknown && st.Message() == "default environment not found" {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("read active azd environment for infrastructure eject: %w", err)
 	}
 	if current == nil || current.Environment == nil || current.Environment.Name == "" {

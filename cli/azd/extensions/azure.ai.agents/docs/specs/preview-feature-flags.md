@@ -5,11 +5,11 @@
 ## Status and goal
 
 - **Component:** `cli/azd/extensions/azure.ai.agents`
-- **Scope:** Independent, default-off agent previews, BYO AKS initialization/adoption/provisioning/preview, retained RBAC warnings, and the shared Foundry existing-ACR-reuse gate. Voice is GA and is not gated.
+- **Scope:** Independent, default-off agent previews, BYO AKS initialization/adoption/provisioning/preview, retained RBAC warnings, and the shared Foundry existing-ACR-reuse gate. Voice and long-running invocation are GA and are not gated.
 
 Keep preview opt-in decisions inside the owning extensions until the extension framework supports discovery and evaluation. The Agents extension owns its private preview evaluator; the Projects extension independently checks the shared BYO AKS switch for provisioning and provisioning preview when effective AKS hosting is enabled. Use the canonical `AZD_ALPHA_ENABLE_<NAME>` syntax so a future framework implementation can honor the same variables. General hosted agents and plain prompt functionality without new ACR reuse intent are not gated.
 
-Managed harness means `kind: prompt` with harness type `microsoft_copilot_preview` or legacy `github_copilot_preview`. Voice, prompt-voice, and hosted definitions advertising `invocations_ws` or `voice_conversation_engine` are available unconditionally. Long-running means starting a background Responses invocation through `--long-running` or `--no-wait`, not ordinary invocation lifecycle commands.
+Managed harness means `kind: prompt` with harness type `microsoft_copilot_preview` or legacy `github_copilot_preview`. Voice, prompt-voice, and hosted definitions advertising `invocations_ws` or `voice_conversation_engine` are available unconditionally. Long-running Responses invocation through `--long-running` / `--no-wait` and the `invocations` lifecycle group are available unconditionally, with flags, help blocks, and command discovery always visible. Remote Responses-only execution, `--no-wait` dependencies, incompatible-option validation, and lifecycle protocol restrictions remain unchanged; see [the invocation contract](long-running-agent-invoke.md).
 
 ## Ownership and code organization
 
@@ -85,7 +85,6 @@ if err := featureflags.RequireWithWriter(featureflags.ManagedHarness, out); err 
 | Declaration | Feature ID | Process environment key | Scope |
 | --- | --- | --- | --- |
 | `ManagedHarness` | `agents.managed_harness` | `AZD_ALPHA_ENABLE_AGENTS_MANAGED_HARNESS` | Prompt agents that run on a Copilot harness |
-| `LongRunning` | `agents.long_running` | `AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` | Long-running Responses invocations |
 | `A2A` | `agents.a2a` | `AZD_ALPHA_ENABLE_AGENTS_A2A` | A2A init selection, explicit wire versions, and the 1.0 message default |
 | `MemorySnapshot` | `agents.memory_snapshot` | `AZD_ALPHA_ENABLE_AGENTS_MEMORY_SNAPSHOT` | Hosted agent memory snapshots |
 | `BYOAKS` | `agents.byo_aks` | `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS` | Existing AKS project initialization, adoption, provisioning, and provisioning preview |
@@ -222,11 +221,24 @@ RBAC checking, so a disabled switch does not reject ordinary deployment.
 
 The BYO AKS identity and environment key are declared in the aligned synthesis copies. Agents uses the existing `Require` evaluator for project init/adoption. Project classification resolves inline and `$ref` configuration using the existing service resolver. A service `env:` entry does not control this switch.
 
-An absent variable disables BYO AKS use, while an explicit value uses `strconv.ParseBool`. Disabled checks return the `feature_not_enabled` compatibility error and shell/CI suggestion. Foundry provisioning without effective AKS hosting does not require this switch.
+An absent variable disables BYO AKS use, while an explicit value uses `strconv.ParseBool`. Disabled checks return the `feature_not_enabled` compatibility error and shell/CI suggestion. Foundry provisioning with no locally identified BYO AKS hosting candidate does not require this switch.
 
-The Projects extension owns `microsoft.foundry`. Its `Deploy` and `Preview` methods call `prepareBYO`, which validates the effective `agentHosting` value after parameter merging, including template defaults and case-insensitive parameter names with value envelopes. When effective `enabled=true`, it checks the current process value of the shared synthesis environment key with `strconv.ParseBool` after local resource-ID validation and before credential initialization or BYO AKS, role, or identity reads. This covers embedded provisioning, on-disk `.parameters.json`, `.bicepparam`, and template defaults, including hosting enabled without an `azure.yaml` declaration. Effective `enabled=false` skips the gate and binding reads. Structured gate errors are returned unchanged.
+The Projects extension owns `microsoft.foundry`. Within its `Deploy` and `Preview` entry points, `prepareBYOLocal` inspects the effective `agentHosting` value after parameter merging (including template defaults and case-insensitive parameter names with value envelopes) and, when `agentHosting.enabled` is false or undeclared, inspects potentially active Foundry accounts in the compiled template for locally identifiable `agentHostingConfigurations` candidates. Only when neither path identifies BYO AKS hosting does provisioning skip the gate and binding reads. Otherwise, `prepareBYOLocal` checks the current process value of the shared synthesis environment key with `strconv.ParseBool` after confirmed local validation and before provider credential initialization, followed by `prepareBYOWithLocal` for authenticated plan resolution, applicable preflight checks, and bindings (skipping preflight and bindings when authenticated resolution excludes every candidate). This covers embedded provisioning, on-disk `.parameters.json`, `.bicepparam`, template defaults, and locally resolvable custom templates without an `azure.yaml` declaration. Structured gate errors are returned unchanged.
 
-Provider initialization, infrastructure state and parameter queries, synthesis, lifecycle hooks, and Bicep eject do not check the BYO AKS switch. BYO AKS infrastructure uses the standard Foundry `azd down` path without requiring the switch, including its confirmation, `--force` behavior, and target resource-group deletion.
+Provider initialization, infrastructure state and parameter queries, synthesis, validation checks, lifecycle hooks, and Bicep eject do not check the BYO AKS switch. BYO AKS infrastructure uses the standard Foundry `azd down` path without requiring the switch, including its confirmation, `--force` behavior, and target resource-group deletion.
+
+### Tasks inspection policy
+
+`tasks list` and `tasks show <task-id>` are generally available without a CLI
+preview gate. Discovery, help, and operations ignore the legacy
+`AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING` variable (unset, false, invalid, or true)
+and emit no preview notice. Pure local argument validation still runs before
+target resolution, authentication, and service access.
+
+Tasks are read-only service resources, not aliases for Responses invocations or
+invocation lifecycle commands. CLI availability does not grant service-side access,
+permissions, or protocol support. The Tasks service wire contract, including its
+`Foundry-Features: Routines=V2Preview` request header, is unchanged.
 
 ### A2A compatibility policy
 
@@ -294,11 +306,10 @@ Normal project configuration, deployment environments, runtime settings, and com
 
 | Annotation | Placed on | Effect |
 | --- | --- | --- |
-| `previewFlag(cmd, name, feature)` | `invoke --long-running`, `invoke --no-wait`, `invoke --a2a-version`, `init --acr-resource-id` | Setting the flag requires the feature (a bool only when true). The flag is hidden while the feature is off |
+| `previewFlag(cmd, name, feature)` | `invoke --a2a-version`, `init --acr-resource-id` | Setting the flag requires the feature (a bool only when true). The flag is hidden while the feature is off |
 | `previewFlag(cmd, name, feature, values...)` | `init --harness microsoft_copilot_preview` or `github_copilot_preview`, `init --protocol a2a` | Only the listed values require the feature, including repeated or comma-separated slice values. The flag stays visible |
 | `previewCommand(cmd, feature)` | none today | The command and its children require the feature and are hidden while off |
-| `discoverCommand(cmd, feature)` | `invocations` | Hidden from help while off. The group and its subcommands still run |
-| `previewHelp(cmd, feature, long, examples)` | Long-running and A2A version help blocks | The blocks are removed while off |
+| `previewHelp(cmd, feature, long)` | A2A version help blocks | The blocks are removed while off |
 | `previewHelpText(cmd, feature, onText, offText)` | Existing inline preview mentions in command descriptions | Replaces the text only while off; enabled help retains its original wording |
 | `previewFlagUsage(cmd, name, feature, usage)` | `init --protocol`, `--instructions` | The flag keeps working. Its usage omits the feature while off |
 | `gateAgentServices(cmd)` | `invoke`, `run`, `optimize deploy`, `optimize apply`, `endpoint update` | Marks the context so shared selectors classify every selected agent service |
@@ -333,10 +344,11 @@ Extension metadata and shell completion are built from the complete static tree.
 
 ## Enforcement limits
 
-An explicit HTTP `--agent-endpoint` carries no kind or harness information. It remains unclassified, with no additional authenticated definition lookup, so managed-harness enforcement cannot cover that route. The deterministic long-running check applies to every endpoint before invocation, authentication, or conversation/session persistence. Text invoke does not accept voice WebSocket endpoints.
+An explicit HTTP `--agent-endpoint` carries no kind or harness information. It remains unclassified, with no additional authenticated definition lookup, so managed-harness enforcement cannot cover that route. Text invoke does not accept voice WebSocket endpoints.
 
-Read, show, endpoint discovery, invocation show/follow/cancel, delete, and down
-retain access when agent-kind opt-ins are disabled. BYO AKS infrastructure
+Existing read, show, endpoint discovery, invocation show/follow/cancel, delete, and down
+retain access when agent-kind opt-ins are disabled. Tasks list/show inspection
+is also available unconditionally. BYO AKS infrastructure
 state and parameter queries, Bicep eject, and teardown do not require its
 switch; teardown follows the standard Foundry
 `azd down` path and deletes the target resource group with all resources inside
@@ -369,7 +381,7 @@ Feature gate tests verify that enabled previews are announced once when used and
 
 Remote-template regressions cover inline and `$ref` previews, rejection before Azure authentication, retained authentication when enabled, single-download adoption, and temporary-directory cleanup on failure.
 
-BYO AKS regressions cover default-off and boolean-value semantics and inline and referenced project configuration during init/adoption. Projects provisioning tests cover process-only enablement, rejection before credentials or BYO resource reads, unchanged structured errors and parameters, and the effective embedded, on-disk JSON, Bicep parameter, and template-default paths for both provision and preview. Disabled effective hosting and ordinary Foundry provisioning remain available without opt-in. Infrastructure tests also cover Bicep eject, Terraform rejection without file changes, standard Project and registry outputs, and the ARM what-if path.
+BYO AKS regressions cover default-off and boolean-value semantics and inline and referenced project configuration during init/adoption. Projects provisioning tests cover process-only enablement, rejection before provider credentials or BYO resource reads, unchanged structured errors and parameters, and the effective embedded, on-disk JSON, Bicep parameter, template-default, and locally resolvable custom compiled-template paths (including conditional account resolution, multiple-configuration rejection, and fallback registry-routing guards) for both provision and preview. Provisioning with no locally identified BYO AKS candidate remains available without opt-in. Infrastructure tests also cover Bicep eject, Terraform rejection without file changes, standard Project and registry outputs, and the ARM what-if path.
 
 RBAC listener regressions exercise stable-only hosts with the switch absent,
 false, empty, or invalid, and beta hosts with true and `1` values. They check

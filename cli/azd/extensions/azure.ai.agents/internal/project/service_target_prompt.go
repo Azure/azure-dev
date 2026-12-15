@@ -356,6 +356,13 @@ func (p *AgentServiceTargetProvider) deployPromptAgent(
 	if err != nil {
 		return nil, fmt.Errorf("reading the azd environment: %w", err)
 	}
+	if rawEndpoint := env[promptProjectEndpointEnvKey]; strings.TrimSpace(rawEndpoint) != "" {
+		normalizedEndpoint, err := validateDeployProjectEndpoint(rawEndpoint)
+		if err != nil {
+			return nil, err
+		}
+		env[promptProjectEndpointEnvKey] = normalizedEndpoint
+	}
 	toolEnv := promptToolEnvironment(env, serviceConfig.GetEnvironment())
 
 	settings, err := p.promptAgentSettings(env)

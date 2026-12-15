@@ -88,6 +88,12 @@ Explicit --debug-latency=true is rejected for these routes; omit the flag
 or use --debug-latency=false.
 Raw output includes the returned headers without a formatted latency summary.
 
+Long-running Invocations
+Use --long-running with the Responses protocol to start work that continues running in
+the service if this command disconnects. The command remains attached until the work
+finishes. Add --no-wait to return after azd receives the Response ID.
+This option does not provide crash recovery or automatic reconnection.
+
 Usage
   azd ai agent invoke [name] [message] [flags]
 
@@ -100,8 +106,10 @@ Flags
       --debug-latency             : Collect and show platform latency for remote responses/invocations; use --debug-latency=false to disable (default true)
   -f, --input-file string         : Path to a file whose contents are sent as the request body
   -l, --local                     : Invoke on localhost instead of Foundry
+      --long-running              : Continue service-side execution after disconnection; remain attached unless --no-wait is specified
       --new-conversation          : Force a new conversation (discard saved one)
       --new-session               : Force a new session (discard saved one)
+      --no-wait                   : Return after receiving the service-assigned ID; requires --long-running
       --port int                  : Local server port (default 8088)
   -p, --protocol string           : Protocol to use: responses, invocations, or a2a. Auto-detected from deployment data or the agent definition; pass --protocol when it cannot be determined.
   -s, --session-id string         : Explicit session ID override
@@ -147,6 +155,12 @@ Examples
 
   Invoke a specific agent locally (useful in multi-agent projects)
     azd ai agent invoke my-agent --local "Hello!"
+
+  Start background work and remain attached until it finishes
+    azd ai agent invoke --long-running "Run the long task"
+
+  Start background work and return after its Response ID is received
+    azd ai agent invoke --long-running --no-wait "Run the long task"
 
   Start a new session (discard conversation history)
     azd ai agent invoke --new-session "Hello!"

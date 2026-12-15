@@ -34,48 +34,6 @@ type projectAgentService struct {
 	RelativePath string
 }
 
-type projectAgentDetection struct {
-	services    []projectAgentService
-	projectRoot string
-	project     *azdext.ProjectConfig
-}
-
-// detectProjectAgentServices returns the agent services the azd host reports for
-// the current project, sorted by service name so output is deterministic.
-//
-// Project discovery is left to the host: it resolves the manifest by walking up
-// from the working directory and accepts both azure.yaml and azure.yml, so this
-// sees exactly the manifest every other azd command does, including when init
-// runs from a subdirectory of the project.
-//
-// The agent definition is carried directly on the service entry or through an
-// explicit root $ref.
-//
-// A project that cannot be loaded (none present, or a manifest azd rejects)
-// yields no detections, so init falls through to its normal prompts rather than
-// hard-failing on a file the user has not been asked about yet.
-func detectProjectAgentServices(
-	ctx context.Context,
-	azdClient *azdext.AzdClient,
-) (projectAgentDetection, error) {
-	projectResponse, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
-	if err != nil {
-		return projectAgentDetection{}, nil
-	}
-
-	project := projectResponse.GetProject()
-	services, err := projectAgentServicesFrom(project.GetServices(), project.GetPath())
-	if err != nil {
-		return projectAgentDetection{}, err
-	}
-
-	return projectAgentDetection{
-		project:     project,
-		services:    services,
-		projectRoot: project.GetPath(),
-	}, nil
-}
-
 func validateExistingProjectAgentServices(project *azdext.ProjectConfig) error {
 	if project == nil {
 		return nil

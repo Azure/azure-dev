@@ -172,6 +172,9 @@ ioc.RegisterSingleton(container, func() *MyService {
 })
 ```
 
+> **Warning**: A resolver must never register a new dependency into the container. Finish registering
+> before you resolve. See [the IoC container contract](docs/concurrency-model.md#pkgiocnestedcontainer).
+
 ### Action-Based Commands
 
 Commands implement the `actions.Action` interface, not traditional Cobra handlers:

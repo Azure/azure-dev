@@ -13,16 +13,16 @@ import (
 func TestRegistryDeclarations(t *testing.T) {
 	features := All()
 	require.Equal(t,
-		[]Feature{ManagedHarness, LongRunning, A2A, MemorySnapshot, BYOAKS, FoundryACRReuse, RBACWarnings},
+		[]Feature{ManagedHarness, A2A, MemorySnapshot, BYOAKS, FoundryACRReuse, RBACWarnings},
 		features,
 	)
 	require.Equal(t,
 		[]string{
-			"agents.managed_harness", "agents.long_running", "agents.a2a",
+			"agents.managed_harness", "agents.a2a",
 			"agents.memory_snapshot", "agents.byo_aks", "foundry.acr_reuse", "agents.rbac_warnings",
 		},
 		[]string{
-			ManagedHarness.ID, LongRunning.ID, A2A.ID, MemorySnapshot.ID, BYOAKS.ID,
+			ManagedHarness.ID, A2A.ID, MemorySnapshot.ID, BYOAKS.ID,
 			FoundryACRReuse.ID, RBACWarnings.ID,
 		},
 	)
@@ -56,7 +56,9 @@ func TestLookup(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, feature, found)
 	}
-	_, ok := Lookup("agents.hosted")
+	_, ok := Lookup("agents.long_running")
+	require.False(t, ok)
+	_, ok = Lookup("agents.hosted")
 	require.False(t, ok)
 	_, ok = Lookup("")
 	require.False(t, ok)

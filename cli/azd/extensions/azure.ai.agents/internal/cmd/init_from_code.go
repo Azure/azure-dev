@@ -62,9 +62,8 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 			return err
 		}
 	} else if !a.sourceValidated {
-		if projectResponse, projectErr := a.azdClient.Project().Get(
-			ctx, &azdext.EmptyRequest{},
-		); projectErr == nil && projectResponse.GetProject() != nil {
+		if projectResponse, projectErr := getInitProject(ctx, a.azdClient); projectErr == nil &&
+			projectResponse.GetProject() != nil {
 			if err := validateExistingProjectAgentServices(projectResponse.GetProject()); err != nil {
 				return err
 			}
@@ -76,7 +75,7 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 		srcDir = "."
 	}
 	if a.flags.image == "" {
-		projectResponse, projectErr := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+		projectResponse, projectErr := getInitProject(ctx, a.azdClient)
 		if projectErr != nil || projectResponse.GetProject() == nil {
 			existing, err := findExistingAgentYaml(srcDir)
 			if err != nil {
@@ -91,6 +90,9 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 	if err := validateCodeDeployInput(
 		a.flags.noPrompt, a.flags.deployMode, a.flags.runtime, a.flags.entryPoint, a.flags.depResolution,
 	); err != nil {
+		return err
+	}
+	if err := a.validateNoPromptModelDeploymentBeforeSetup(ctx); err != nil {
 		return err
 	}
 	if a.flags.acrResourceIDSet {
@@ -131,12 +133,7 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 
 	// If src path is absolute, convert it to relative path compared to the azd project path
 	if a.flags.src != "" && filepath.IsAbs(a.flags.src) {
-		projectResponse, err := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
-		if err != nil {
-			return fmt.Errorf("failed to get project path: %w", err)
-		}
-
-		relPath, err := filepath.Rel(projectResponse.Project.Path, a.flags.src)
+		relPath, err := filepath.Rel(a.projectConfig.Path, a.flags.src)
 		if err != nil {
 			return fmt.Errorf("failed to convert src path to relative path: %w", err)
 		}
@@ -153,6 +150,12 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 	// Create a definition based on user prompts
 	localDefinition, err := a.createDefinitionFromLocalAgent(ctx, protocols)
 	if err != nil {
+		if _, ok := errors.AsType[*azdext.LocalError](err); ok {
+			return err
+		}
+		if _, ok := errors.AsType[*azdext.ServiceError](err); ok {
+			return err
+		}
 		return fmt.Errorf("failed to create definition from local agent: %w", err)
 	}
 
@@ -235,22 +238,7 @@ func (a *InitFromCodeAction) ensureProject(ctx context.Context) (*azdext.Project
 
 		fmt.Println("Let's get your project initialized.")
 
-		// Derive an environment name when the user didn't pass --environment.
-		// from-code runs in the user's existing code directory, so the
-		// default uses the cwd basename.
-		envName := a.flags.env
-		if envName == "" {
-			cwd, cwdErr := os.Getwd()
-			base := "agent"
-			if cwdErr == nil {
-				base = filepath.Base(cwd)
-			}
-			base = sanitizeAgentName(base)
-			if len(base) > 59 {
-				base = strings.TrimRight(base[:59], "-")
-			}
-			envName = base + "-dev"
-		}
+		envName := deriveEnvName(a.flags, ".")
 
 		// Scaffold a minimal project locally via azd-core. Runs in cwd
 		// (no -C) since from-code starts inside the user's existing code
@@ -300,11 +288,38 @@ func (a *InitFromCodeAction) ensureProject(ctx context.Context) (*azdext.Project
 	return config, nil
 }
 
+func (a *InitFromCodeAction) validateNoPromptModelDeploymentBeforeSetup(ctx context.Context) error {
+	if !a.flags.noPrompt ||
+		strings.TrimSpace(a.flags.modelDeployment) == "" ||
+		strings.TrimSpace(a.flags.projectResourceId) != "" {
+		return nil
+	}
+	if initACRResourceID(a.flags) != "" {
+		return validateModelDeploymentTarget(a.flags, nil)
+	}
+	projectResponse, projectErr := getInitProject(ctx, a.azdClient)
+	if projectErr != nil || projectResponse.GetProject() == nil {
+		return validateModelDeploymentTarget(a.flags, nil)
+	}
+	env := getExistingEnvironment(ctx, a.flags.env, a.azdClient)
+	if env == nil {
+		return validateModelDeploymentTarget(a.flags, nil)
+	}
+	persistedProjectID, err := getEnvValue(ctx, a.azdClient, env.Name, "AZURE_AI_PROJECT_ID")
+	if err != nil {
+		return fmt.Errorf("failed to read AZURE_AI_PROJECT_ID: %w", err)
+	}
+	if strings.TrimSpace(persistedProjectID) == "" {
+		return validateModelDeploymentTarget(a.flags, nil)
+	}
+	return nil
+}
+
 func (a *InitFromCodeAction) resolveACREnvironment(ctx context.Context) error {
 	if !a.flags.acrResourceIDSet || a.flags.env != "" || a.projectTargetDir != "" {
 		return nil
 	}
-	if _, err := azdext.GetProjectDir(); errors.Is(err, azdext.ErrProjectNotFound) {
+	if _, err := initProjectRoot(); errors.Is(err, azdext.ErrProjectNotFound) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("resolve project before planning the environment: %w", err)
@@ -485,6 +500,9 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 			return nil, fmt.Errorf("failed to set USE_EXISTING_AI_PROJECT: %w", err)
 		}
 	} else if shouldDeferInitAzureContext(a.flags.noPrompt, a.azureContext) {
+		if err := validateModelDeploymentTarget(a.flags, nil); err != nil {
+			return nil, err
+		}
 		// In headless init, missing Azure values should not block local scaffold generation.
 		// Defer project/model setup and print the values required before provisioning.
 		if err := configureDeferredInitAzureContext(
@@ -495,6 +513,9 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 		}
 		deferredAzureContext = true
 	} else if a.flags.noPrompt || initACRResourceID(a.flags) != "" {
+		if err := validateModelDeploymentTarget(a.flags, nil); err != nil {
+			return nil, err
+		}
 		newCred, err := configureNewProjectForNoPrompt(
 			ctx, a.azdClient, a.environment.Name, a.azureContext,
 			initACRResourceID(a.flags),
@@ -556,6 +577,9 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 				if err := validateAcrConnectionInput(a.flags.acrConnection, false, true); err != nil {
 					return nil, err
 				}
+				if err := validateModelDeploymentTarget(a.flags, nil); err != nil {
+					return nil, err
+				}
 				if err := ensureLocation(ctx, a.azdClient, a.azureContext, a.environment.Name); err != nil {
 					return nil, err
 				}
@@ -576,6 +600,9 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 			}
 		default:
 			if err := validateAcrConnectionInput(a.flags.acrConnection, false, true); err != nil {
+				return nil, err
+			}
+			if err := validateModelDeploymentTarget(a.flags, nil); err != nil {
 				return nil, err
 			}
 			newCred, err := ensureSubscriptionAndLocation(
@@ -601,89 +628,18 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 
 	// Step 2: Model configuration
 	a.selectedFoundryProject = selectedProject
-	var modelConfigChoices []*azdext.SelectChoice
-	if selectedProject != nil {
-		modelConfigChoices = []*azdext.SelectChoice{
-			{Label: "Use an existing model deployment", Value: "existing"},
-			{Label: "Deploy a new model from the catalog", Value: "new"},
-			{Label: "Skip model configuration", Value: "skip"},
-		}
-	} else {
-		modelConfigChoices = []*azdext.SelectChoice{
-			{Label: "Deploy a new model from the catalog", Value: "new"},
-			{Label: "Skip model configuration", Value: "skip"},
-		}
-	}
-
-	modelConfigChoice := "skip"
-	if a.flags.noPrompt {
-		if selectedProject != nil && a.flags.modelDeployment != "" {
-			modelConfigChoice = "existing"
-		} else if a.flags.model != "" && !deferredAzureContext {
-			modelConfigChoice = "new"
-		}
-		if deferredAzureContext && (a.flags.model != "" || a.flags.modelDeployment != "") {
-			fmt.Printf("%s", output.WithWarningFormat(
-				"Model configuration was deferred because Azure environment values are missing.\n",
-			))
-			fmt.Println(output.WithGrayFormat(
-				"Set the missing values, then re-run init with your model options or configure deployments in azure.yaml.",
-			))
-		}
-	} else {
-		defaultIndex := int32(0)
-		modelConfigResp, err := a.azdClient.Prompt().Select(ctx, &azdext.SelectRequest{
-			Options: &azdext.SelectOptions{
-				Message:       "How would you like to configure model(s) for your agent?",
-				Choices:       modelConfigChoices,
-				SelectedIndex: &defaultIndex,
-			},
-		})
-		if err != nil {
-			if exterrors.IsCancellation(err) {
-				return nil, exterrors.Cancelled("model configuration choice was cancelled")
-			}
-			return nil, fmt.Errorf("failed to prompt for model configuration choice: %w", err)
-		}
-		modelConfigChoice = modelConfigChoices[*modelConfigResp.Value].Value
-	}
-
-	var selectedModel *azdext.AiModel
-	var existingDeployment *FoundryDeploymentInfo
-
-	switch modelConfigChoice {
-	case "new":
-		if a.azureContext.Scope.Location == "" {
-			if err := ensureLocation(ctx, a.azdClient, a.azureContext, a.environment.Name); err != nil {
-				return nil, err
-			}
-		}
-		selectedModel, err = selectNewModel(ctx, a.azdClient, a.azureContext, a.flags.model)
-		if err != nil {
-			return nil, fmt.Errorf("failed to select new model: %w", err)
-		}
-
-	case "existing":
-		if selectedProject == nil {
-			return nil, fmt.Errorf("cannot select existing deployment without a Foundry project")
-		}
-		deployment, err := selectModelDeployment(ctx, a.azdClient, a.credential, *selectedProject, a.flags.modelDeployment, "")
-		if err != nil {
-			return nil, err
-		}
-
-		if deployment != nil {
-			existingDeployment = deployment
-		} else {
-			// User wants to create a new deployment — region locked to the project's location
-			selectedModel, err = selectNewModel(ctx, a.azdClient, a.azureContext, a.flags.model)
-			if err != nil {
-				return nil, fmt.Errorf("failed to select new model: %w", err)
-			}
-		}
-
-	case "skip":
-		// Skip model configuration entirely
+	selectedDeployment, provisionDeployment, err := configureAgentModelDeployment(ctx, agentModelConfigOptions{
+		AzdClient:            a.azdClient,
+		Credential:           a.credential,
+		AzureContext:         a.azureContext,
+		Env:                  a.environment,
+		Flags:                a.flags,
+		SelectedProject:      selectedProject,
+		DeferredAzureContext: deferredAzureContext,
+		AllowSkip:            true,
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	// Create a minimal Agent Definition
@@ -722,66 +678,34 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 	// Enable public endpoints without replacing existing auth or routing settings.
 	composeLocalAgentEndpoint(definition)
 
-	// Add model resource if a model was selected
-	if existingDeployment != nil {
-		// Existing deployment: reference it by name only. Per REFERENCE.md an
-		// existing deployment is NOT declared under azure.ai.project.deployments:
-		// (azd does not create/upsert it) — it is referenced via the agent env
-		// var and verified at deploy time. So do not append to a.deploymentDetails.
-		definition.EnvironmentVariables = appendEnvVar(definition.EnvironmentVariables, agent_yaml.EnvironmentVariable{
-			Name:  "AZURE_AI_MODEL_DEPLOYMENT_NAME",
-			Value: "${AZURE_AI_MODEL_DEPLOYMENT_NAME}",
-		})
-
-		if err := setEnvValue(ctx, a.azdClient, a.environment.Name, "AZURE_AI_MODEL_DEPLOYMENT_NAME", existingDeployment.Name); err != nil {
-			return nil, fmt.Errorf("failed to set AZURE_AI_MODEL_DEPLOYMENT_NAME: %w", err)
+	// Add model resource if a model deployment was selected or resolved.
+	if selectedDeployment != nil {
+		// Existing deployments are NOT declared under azure.ai.project.deployments:
+		// (azd does not create/upsert them) — only newly selected catalog deployments
+		// are appended to a.deploymentDetails for provisioning.
+		if provisionDeployment {
+			a.deploymentDetails = append(a.deploymentDetails, *selectedDeployment)
+			a.needsProvision = true
 		}
 
-		// Existing deployment chosen — clear any prior
-		// model_deployment tag so re-init that swaps from
-		// new-deployment back to existing doesn't leave the
-		// trailer stuck on `azd provision`.
-		if err := updatePendingModelDeploymentSignal(
-			ctx, a.azdClient, a.environment.Name, true, false,
+		definition.EnvironmentVariables = appendEnvVar(
+			definition.EnvironmentVariables,
+			agent_yaml.EnvironmentVariable{
+				Name:  "AZURE_AI_MODEL_DEPLOYMENT_NAME",
+				Value: "${AZURE_AI_MODEL_DEPLOYMENT_NAME}",
+			},
+		)
+
+		if err := setEnvValue(
+			ctx, a.azdClient, a.environment.Name, "AZURE_AI_MODEL_DEPLOYMENT_NAME", selectedDeployment.Name,
 		); err != nil {
-			log.Printf("warning: failed to update model_deployment provision signal: %v", err)
-		}
-	} else if selectedModel != nil {
-		modelDetails, err := a.resolveSelectedModelDeployment(ctx, selectedModel)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get model deployment details: %w", err)
-		}
-
-		a.deploymentDetails = append(a.deploymentDetails, project.Deployment{
-			Name: modelDetails.ModelName,
-			Model: project.DeploymentModel{
-				Name:    modelDetails.ModelName,
-				Format:  modelDetails.Format,
-				Version: modelDetails.Version,
-			},
-			Sku: project.DeploymentSku{
-				Name:     modelDetails.Sku.Name,
-				Capacity: int(modelDetails.Capacity),
-			},
-		})
-		a.needsProvision = true
-
-		definition.EnvironmentVariables = appendEnvVar(definition.EnvironmentVariables, agent_yaml.EnvironmentVariable{
-			Name:  "AZURE_AI_MODEL_DEPLOYMENT_NAME",
-			Value: "${AZURE_AI_MODEL_DEPLOYMENT_NAME}",
-		})
-
-		if err := setEnvValue(ctx, a.azdClient, a.environment.Name, "AZURE_AI_MODEL_DEPLOYMENT_NAME", modelDetails.ModelName); err != nil {
 			return nil, fmt.Errorf("failed to set AZURE_AI_MODEL_DEPLOYMENT_NAME: %w", err)
 		}
 
-		// New model deployment configured — record that the
-		// post-init trailer should suggest `azd provision`. See
-		// pending_provision.go for the lifecycle contract: this
-		// tag is cleared by postprovisionHandler after a
-		// successful provision.
+		// Record whether `azd provision` is needed for a new deployment or clear
+		// any prior model_deployment tag when reusing an existing deployment.
 		if err := updatePendingModelDeploymentSignal(
-			ctx, a.azdClient, a.environment.Name, true, true,
+			ctx, a.azdClient, a.environment.Name, true, provisionDeployment,
 		); err != nil {
 			log.Printf("warning: failed to update model_deployment provision signal: %v", err)
 		}
@@ -801,33 +725,6 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 	definition.Name = agentName
 
 	return definition, nil
-}
-
-func (a *InitFromCodeAction) resolveSelectedModelDeployment(
-	ctx context.Context,
-	model *azdext.AiModel,
-) (*azdext.AiModelDeployment, error) {
-	deployments, err := resolveModelDeployments(ctx, a.azdClient, a.azureContext, model, a.azureContext.Scope.Location)
-	if err == nil {
-		if candidate := selectBestModelDeploymentCandidate(model, deployments); candidate != nil {
-			return candidate, nil
-		}
-	}
-
-	if err != nil && !isRecoverableDeploymentSelectionError(err) {
-		return nil, exterrors.FromAiService(err, exterrors.CodeModelResolutionFailed)
-	}
-
-	selector := &modelSelector{
-		azdClient:    a.azdClient,
-		azureContext: a.azureContext,
-		environment:  a.environment,
-		flags:        a.flags,
-	}
-
-	// allowSkip=false: in this recovery path the user already explicitly chose
-	// the model via selectNewModel earlier, so offering "Skip" would be confusing.
-	return selector.getModelDetails(ctx, model.Name, false)
 }
 
 // appendEnvVar appends an environment variable to a possibly-nil slice pointer,
@@ -867,65 +764,6 @@ func sanitizeAgentName(name string) string {
 	return name
 }
 
-// normalizeForFuzzyMatch strips common separator characters (hyphens, dots, spaces, underscores)
-// and lowercases the string for fuzzy comparison.
-func normalizeForFuzzyMatch(s string) string {
-	s = strings.ToLower(s)
-	re := regexp.MustCompile(`[-.\s_]+`)
-	return re.ReplaceAllString(s, "")
-}
-
-// fuzzyFilterModels filters model names by a search term using normalized comparison.
-// The search term and model names both have separators stripped before matching.
-func fuzzyFilterModels(modelNames []string, searchTerm string) []string {
-	if searchTerm == "" {
-		return modelNames
-	}
-	normalizedSearch := normalizeForFuzzyMatch(searchTerm)
-	if normalizedSearch == "" {
-		return modelNames
-	}
-
-	// Build a regex pattern from the normalized search term
-	pattern, err := regexp.Compile("(?i)" + regexp.QuoteMeta(normalizedSearch))
-	if err != nil {
-		// Fallback to simple contains if regex fails
-		var matches []string
-		for _, name := range modelNames {
-			if strings.Contains(normalizeForFuzzyMatch(name), normalizedSearch) {
-				matches = append(matches, name)
-			}
-		}
-		return matches
-	}
-
-	var matches []string
-	for _, name := range modelNames {
-		if pattern.MatchString(normalizeForFuzzyMatch(name)) {
-			matches = append(matches, name)
-		}
-	}
-	return matches
-}
-
-// findDefaultModelIndex finds the index of gpt-4o in a sorted model list,
-// falling back to the first gpt-4 match, or 0.
-func findDefaultModelIndex(modelNames []string) int32 {
-	// Look for exact gpt-4o first
-	for i, name := range modelNames {
-		if name == "gpt-4o" {
-			return boundedInt32Index(i)
-		}
-	}
-	// Fall back to first gpt-4 match
-	for i, name := range modelNames {
-		if strings.HasPrefix(name, "gpt-4") {
-			return boundedInt32Index(i)
-		}
-	}
-	return 0
-}
-
 // writeAgentIgnoreToSrcDir generates a default .agentignore in srcDir if one
 // does not already exist. The agent definition itself is written into the
 // azure.yaml service entry (not an on-disk agent.yaml); .agentignore is still
@@ -959,8 +797,7 @@ func (a *InitFromCodeAction) addToProject(
 	if a.serviceNameOverride != "" {
 		agentServiceName = a.serviceNameOverride
 	}
-	// If targetDir is ".", resolve the actual relative path from the project root to cwd.
-	// This ensures azure.yaml gets the correct "project:" value when init is run from a subdirectory.
+	// Resolve "." relative to an explicitly selected project root if needed.
 	if targetDir == "." {
 		if cwd, err := os.Getwd(); err == nil && a.projectConfig != nil && a.projectConfig.Path != "" {
 			if relPath, err := filepath.Rel(a.projectConfig.Path, cwd); err == nil && relPath != "." {

@@ -27,12 +27,6 @@ var (
 		EnvVar:      "AZD_ALPHA_ENABLE_AGENTS_A2A",
 		Description: "A2A init selection, wire version selection, and the 1.0 message default",
 	}
-	// LongRunning controls starting background Responses invocations.
-	LongRunning = Feature{
-		ID:          "agents.long_running",
-		EnvVar:      "AZD_ALPHA_ENABLE_AGENTS_LONG_RUNNING",
-		Description: "Long-running Responses invocations",
-	}
 	// MemorySnapshot controls hosted agent memory snapshot opt-in.
 	MemorySnapshot = Feature{
 		ID:          "agents.memory_snapshot",
@@ -58,7 +52,7 @@ var (
 // All returns every declared feature in a stable order.
 // The slice is a fresh copy, so callers may change it.
 func All() []Feature {
-	return []Feature{ManagedHarness, LongRunning, A2A, MemorySnapshot, BYOAKS, FoundryACRReuse, RBACWarnings}
+	return []Feature{ManagedHarness, A2A, MemorySnapshot, BYOAKS, FoundryACRReuse, RBACWarnings}
 }
 
 // Lookup returns the declared feature with the given ID.

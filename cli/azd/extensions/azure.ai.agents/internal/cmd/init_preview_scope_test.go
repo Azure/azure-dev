@@ -35,6 +35,12 @@ type initScopeEnvironmentServer struct {
 	previewTestEnvironment
 }
 
+func (s *initScopeEnvironmentServer) List(
+	context.Context, *azdext.EmptyRequest,
+) (*azdext.EnvironmentListResponse, error) {
+	return &azdext.EnvironmentListResponse{}, nil
+}
+
 func (s *initScopeEnvironmentServer) Get(
 	_ context.Context, request *azdext.GetEnvironmentRequest,
 ) (*azdext.EnvironmentResponse, error) {
@@ -293,6 +299,7 @@ func TestInitOrdinaryProtocolsPreserveCreationSelection(t *testing.T) {
 				if scope == "fresh" {
 					host.project.err = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 				} else {
+					require.NoError(t, os.WriteFile("azure.yaml", []byte("name: test\n"), 0o600))
 					host.project.project = &azdext.ProjectConfig{Path: root}
 					host.env.err = status.Error(codes.Unknown, "environment not found")
 				}
@@ -317,8 +324,8 @@ func TestInitOrdinaryProtocolsPreserveCreationSelection(t *testing.T) {
 				}
 				entries, readErr := os.ReadDir(root)
 				require.NoError(t, readErr)
-				require.Len(t, entries, 1)
-				require.Equal(t, "main.py", entries[0].Name())
+				require.Len(t, entries, map[bool]int{false: 1, true: 2}[scope == "existing project"])
+				require.FileExists(t, filepath.Join(root, "main.py"))
 			})
 		}
 	}

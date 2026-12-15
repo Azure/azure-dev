@@ -14,6 +14,7 @@ import (
 	"azure.ai.projects/synthesis"
 
 	"azureaiagent/internal/cmd/nextstep"
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/azure"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -183,7 +184,7 @@ func newCheckConnections(deps Dependencies) Check {
 					Status: StatusSkip,
 					Message: fmt.Sprintf(
 						"skipped: could not list connections under project %s (%s).",
-						project, err),
+						project, exterrors.SafeErrorMessage(err)),
 					Suggestion: "Retry `azd ai agent doctor`. If the error persists, " +
 						"verify network reachability to Foundry and that your azd " +
 						"login has read access to the project.",

@@ -4,11 +4,15 @@
 package agent_api
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -219,6 +223,114 @@ func TestStateStoreWriteOutcomeUnknown(t *testing.T) {
 			require.Len(t, transport.requests, 1)
 		})
 	}
+	t.Run("pre-send transport failures are not marked outcome-unknown", func(t *testing.T) {
+		preSendCases := []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "dns",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: &net.DNSError{Err: "no such host", Name: "test.example.com"},
+				},
+			},
+			{
+				name: "tls",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: x509.UnknownAuthorityError{},
+				},
+			},
+			{
+				name: "tls pre-handshake record header",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"},
+				},
+			},
+			{
+				name: "dial",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
+				},
+			},
+		}
+		for _, operation := range []string{"set", "delete"} {
+			for _, tt := range preSendCases {
+				t.Run(operation+"/"+tt.name, func(t *testing.T) {
+					transport := &stateStoreErrorTransport{err: tt.err}
+					client := newTestClient("https://test.example.com/api/projects/proj", transport)
+					var err error
+					if operation == "set" {
+						_, err = client.SetStateStoreItem(t.Context(), "agent", "store", "key",
+							SetStateStoreItemRequest{Value: json.RawMessage(`{}`)}, `"etag"`)
+					} else {
+						_, err = client.DeleteStateStoreItem(t.Context(), "agent", "store", "key", `"etag"`)
+					}
+					_, ok := errors.AsType[*StateStoreWriteOutcomeUnknownError](err)
+					require.False(t, ok, "pre-send failure should not be marked outcome-unknown: %v", err)
+					require.ErrorIs(t, err, tt.err)
+					require.Len(t, transport.requests, 1)
+				})
+			}
+		}
+	})
+	t.Run("mid-flight transport drops are marked outcome-unknown", func(t *testing.T) {
+		midFlightCases := []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "url EOF",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: io.ErrUnexpectedEOF,
+				},
+			},
+			{
+				name: "read reset",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset")},
+				},
+			},
+			{
+				name: "post-handshake tls record header",
+				err: &url.Error{
+					Op:  "Put",
+					URL: "https://test.example.com/item",
+					Err: tls.RecordHeaderError{Msg: "oversized record received with length 20527"},
+				},
+			},
+		}
+		for _, operation := range []string{"set", "delete"} {
+			for _, tt := range midFlightCases {
+				t.Run(operation+"/"+tt.name, func(t *testing.T) {
+					transport := &stateStoreErrorTransport{err: tt.err}
+					client := newTestClient("https://test.example.com/api/projects/proj", transport)
+					var err error
+					if operation == "set" {
+						_, err = client.SetStateStoreItem(t.Context(), "agent", "store", "key",
+							SetStateStoreItemRequest{Value: json.RawMessage(`{}`)}, `"etag"`)
+					} else {
+						_, err = client.DeleteStateStoreItem(t.Context(), "agent", "store", "key", `"etag"`)
+					}
+					unknown, ok := errors.AsType[*StateStoreWriteOutcomeUnknownError](err)
+					require.True(t, ok)
+					require.ErrorIs(t, unknown, tt.err)
+					require.Len(t, transport.requests, 1)
+				})
+			}
+		}
+	})
 	t.Run("read transport remains ordinary", func(t *testing.T) {
 		transport := &stateStoreErrorTransport{err: io.ErrUnexpectedEOF}
 		client := newTestClient("https://test.example.com/api/projects/proj", transport)

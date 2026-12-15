@@ -10,6 +10,38 @@
 
 ### Other Changes
 
+## 1.40.2 (2026-12-09)
+
+### Features Added
+
+- [[#10931]](https://github.com/Azure/azure-dev/pull/10931) Add preview support for extension providers to generate infrastructure files through `azd infra generate`.
+
+### Breaking Changes
+
+- [[#10752]](https://github.com/Azure/azure-dev/pull/10752) Preserve quotes, backslashes, and newlines when substituting environment variables in Bicep and Terraform parameters; rerun `azd pipeline config` to refresh previously escaped CI/CD variables and secrets. Thanks @akshat-lakhera for the contribution!
+
+### Bugs Fixed
+
+- [[#11011]](https://github.com/Azure/azure-dev/pull/11011) Fix race conditions when extensions register services concurrently.
+
+### Other Changes
+
+- [[#11071]](https://github.com/Azure/azure-dev/pull/11071) Improve telemetry device detection by reusing the same pseudonymous device ID across azd runs.
+- [[#11065]](https://github.com/Azure/azure-dev/pull/11065) Improve readability of `azd pipeline config` authentication choices with clearer hints and spacing. Thanks @hyoshis for the contribution!
+
+## 1.40.1 (2026-12-02)
+
+### Bugs Fixed
+
+- [[#11051]](https://github.com/Azure/azure-dev/pull/11051) Fix `azd pipeline config` continuing after a rejected Azure DevOps `git push` and misreporting post-push policy, connection, and pipeline queue failures as push errors. Thanks @MaxonT for the contribution!
+- [[#10995]](https://github.com/Azure/azure-dev/pull/10995) Fix `azd pipeline config` silently accepting prompt defaults under `--no-prompt` (including CI/CD and AI-agent environments) by returning an error requiring interactive input.
+- [[#11021]](https://github.com/Azure/azure-dev/pull/11021) Fix `azd pipeline config` client-credentials selection configuring federated OIDC instead of a service principal secret, mapping the wrong Terraform secret name, and resetting existing app registration passwords.
+
+### Other Changes
+
+- [[#11030]](https://github.com/Azure/azure-dev/pull/11030) Improve `azd pipeline config` GitHub workflow and settings links and streamline GitHub and Azure DevOps setup prompt wording.
+- [[#11021]](https://github.com/Azure/azure-dev/pull/11021) Improve `azd pipeline config` authentication prompts with per-option hints, a recommended default label, and actionable error guidance for GitHub enterprise policy and authentication switching.
+
 ## 1.40.0 (2026-11-25)
 
 ### Features Added

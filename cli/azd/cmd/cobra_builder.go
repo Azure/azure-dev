@@ -6,6 +6,7 @@ package cmd
 import (
 	"fmt"
 	"log"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -251,8 +252,9 @@ func (cb *CobraBuilder) bindCommand(cmd *cobra.Command, descriptor *actions.Acti
 		ioc.RegisterInstance(cb.container, cmd)
 
 		// The flags resolver is constructed and bound to the cobra command via dependency injection
-		// This allows flags to be options and support any set of required dependencies
-		if err := cb.container.RegisterSingletonAndInvoke(descriptor.Options.FlagsResolver); err != nil {
+		// This allows flags to be options and support any set of required dependencies.
+		// It's resolved right away, rather than lazily, so its flags exist on the command before cobra parses.
+		if err := cb.registerAndResolveFlags(descriptor.Options.FlagsResolver); err != nil {
 			return fmt.Errorf(
 				//nolint:lll
 				"failed registering FlagsResolver for action '%s'. Ensure the resolver is a valid go function and resolves without error. %w",
@@ -310,6 +312,13 @@ func (cb *CobraBuilder) bindCommand(cmd *cobra.Command, descriptor *actions.Acti
 		cmd.Annotations[actions.AnnotationLightspeed] = "true"
 	}
 
+	if descriptor.Options.RequireInteractive {
+		if cmd.Annotations == nil {
+			cmd.Annotations = make(map[string]string)
+		}
+		cmd.Annotations[actions.AnnotationRequireInteractive] = "true"
+	}
+
 	// `generateCmdHelp` sets a default help section when `descriptor.Options.HelpOptions` is nil.
 	// This call ensures all commands gets the same help formatting.
 	cmd.SetHelpTemplate(generateCmdHelp(cmd, generateCmdHelpOptions{
@@ -321,6 +330,18 @@ func (cb *CobraBuilder) bindCommand(cmd *cobra.Command, descriptor *actions.Acti
 	}))
 
 	return nil
+}
+
+// registerAndResolveFlags registers flagsResolver as a singleton and then resolves it once.
+// flagsResolver is a function returning the command's flags type, for example newEnvSetFlags.
+func (cb *CobraBuilder) registerAndResolveFlags(flagsResolver any) error {
+	if err := cb.container.RegisterSingleton(flagsResolver); err != nil {
+		return err
+	}
+
+	// RegisterSingleton has already checked that flagsResolver is a function with a result.
+	flags := reflect.New(reflect.TypeOf(flagsResolver).Out(0))
+	return cb.container.Resolve(flags.Interface())
 }
 
 // Registers all middleware components for the current command and any parent descriptors

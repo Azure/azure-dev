@@ -8,13 +8,12 @@ import (
 	"errors"
 	"testing"
 
-	"azureaiagent/internal/featureflags"
 	"azureaiagent/internal/pkg/agents/agent_api"
 
+	"azureaiagent/internal/telemetry"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -89,7 +88,6 @@ func TestInvokeUsageReportsSelectedRemoteModeBeforeAuthentication(t *testing.T) 
 			}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(featureflags.LongRunning.EnvVar, "true")
 			client := &telemetryRecordingClient{}
 			action := &InvokeAction{
 				flags: &invokeFlags{
@@ -99,7 +97,7 @@ func TestInvokeUsageReportsSelectedRemoteModeBeforeAuthentication(t *testing.T) 
 				endpoint:              &parsedAgentEndpoint{}, // bypass prompt-agent routing
 				resolvedRemoteContext: &remoteContext{name: "test"},
 				credential:            invokeUsageFailingCredential{},
-				invokeReporter:        foundryTelemetry.NewReporter(client, nil),
+				invokeReporter:        telemetry.NewReporter(client),
 			}
 
 			// The invoke fails during authentication, after the usage event but before any service request.
@@ -117,7 +115,7 @@ func TestInvokeUsageReportsHostedProjectRoute(t *testing.T) {
 		flags:                 &invokeFlags{protocol: "invocations", message: "private prompt"},
 		resolvedRemoteContext: &remoteContext{name: "worker", serviceName: "worker", hosted: true},
 		credential:            invokeUsageFailingCredential{},
-		invokeReporter:        foundryTelemetry.NewReporter(client, nil),
+		invokeReporter:        telemetry.NewReporter(client),
 	}
 
 	require.ErrorContains(t, action.Run(t.Context()), "failed to get auth token")
@@ -130,7 +128,7 @@ func TestInvokeUsageSkipsInvalidResolvedMode(t *testing.T) {
 	action := &InvokeAction{
 		flags:          &invokeFlags{protocol: "invocations", longRunning: true},
 		endpoint:       &parsedAgentEndpoint{},
-		invokeReporter: foundryTelemetry.NewReporter(client, nil),
+		invokeReporter: telemetry.NewReporter(client),
 	}
 
 	require.ErrorContains(t, action.Run(t.Context()), "--long-running is not supported")
@@ -150,7 +148,7 @@ func TestInvokeUsageSkipsLocalInvokeAndInvalidInput(t *testing.T) {
 			action := &InvokeAction{
 				flags:          &tt.flags,
 				endpoint:       &parsedAgentEndpoint{},
-				invokeReporter: foundryTelemetry.NewReporter(client, nil),
+				invokeReporter: telemetry.NewReporter(client),
 			}
 			require.Error(t, action.Run(t.Context()))
 			require.Empty(t, client.requests)
@@ -165,7 +163,7 @@ func TestInvokeUsageReportingFailureDoesNotChangeInvokeError(t *testing.T) {
 		endpoint:              &parsedAgentEndpoint{},
 		resolvedRemoteContext: &remoteContext{name: "test"},
 		credential:            invokeUsageFailingCredential{},
-		invokeReporter:        foundryTelemetry.NewReporter(client, nil),
+		invokeReporter:        telemetry.NewReporter(client),
 	}
 
 	require.ErrorContains(t, action.Run(t.Context()), "failed to get auth token")

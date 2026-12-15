@@ -151,7 +151,7 @@ func TestPollOptimizeJobJSONIsSilentAndStopsOnSkipped(t *testing.T) {
 	var output bytes.Buffer
 	cmd.SetOut(&output)
 	cmd.SetErr(&output)
-	job, err := pollOptimizeJob(cmd, newTestOptimizeClient(server.URL), 1, "job1", "", true)
+	job, err := pollOptimizeJob(cmd, newTestOptimizeClient(server.URL), 1, "job1", "", true, true)
 	require.NoError(t, err)
 	assert.Empty(t, output.String(), "no progress tables or spinners may pollute JSON stdout")
 	require.NoError(t, printOptimizeStatusJSON(&output, job))

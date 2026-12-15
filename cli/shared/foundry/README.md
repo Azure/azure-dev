@@ -24,12 +24,38 @@ or import `github.com/azure/azure-dev/cli/azd` or extension-internal packages.
   `CodeToolBlockedByPolicy`, `CodeToolboxBlockedByPolicy`) that extensions
   translate into their local `exterrors` or `azdext.LocalError` /
   `azdext.ServiceError` representation at the extension boundary.
+- **`filerefs/`**: Handle-confined (`os.Root`) project file reading and
+  recursive `$ref` YAML/JSON include resolution (`Open`, `Root`, `Document`,
+  `Resolve`, `WithPathKeys`) with shallow sibling overlays, per-file path
+  rebasing, canonical cycle detection, depth/fan-out/byte budgets, and
+  credential/path-redacted `*ferrors.Error` reporting.
 - **`policy/`**: Best-effort, fail-open Azure Policy preflight and runtime
   evaluation for Microsoft Foundry agents, hosted container images/registries,
   models/deployments (`evaluateDeploymentPolicies`), and tools across Foundry
   extensions, including Resource Graph inventory loading, caching, Foundry
   Govern deep-link construction, and credential-safe data-plane 403 policy error
   classification.
+- **`telemetry/`**: Best-effort reporting for extension-owned usage events.
+  The reporter applies a one-second default timeout, copies attributes before
+  sending, and never retries or logs attribute values or raw transport errors.
+
+## Telemetry integration
+
+The caller supplies a `telemetry.SendFunc` that forwards the event using its
+transport and honors context cancellation. The azd adapter owns the conversion
+to the host request and should treat a normal host rejection as a successful
+send, not as a transport error. azd still owns host admission, field
+classification, and privacy review. Keep product event builders and their
+static attribute keys in the extension that owns them.
+
+To preserve azd debug diagnostics, log the event name and bounded gRPC status
+code inside the adapter's `SendFunc` and leave `Options.Debug` unset to avoid
+duplicate logs. Do not log attribute values or raw transport errors.
+
+When migrating from the legacy azd reporter, wait for a released shared module
+tag containing `telemetry/` before updating consumers. Preserve the existing
+azd SDK API for consumers that still import it and verify that the core
+governance scanner recognizes the payload type used by migrated extensions.
 
 ## Versioning and release
 

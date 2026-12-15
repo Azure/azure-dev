@@ -21,11 +21,14 @@ import (
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/useragent"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
 var errBackgroundNoWait = errors.New("background Response identity saved")
+
+const responseFollowFallback = "`azd ai agent invocations follow` with the original Response ID and targeting arguments"
 
 // responseIdentityTracker saves only the current Response identity.
 type responseIdentityTracker struct {
@@ -89,17 +92,17 @@ func buildResponsesRequestBody(message, sessionID, conversationID string, backgr
 // responseLifecycleCommand formats guidance targeting the accepted Response.
 func (a *InvokeAction) responseLifecycleCommand(
 	rc *remoteContext, id string, operation invocationOperation,
-) string {
-	command := fmt.Sprintf("azd ai agent invocations %s --id %q", operation, id)
+) shellcmd.Hint {
+	args := []string{"azd", "ai", "agent", "invocations", string(operation), "--id", id}
 	if a.endpoint != nil {
 		endpoint := buildResponsesURL(a.endpoint.ProjectEndpoint, a.endpoint.AgentName, a.endpoint.APIVersion)
-		return command + fmt.Sprintf(" --agent-endpoint %q", endpoint)
+		return shellcmd.Render(append(args, "--agent-endpoint", endpoint)...)
 	}
-	command += " --protocol responses"
+	args = append(args, "--protocol", "responses")
 	if name := rc.nextStepName(); name != "" {
-		command += fmt.Sprintf(" --agent-name %q", name)
+		args = append(args, "--agent-name", name)
 	}
-	return command
+	return shellcmd.Render(args...)
 }
 
 // runResponseOperation implements lifecycle operations for the Responses protocol.
@@ -115,7 +118,7 @@ func (a *InvokeAction) runResponseOperation(
 	case invocationShow:
 		result, err := a.getResponseSnapshot(ctx, rc, id)
 		if err != nil {
-			return classifyResponseLifecycleError(err, exterrors.OpShowResponse, "showing Response", "")
+			return classifyResponseLifecycleError(err, exterrors.OpShowResponse, "showing Response", shellcmd.Hint{})
 		}
 		return printResponseSnapshot(writer, result, format)
 	case invocationFollow:
@@ -125,7 +128,7 @@ func (a *InvokeAction) runResponseOperation(
 		)
 	case invocationCancel:
 		return classifyResponseLifecycleError(
-			a.cancelResponse(ctx, rc, id, writer), exterrors.OpCancelResponse, "cancelling Response", "",
+			a.cancelResponse(ctx, rc, id, writer), exterrors.OpCancelResponse, "cancelling Response", shellcmd.Hint{},
 		)
 	default:
 		return fmt.Errorf("unsupported Responses operation %q", operation)
@@ -145,7 +148,7 @@ func classifyResponseStateReadError(cause error) error {
 }
 
 // classifyResponseLifecycleError translates HTTP failures into structured service errors.
-func classifyResponseLifecycleError(cause error, operation, label, showCommand string) error {
+func classifyResponseLifecycleError(cause error, operation, label string, showCommand shellcmd.Hint) error {
 	if cause == nil {
 		return nil
 	}
@@ -175,6 +178,7 @@ func classifyResponseLifecycleError(cause error, operation, label, showCommand s
 		}
 		if json.Unmarshal(httpErr.body, &body) == nil &&
 			body.Error.Code == "invalid_request_error" && body.Error.Param == "stream" {
+			showHint := showCommand.Inline("`azd ai agent invocations show` with the original Response ID and targeting arguments")
 			switch body.Error.Message {
 			case "This response cannot be streamed because it was not created with stream=true " +
 				"or the stream TTL has expired.":
@@ -182,13 +186,13 @@ func classifyResponseLifecycleError(cause error, operation, label, showCommand s
 				// It does not prove cancellation, so do not infer a lifecycle status from this error.
 				serviceErr.Message = "Output is unavailable for this invocation. " +
 					"Its stream was not recorded or has expired."
-				serviceErr.Suggestion = fmt.Sprintf("run `%s` to inspect its current state", showCommand)
+				serviceErr.Suggestion = fmt.Sprintf("run %s to inspect its current state", showHint)
 				return serviceErr
 			case "This response cannot be streamed because it was not created with background=true.":
 				serviceErr.Message = "This invocation cannot be followed because it was not started with --long-running."
 				serviceErr.Suggestion = fmt.Sprintf(
-					"run `%s` to inspect the result; use `azd ai agent invoke --long-running` for work you want to follow later",
-					showCommand,
+					"run %s to inspect the result; use `azd ai agent invoke --long-running` for work you want to follow later",
+					showHint,
 				)
 				return serviceErr
 			}
@@ -414,10 +418,9 @@ func (a *InvokeAction) followResponse(
 		},
 	); err != nil {
 		if errors.Is(err, errResponsesStreamDisconnected) {
+			follow := a.responseLifecycleCommand(rc, responseID, invocationFollow)
 			return fmt.Errorf(
-				"%w; rerun `%s` to replay and follow again",
-				err,
-				a.responseLifecycleCommand(rc, responseID, invocationFollow),
+				"%w; rerun %s to replay and follow again", err, follow.Inline(responseFollowFallback),
 			)
 		}
 		return err

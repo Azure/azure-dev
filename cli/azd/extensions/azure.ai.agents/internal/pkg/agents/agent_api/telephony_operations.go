@@ -23,6 +23,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming"
 	"github.com/google/uuid"
+
+	"azureaiagent/internal/exterrors"
 )
 
 const (
@@ -87,6 +89,39 @@ func (e *TelephonyWriteOutcomeUnknownError) Unwrap() error {
 		return nil
 	}
 	return e.Err
+}
+
+type telephonyRequestError struct {
+	err error
+}
+
+func (e *telephonyRequestError) Error() string {
+	return "sending telephony request failed"
+}
+
+func (e *telephonyRequestError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+type telephonyResponseReadError struct {
+	err error
+}
+
+func (e *telephonyResponseReadError) Error() string {
+	return "reading telephony response body failed"
+}
+
+func (e *telephonyResponseReadError) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
+	return []error{
+		&exterrors.ResponseReadError{Context: "reading telephony response body failed"},
+		e.err,
+	}
 }
 
 var (
@@ -474,6 +509,9 @@ func (c *AgentClient) gaTelephonyRequest(
 
 	resp, err := c.telephonyPipeline.Do(req)
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if method != http.MethodGet {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", telephonyWriteOutcomeUnknown(ctxErr)
@@ -483,7 +521,11 @@ func (c *AgentClient) gaTelephonyRequest(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
 		}
-		return "", fmt.Errorf("sending telephony request failed")
+		if _, ok := errors.AsType[*exterrors.ResponseReadError](err); ok ||
+			(resp != nil && resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices) {
+			return "", &telephonyResponseReadError{err: err}
+		}
+		return "", &telephonyRequestError{err: err}
 	}
 	defer resp.Body.Close()
 	expected := http.StatusOK
@@ -520,17 +562,17 @@ func (c *AgentClient) gaTelephonyRequest(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", ctxErr
 			}
-			return "", fmt.Errorf("reading telephony response body failed")
+			return "", &telephonyResponseReadError{err: err}
 		}
 		if len(payload) > maxTelephonyResponseSize {
-			err = fmt.Errorf("telephony response body exceeds the size limit")
+			err = &exterrors.ResponseReadError{Context: "telephony response body exceeds the size limit"}
 			if method != http.MethodGet {
 				return "", telephonyWriteOutcomeUnknown(err)
 			}
 			return "", err
 		}
 		if !utf8.Valid(payload) {
-			err = fmt.Errorf("telephony response body is not valid UTF-8")
+			err = &exterrors.ResponseParseError{Context: "telephony response body is not valid UTF-8"}
 			if method != http.MethodGet {
 				return "", telephonyWriteOutcomeUnknown(err)
 			}
@@ -539,13 +581,13 @@ func (c *AgentClient) gaTelephonyRequest(
 		decoder := json.NewDecoder(bytes.NewReader(payload))
 		if err := decoder.Decode(result); err != nil {
 			if errors.Is(err, io.EOF) {
-				err = fmt.Errorf("telephony response body is required")
+				err = &exterrors.ResponseParseError{Context: "telephony response body is required"}
 				if method != http.MethodGet {
 					return "", telephonyWriteOutcomeUnknown(err)
 				}
 				return "", err
 			}
-			err = fmt.Errorf("invalid telephony response JSON: %w", err)
+			err = exterrors.WrapResponseParse(err, "invalid telephony response JSON")
 			if method != http.MethodGet {
 				return "", telephonyWriteOutcomeUnknown(err)
 			}
@@ -553,7 +595,7 @@ func (c *AgentClient) gaTelephonyRequest(
 		}
 		var trailing any
 		if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-			err = fmt.Errorf("invalid telephony response JSON: multiple values")
+			err = &exterrors.ResponseParseError{Context: "invalid telephony response JSON: multiple values"}
 			if method != http.MethodGet {
 				return "", telephonyWriteOutcomeUnknown(err)
 			}

@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"text/template"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/account"
 	"github.com/azure/azure-dev/cli/azd/pkg/entraid"
@@ -27,6 +29,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/tools"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/git"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/github"
+	"github.com/azure/azure-dev/cli/azd/resources"
 )
 
 // GitHubScmProvider implements ScmProvider using GitHub as the provider
@@ -88,9 +91,9 @@ func (p *GitHubScmProvider) configureGitRemote(
 
 	// There are a few ways to configure the remote so offer a choice to the user.
 	idx, err := p.console.Select(ctx, input.ConsoleOptions{
-		Message: "How would you like to configure your git remote to GitHub?",
+		Message: "Select how to configure the GitHub remote:",
 		Options: []string{
-			"Select an existing GitHub project",
+			"Select an existing GitHub repository",
 			"Create a new private GitHub repository",
 			"Enter a remote URL directly",
 		},
@@ -104,7 +107,7 @@ func (p *GitHubScmProvider) configureGitRemote(
 	var remoteUrl string
 
 	switch idx {
-	// Select from an existing GitHub project
+	// Select from an existing GitHub repository
 	case 0:
 		remoteUrl, err = getRemoteUrlFromExisting(ctx, p.ghCli, p.console)
 		if err != nil {
@@ -279,7 +282,7 @@ func (p *GitHubScmProvider) notifyWhenGitHubActionsAreDisabled(
 		p.console.Message(ctx, message)
 
 		rawSelection, err := p.console.Select(ctx, input.ConsoleOptions{
-			Message: "What would you like to do now?",
+			Message: "How do you want to proceed?",
 			Options: []string{
 				manualChoice.String(),
 				cancelChoice.String(),
@@ -455,6 +458,83 @@ func (p *GitHubCiProvider) credentialOptions(
 	}, nil
 }
 
+const (
+	gitHubWorkflowTemplatePath   = "pipeline/.github/azure-dev.ymlt"
+	gitHubFederatedLoginTemplate = "github-federated-login"
+	//nolint:gosec // G101: template block name, not a credential
+	gitHubClientCredentialsLoginTemplate = "github-client-credentials-login"
+	gitHubFederatedPermissionsTemplate   = "github-federated-permissions"
+)
+
+func renderGitHubWorkflowBlock(tmpl *template.Template, name string) (string, error) {
+	var buf strings.Builder
+	if err := tmpl.ExecuteTemplate(&buf, name, nil); err != nil {
+		return "", fmt.Errorf("rendering GitHub workflow template block %q: %w", name, err)
+	}
+	return strings.Trim(strings.ReplaceAll(buf.String(), "\r\n", "\n"), "\n"), nil
+}
+
+// gitHubWorkflowAuthReminder tells the user how to update an existing azd-generated workflow after the pipeline
+// switches to authType, since azd doesn't rewrite existing workflows. When previousUnknown is true, the lead-in
+// notes that azd couldn't tell which method the workflow already uses.
+func gitHubWorkflowAuthReminder(authType PipelineAuthType, isTerraform bool, previousUnknown bool) (string, error) {
+	tmpl, err := template.
+		New("azure-dev.yml").
+		Option("missingkey=error").
+		ParseFS(resources.PipelineFiles, gitHubWorkflowTemplatePath)
+	if err != nil {
+		return "", fmt.Errorf("parsing GitHub workflow template: %w", err)
+	}
+
+	lead := "azd didn't change your existing workflow. " +
+		"If azd generated it, replace its Azure login step with:"
+	if previousUnknown {
+		lead = "azd didn't change your existing workflow, and couldn't tell which method it uses. " +
+			"If azd generated it and it doesn't already match, replace its Azure login step with:"
+	}
+
+	lines := []string{
+		output.WithWarningFormat(lead),
+	}
+	if authType == AuthTypeClientCredentials {
+		loginStep, err := renderGitHubWorkflowBlock(tmpl, gitHubClientCredentialsLoginTemplate)
+		if err != nil {
+			return "", err
+		}
+		lines = append(
+			lines,
+			loginStep,
+			"Also remove `id-token: write` from `permissions` if no other step needs OIDC.",
+		)
+		if isTerraform {
+			lines = append(lines, "For Terraform, also remove `ARM_USE_OIDC` and add "+
+				"`ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}` to the provision and deploy step env.")
+		}
+	} else {
+		loginStep, err := renderGitHubWorkflowBlock(tmpl, gitHubFederatedLoginTemplate)
+		if err != nil {
+			return "", err
+		}
+		permissions, err := renderGitHubWorkflowBlock(tmpl, gitHubFederatedPermissionsTemplate)
+		if err != nil {
+			return "", err
+		}
+		lines = append(
+			lines,
+			loginStep,
+			"Also ensure your workflow (or job, if it defines `permissions`) includes "+
+				"these permissions alongside any others it needs:",
+			permissions,
+		)
+		if isTerraform {
+			lines = append(lines, "For Terraform, also add `ARM_USE_OIDC: \"true\"` to the job env and remove "+
+				"`ARM_CLIENT_SECRET` from the provision and deploy step env. You can keep the repository secret.")
+		}
+	}
+	lines = append(lines, "For custom workflows, such as ones using azure/login, make the equivalent change.")
+	return strings.Join(lines, "\n"), nil
+}
+
 // ***  ciProvider implementation ******
 
 // oidcSubjects holds the resolved OIDC subject strings for federated credentials.
@@ -611,8 +691,8 @@ func (p *GitHubCiProvider) promptForSubjects(
 
 	options := []string{oidcOptionUseDetected, oidcOptionCustom}
 	selection, err := p.console.Select(ctx, input.ConsoleOptions{
-		Message: "How would you like to configure federated" +
-			" identity credential subjects?",
+		Message: "Select how to configure federated" +
+			" identity credential subjects:",
 		Options: options,
 	})
 	if err != nil {
@@ -867,12 +947,12 @@ func (p *GitHubCiProvider) configurePipeline(
 			p.console.StopSpinner(ctx, msg, input.GetStepResultFormat(procErr))
 		}
 		if procErr == nil {
+			hasSecrets := options.clientCredentials || len(options.secrets) > 0
 			p.console.MessageUxItem(ctx, &ux.MultilineMessage{
 				Lines: []string{
 					"",
-					"GitHub Action secrets are now configured. You can view GitHub action secrets that were " +
-						"created at this link:",
-					output.WithLinkFormat("https://github.com/%s/settings/secrets/actions", repoSlug),
+					"GitHub Actions secrets and variables are now configured. You can view them at this link:",
+					output.WithLinkFormat("%s", actionsSettingsUrl(repoSlug, hasSecrets)),
 					""},
 			})
 		}
@@ -1253,19 +1333,45 @@ func (p *GitHubCiProvider) configurePipeline(
 
 	return &workflow{
 		repoDetails: repoDetails,
+		file:        options.pipelineFile,
+		ghCli:       p.ghCli,
 	}, nil
+}
+
+// actionsSettingsUrl returns the GitHub Actions settings page for the repository. Secrets are only created for
+// client credentials auth or project secrets, so the variables page is the better landing page when there are none.
+func actionsSettingsUrl(repoSlug string, hasSecrets bool) string {
+	page := "variables"
+	if hasSecrets {
+		page = "secrets"
+	}
+	return fmt.Sprintf("https://github.com/%s/settings/%s/actions", repoSlug, page)
 }
 
 // workflow is the implementation for a CiPipeline for GitHub
 type workflow struct {
 	repoDetails *gitRepositoryDetails
+	ghCli       *github.Cli
+	// file is the name of the default workflow file (azure-dev.yml or azure-dev.yaml) in the repository, if any.
+	file string
 }
 
 func (w *workflow) name() string {
 	return "actions"
 }
-func (w *workflow) url() string {
-	return w.repoDetails.url + "/actions"
+
+func (w *workflow) url(ctx context.Context) string {
+	overview := w.repoDetails.url + "/actions"
+	if w.file == "" || !w.repoDetails.pushStatus {
+		return overview
+	}
+	// Pushing a nested project may leave the root workflow untracked.
+	path := fmt.Sprintf("/repos/%s/%s/actions/workflows/%s", w.repoDetails.owner, w.repoDetails.repoName, w.file)
+	if _, err := w.ghCli.ApiCall(ctx, github.GitHubHostName, path, github.ApiCallOptions{}); err != nil {
+		log.Printf("Could not confirm GitHub workflow %s; using the Actions overview: %v", w.file, err)
+		return overview
+	}
+	return overview + "/workflows/" + w.file
 }
 
 // ensureGitHubLogin ensures the user is logged into the GitHub CLI. If not, it prompt the user
@@ -1381,7 +1487,7 @@ func getRemoteUrlFromNewRepository(
 
 	for {
 		name, err := console.Prompt(ctx, input.ConsoleOptions{
-			Message:      "Enter the name for your new repository OR Hit enter to use this name:",
+			Message:      "Enter a new GitHub repository name:",
 			DefaultValue: currentDirectoryName,
 		})
 		if err != nil {

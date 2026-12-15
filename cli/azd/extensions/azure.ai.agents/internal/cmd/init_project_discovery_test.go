@@ -60,19 +60,18 @@ func initTestProjectError(t *testing.T, code codes.Code, message, reason string)
 
 func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 	for _, tt := range []struct {
-		name        string
-		projectFile bool
-		code        codes.Code
-		reason      string
-		scaffold    bool
+		name     string
+		code     codes.Code
+		reason   string
+		scaffold bool
 	}{
-		{name: "typed absent project", code: codes.Unknown, reason: "PROJECT_NOT_FOUND", scaffold: true},
-		{name: "typed read failure in an empty directory", code: codes.Unknown, reason: "PROJECT_READ_FAILED"},
-		{name: "legacy fresh project", code: codes.Unknown},
+		{name: "empty directory does not query the host", scaffold: true},
+		{name: "host not found with local manifest", code: codes.Unknown, reason: "PROJECT_NOT_FOUND"},
+		{name: "typed read failure", code: codes.Unknown, reason: "PROJECT_READ_FAILED"},
+		{name: "legacy unknown without reason", code: codes.Unknown},
 		{name: "not found without project reason", code: codes.NotFound},
 		{name: "unknown project reason", code: codes.Unknown, reason: "PROJECT_FUTURE_REASON"},
-		{name: "legacy unreadable parent manifest", projectFile: true, code: codes.Unknown},
-		{name: "unavailable on empty directory", code: codes.Unavailable},
+		{name: "unavailable", code: codes.Unavailable},
 		{name: "deadline", code: codes.DeadlineExceeded},
 		{name: "canceled", code: codes.Canceled},
 	} {
@@ -82,8 +81,8 @@ func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 			require.NoError(t, os.Mkdir(source, 0o700))
 			t.Chdir(source)
 			t.Setenv("AZD_EXEC_PROJECT_DIR", "")
-			if tt.projectFile {
-				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yml"), []byte("name: ["), 0o600))
+			if !tt.scaffold {
+				require.NoError(t, os.WriteFile(filepath.Join(source, "azure.yml"), []byte("name: ["), 0o600))
 			}
 			host := &initScopeHost{project: helpersProjectServer{
 				err: initTestProjectError(t, tt.code, "project discovery failed", tt.reason),
@@ -103,7 +102,7 @@ func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 				}
 			}
 			require.Equal(t, tt.scaffold, host.called("/Run"))
-			require.True(t, host.called(v1beta.ProjectService_Get_FullMethodName))
+			require.Equal(t, !tt.scaffold, host.called(v1beta.ProjectService_Get_FullMethodName))
 			require.False(t, host.called("/SetValue"))
 			require.NoFileExists(t, filepath.Join(source, "azure.yaml"))
 		})

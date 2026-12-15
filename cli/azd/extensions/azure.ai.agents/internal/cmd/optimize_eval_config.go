@@ -44,7 +44,7 @@ type optimizeEvalConfig struct {
 func validateOptimizeCommandFlags(cmd *cobra.Command, flags *optimizeFlags, args []string) error {
 	for _, name := range []string{
 		"config", "eval-config", "eval", "agent", "dataset", "eval-model",
-		"optimize-model", "endpoint", "project-endpoint",
+		"optimize-model", "goal", "endpoint", "project-endpoint",
 	} {
 		if cmd.Flags().Changed(name) {
 			value, err := cmd.Flags().GetString(name)
@@ -80,6 +80,36 @@ func validateOptimizeCommandFlags(cmd *cobra.Command, flags *optimizeFlags, args
 	}
 	if cmd.Flags().Changed("max-candidates") && flags.maxCandidates < 1 {
 		return fmt.Errorf("--max-candidates must be >= 1")
+	}
+	if cmd.Flags().Changed("goal") &&
+		flags.goal != optimize_api.GoalImproveQuality && flags.goal != optimize_api.GoalReduceCost {
+		return exterrors.Validation(exterrors.CodeInvalidParameter,
+			fmt.Sprintf("--goal must be %s or %s, got %q",
+				optimize_api.GoalImproveQuality, optimize_api.GoalReduceCost, flags.goal),
+			"use --goal improve_quality or --goal reduce_cost")
+	}
+	if cmd.Flags().Changed("target-model") {
+		// An explicit empty value such as --target-model "" parses to an empty slice.
+		if len(flags.targetModels) == 0 {
+			return exterrors.Validation(exterrors.CodeInvalidParameter,
+				"--target-model must not be empty", "supply a model deployment name or omit the flag")
+		}
+		for _, model := range flags.targetModels {
+			if strings.TrimSpace(model) == "" {
+				return exterrors.Validation(exterrors.CodeInvalidParameter,
+					"--target-model must not be empty", "supply a model deployment name or omit the flag")
+			}
+		}
+	}
+	if cmd.Flags().Changed("config") {
+		for _, name := range []string{"goal", "target-model"} {
+			if cmd.Flags().Changed(name) {
+				return exterrors.Validation(exterrors.CodeConflictingArguments,
+					fmt.Sprintf("--%s cannot be combined with --config", name),
+					"set optimization_configuration.goal and agent_optimization_space.model_search_space "+
+						"in the optimization request file")
+			}
+		}
 	}
 	if flags.pollInterval < 1 {
 		return fmt.Errorf("--poll-interval must be >= 1")

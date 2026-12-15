@@ -5,6 +5,7 @@ package azdo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -349,8 +350,68 @@ func QueueBuild(
 
 	_, err = client.QueueBuild(ctx, queueBuildArgs)
 	if err != nil {
-		return err
+		return withQueueValidationDetails(err)
 	}
 
 	return nil
+}
+
+// queueValidationMessages returns the messages of the "ValidationResults" custom property that Azure DevOps sends
+// with a rejected queue request. The top-level message only says there were validation errors; the reason (for
+// example a missing task) is in these messages.
+func queueValidationMessages(err error) []string {
+	var wrapped *azuredevops.WrappedError
+	if value, ok := errors.AsType[azuredevops.WrappedError](err); ok {
+		wrapped = &value
+	} else if ptr, ok := errors.AsType[*azuredevops.WrappedError](err); ok {
+		wrapped = ptr
+	}
+	if wrapped == nil || wrapped.CustomProperties == nil {
+		return nil
+	}
+
+	var results []any
+	for key, value := range *wrapped.CustomProperties {
+		if strings.EqualFold(key, "ValidationResults") {
+			results, _ = value.([]any)
+		}
+	}
+
+	var messages []string
+	for _, result := range results {
+		entry, ok := result.(map[string]any)
+		if !ok {
+			continue
+		}
+		message, _ := entry["message"].(string)
+		if message = strings.TrimSpace(message); message != "" {
+			messages = append(messages, message)
+		}
+	}
+	return messages
+}
+
+// IsQueueRejected reports whether Azure DevOps rejected the queue request and returned validation results for it.
+func IsQueueRejected(err error) bool {
+	return len(queueValidationMessages(err)) > 0
+}
+
+// IsMissingSetupAzdTask identifies the missing task in Azure DevOps validation results.
+func IsMissingSetupAzdTask(err error) bool {
+	for _, message := range queueValidationMessages(err) {
+		if strings.Contains(message, "A task is missing") && strings.Contains(message, "'setup-azd'") {
+			return true
+		}
+	}
+	return false
+}
+
+// withQueueValidationDetails appends the validation messages to a queue error, one per line. When the response has
+// no such details, err is returned unchanged.
+func withQueueValidationDetails(err error) error {
+	messages := queueValidationMessages(err)
+	if len(messages) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, strings.Join(messages, "\n"))
 }

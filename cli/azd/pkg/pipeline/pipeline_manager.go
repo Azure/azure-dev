@@ -56,6 +56,7 @@ const (
 	lookupKindEnvironmentVariable   servicePrincipalLookupKind = "environment-variable"
 	AzurePipelineClientIdEnvVarName string                     = "AZURE_PIPELINE_CLIENT_ID"
 	AzurePipelineMsiResourceId      string                     = "AZURE_PIPELINE_MSI_CLIENT_ID"
+	AzurePipelineAuthTypeEnvVarName string                     = "AZURE_PIPELINE_AUTH_TYPE"
 )
 
 var (
@@ -293,6 +294,12 @@ func (pm *PipelineManager) Configure(
 	usingMsi := msiResourceId != ""
 	subscriptionId := pm.env.GetSubscriptionId()
 
+	// A managed identity always uses federation, so it is the previous method when one is saved.
+	previousAuthType := pm.dotenvPipelineAuthType()
+	if usingMsi {
+		previousAuthType = AuthTypeFederated
+	}
+
 	// see if SP already exists - This step will not create the SP if it doesn't exist.
 	spConfig, err := servicePrincipal(
 		ctx, pm.env.Getenv(AzurePipelineClientIdEnvVarName), subscriptionId, pm.args, pm.entraIdService)
@@ -326,6 +333,8 @@ func (pm *PipelineManager) Configure(
 
 	// Service Principal or MSI are both handled by authConfiguration as a top layer abstraction.
 	var authConfig *authConfiguration
+	// authReminder tells the user how to update an existing pipeline definition after switching methods.
+	var authReminder string
 
 	// *************************** Create or update service principal ***************************
 	if !skipAuth && usingAppRegistration {
@@ -399,8 +408,10 @@ func (pm *PipelineManager) Configure(
 		}
 		pm.console.StopSpinner(ctx, displayMsg, input.GetStepResultFormat(err))
 
-		// Set in .env to be retrieved for any additional runs
+		// Set in .env to be retrieved for any additional runs. Saving the method now lets a rerun without
+		// --auth-type finish it if credential configuration fails.
 		pm.env.DotenvSet(AzurePipelineClientIdEnvVarName, servicePrincipal.AppId)
+		pm.env.DotenvSet(AzurePipelineAuthTypeEnvVarName, string(authType))
 		if err := pm.envManager.Save(ctx, pm.env); err != nil {
 			return result, fmt.Errorf("failed to save environment: %w", err)
 		}
@@ -429,7 +440,7 @@ func (pm *PipelineManager) Configure(
 				optionUseExisting,
 			}
 			selectedOption, err := pm.console.Select(ctx, input.ConsoleOptions{
-				Message:      "Do you want to create a new User Managed Identity (MSI) or use an existing one?",
+				Message:      "Create a new User Managed Identity (MSI) or use an existing one?",
 				Options:      options,
 				DefaultValue: optionCreate,
 			})
@@ -521,8 +532,10 @@ func (pm *PipelineManager) Configure(
 			return result, fmt.Errorf("failed to assign role to User Managed Identity (MSI): %w", err)
 		}
 
-		// Set in .env to be retrieved for any additional runs
+		// Set in .env to be retrieved for any additional runs. Clearing the saved method keeps a failed managed
+		// identity run from looking like an unfinished switch to client credentials.
 		pm.env.DotenvSet(AzurePipelineMsiResourceId, *msIdentity.ID)
+		pm.env.DotenvDelete(AzurePipelineAuthTypeEnvVarName)
 		if err := pm.envManager.Save(ctx, pm.env); err != nil {
 			return result, fmt.Errorf("failed to save environment: %w", err)
 		}
@@ -553,6 +566,7 @@ func (pm *PipelineManager) Configure(
 		if err != nil {
 			return result, fmt.Errorf("failed to get credential options: %w", err)
 		}
+		pm.configOptions.clientCredentials = credentialOptions.EnableClientCredentials
 
 		// Enable client credentials if requested
 		if credentialOptions.EnableClientCredentials {
@@ -639,6 +653,38 @@ func (pm *PipelineManager) Configure(
 		pm.console.StopSpinner(ctx, "", input.GetStepResultFormat(err))
 		if err != nil {
 			return result, err
+		}
+
+		// azd doesn't rewrite an existing pipeline definition. GitHub workflows need a different Azure login step.
+		// Templates default to OIDC, so configuring client credentials against an existing definition also shows
+		// guidance on fresh environments (except after the user confirms client credentials in the legacy GitHub
+		// prompt). Azure DevOps signs in through the service connection, but keepAzSessionActive only works with
+		// federation; legacy Azure DevOps pipelines that removed it manually get add-if-missing guidance when
+		// passing --auth-type federated.
+		// The reminder prints after the remaining setup steps so it isn't lost between spinner lines.
+		if pm.configOptions.pipelineFileExisted && previousAuthType != authType {
+			previousKnown := previousAuthType == AuthTypeFederated || previousAuthType == AuthTypeClientCredentials
+			switch {
+			case pm.ciProviderType == ciProviderGitHubActions &&
+				(previousAuthType != "" || authSelection.previousAuthUnknown ||
+					(authType == AuthTypeClientCredentials && !authSelection.answeredLegacyPrompt)):
+				authReminder, err = gitHubWorkflowAuthReminder(
+					authType,
+					usesTerraform(infra.Options),
+					!previousKnown,
+				)
+				if err != nil {
+					return result, fmt.Errorf("rendering workflow auth reminder: %w", err)
+				}
+			case pm.ciProviderType == ciProviderAzureDevOps && authType == AuthTypeClientCredentials:
+				authReminder = output.WithWarningFormat(azdoClientCredentialsReminder)
+			case pm.ciProviderType == ciProviderAzureDevOps && previousAuthType == AuthTypeClientCredentials:
+				authReminder = output.WithWarningFormat(azdoFederatedReminder)
+			case pm.ciProviderType == ciProviderAzureDevOps &&
+				authType == AuthTypeFederated &&
+				authSelection.previousAuthUnknown:
+				authReminder = output.WithWarningFormat(azdoFederatedUnknownReminder)
+			}
 		}
 	}
 
@@ -743,10 +789,16 @@ func (pm *PipelineManager) Configure(
 		return result, err
 	}
 
+	if authReminder != "" {
+		pm.console.Message(ctx, "")
+		pm.console.Message(ctx, authReminder)
+		pm.console.Message(ctx, "")
+	}
+
 	// The CI pipeline should be set-up and ready at this point.
 	// azd offers to push changes to the scm to start a new pipeline run
 	doPush, err := pm.console.Confirm(ctx, input.ConsoleOptions{
-		Message:      "Would you like to commit and push your local changes to start the configured CI pipeline?",
+		Message:      "Commit and push your local changes to start the pipeline?",
 		DefaultValue: true,
 	})
 	if err != nil {
@@ -796,7 +848,7 @@ func (pm *PipelineManager) Configure(
 
 	return &PipelineConfigResult{
 		RepositoryLink: gitRepoInfo.url,
-		PipelineLink:   ciPipeline.url(),
+		PipelineLink:   ciPipeline.url(ctx),
 	}, nil
 }
 
@@ -905,14 +957,14 @@ func (pm *PipelineManager) getGitRepoDetails(ctx context.Context) (*gitRepositor
 			// remove spinner and display warning
 			pm.console.StopSpinner(ctx, checkGitMessage, input.StepWarning)
 			pm.console.MessageUxItem(ctx, &ux.WarningMessage{
-				Description: "No GitHub repository detected.\n",
+				Description: "No Git repository detected.\n",
 				HidePrefix:  true,
 			})
 			warningCount++
 
 			// Offer the user a chance to init a new repository if one does not exist.
 			initRepo, err := pm.console.Confirm(ctx, input.ConsoleOptions{
-				Message:      "Do you want to initialize a new Git repository in this directory?",
+				Message:      "Initialize a new Git repository in this directory?",
 				DefaultValue: true,
 			})
 			if err != nil {
@@ -987,6 +1039,10 @@ func (pm *PipelineManager) pushGitRepo(ctx context.Context, gitRepoInfo *gitRepo
 			gitRepoInfo,
 			pm.args.PipelineRemoteName,
 			currentBranch); err != nil {
+			// A rejected push or a step after the push failed: pushing again cannot fix it.
+			if _, noRetry := errors.AsType[*noRetryError](err); noRetry {
+				return err
+			}
 			return retry.RetryableError(fmt.Errorf("pushing changes: %w", err))
 		}
 		return nil
@@ -1199,7 +1255,7 @@ func (pm *PipelineManager) promptForCiFiles(ctx context.Context, props projectPr
 
 	// Prompt the user for confirmation
 	confirm, err := pm.console.Confirm(ctx, input.ConsoleOptions{
-		Message:      "Would you like to add it now?",
+		Message:      "Add the default azure-dev.yml file?",
 		DefaultValue: true,
 	})
 	if err != nil {
@@ -1323,15 +1379,20 @@ func generatePipelineDefinition(path string, props projectProperties) error {
 	return nil
 }
 
-// hasPipelineFile checks if any pipeline files exist for the given provider in the specified repository root.
-func hasPipelineFile(provider ciProviderType, repoRoot string) bool {
+// defaultPipelineFile returns the name of the default pipeline file that exists for the given provider in the specified
+// repository root, or an empty string when there is none.
+func defaultPipelineFile(provider ciProviderType, repoRoot string) string {
 	for _, path := range pipelineProviderFiles[provider].Files {
-		fullPath := filepath.Join(repoRoot, path)
-		if osutil.FileExists(fullPath) {
-			return true
+		if osutil.FileExists(filepath.Join(repoRoot, path)) {
+			return filepath.Base(path)
 		}
 	}
-	return false
+	return ""
+}
+
+// hasPipelineFile checks if any pipeline files exist for the given provider in the specified repository root.
+func hasPipelineFile(provider ciProviderType, repoRoot string) bool {
+	return defaultPipelineFile(provider, repoRoot) != ""
 }
 
 func (pm *PipelineManager) determineProvider(ctx context.Context, repoRoot string) (ciProviderType, error) {
@@ -1470,6 +1531,7 @@ func (pm *PipelineManager) ensurePipelineDefinition(ctx context.Context, authTyp
 	}
 
 	// Check and prompt for missing CI/CD files
+	pm.configOptions.pipelineFileExisted = hasPipelineFile(pm.ciProviderType, repoRoot)
 	err = pm.checkAndPromptForProviderFiles(
 		ctx, projectProperties{
 			CiProvider:            pm.ciProviderType,
@@ -1490,6 +1552,7 @@ func (pm *PipelineManager) ensurePipelineDefinition(ctx context.Context, authTyp
 	pm.configOptions.projectSecrets = slices.Clone(pm.prjConfig.Pipeline.Secrets)
 	pm.configOptions.projectVariables = slices.Clone(pm.prjConfig.Pipeline.Variables)
 	pm.configOptions.provisioningProvider = &pm.infra.Options
+	pm.configOptions.pipelineFile = defaultPipelineFile(pm.ciProviderType, repoRoot)
 	return nil
 }
 
@@ -1498,6 +1561,12 @@ type pipelineAuthSelection struct {
 	usingAppRegistration bool
 	skipAuth             bool
 	authType             PipelineAuthType
+	// previousAuthUnknown is true when a previously configured environment has no valid saved auth method and the
+	// user passed --auth-type explicitly, skipping the legacy prompt.
+	previousAuthUnknown bool
+	// answeredLegacyPrompt is true when the user answered the one-time legacy prompt confirming the pipeline's
+	// current authentication method.
+	answeredLegacyPrompt bool
 }
 
 func (pm *PipelineManager) resolvePipelineAuth(
@@ -1521,11 +1590,69 @@ func (pm *PipelineManager) resolvePipelineAuth(
 		}
 	}
 
+	const (
+		optionMsi       = "Federated Managed Identity (MSI + OIDC) (Recommended)"
+		optionOidc      = "Federated Service Principal (SP + OIDC)"
+		optionClientSec = "Client Credentials (SP + Secret)"
+		optionSkip      = "Skip authentication setup"
+
+		detailOidc      = "Uses a Microsoft Entra app registration."
+		detailClientSec = "A fallback for pipelines that can't use OIDC. Stores an expiring client secret."
+	)
+
+	savedClientId, _ := pm.env.LookupDotenv(AzurePipelineClientIdEnvVarName)
+	savedAuth := pm.dotenvPipelineAuthType()
+	savedAuthValid := savedAuth == AuthTypeFederated || savedAuth == AuthTypeClientCredentials
+
 	if usingMsi || usingAppRegistration {
+		previousAuthUnknown := false
+		answeredLegacyPrompt := false
+		if usingAppRegistration && authType == "" {
+			saved, err := pm.savedPipelineAuthType()
+			if err != nil {
+				return pipelineAuthSelection{}, err
+			}
+			authType = saved
+		} else if usingAppRegistration && savedClientId != "" && !savedAuthValid {
+			previousAuthUnknown = true
+		}
+
+		// Environments configured before the method was saved don't record it, so ask once instead of silently
+		// switching the pipeline to federation. A saved client ID shows azd configured a pipeline before; a new
+		// pipeline that reuses an existing service principal defaults to federation without asking.
+		if usingAppRegistration && authType == "" && savedClientId != "" {
+			help := "If you're not sure, check the Azure login step in .github/workflows/azure-dev.yml. " +
+				"`--federated-credential-provider` means federated, and `AZURE_CREDENTIALS` means client credentials."
+			if pm.ciProviderType == ciProviderAzureDevOps {
+				help = "If you're not sure, check Project settings > Service connections > azconnection. " +
+					"\"Workload identity federation\" means federated, and " +
+					"\"Service principal (secret)\" means client credentials."
+			}
+			options := []string{optionOidc, optionClientSec}
+			selected, err := pm.console.Select(ctx, input.ConsoleOptions{
+				Message:                "Which authentication method does this pipeline currently use?",
+				Options:                options,
+				OptionDetails:          []string{detailOidc, detailClientSec},
+				ShowOptionDetailsBelow: true,
+				DefaultValue:           optionOidc,
+				Help:                   help,
+			})
+			if err != nil {
+				return pipelineAuthSelection{}, fmt.Errorf("prompting for authentication type: %w", err)
+			}
+			authType = AuthTypeFederated
+			if options[selected] == optionClientSec {
+				authType = AuthTypeClientCredentials
+			}
+			answeredLegacyPrompt = true
+		}
+
 		return pipelineAuthSelection{
 			usingMsi:             usingMsi,
 			usingAppRegistration: usingAppRegistration,
 			authType:             authType,
+			previousAuthUnknown:  previousAuthUnknown,
+			answeredLegacyPrompt: answeredLegacyPrompt,
 		}, nil
 	}
 
@@ -1533,31 +1660,22 @@ func (pm *PipelineManager) resolvePipelineAuth(
 		return pipelineAuthSelection{
 			usingAppRegistration: true,
 			authType:             AuthTypeClientCredentials,
+			previousAuthUnknown:  savedClientId != "" && !savedAuthValid,
 		}, nil
 	}
 
 	log.Printf("Authentication mode has not been set. Prompt user if they want to set it up now.")
-	const (
-		optionMsi       = "Federated Managed Identity (MSI + OIDC) (Recommended)"
-		optionOidc      = "Federated Service Principal (SP + OIDC)"
-		optionClientSec = "Client Credentials (SP + Secret)"
-		optionSkip      = "Skip authentication setup"
-	)
-
 	options := []string{
 		optionMsi,
 		optionOidc,
 	}
 	optionDetails := []string{
-		"Creates or reuses a user-assigned managed identity. No client secret to store.",
-		"Uses a Microsoft Entra app registration. No client secret to store.",
+		"Creates or reuses a user-assigned managed identity.",
+		detailOidc,
 	}
 	if authType != AuthTypeFederated {
 		options = append(options, optionClientSec)
-		optionDetails = append(
-			optionDetails,
-			"A fallback for pipelines that can't use OIDC. Stores an expiring client secret.",
-		)
+		optionDetails = append(optionDetails, detailClientSec)
 	}
 	options = append(options, optionSkip)
 	optionDetails = append(
@@ -1599,6 +1717,31 @@ func (pm *PipelineManager) resolvePipelineAuth(
 		}, nil
 	default:
 		return pipelineAuthSelection{}, fmt.Errorf("unexpected authentication option: %s", options[selectedOption])
+	}
+}
+
+// dotenvPipelineAuthType returns the auth method saved in the selected environment's .env, ignoring process values.
+func (pm *PipelineManager) dotenvPipelineAuthType() PipelineAuthType {
+	saved, _ := pm.env.LookupDotenv(AzurePipelineAuthTypeEnvVarName)
+	return PipelineAuthType(strings.TrimSpace(saved))
+}
+
+// savedPipelineAuthType returns the auth method saved by a previous run, or an empty value when none was saved.
+func (pm *PipelineManager) savedPipelineAuthType() (PipelineAuthType, error) {
+	saved := pm.dotenvPipelineAuthType()
+	switch saved {
+	case "", AuthTypeFederated, AuthTypeClientCredentials:
+		return saved, nil
+	default:
+		return "", &errorhandler.ErrorWithSuggestion{
+			Err:     fmt.Errorf("invalid %s value %q", AzurePipelineAuthTypeEnvVarName, saved),
+			Message: "The pipeline authentication method saved in this environment isn't valid.",
+			Suggestion: fmt.Sprintf(
+				"Rerun `azd pipeline config` with `--auth-type %s` or `--auth-type %s`.",
+				AuthTypeFederated,
+				AuthTypeClientCredentials,
+			),
+		}
 	}
 }
 

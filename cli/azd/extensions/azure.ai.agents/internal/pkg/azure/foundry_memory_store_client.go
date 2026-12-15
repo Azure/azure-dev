@@ -20,6 +20,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming"
 	"github.com/azure/azure-dev/cli/azd/pkg/azsdk"
 
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/recordproxy"
 	"azureaiagent/internal/pkg/useragent"
 )
@@ -46,12 +47,16 @@ func NewFoundryMemoryStoreClient(
 	clientOptions := &policy.ClientOptions{
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{azsdk.MsCorrelationIdHeader, "X-Request-Id"},
-			IncludeBody:    true,
+			// Omit bodies that may contain user profile details.
+			IncludeBody: false,
 		},
 		PerCallPolicies: []policy.Policy{
 			runtime.NewBearerTokenPolicy(cred, []string{"https://ai.azure.com/.default"}, nil),
 			azsdk.NewMsCorrelationPolicy(),
 			azsdk.NewUserAgentPolicy(useragent.Default()),
+		},
+		PerRetryPolicies: []policy.Policy{
+			exterrors.NewResponseReadClassificationPolicy(),
 		},
 	}
 	if recordproxy.Transport != nil {
@@ -145,7 +150,7 @@ func (c *FoundryMemoryStoreClient) CreateMemoryStore(
 
 	resp, err := c.pipeline.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("HTTP request failed: %w", err)
+		return nil, exterrors.WrapPipelineError(resp, err, "HTTP request failed")
 	}
 	defer resp.Body.Close()
 
@@ -155,12 +160,12 @@ func (c *FoundryMemoryStoreClient) CreateMemoryStore(
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		return nil, exterrors.WrapResponseRead(err, "failed to read response body")
 	}
 
 	var result MemoryStoreObject
 	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to parse response: %w", err)
+		return nil, exterrors.WrapResponseParse(err, "failed to parse response")
 	}
 
 	return &result, nil
@@ -184,7 +189,7 @@ func (c *FoundryMemoryStoreClient) GetMemoryStore(
 
 	resp, err := c.pipeline.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("HTTP request failed: %w", err)
+		return nil, exterrors.WrapPipelineError(resp, err, "HTTP request failed")
 	}
 	defer resp.Body.Close()
 
@@ -194,12 +199,12 @@ func (c *FoundryMemoryStoreClient) GetMemoryStore(
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		return nil, exterrors.WrapResponseRead(err, "failed to read response body")
 	}
 
 	var result MemoryStoreObject
 	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to parse response: %w", err)
+		return nil, exterrors.WrapResponseParse(err, "failed to parse response")
 	}
 
 	return &result, nil

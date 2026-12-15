@@ -31,6 +31,8 @@ var ValidCapabilities = []CapabilityType{
 	FrameworkServiceProviderCapability,
 	MetadataCapability,
 	ProvisioningProviderCapability,
+	InfraGenerationProviderCapability,
+	AddProviderCapability,
 	ValidationProviderCapability,
 }
 

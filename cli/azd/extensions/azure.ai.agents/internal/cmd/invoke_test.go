@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1084,7 +1085,7 @@ func TestResolveProtocolRejectsLegacyMetadataBeforeLocalFallback(t *testing.T) {
 		t.Errorf("error = %q, want legacy metadata guidance", err)
 	}
 	suggestion := azdext.WrapError(err).GetSuggestion()
-	if !strings.Contains(suggestion, `azd deploy "target-agent"`) ||
+	if !strings.Contains(suggestion, "azd deploy target-agent") ||
 		!strings.Contains(suggestion, "--protocol") {
 		t.Errorf("suggestion = %q, want redeploy and protocol guidance", suggestion)
 	}
@@ -2069,7 +2070,7 @@ func TestResolveDeployedProtocolRequiresRefreshForLegacyMetadata(t *testing.T) {
 		t.Errorf("error = %q, want legacy metadata guidance", err)
 	}
 	suggestion := azdext.WrapError(err).GetSuggestion()
-	if !strings.Contains(suggestion, `azd deploy "agent-service"`) ||
+	if !strings.Contains(suggestion, "azd deploy agent-service") ||
 		!strings.Contains(suggestion, "--protocol") {
 		t.Errorf("suggestion = %q, want redeploy and explicit protocol guidance", suggestion)
 	}
@@ -2095,9 +2096,59 @@ func TestResolveDeployedProtocolRequiresCompletedMetadata(t *testing.T) {
 	}
 	suggestion := azdext.WrapError(err).GetSuggestion()
 	if !strings.Contains(suggestion, "wait for the deployment") ||
-		!strings.Contains(suggestion, `azd deploy "agent-service"`) ||
+		!strings.Contains(suggestion, "azd deploy agent-service") ||
 		!strings.Contains(suggestion, "--protocol") {
 		t.Errorf("suggestion = %q, want retry, redeploy, and explicit protocol guidance", suggestion)
+	}
+}
+
+func TestResolveDeployedProtocolDeployHintShellRoundTrip(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available on PATH")
+	}
+
+	serviceName := `bob's $(printf INJECTED) "agent"`
+	for _, tc := range []struct {
+		name string
+		rc   *remoteContext
+	}{
+		{
+			name: "incomplete metadata",
+			rc:   &remoteContext{serviceName: serviceName, deployedProtocolMetadataIncomplete: true},
+		},
+		{
+			name: "stale metadata",
+			rc:   &remoteContext{serviceName: serviceName, deployedProtocolMetadataStale: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			action := &InvokeAction{flags: &invokeFlags{}}
+			_, err := action.resolveDeployedProtocol(t.Context(), tc.rc)
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			suggestion := azdext.WrapError(err).GetSuggestion()
+			_, afterRun, found := strings.Cut(suggestion, "run `")
+			if !found {
+				t.Fatalf("expected backtick-wrapped deploy command in suggestion: %q", suggestion)
+			}
+			cmd, _, found := strings.Cut(afterRun, "` (POSIX shell) to refresh protocol metadata")
+			if !found {
+				t.Fatalf("expected deploy command suffix in suggestion: %q", suggestion)
+			}
+			script := `azd() { printf '%s\n' "$@"; }; ` + cmd
+			// #nosec G204 -- test invokes system sh to verify deploy hint parses literally.
+			out, execErr := exec.CommandContext(t.Context(), "sh", "-c", script).Output()
+			if execErr != nil {
+				t.Fatalf("sh -c failed: %v", execErr)
+			}
+			lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+			if len(lines) != 2 || lines[0] != "deploy" || lines[1] != serviceName {
+				t.Fatalf("parsed args = %q, want [deploy %q]", lines, serviceName)
+			}
+		})
 	}
 }
 

@@ -154,6 +154,30 @@ endpoint URL.
 
 ---
 
+## `pkg/ioc.NestedContainer`
+
+| Lock                      | Protects                    | Acquired by                                                                         |
+|---------------------------|-----------------------------|-------------------------------------------------------------------------------------|
+| `bindingsMu sync.RWMutex` | `inner` and `scopedBindings` | Registration takes a write lock. Resolution and scope creation take read snapshots. |
+
+**Contract**: Registration and resolution can run concurrently, for example
+extension gRPC services registering providers while another extension's request
+resolves services. Registration publishes a modified copy of the bindings, so a
+resolve never reads a map that is being written.
+
+> [!WARNING]
+> **A resolver must never register a new dependency into the container.** Finish
+> registering before you resolve. The registration isn't visible to the resolution
+> that's already running, because each `Resolve`, `Invoke`, or `Fill` call uses one
+> snapshot of the bindings. The write lock is never held while a resolver runs.
+
+**Issues**:
+
+- Problem: concurrent first resolution of the same singleton (including a scoped binding within one scope) races on the binding's instance cache.
+  - Workaround: Resolve shared instances before starting concurrent work.
+
+---
+
 ## `pkg/environment.Environment`
 
 | Lock                     | Protects                                          | Acquired by                                                                |

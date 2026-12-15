@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azure/azure-dev/cli/azd/pkg/ux/internal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,11 +82,24 @@ func TestSelect_Render_initial(t *testing.T) {
 	err := s.Render(printer)
 	require.NoError(t, err)
 
-	output := buf.String()
+	output := specialTextRegex.ReplaceAllString(buf.String(), "")
 	assert.Contains(t, output, "Choose")
-	assert.Contains(t, output, "Alpha")
-	assert.Contains(t, output, "Bravo")
-	assert.Contains(t, output, "Charlie")
+	assert.Contains(t, output, "  > Alpha\n    Bravo\n    Charlie\n")
+}
+
+type fixedSizeSelectPrinter struct {
+	Printer
+	height int
+}
+
+func (p fixedSizeSelectPrinter) refreshTerminalSize() int {
+	return p.height
+}
+
+func newFixedSizeSelectPrinter(w io.Writer, width, height int) fixedSizeSelectPrinter {
+	p := &printer{Cursor: internal.NewCursor(w), writer: w, size: newCanvasSize()}
+	p.consoleWidth.Store(int64(width))
+	return fixedSizeSelectPrinter{Printer: p, height: height}
 }
 
 func TestSelect_Render_choiceDetails(t *testing.T) {
@@ -101,17 +115,17 @@ func TestSelect_Render_choiceDetails(t *testing.T) {
 			},
 		})
 
-		require.NoError(t, s.Render(NewPrinter(&buf)))
+		require.NoError(t, s.Render(newFixedSizeSelectPrinter(&buf, 80, 24)))
 		rendered := specialTextRegex.ReplaceAllString(buf.String(), "")
 		assert.Contains(
 			t,
 			rendered,
-			"  > Alpha\n      First choice\n    Bravo\n      Second choice\n    Charlie\n",
+			"  > Alpha\n      First choice\n\n    Bravo\n      Second choice\n\n    Charlie\n",
 		)
 
 		s.complete = true
 		buf.Reset()
-		require.NoError(t, s.Render(NewPrinter(&buf)))
+		require.NoError(t, s.Render(newFixedSizeSelectPrinter(&buf, 80, 24)))
 		assert.NotContains(t, buf.String(), "First choice")
 		assert.NotContains(t, buf.String(), "Second choice")
 	})
@@ -129,14 +143,137 @@ func TestSelect_Render_choiceDetails(t *testing.T) {
 			},
 		})
 
-		require.NoError(t, s.Render(NewPrinter(&buf)))
+		require.NoError(t, s.Render(newFixedSizeSelectPrinter(&buf, 80, 24)))
 		rendered := specialTextRegex.ReplaceAllString(buf.String(), "")
 		assert.Contains(
 			t,
 			rendered,
-			"  > 1. Alpha\n         First choice\n    2. Bravo\n         Second choice\n    3. Charlie\n",
+			"  > 1. Alpha\n         First choice\n\n    2. Bravo\n         Second choice\n\n    3. Charlie\n",
 		)
 	})
+
+	t.Run("last visible hint before ellipsis", func(t *testing.T) {
+		var buf bytes.Buffer
+		s := NewSelect(&SelectOptions{
+			Writer:       &buf,
+			Message:      "Choose",
+			DisplayCount: 2,
+			Choices: []*SelectChoice{
+				{Value: "a", Label: "Alpha", Detail: "First choice"},
+				{Value: "b", Label: "Bravo", Detail: "Second choice"},
+				{Value: "c", Label: "Charlie", Detail: "Third choice"},
+			},
+		})
+		require.NoError(t, s.Render(newFixedSizeSelectPrinter(&buf, 80, 24)))
+		rendered := specialTextRegex.ReplaceAllString(buf.String(), "")
+		assert.Contains(t, rendered, "First choice\n\n    Bravo\n      Second choice\n    ...\n")
+		assert.NotContains(t, rendered, "Third choice")
+	})
+}
+
+func TestSelect_Render_hintedChoicesFitTerminal(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		height    int
+		selected  int
+		active    string
+		hidden    string
+		ellipses  bool
+		separated bool
+	}{
+		{name: "RoomForSeparators", height: 24, active: "Alpha", separated: true},
+		{name: "CompactAllChoices", height: 20, active: "Alpha"},
+		{name: "FirstPage", height: 16, active: "Alpha", hidden: "Charlie", ellipses: true},
+		{name: "LastPage", height: 16, selected: 3, active: "Delta", hidden: "Bravo", ellipses: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const width = 80
+			var buf bytes.Buffer
+			hint := strings.Repeat("Long hint ", 9) + "end."
+			s := NewSelect(&SelectOptions{
+				Writer:        &buf,
+				Message:       strings.Repeat("Choose ", 12) + "a method",
+				SelectedIndex: new(tt.selected),
+				Choices: []*SelectChoice{
+					{Value: "a", Label: "Alpha", Detail: hint},
+					{Value: "b", Label: "Bravo", Detail: hint},
+					{Value: "c", Label: "Charlie", Detail: hint},
+					{Value: "d", Label: "Delta", Detail: "Short hint"},
+				},
+			})
+			printer := newFixedSizeSelectPrinter(&buf, width, tt.height)
+			require.NoError(t, s.Render(printer))
+			rendered := specialTextRegex.ReplaceAllString(buf.String(), "")
+			assert.Contains(t, rendered, "  > "+tt.active+"\n")
+			assert.Equal(t, tt.separated, strings.Contains(rendered, hint+"\n\n    "))
+			assert.Equal(t, tt.ellipses, strings.Contains(rendered, "    ...\n"))
+			if tt.hidden != "" {
+				assert.NotContains(t, rendered, tt.hidden)
+			} else {
+				assert.Contains(t, rendered, "    Delta\n")
+			}
+			assert.LessOrEqual(t, printer.Size().Rows, tt.height)
+		})
+	}
+}
+
+func TestSelect_Render_hintedLayoutStaysStableAcrossSelections(t *testing.T) {
+	const width = 80
+	longDetail := "Detail: " + strings.Repeat("text ", 16) + "end."
+	for _, tt := range []struct {
+		name        string
+		message     string
+		height      int
+		choices     []*SelectChoice
+		count       int
+		wantVisible int
+	}{
+		{
+			name:    "WrappedQuestion",
+			message: strings.Repeat("Choose ", 9) + "a method",
+			height:  21,
+			choices: []*SelectChoice{
+				{Label: "Managed identity", Detail: longDetail},
+				{Label: "Service principal", Detail: longDetail},
+				{Label: "Client credentials", Detail: "Detail: Uses a secret."},
+				{Label: "Skip", Detail: "Detail: Skip setup."},
+			},
+			count:       4,
+			wantVisible: 4,
+		},
+		{
+			name:    "ScrollMarkers",
+			message: "Choose",
+			height:  15,
+			choices: []*SelectChoice{
+				{Label: "Alpha", Detail: "Detail: A"},
+				{Label: "Bravo", Detail: "Detail: B"},
+				{Label: "Charlie", Detail: "Detail: C"},
+				{Label: "Delta", Detail: "Detail: D"},
+				{Label: "Echo", Detail: "Detail: E"},
+			},
+			count:       3,
+			wantVisible: 2,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewSelect(&SelectOptions{Message: tt.message, Choices: tt.choices, DisplayCount: tt.count})
+			for i, choice := range s.choices {
+				s.currentIndex = new(i)
+				s.selectedChoice = choice
+				var buf bytes.Buffer
+				printer := newFixedSizeSelectPrinter(&buf, width, tt.height)
+				require.NoError(t, s.Render(printer))
+				rendered := specialTextRegex.ReplaceAllString(buf.String(), "")
+				_, list, found := strings.Cut(rendered, "  Filter: Type to filter list\n\n")
+				require.True(t, found, rendered)
+				assert.Contains(t, list, "  > "+choice.Label+"\n")
+				assert.Equal(t, tt.wantVisible, strings.Count(list, "\n      Detail:"), list)
+				assert.NotContains(t, list, "\n\n    ", "should not add gaps to the compact choice window")
+				assert.LessOrEqual(t, printer.Size().Rows, tt.height)
+			}
+		})
+	}
 }
 
 func TestSelect_Render_initial_withoutFilteringSeparatesPromptAndChoices(t *testing.T) {
@@ -304,10 +441,7 @@ func TestSelect_WithCanvas(t *testing.T) {
 	assert.Equal(t, s, result)
 }
 
-func TestSelect_renderValidation_no_matches(t *testing.T) {
-	var buf bytes.Buffer
-	printer := NewPrinter(&buf)
-
+func TestSelect_validationText_no_matches(t *testing.T) {
 	s := NewSelect(&SelectOptions{
 		Writer:  io.Discard,
 		Message: "Choose",
@@ -317,9 +451,8 @@ func TestSelect_renderValidation_no_matches(t *testing.T) {
 	})
 	s.filteredChoices = []*indexedSelectChoice{}
 
-	s.renderValidation(printer)
+	assert.Contains(t, s.validationText(), "No options found")
 	assert.True(t, s.hasValidationError)
-	assert.Contains(t, s.validationMessage, "No options found")
 }
 
 // --- MultiSelect tests ---

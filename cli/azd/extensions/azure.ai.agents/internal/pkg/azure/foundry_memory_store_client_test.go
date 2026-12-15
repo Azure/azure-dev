@@ -12,6 +12,7 @@ import (
 
 	"azureaiagent/internal/pkg/recordproxy"
 
+	azcorelog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -213,4 +214,54 @@ func TestNewFoundryMemoryStoreClientUsesRecordProxyTransport(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ms-proxy", store.Id)
 	require.Equal(t, "/api/projects/proj/memory_stores/store", capturedPath)
+}
+
+func TestNewFoundryMemoryStoreClientOmitsBodyFromSDKLogs(t *testing.T) {
+	original := recordproxy.Transport
+	recordproxy.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusCreated,
+			Status:     "201 Created",
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(
+				`{"id":"ms-log","name":"store","description":"resp-secret-detail"}`,
+			)),
+			Request: req,
+		}, nil
+	})
+	t.Cleanup(func() { recordproxy.Transport = original })
+
+	var logs []string
+	azcorelog.SetEvents(azcorelog.EventRequest, azcorelog.EventResponse)
+	azcorelog.SetListener(func(_ azcorelog.Event, msg string) {
+		logs = append(logs, msg)
+	})
+	t.Cleanup(func() {
+		azcorelog.SetListener(nil)
+		azcorelog.SetEvents()
+	})
+
+	client := NewFoundryMemoryStoreClient(
+		"https://account.services.ai.azure.com/api/projects/proj",
+		toolboxTestCredential{},
+	)
+	_, err := client.CreateMemoryStore(t.Context(), &CreateMemoryStoreRequest{
+		Name:        "store",
+		Description: "req-secret-detail",
+		Definition: MemoryStoreDefinition{
+			Kind:           MemoryStoreKindDefault,
+			ChatModel:      "gpt-5.2",
+			EmbeddingModel: "text-embedding-3-small",
+			Options: &MemoryStoreOptions{
+				UserProfileDetails: "private-profile-instruction",
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, logs)
+
+	joined := strings.Join(logs, "\n")
+	require.NotContains(t, joined, "req-secret-detail")
+	require.NotContains(t, joined, "private-profile-instruction")
+	require.NotContains(t, joined, "resp-secret-detail")
 }

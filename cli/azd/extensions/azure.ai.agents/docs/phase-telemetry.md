@@ -32,7 +32,7 @@ be summed with, the projects command's phase and internal timings.
 
 Both events use the existing `ext.usage` channel, with `extension.event` equal to
 `agent.phase.completed` or `agent.phase.step`. The host supplies extension ID,
-extension version, and trace correlation. All new properties are string encoded,
+extension version, and trace correlation. Phase timing properties are string encoded,
 un-hashed `SystemMetadata` / `PerformanceAndHealth`, with endpoint `N/A`.
 They are not native measurements.
 
@@ -50,6 +50,12 @@ They are not native measurements.
 | `ext.agent.phase.step.sequence` | Step | Start order within one attempt, beginning at 1. |
 | `ext.agent.phase.step.start_offset_ms` | Step | Monotonic offset from the phase start. |
 | `ext.agent.phase.step.duration_ms` | Step | Inclusive business-step elapsed milliseconds, with three decimals. |
+| `ext.agent.memory.snapshot` | Completed, optional | Fixed `true` marker only after resolving a hosted `deploy` / `provider` definition with snapshots explicitly enabled. All other events omit it. `SystemMetadata` / `FeatureInsight`, endpoint `N/A`, un-hashed, not a native measurement. |
+
+Use the existing outcome, duration and attempt ID on the same completion as
+the snapshot marker. This measures observed deployment attempts, not unique
+users or snapshot capture and restore. Early failures before resolving a hosted
+definition omit the field; a missing marker does not mean snapshots were disabled.
 
 There are no started events, lifecycle pre/post matching, entity hashes, parent
 attempt matching across processes, step outcomes/categories, retry/429 counters,

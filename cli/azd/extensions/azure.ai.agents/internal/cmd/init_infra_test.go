@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,9 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"azure.ai.projects/synthesis"
@@ -29,6 +30,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // validFoundryAzureYAML returns an azure.yaml payload exercising the
@@ -56,6 +59,84 @@ services:
         docker:
           path: src/my-agent
 `
+
+type missingEjectEnvironmentServer struct {
+	azdext.UnimplementedEnvironmentServiceServer
+	err          error
+	currentCalls atomic.Int32
+	getCalls     atomic.Int32
+}
+
+func (s *missingEjectEnvironmentServer) GetCurrent(
+	context.Context, *azdext.EmptyRequest,
+) (*azdext.EnvironmentResponse, error) {
+	s.currentCalls.Add(1)
+	return nil, s.err
+}
+
+func (s *missingEjectEnvironmentServer) Get(
+	context.Context, *azdext.GetEnvironmentRequest,
+) (*azdext.EnvironmentResponse, error) {
+	s.getCalls.Add(1)
+	return nil, s.err
+}
+
+func TestStandaloneInfraEjectWithoutDefaultEnvironment(t *testing.T) {
+	for _, provider := range []string{"bicep", "terraform"} {
+		for _, manifestName := range []string{"azure.yaml", "azure.yml"} {
+			for _, test := range []struct {
+				name, selected string
+				err            error
+				wantSuccess    bool
+			}{
+				{"missing default", "", status.Error(codes.Unknown, "default environment not found"), true},
+				{"missing explicit", "dev", status.Error(codes.Unknown, "default environment not found"), false},
+				{"other unknown", "", status.Error(codes.Unknown, "environment unavailable"), false},
+				{"different status", "", status.Error(codes.PermissionDenied, "default environment not found"), false},
+			} {
+				t.Run(provider+"/"+manifestName+"/"+test.name, func(t *testing.T) {
+					clearPreviewProcess(t)
+					t.Setenv("AZD_EXEC_PROJECT_DIR", "")
+					t.Setenv("AZD_ENVIRONMENT", test.selected)
+					root := t.TempDir()
+					t.Chdir(root)
+					manifest := []byte("name: test\nservices:\n  ai-project:\n    host: azure.ai.project\n")
+					path := filepath.Join(root, manifestName)
+					require.NoError(t, os.WriteFile(path, manifest, 0o600))
+					env := &missingEjectEnvironmentServer{err: test.err}
+					t.Setenv("AZD_SERVER", newTestAzdServer(t, env, nil))
+					_, err := executeRoot(t, "init", "--infra="+provider, "--no-prompt")
+					if test.selected == "" {
+						require.EqualValues(t, 1, env.currentCalls.Load())
+						require.Zero(t, env.getCalls.Load())
+					} else {
+						require.Zero(t, env.currentCalls.Load())
+						require.EqualValues(t, 1, env.getCalls.Load())
+					}
+					require.NoDirExists(t, filepath.Join(root, ".azure"))
+					if !test.wantSuccess {
+						require.ErrorContains(t, err, "read active azd environment for infrastructure eject")
+						require.Equal(t, status.Code(test.err), status.Code(err))
+						after, readErr := os.ReadFile(path)
+						require.NoError(t, readErr)
+						require.Equal(t, manifest, after)
+						require.NoDirExists(t, filepath.Join(root, "infra"))
+						return
+					}
+					require.NoError(t, err)
+					file := "main.bicep"
+					if provider == "terraform" {
+						file = "main.tf"
+					}
+					require.FileExists(t, filepath.Join(root, "infra", file))
+					if manifestName == "azure.yml" {
+						require.NoFileExists(t, filepath.Join(root, "azure.yaml"))
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestEjectInfra_RefusesWhenAzureYamlMissing(t *testing.T) {
 	t.Parallel()
@@ -2877,7 +2958,7 @@ func TestParseInfraProvider(t *testing.T) {
 	}
 }
 
-func TestEjectInfraAfterInit_ResolvesParentProject(t *testing.T) {
+func TestEjectInfraAfterInit_IgnoresParentProject(t *testing.T) {
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
 	projectRoot := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "azure.yaml"), []byte(`name: test
@@ -2893,7 +2974,7 @@ services:
 		require.NoError(t, ejectInfraAfterInit(t.Context(), "bicep"))
 	})
 
-	assert.FileExists(t, filepath.Join(projectRoot, "infra", "main.bicep"))
+	assert.NoDirExists(t, filepath.Join(projectRoot, "infra"))
 	assert.NoDirExists(t, filepath.Join(nestedDir, "infra"))
 }
 
@@ -3065,9 +3146,9 @@ func TestEjectInfraAfterInit_RegistryDefaultGroupWithoutDotenvName(t *testing.T)
 	}
 }
 
-func TestInitInfra_StandaloneEjectResolvesParentProject(t *testing.T) {
+func TestInitInfra_NoPromptIgnoresParentProject(t *testing.T) {
 	t.Setenv("AZD_EXEC_PROJECT_DIR", "")
-	projectRoot := t.TempDir()
+	projectRoot := resolvedTempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "azure.yaml"), []byte(`name: test
 services:
   ai-project:
@@ -3084,7 +3165,7 @@ services:
 		&testWorkflowServiceServer{},
 	))
 
-	cmd := newInitCommand(&azdext.ExtensionContext{})
+	cmd := newInitCommand(&azdext.ExtensionContext{NoPrompt: true})
 	cmd.SetArgs([]string{"--infra"})
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
@@ -3094,8 +3175,11 @@ services:
 		execErr = cmd.Execute()
 	})
 
-	require.NoError(t, execErr)
-	assert.FileExists(t, filepath.Join(projectRoot, "infra", "main.bicep"))
+	local, ok := errors.AsType[*azdext.LocalError](execErr)
+	require.True(t, ok)
+	require.Contains(t, local.Message, "cannot initialize in a subdirectory")
+	require.Contains(t, local.Suggestion, fmt.Sprintf("%q", projectRoot))
+	assert.NoDirExists(t, filepath.Join(projectRoot, "infra"))
 	assert.NoDirExists(t, filepath.Join(nestedDir, "infra"))
 }
 
@@ -3290,285 +3374,6 @@ services:
 			err = ejectInfra(dir, "bicep")
 			require.Error(t, err)
 			assert.NoDirExists(t, filepath.Join(dir, "infra"))
-		})
-	}
-}
-
-func TestEnsureInfraDirAbsent(t *testing.T) {
-	t.Parallel()
-
-	t.Run("absent", func(t *testing.T) {
-		t.Parallel()
-		assert.NoError(t, ensureInfraDirAbsent(t.TempDir()))
-	})
-
-	t.Run("directory present", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, "infra"), 0o750))
-
-		err := ensureInfraDirAbsent(dir)
-		require.Error(t, err)
-		localErr, ok := errors.AsType[*azdext.LocalError](err)
-		require.True(t, ok, "expected *azdext.LocalError, got %T", err)
-		assert.Equal(t, exterrors.CodeInfraEjectExists, localErr.Code)
-	})
-
-	t.Run("file present", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		mustWriteFile(t, filepath.Join(dir, "infra"), "not a dir")
-
-		err := ensureInfraDirAbsent(dir)
-		require.Error(t, err)
-		localErr, ok := errors.AsType[*azdext.LocalError](err)
-		require.True(t, ok, "expected *azdext.LocalError, got %T", err)
-		assert.Equal(t, exterrors.CodeInfraEjectExists, localErr.Code)
-	})
-
-	t.Run("dangling symlink present", func(t *testing.T) {
-		t.Parallel()
-		if runtime.GOOS == "windows" {
-			t.Skip("creating symlinks requires elevated privileges on some Windows hosts")
-		}
-
-		dir := t.TempDir()
-		require.NoError(t, os.Symlink("missing-target", filepath.Join(dir, "infra")))
-
-		err := ensureInfraDirAbsent(dir)
-		require.Error(t, err)
-		localErr, ok := errors.AsType[*azdext.LocalError](err)
-		require.True(t, ok, "expected *azdext.LocalError, got %T", err)
-		assert.Equal(t, exterrors.CodeInfraEjectExists, localErr.Code)
-	})
-}
-
-// A project can point azd at IaC outside ./infra/ with `infra.path`. Eject
-// always writes ./infra/, and the Terraform path drops `infra.path` on its way
-// out, so such a project has to be refused before anything is written — an
-// absent ./infra/ says nothing about whether the project owns infrastructure.
-func TestEnsureDefaultInfraPath(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		yaml     string
-		wantCode string
-	}{
-		{name: "no infra block", yaml: "name: my-project\n"},
-		{name: "infra block without path", yaml: "name: my-project\ninfra:\n  provider: bicep\n"},
-		{name: "explicit default path", yaml: "name: my-project\ninfra:\n  path: infra\n"},
-		{name: "explicit default path dot-prefixed", yaml: "name: my-project\ninfra:\n  path: ./infra\n"},
-		{name: "explicit default path windows separators", yaml: "name: my-project\ninfra:\n  path: .\\infra\n"},
-		{name: "empty path", yaml: "name: my-project\ninfra:\n  path: \"\"\n"},
-		{
-			name:     "custom path",
-			yaml:     "name: my-project\ninfra:\n  path: myinfra\n",
-			wantCode: exterrors.CodeInfraEjectCustomInfraPath,
-		},
-		{
-			name:     "nested path",
-			yaml:     "name: my-project\ninfra:\n  path: deploy/infra\n",
-			wantCode: exterrors.CodeInfraEjectCustomInfraPath,
-		},
-		{
-			name:     "space-padded path remains custom",
-			yaml:     "name: my-project\ninfra:\n  path: \" infra \"\n",
-			wantCode: exterrors.CodeInfraEjectCustomInfraPath,
-		},
-		{name: "malformed yaml", yaml: "name: [unterminated\n", wantCode: exterrors.CodeInvalidAzureYaml},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := ensureDefaultInfraPath([]byte(tt.yaml))
-			if tt.wantCode == "" {
-				assert.NoError(t, err)
-				return
-			}
-			require.Error(t, err)
-			localErr, ok := errors.AsType[*azdext.LocalError](err)
-			require.True(t, ok, "expected *azdext.LocalError, got %T", err)
-			assert.Equal(t, tt.wantCode, localErr.Code)
-			if tt.wantCode == exterrors.CodeInfraEjectCustomInfraPath {
-				assert.Contains(t, localErr.Suggestion, "without --infra",
-					"the non-destructive path has to be offered")
-			}
-		})
-	}
-}
-
-func TestEnsureDefaultInfraModule(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		yaml     string
-		wantCode string
-	}{
-		{name: "no infra block", yaml: "name: my-project\n"},
-		{name: "infra block without module", yaml: "name: my-project\ninfra:\n  provider: bicep\n"},
-		{name: "explicit default module", yaml: "name: my-project\ninfra:\n  module: main\n"},
-		{name: "dot-prefixed default module", yaml: "name: my-project\ninfra:\n  module: ./main\n"},
-		{
-			name:     "trailing separator is not the default module",
-			yaml:     "name: my-project\ninfra:\n  module: main/\n",
-			wantCode: exterrors.CodeInfraEjectCustomModule,
-		},
-		{
-			name:     "trailing dot segment is not the default module",
-			yaml:     "name: my-project\ninfra:\n  module: main/.\n",
-			wantCode: exterrors.CodeInfraEjectCustomModule,
-		},
-		{
-			name:     "custom module",
-			yaml:     "name: my-project\ninfra:\n  module: platform\n",
-			wantCode: exterrors.CodeInfraEjectCustomModule,
-		},
-		{
-			name:     "type-invalid module",
-			yaml:     "name: my-project\ninfra:\n  module: [main]\n",
-			wantCode: exterrors.CodeInvalidAzureYaml,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := ensureDefaultInfraModule([]byte(tt.yaml))
-			if tt.wantCode == "" {
-				assert.NoError(t, err)
-				return
-			}
-
-			require.Error(t, err)
-			localErr, ok := errors.AsType[*azdext.LocalError](err)
-			require.True(t, ok, "expected *azdext.LocalError, got %T", err)
-			assert.Equal(t, tt.wantCode, localErr.Code)
-			if tt.wantCode == exterrors.CodeInfraEjectCustomModule {
-				assert.Contains(t, localErr.Message, "infra.module")
-				assert.Contains(t, localErr.Suggestion, "without --infra")
-			}
-		})
-	}
-}
-
-func TestEnsureNoInfraLayers(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		yaml     string
-		wantCode string
-	}{
-		{name: "no infra block", yaml: "name: my-project\n"},
-		{name: "empty layers", yaml: "name: my-project\ninfra:\n  layers: []\n"},
-		{
-			name: "layer with explicit provider",
-			yaml: `name: my-project
-infra:
-  provider: terraform
-  layers:
-    - name: app
-      provider: bicep
-      path: infra/app
-`,
-			wantCode: exterrors.CodeInfraEjectLayersUnsupported,
-		},
-		{
-			name: "layer inherits root provider",
-			yaml: `name: my-project
-infra:
-  provider: terraform
-  layers:
-    - name: app
-      path: infra/app
-`,
-			wantCode: exterrors.CodeInfraEjectLayersUnsupported,
-		},
-		{
-			name:     "type-invalid layers",
-			yaml:     "name: my-project\ninfra:\n  layers: unexpected\n",
-			wantCode: exterrors.CodeInvalidAzureYaml,
-		},
-		{name: "malformed yaml", yaml: "name: [unterminated\n", wantCode: exterrors.CodeInvalidAzureYaml},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := ensureNoInfraLayers([]byte(tt.yaml))
-			if tt.wantCode == "" {
-				assert.NoError(t, err)
-				return
-			}
-
-			require.Error(t, err)
-			localErr, ok := errors.AsType[*azdext.LocalError](err)
-			require.True(t, ok, "expected *azdext.LocalError, got %T", err)
-			assert.Equal(t, tt.wantCode, localErr.Code)
-			if tt.wantCode == exterrors.CodeInfraEjectLayersUnsupported {
-				assert.Contains(t, localErr.Suggestion, "without --infra")
-			}
-		})
-	}
-}
-
-func TestEnsureCompatibleInfraProvider(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name      string
-		yaml      string
-		requested string
-		wantCode  string
-	}{
-		{name: "unspecified provider accepts bicep", yaml: "name: my-project\n", requested: "bicep"},
-		{
-			name:      "bicep provider accepts bicep",
-			yaml:      "name: my-project\ninfra:\n  provider: bicep\n",
-			requested: "bicep",
-		},
-		{
-			name:      "foundry provider accepts bicep",
-			yaml:      "name: my-project\ninfra:\n  provider: microsoft.foundry\n",
-			requested: "bicep",
-		},
-		{
-			name:      "terraform provider rejects bicep",
-			yaml:      "name: my-project\ninfra:\n  provider: terraform\n",
-			requested: "bicep",
-			wantCode:  exterrors.CodeInfraEjectProviderConflict,
-		},
-		{
-			name:      "terraform provider accepts terraform",
-			yaml:      "name: my-project\ninfra:\n  provider: terraform\n",
-			requested: "terraform",
-		},
-		{
-			name:      "type-invalid provider",
-			yaml:      "name: my-project\ninfra:\n  provider: [terraform]\n",
-			requested: "terraform",
-			wantCode:  exterrors.CodeInvalidAzureYaml,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := ensureCompatibleInfraProvider([]byte(tt.yaml), tt.requested)
-			if tt.wantCode == "" {
-				assert.NoError(t, err)
-				return
-			}
-
-			require.Error(t, err)
-			localErr, ok := errors.AsType[*azdext.LocalError](err)
-			require.True(t, ok, "expected *azdext.LocalError, got %T", err)
-			assert.Equal(t, tt.wantCode, localErr.Code)
-			if tt.wantCode == exterrors.CodeInfraEjectProviderConflict {
-				assert.Contains(t, localErr.Message, "ignore the generated files")
-				assert.Contains(t, localErr.Suggestion, "--infra=terraform")
-			}
 		})
 	}
 }

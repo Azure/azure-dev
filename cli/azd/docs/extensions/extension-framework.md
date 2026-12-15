@@ -227,12 +227,13 @@ and how multiple handlers and workflow steps are resolved.
 
 Extensions can implement custom service targets that handle the full deployment lifecycle (package, publish, deploy) for specialized Azure services or custom deployment patterns. `ExtensionHost` handles registration and readiness by default.
 
-**Recommended:**
+Pass `WithServiceTarget` a factory that creates a provider for each service:
+
 ```go
-// Create a service target provider and register it using the extension host
-provider := project.NewCustomServiceTargetProvider(azdClient)
 host := azdext.NewExtensionHost(azdClient).
-  WithServiceTarget("customtype", provider)
+  WithServiceTarget("customtype", func() azdext.ServiceTargetProvider {
+    return project.NewCustomServiceTargetProvider(azdClient)
+  })
 
 // Run blocks until the azd server shuts down the connection
 if err := host.Run(ctx); err != nil {
@@ -245,11 +246,38 @@ A service target provider must implement the `azdext.ServiceTargetProvider` inte
 ```go
 type ServiceTargetProvider interface {
     Initialize(ctx context.Context, serviceConfig *ServiceConfig) error
-    GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *ServiceConfig) (*TargetResource, error)
-    Package(ctx context.Context, serviceConfig *ServiceConfig, frameworkPackage *ServicePackageResult, progress ProgressReporter) (*ServicePackageResult, error)
-    Publish(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, targetResource *TargetResource, progress ProgressReporter) (*ServicePublishResult, error)
-    Deploy(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, servicePublish *ServicePublishResult, targetResource *TargetResource, progress ProgressReporter) (*ServiceDeployResult, error)
-    Endpoints(ctx context.Context, serviceConfig *ServiceConfig, targetResource *TargetResource) ([]string, error)
+    Endpoints(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        targetResource *TargetResource,
+    ) ([]string, error)
+    GetTargetResource(
+        ctx context.Context,
+        subscriptionId string,
+        serviceConfig *ServiceConfig,
+        defaultResolver func() (*TargetResource, error),
+    ) (*TargetResource, error)
+    Package(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        progress ProgressReporter,
+    ) (*ServicePackageResult, error)
+    Publish(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        targetResource *TargetResource,
+        publishOptions *PublishOptions,
+        progress ProgressReporter,
+    ) (*ServicePublishResult, error)
+    Deploy(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        targetResource *TargetResource,
+        progress ProgressReporter,
+    ) (*ServiceDeployResult, error)
 }
 ```
 
@@ -985,6 +1013,45 @@ A provisioning provider implements the full lifecycle (`Initialize`, `State`, `D
 > [!NOTE]
 > Commands such as `azd env refresh` do not run the full extension lifecycle. When a project's `infra.provider` names an extension-provided provider, `azd` starts only that extension on demand to resolve the provider, then stops it once the operation completes.
 
+##### Infrastructure Generation Providers (`infra-generation-provider`, beta)
+
+Extensions can independently opt into `azd infra generate` by declaring the
+`infra-generation-provider` capability and a `providers` entry with the same
+type and provider name. Register an `azdext.BetaInfraGenerationProvider` through
+`ExtensionHost.WithBetaInfraGenerationProvider`.
+
+For `azd infra generate`, core starts only installed extensions declaring a
+generation provider used by the project's infrastructure entries. This capability
+alone does not start an extension for other commands. Already registered
+generators are reused, and listeners started by generation remain running until
+generation finishes.
+
+The native beta-only `InfraGenerationService.Stream` carries registration,
+and generation requests/results. Generation takes an explicitly present
+`InfraGenerateOptions` message containing `force`, matching `--force`.
+The extension writes its sources within the project and returns a replacement
+provider entry with its provider, path, module, and configuration. It does not
+initialize provisioning, authenticate, or modify project configuration.
+Core validates and saves the replacement entries after all generators succeed,
+preserving their identity, hooks, and dependency edges. Extensions own overwrite
+handling. The resources extension requires `--force` for existing destinations,
+while built-in generation retains core's overwrite prompts. Failures are
+reported explicitly, and files already written remain available. No completion
+callback is sent.
+
+See [Infrastructure generation](extension-sdk-reference.md#infrastructure-generation-beta)
+for the SDK interface and host/version requirements.
+
+##### Add Providers (`add-provider`, beta)
+
+Declare `add-provider` in `extension.yaml` to advertise add items through
+`AddProviderService.Stream` in the `v1beta` contract. No `providers` entry is
+required. The protocol is available in beta, but `azd add` does not route to
+extension providers yet.
+
+See [Add providers](extension-sdk-reference.md#add-providers-beta) for Go
+registration examples.
+
 ##### Model Context Protocol Server (`mcp-server`)
 
 > Extensions must declare the `mcp-server` capability in their `extension.yaml` file.
@@ -1141,6 +1208,8 @@ Extensions can declare the following capabilities in their manifest:
 - **`service-target-provider`**: Provide custom service deployment targets
 - **`framework-service-provider`**: Provide custom language frameworks and build systems
 - **`provisioning-provider`**: Provide a custom infrastructure provisioning experience (alternative to Bicep / Terraform)
+- **`infra-generation-provider` (beta)**: Write infrastructure sources and return a replacement infrastructure entry for azd to validate and save
+- **`add-provider` (beta)**: Advertise extension-provided add items over the beta protocol
 - **`validation-provider`**: Contribute validation checks to azd's provision validation and future validation pipelines
 - **`metadata`**: Provide comprehensive metadata about commands and configuration schemas
 
@@ -2859,18 +2928,7 @@ This service handles the full deployment lifecycle for services, including packa
 
 #### Provider Interface
 
-Service target providers implement the `ServiceTargetProvider` interface:
-
-```go
-type ServiceTargetProvider interface {
-    Initialize(ctx context.Context, serviceConfig *ServiceConfig) error
-    GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *ServiceConfig) (*TargetResource, error)
-    Package(ctx context.Context, serviceConfig *ServiceConfig, frameworkPackage *ServicePackageResult, progress ProgressReporter) (*ServicePackageResult, error)
-    Publish(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, targetResource *TargetResource, progress ProgressReporter) (*ServicePublishResult, error)
-    Deploy(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, servicePublish *ServicePublishResult, targetResource *TargetResource, progress ProgressReporter) (*ServiceDeployResult, error)
-    Endpoints(ctx context.Context, serviceConfig *ServiceConfig, targetResource *TargetResource) ([]string, error)
-}
-```
+See [Service Target Providers](#service-target-providers) for the `ServiceTargetProvider` interface and factory registration.
 
 #### Stream
 
@@ -2886,84 +2944,8 @@ The service target service uses a bidirectional stream for communication between
     - `ServiceTargetDeployRequest/Response`: Deploy the service
     - `ServiceTargetEndpointsRequest/Response`: Get service endpoints
 
-**Example: Custom Service Target Provider (Go):**
-
-```go
-// Custom VM service target provider
-type VMServiceTargetProvider struct{}
-
-func (v *VMServiceTargetProvider) Initialize(ctx context.Context, serviceConfig *azdext.ServiceConfig) error {
-    // Initialize VM-specific settings
-    return nil
-}
-
-func (v *VMServiceTargetProvider) GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *azdext.ServiceConfig) (*azdext.TargetResource, error) {
-    return &azdext.TargetResource{
-        ResourceId: fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/virtualMachines/%s", 
-            subscriptionId, serviceConfig.ResourceGroupName, serviceConfig.ResourceName),
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Package(ctx context.Context, serviceConfig *azdext.ServiceConfig, frameworkPackage *azdext.ServicePackageResult, progress azdext.ProgressReporter) (*azdext.ServicePackageResult, error) {
-    // Create deployment package for VM
-    return &azdext.ServicePackageResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_ARCHIVE,
-                Path: "vm-deploy.zip",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Publish(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServicePublishResult, error) {
-    // Upload package to storage or registry
-    return &azdext.ServicePublishResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_ENDPOINT,
-                Path: "https://storage.azure.com/packages/vm-deploy.zip",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Deploy(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, servicePublish *azdext.ServicePublishResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServiceDeployResult, error) {
-    // Deploy to VM using scripts or ARM templates
-    return &azdext.ServiceDeployResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_DEPLOYMENT,
-                Path: "deployment-12345",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Endpoints(ctx context.Context, serviceConfig *azdext.ServiceConfig, targetResource *azdext.TargetResource) ([]string, error) {
-    // Return VM endpoints
-    return []string{"https://myvm.azure.com:8080"}, nil
-}
-
-// Register the service target provider
-func main() {
-    ctx := azdext.WithAccessToken(azdext.NewContext())
-    azdClient, err := azdext.NewAzdClient()
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer azdClient.Close()
-
-    host := azdext.NewExtensionHost(azdClient).
-        WithServiceTarget("vm", func() azdext.ServiceTargetProvider {
-            return &VMServiceTargetProvider{}
-        })
-
-    if err := host.Run(ctx); err != nil {
-        log.Fatalf("failed to run extension: %v", err)
-    }
-}
-```
+For a Go example, see the demo extension's [service target provider](../../extensions/microsoft.azd.demo/internal/project/service_target_demo.go)
+and [factory registration](../../extensions/microsoft.azd.demo/internal/cmd/listen.go).
 
 ---
 

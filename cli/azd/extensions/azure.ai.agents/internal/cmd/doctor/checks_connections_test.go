@@ -6,10 +6,15 @@ package doctor
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 
 	"azureaiagent/internal/cmd/nextstep"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 )
@@ -232,6 +237,60 @@ func TestCheckConnections_SkipsWhenProbeErrors(t *testing.T) {
 		[]string{"https://acct-1.services.ai.azure.com/api/projects/proj-1"},
 		captured,
 		"probe must receive the validated endpoint from prior checks")
+}
+
+func TestCheckConnections_RedactsSecretsWhenProbeErrors(t *testing.T) {
+	t.Parallel()
+	state := &nextstep.State{
+		HasConnections: true,
+		Connections: []nextstep.ResourceRef{
+			{Name: "blob-storage", ServiceName: "chat"},
+		},
+	}
+
+	t.Run("redacts nextLink query token in transport error", func(t *testing.T) {
+		t.Parallel()
+		//nolint:gosec // Synthetic test token.
+		probeErr := &url.Error{
+			Op:  "Get",
+			URL: "https://acct-1.services.ai.azure.com/api/projects/proj-1/connections?skip_token=secret-skip-tok",
+			Err: errors.New("connection reset"),
+		}
+		deps := Dependencies{
+			assembleState:           fixedAssembler(state),
+			readProjectResourceIDFn: fixedProjectIDReader(validProjectResourceID, nil),
+			probeFoundryConnections: fixedConnectionsProbe(nil, probeErr, nil),
+		}
+		res := runConnectionsCheck(t, deps, healthyConnectionsPrior())
+		require.Equal(t, StatusSkip, res.Status)
+		require.Contains(t, res.Message, "https://acct-1.services.ai.azure.com/api/projects/proj-1/connections")
+		require.NotContains(t, res.Message, "secret-skip-tok")
+	})
+
+	t.Run("omits non-JSON HTML body in ResponseError", func(t *testing.T) {
+		t.Parallel()
+		//nolint:gosec // Synthetic test HTML body.
+		probeErr := &azcore.ResponseError{
+			StatusCode: http.StatusBadGateway,
+			RawResponse: &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Status:     "502 Bad Gateway",
+				Body: io.NopCloser(strings.NewReader(
+					"<html>gateway error with leaked-gateway-secret</html>",
+				)),
+			},
+		}
+		deps := Dependencies{
+			assembleState:           fixedAssembler(state),
+			readProjectResourceIDFn: fixedProjectIDReader(validProjectResourceID, nil),
+			probeFoundryConnections: fixedConnectionsProbe(nil, probeErr, nil),
+		}
+		res := runConnectionsCheck(t, deps, healthyConnectionsPrior())
+		require.Equal(t, StatusSkip, res.Status)
+		require.Contains(t, res.Message, "Response body omitted (non-JSON)")
+		require.NotContains(t, res.Message, "leaked-gateway-secret")
+		require.NotContains(t, res.Message, "<html>")
+	})
 }
 
 // ---- Classification ----

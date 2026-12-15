@@ -39,16 +39,12 @@ const (
 	// featureUsageAnnotation holds a feature ID and the flag usage shown
 	// while that feature is off.
 	featureUsageAnnotation = "azure.ai.agents/feature-usage"
-	// discoverAnnotation hides a command when the feature is off.
-	// The command stays runnable.
-	discoverAnnotation = "azure.ai.agents/discover"
 	// serviceGateAnnotation classifies every agent service the command selects.
 	serviceGateAnnotation = "azure.ai.agents/service-gate"
-	// helpLongPrefix and helpExamplePrefix key help blocks by feature ID.
-	helpLongPrefix    = "azure.ai.agents/help-long/"
-	helpExamplePrefix = "azure.ai.agents/help-example/"
-	helpTextPrefix    = "azure.ai.agents/help-text/"
-	helpBlockSep      = "\x1f"
+	// helpLongPrefix keys long-description help blocks by feature ID.
+	helpLongPrefix = "azure.ai.agents/help-long/"
+	helpTextPrefix = "azure.ai.agents/help-text/"
+	helpBlockSep   = "\x1f"
 )
 
 // previewFlag marks a flag as part of a preview feature. With values, only
@@ -87,34 +83,21 @@ func previewCommand(cmd *cobra.Command, feature featureflags.Feature) {
 	setAnnotation(cmd, featureAnnotation, feature.ID)
 }
 
-// discoverCommand hides a command from help while the feature is off.
-func discoverCommand(cmd *cobra.Command, feature featureflags.Feature) {
-	setAnnotation(cmd, discoverAnnotation, feature.ID)
-}
-
 // gateAgentServices makes every agent service the command selects pass the
 // project-layer classification check.
 func gateAgentServices(cmd *cobra.Command) {
 	setAnnotation(cmd, serviceGateAnnotation, "true")
 }
 
-// previewHelp removes Long and Example blocks while the feature is off.
-func previewHelp(cmd *cobra.Command, feature featureflags.Feature, long []string, examples []string) {
+// previewHelp removes Long blocks while the feature is off.
+func previewHelp(cmd *cobra.Command, feature featureflags.Feature, long []string) {
 	for _, block := range long {
 		if !strings.Contains(cmd.Long, block) {
 			panic(fmt.Sprintf("help block for %q is not in %q Long text", feature.ID, cmd.Name()))
 		}
 	}
-	for _, block := range examples {
-		if !strings.Contains(cmd.Example, block) {
-			panic(fmt.Sprintf("example block for %q is not in %q examples", feature.ID, cmd.Name()))
-		}
-	}
 	if len(long) > 0 {
 		setAnnotation(cmd, helpLongPrefix+feature.ID, strings.Join(long, helpBlockSep))
-	}
-	if len(examples) > 0 {
-		setAnnotation(cmd, helpExamplePrefix+feature.ID, strings.Join(examples, helpBlockSep))
 	}
 }
 
@@ -287,7 +270,7 @@ func applyPreviewVisibility(root *cobra.Command, states map[string]bool) {
 	off := func(id string) bool { return id != "" && !states[registeredFeature(id).ID] }
 	var walk func(*cobra.Command)
 	walk = func(cmd *cobra.Command) {
-		if off(cmd.Annotations[featureAnnotation]) || off(cmd.Annotations[discoverAnnotation]) {
+		if off(cmd.Annotations[featureAnnotation]) {
 			cmd.Hidden = true
 		}
 		for key, value := range cmd.Annotations {
@@ -305,8 +288,6 @@ func applyPreviewVisibility(root *cobra.Command, states map[string]bool) {
 				}
 			case strings.HasPrefix(key, helpLongPrefix) && off(strings.TrimPrefix(key, helpLongPrefix)):
 				cmd.Long = removeHelpBlocks(cmd.Long, value)
-			case strings.HasPrefix(key, helpExamplePrefix) && off(strings.TrimPrefix(key, helpExamplePrefix)):
-				cmd.Example = removeHelpBlocks(cmd.Example, value)
 			}
 		}
 		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {

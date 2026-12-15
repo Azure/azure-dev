@@ -4,12 +4,15 @@
 package agent_api
 
 import (
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/recordproxy"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,6 +48,22 @@ func (b *cancelingResponseBody) Read([]byte) (int, error) {
 }
 
 func (*cancelingResponseBody) Close() error { return nil }
+
+type failingReadCloser struct {
+	err error
+}
+
+func (f failingReadCloser) Read([]byte) (int, error) {
+	return 0, f.err
+}
+
+func (failingReadCloser) Close() error { return nil }
+
+type telephonyPolicyFunc func(*policy.Request) (*http.Response, error)
+
+func (f telephonyPolicyFunc) Do(req *policy.Request) (*http.Response, error) {
+	return f(req)
+}
 
 type countingResponseBody struct {
 	remaining int64
@@ -801,6 +825,103 @@ func TestTelephonyTransportErrorDoesNotExposeRequestURL(t *testing.T) {
 	require.NotContains(t, err.Error(), "sensitive")
 }
 
+type failingTelephonyCredential struct {
+	err error
+}
+
+func (c failingTelephonyCredential) GetToken(
+	context.Context, policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	return azcore.AccessToken{}, c.err
+}
+
+func TestTelephonyGetPreservesUnwrapForTransportAndAuthClassification(t *testing.T) {
+	tests := []struct {
+		name           string
+		transportErr   error
+		credErr        error
+		wantCategory   azdext.LocalErrorCategory
+		wantCode       string
+		wantSuggestion string
+	}{
+		{
+			name: "DNS failure preserves DNS hint",
+			transportErr: &url.Error{
+				Op:  "Get",
+				URL: "https://sensitive.example.test/api/projects/proj/agents/sensitive-agent/telephony/bindings",
+				Err: &net.DNSError{Err: "no such host", Name: "sensitive.example.test"},
+			},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "Private Endpoint DNS",
+		},
+		{
+			name: "TLS failure preserves TLS hint",
+			transportErr: &url.Error{
+				Op:  "Get",
+				URL: "https://sensitive.example.test/api/projects/proj/agents/sensitive-agent/telephony/bindings",
+				Err: x509.UnknownAuthorityError{},
+			},
+			wantCategory:   azdext.LocalErrorCategoryDependency,
+			wantCode:       exterrors.OpGetTelephonyBinding + exterrors.SuffixTransport,
+			wantSuggestion: "TLS proxy",
+		},
+		{
+			name:           "azidentity credential failure preserves login hint",
+			credErr:        errors.New("AzureDeveloperCLICredential: not logged in, run azd auth login"),
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+		{
+			name:           "AuthenticationFailedError preserves login hint",
+			credErr:        &azidentity.AuthenticationFailedError{},
+			wantCategory:   azdext.LocalErrorCategoryAuth,
+			wantCode:       exterrors.CodeAuthFailed,
+			wantSuggestion: "azd auth login",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			originalTransport := recordproxy.Transport
+			t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+			var cred azcore.TokenCredential = fakeCredential{}
+			if tt.credErr != nil {
+				cred = failingTelephonyCredential{err: tt.credErr}
+			}
+			recordproxy.Transport = &telephonyRoundTripperFunc{
+				do: func(*http.Request) (*http.Response, error) {
+					return nil, tt.transportErr
+				},
+			}
+
+			client := NewAgentClient("https://sensitive.example.test/api/projects/proj", cred)
+			ctx := policy.WithRetryOptions(t.Context(), policy.RetryOptions{MaxRetries: -1})
+			_, err := client.ListTelephonyBindings(ctx, "sensitive-agent", TelephonyBindingListOptions{})
+			require.EqualError(t, err, "sending telephony request failed")
+			require.NotContains(t, err.Error(), "sensitive")
+
+			classified := exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding)
+			localErr, ok := errors.AsType[*azdext.LocalError](classified)
+			require.True(t, ok, "expected *azdext.LocalError, got %T: %v", classified, classified)
+			require.Equal(t, tt.wantCategory, localErr.Category)
+			require.Equal(t, tt.wantCode, localErr.Code)
+			require.Contains(t, localErr.Suggestion, tt.wantSuggestion)
+			require.NotContains(t, localErr.Message, "sensitive")
+		})
+	}
+}
+
+type telephonyRoundTripperFunc struct {
+	do func(*http.Request) (*http.Response, error)
+}
+
+func (f *telephonyRoundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f.do(req)
+}
+
 func TestTelephonyTransportErrorPreservesContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -1497,6 +1618,12 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.GetGATelephonyBinding(t.Context(), "agent", "binding")
 		require.ErrorContains(t, err, "invalid telephony response JSON")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding), &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpGetTelephonyBinding+exterrors.SuffixResponseParse, localErr.Code)
 	})
 
 	t.Run("missing response body", func(t *testing.T) {
@@ -1505,6 +1632,8 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.EqualError(t, err, "telephony response body is required")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
 	})
 
 	t.Run("error status", func(t *testing.T) {
@@ -1523,6 +1652,8 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.ErrorContains(t, err, "multiple values")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
 	})
 
 	t.Run("invalid UTF-8", func(t *testing.T) {
@@ -1531,6 +1662,8 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.ErrorContains(t, err, "not valid UTF-8")
+		var parseErr *exterrors.ResponseParseError
+		require.ErrorAs(t, err, &parseErr)
 	})
 
 	t.Run("oversized success body", func(t *testing.T) {
@@ -1540,6 +1673,200 @@ func TestGATelephonyOperations_ResponseFailures(t *testing.T) {
 		})
 		_, err := client.ListTelephonyBindings(t.Context(), "agent", TelephonyBindingListOptions{})
 		require.ErrorContains(t, err, "exceeds the size limit")
+		var readErr *exterrors.ResponseReadError
+		require.ErrorAs(t, err, &readErr)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding), &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpGetTelephonyBinding+exterrors.SuffixResponseRead, localErr.Code)
+	})
+
+	t.Run("post-2xx body read timeout preserves deadline_exceeded without URL leak", func(t *testing.T) {
+		bodyErr := &url.Error{
+			Op:  "Get",
+			URL: "https://acct.services.ai.azure.com/api/projects/proj/agents/secret-agent/telephony/bindings/binding-42",
+			Err: context.DeadlineExceeded,
+		}
+		client, _ := newTelephonyContractClient(t, func(req *http.Request) (*http.Response, error) {
+			resp := telephonyResponse(req, http.StatusOK, "", nil)
+			resp.Body = failingReadCloser{err: bodyErr}
+			return resp, nil
+		})
+		_, err := client.GetGATelephonyBinding(t.Context(), "secret-agent", "binding-42")
+		require.Error(t, err)
+		require.Equal(t, "reading telephony response body failed", err.Error())
+		require.NotContains(t, err.Error(), "secret-agent")
+		require.NotContains(t, err.Error(), "binding-42")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		var readErr *exterrors.ResponseReadError
+		require.ErrorAs(t, err, &readErr)
+		require.Equal(t, "reading telephony response body failed", readErr.Error())
+
+		classified := exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, classified, &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.CodeDeadlineExceeded, localErr.Code)
+		require.NotContains(t, localErr.Message, "secret-agent")
+		require.NotContains(t, localErr.Message, "binding-42")
+	})
+
+	t.Run("pipeline post-2xx read timeout preserves deadline_exceeded without URL leak", func(t *testing.T) {
+		pipelineErr := &url.Error{
+			Op:  "Get",
+			URL: "https://acct.services.ai.azure.com/api/projects/proj/agents/secret-agent/telephony/bindings/binding-99",
+			Err: context.DeadlineExceeded,
+		}
+		client := &AgentClient{
+			endpoint: "https://test.example.com/api/projects/proj",
+			telephonyPipeline: runtime.NewPipeline(
+				"test", "v0.0.0-test",
+				runtime.PipelineOptions{
+					PerCall: []policy.Policy{
+						telephonyPolicyFunc(func(req *policy.Request) (*http.Response, error) {
+							return telephonyResponse(req.Raw(), http.StatusOK, "", nil), pipelineErr
+						}),
+					},
+				},
+				&policy.ClientOptions{},
+			),
+		}
+		_, err := client.GetGATelephonyBinding(t.Context(), "secret-agent", "binding-99")
+		require.Error(t, err)
+		require.Equal(t, "reading telephony response body failed", err.Error())
+		require.NotContains(t, err.Error(), "secret-agent")
+		require.NotContains(t, err.Error(), "binding-99")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		classified := exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, classified, &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.CodeDeadlineExceeded, localErr.Code)
+		require.NotContains(t, localErr.Message, "secret-agent")
+		require.NotContains(t, localErr.Message, "binding-99")
+	})
+
+	t.Run("pipeline post-2xx response read error masks URL after auth drops resp", func(t *testing.T) {
+		pipelineErr := &url.Error{
+			Op:  "Get",
+			URL: "https://acct.services.ai.azure.com/api/projects/proj/agents/secret-agent/telephony/bindings/binding-88",
+			Err: io.ErrUnexpectedEOF,
+		}
+		transport := &telephonyContractTransport{
+			do: func(req *http.Request) (*http.Response, error) {
+				resp := telephonyResponse(req, http.StatusOK, "", nil)
+				resp.Body = failingReadCloser{err: pipelineErr}
+				return resp, nil
+			},
+		}
+		// Mirror BearerTokenPolicy dropping resp on downstream error.
+		dropRespOnErr := telephonyPolicyFunc(func(req *policy.Request) (*http.Response, error) {
+			resp, err := req.Next()
+			if err != nil {
+				return nil, err
+			}
+			return resp, nil
+		})
+		client := &AgentClient{
+			endpoint: "https://test.example.com/api/projects/proj",
+			telephonyPipeline: runtime.NewPipeline(
+				"test", "v0.0.0-test",
+				runtime.PipelineOptions{
+					PerRetry: []policy.Policy{dropRespOnErr},
+				},
+				&policy.ClientOptions{
+					Transport: transport,
+					PerRetryPolicies: []policy.Policy{
+						exterrors.NewResponseReadClassificationPolicy(),
+					},
+				},
+			),
+		}
+		_, err := client.GetGATelephonyBinding(t.Context(), "secret-agent", "binding-88")
+		require.Error(t, err)
+		require.Equal(t, "reading telephony response body failed", err.Error())
+		require.NotContains(t, err.Error(), "secret-agent")
+		require.NotContains(t, err.Error(), "binding-88")
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+
+		classified := exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, classified, &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpGetTelephonyBinding+exterrors.SuffixResponseRead, localErr.Code)
+		require.NotContains(t, localErr.Message, "secret-agent")
+		require.NotContains(t, localErr.Message, "binding-88")
+	})
+
+	t.Run("post-pipeline body read timeout preserves deadline_exceeded without URL leak", func(t *testing.T) {
+		bodyErr := &url.Error{
+			Op:  "Get",
+			URL: "https://acct.services.ai.azure.com/api/projects/proj/agents/secret-agent/telephony/bindings/binding-55",
+			Err: context.DeadlineExceeded,
+		}
+		transport := &telephonyContractTransport{
+			do: func(req *http.Request) (*http.Response, error) {
+				return telephonyResponse(req, http.StatusOK, `{}`, nil), nil
+			},
+		}
+		injectFailingBody := telephonyPolicyFunc(func(req *policy.Request) (*http.Response, error) {
+			resp, err := req.Next()
+			if err != nil {
+				return resp, err
+			}
+			resp.Body = failingReadCloser{err: bodyErr}
+			return resp, nil
+		})
+		client := &AgentClient{
+			endpoint: "https://test.example.com/api/projects/proj",
+			telephonyPipeline: runtime.NewPipeline(
+				"test", "v0.0.0-test",
+				runtime.PipelineOptions{
+					PerCall: []policy.Policy{injectFailingBody},
+				},
+				&policy.ClientOptions{Transport: transport},
+			),
+		}
+		_, err := client.GetGATelephonyBinding(t.Context(), "secret-agent", "binding-55")
+		require.Error(t, err)
+		require.Equal(t, "reading telephony response body failed", err.Error())
+		require.NotContains(t, err.Error(), "secret-agent")
+		require.NotContains(t, err.Error(), "binding-55")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		classified := exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, classified, &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.CodeDeadlineExceeded, localErr.Code)
+		require.NotContains(t, localErr.Message, "secret-agent")
+		require.NotContains(t, localErr.Message, "binding-55")
+	})
+
+	t.Run("post-2xx non-timeout read failure maps to response_read without URL leak", func(t *testing.T) {
+		bodyErr := &url.Error{
+			Op:  "Get",
+			URL: "https://acct.services.ai.azure.com/api/projects/proj/agents/secret-agent/telephony/bindings/binding-77",
+			Err: io.ErrUnexpectedEOF,
+		}
+		client, _ := newTelephonyContractClient(t, func(req *http.Request) (*http.Response, error) {
+			resp := telephonyResponse(req, http.StatusOK, "", nil)
+			resp.Body = failingReadCloser{err: bodyErr}
+			return resp, nil
+		})
+		_, err := client.GetGATelephonyBinding(t.Context(), "secret-agent", "binding-77")
+		require.Error(t, err)
+		require.Equal(t, "reading telephony response body failed", err.Error())
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+
+		classified := exterrors.ServiceFromAzure(err, exterrors.OpGetTelephonyBinding)
+		var localErr *azdext.LocalError
+		require.ErrorAs(t, classified, &localErr)
+		require.Equal(t, azdext.LocalErrorCategoryInternal, localErr.Category)
+		require.Equal(t, exterrors.OpGetTelephonyBinding+exterrors.SuffixResponseRead, localErr.Code)
+		require.NotContains(t, localErr.Message, "secret-agent")
+		require.NotContains(t, localErr.Message, "binding-77")
 	})
 
 	t.Run("missing binding ETag", func(t *testing.T) {

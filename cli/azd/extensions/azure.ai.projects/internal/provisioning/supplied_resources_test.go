@@ -956,17 +956,17 @@ func TestBYOExistingDefaultDependencyMissingGrantRetainsARMRetry(t *testing.T) {
 }
 
 func TestBYOSuppliedWorkloadUsesItsOwnSubscriptionForFederationRole(t *testing.T) {
-	p, fake, _ := suppliedProvider(t, 7)
+	p, fake, _ := suppliedProvider(t, 5)
 	remote := strings.Replace(suppliedWorkloadID, "/target-sub/", "/identity-sub/", 1)
 	result, err := synthesis.Synthesize(synthesis.Input{ServiceName: "project",
-		RawAzureYAML: []byte(strings.Replace(suppliedYAML(7), suppliedWorkloadID, remote, 1))})
+		RawAzureYAML: []byte(strings.Replace(suppliedYAML(5), suppliedWorkloadID, remote, 1))})
 	require.NoError(t, err)
 	p.synthResult = result
 	_, err = p.Deploy(t.Context(), func(string) {})
 	require.NoError(t, err)
-	assert.Equal(t, "/subscriptions/identity-sub/providers/Microsoft.Authorization/"+
-		"roleDefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-		fake.base.parameters["federatedIdentityRoleDefinitionId"].(map[string]any)["value"])
+	assert.Equal(t, map[string]any{"value": "/subscriptions/identity-sub/providers/Microsoft.Authorization/" +
+		"roleDefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+		fake.base.parameters["federatedIdentityRoleDefinitionId"])
 }
 
 func TestBYOSuppliedExplicitPrincipalDoesNotOverwriteUserInput(t *testing.T) {

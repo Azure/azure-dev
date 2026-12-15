@@ -14,6 +14,7 @@ import (
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/envkey"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
@@ -303,21 +304,22 @@ func foundryDependenciesError(
 	if requiresProvision {
 		actions = append(actions, "run 'azd provision'")
 	}
+	retrySuggested := false
 	if requiresDeploy && len(configurationFixes) == 0 && !requiresMigration &&
 		len(failures) == 1 && serviceExists(services, failures[0].name) {
-		actions = append(actions, fmt.Sprintf(
-			"run 'azd deploy %s' or 'azd deploy --all', then retry 'azd deploy %s'",
-			strconv.Quote(failures[0].name),
-			strconv.Quote(agent.GetName()),
-		))
-	} else if requiresDeploy || requiresMigration {
-		actions = append(actions, "run 'azd deploy --all'")
+		deploy := shellcmd.Render("azd", "deploy", failures[0].name)
+		retry := shellcmd.Render("azd", "deploy", agent.GetName())
+		if deploy.Line != "" && retry.Line != "" {
+			actions = append(actions, fmt.Sprintf("run %s or `azd deploy --all`, then retry %s",
+				deploy.Inline(""), retry.Inline("")))
+			retrySuggested = true
+		}
 	}
-	if len(actions) == 0 {
+	if !retrySuggested && (requiresDeploy || requiresMigration || len(actions) == 0) {
 		actions = append(actions, "run 'azd deploy --all'")
 	}
 	suggestion := strings.Join(actions, ", then ")
-	if !strings.Contains(suggestion, "retry 'azd deploy") {
+	if !retrySuggested {
 		suggestion += ", then retry the agent deployment"
 	}
 
@@ -510,9 +512,13 @@ func resolveHostedVoiceTarget(
 		projectEndpoint = strings.TrimRight(strings.TrimSpace(env["FOUNDRY_PROJECT_ENDPOINT"]), "/")
 	}
 	if name == "" || version == "" || projectEndpoint == "" {
+		deploy := shellcmd.Render("azd", "deploy", targetServiceName)
+		suggestion := "run `azd deploy --all`"
+		if deploy.Line != "" {
+			suggestion = "run " + deploy.Inline("") + " or `azd deploy --all`"
+		}
 		return nil, fmt.Errorf(
-			"hosted voice target service %q is not deployed; run 'azd deploy %s' or 'azd deploy --all'",
-			targetServiceName, strconv.Quote(targetServiceName))
+			"hosted voice target service %q is not deployed; %s", targetServiceName, suggestion)
 	}
 	if !sameProjectEndpoint(projectEndpoint, env["FOUNDRY_PROJECT_ENDPOINT"]) {
 		return nil, fmt.Errorf(

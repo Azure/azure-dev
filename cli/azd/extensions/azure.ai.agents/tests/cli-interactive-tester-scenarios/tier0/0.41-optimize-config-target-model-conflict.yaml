@@ -1,0 +1,12 @@
+# Tier 0 (offline) - request-file settings must not be overridden by --target-model.
+name: "optimize-config-target-model-conflict"
+command: "azd ai agent optimize --config missing-ga-request.yaml --target-model gpt-4.1-mini --no-prompt"
+cwd: "/tmp"
+tags: ["tier:0", "cmd:optimize", "negative-path", "parallel-safe"]
+goals:
+  - "Confirm the command exits non-zero with a validation error stating that --target-model cannot be combined with --config."
+  - "Confirm the error suggests setting agent_optimization_space.model_search_space in the optimization request file."
+  - "Confirm the command does not read missing-ga-request.yaml, prompt for an agent, target models, or credentials, or attempt an optimization request."
+  - "Confirm no optimization job ID is printed and no project files or environment values are changed."
+  - "Take a screenshot of the validation output; screenshot capture failure is only an observation."
+  - "Report a finding if --target-model is silently ignored, the missing request file is reported instead of the conflict, authentication starts, a job is submitted, or the error does not identify both flags."

@@ -6,6 +6,7 @@ package ioc
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -542,40 +543,78 @@ func Test_Fill(t *testing.T) {
 	})
 }
 
-// ---------- RegisterSingletonAndInvoke ----------
-
-func Test_RegisterSingletonAndInvoke(t *testing.T) {
+func Test_extractResolverType(t *testing.T) {
 	t.Parallel()
 
-	t.Run("Success", func(t *testing.T) {
+	t.Run("ReturnsFirstResultType", func(t *testing.T) {
 		t.Parallel()
-		c := NewNestedContainer(nil)
-		err := c.RegisterSingletonAndInvoke(func() *counterService {
-			return &counterService{calls: 7}
-		})
-		require.NoError(t, err)
+		require.Equal(t, reflect.TypeFor[*counterService](), extractResolverType(newCounterService))
 
-		var inst *counterService
-		err = c.Resolve(&inst)
-		require.NoError(t, err)
-		require.Equal(t, 7, inst.calls)
+		resolver := func(*counterService) (greeter, error) { return nil, nil }
+		require.Equal(t, reflect.TypeFor[greeter](), extractResolverType(resolver))
 	})
 
-	t.Run("ErrorOnInvalidResolver", func(t *testing.T) {
+	t.Run("RejectsValuesWithoutAResultType", func(t *testing.T) {
 		t.Parallel()
-		c := NewNestedContainer(nil)
-		err := c.RegisterSingletonAndInvoke("not-a-func")
-		require.Error(t, err)
+		var typedNil func() *counterService
+		for _, tc := range []struct {
+			name     string
+			resolver any
+		}{
+			{name: "Nil"},
+			{name: "TypedNilFunction", resolver: typedNil},
+			{name: "NonFunction", resolver: "not-a-func"},
+			{name: "NoReturnValues", resolver: func() {}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				require.Nil(t, extractResolverType(tc.resolver))
+			})
+		}
 	})
 }
 
 // ---------- RegisterSingleton (error-returning) ----------
+
+func Test_Singleton_CachedAcrossLaterRegistrations(t *testing.T) {
+	t.Parallel()
+	c := NewNestedContainer(nil)
+	c.MustRegisterSingleton(newSingletonService)
+
+	var before *singletonService
+	require.NoError(t, c.Resolve(&before))
+
+	// Each registration publishes a new copy of the bindings, which must keep the cached singleton.
+	c.MustRegisterTransient(newTransientService)
+
+	var after *singletonService
+	require.NoError(t, c.Resolve(&after))
+	require.Same(t, before, after)
+}
 
 func Test_RegisterSingleton_Error(t *testing.T) {
 	t.Parallel()
 	c := NewNestedContainer(nil)
 	err := c.RegisterSingleton("not-a-function")
 	require.Error(t, err)
+}
+
+func Test_RegisterSingleton_RejectsNilResolver(t *testing.T) {
+	t.Parallel()
+	c := NewNestedContainer(nil)
+	var typedNil func() *counterService
+	require.ErrorIs(t, c.RegisterSingleton(nil), errInvalidResolver)
+	require.ErrorIs(t, c.RegisterSingleton(typedNil), errInvalidResolver)
+}
+
+func Test_Register_RejectsUnknownLifetime(t *testing.T) {
+	t.Parallel()
+	c := NewNestedContainer(nil)
+
+	err := c.register(newCounterService, "counter", registrationLifetime(-1))
+	require.ErrorContains(t, err, "invalid registration lifetime")
+
+	var counter *counterService
+	require.ErrorIs(t, c.ResolveNamed("counter", &counter), ErrResolveInstance)
 }
 
 // ---------- Named Scoped ----------
@@ -602,6 +641,8 @@ func Test_RegisterNamedScoped(t *testing.T) {
 		c := NewNestedContainer(nil)
 		err := c.RegisterNamedScoped("bad", 123)
 		require.Error(t, err)
+		_, err = c.NewScope()
+		require.NoError(t, err)
 	})
 }
 
@@ -703,6 +744,36 @@ func Test_NewScopeRegistrationsOnly(t *testing.T) {
 
 		// Instances should differ because the scope got fresh registrations
 		require.NotSame(t, rootInst, scopeInst)
+	})
+
+	t.Run("PreservesNamedLifetimesWithoutChangingParent", func(t *testing.T) {
+		t.Parallel()
+		parent := NewNestedContainer(nil)
+		parent.MustRegisterNamedSingleton("singleton", newCounterService)
+		parent.MustRegisterNamedTransient("transient", newCounterService)
+
+		var parentSingleton *counterService
+		require.NoError(t, parent.ResolveNamed("singleton", &parentSingleton))
+		require.NotNil(t, parentSingleton)
+
+		child := NewRegistrationsOnly(parent)
+		var childSingleton, childSingletonAgain *counterService
+		require.NoError(t, child.ResolveNamed("singleton", &childSingleton))
+		require.NoError(t, child.ResolveNamed("singleton", &childSingletonAgain))
+		require.NotNil(t, childSingleton)
+		require.NotSame(t, parentSingleton, childSingleton)
+		require.Same(t, childSingleton, childSingletonAgain)
+
+		var firstTransient, secondTransient *counterService
+		require.NoError(t, child.ResolveNamed("transient", &firstTransient))
+		require.NoError(t, child.ResolveNamed("transient", &secondTransient))
+		require.NotNil(t, firstTransient)
+		require.NotNil(t, secondTransient)
+		require.NotSame(t, firstTransient, secondTransient)
+
+		var parentSingletonAgain *counterService
+		require.NoError(t, parent.ResolveNamed("singleton", &parentSingletonAgain))
+		require.Same(t, parentSingleton, parentSingletonAgain)
 	})
 
 	t.Run("WithScopedBindings", func(t *testing.T) {
@@ -870,6 +941,8 @@ func Test_RegisterScoped_Error(t *testing.T) {
 	c := NewNestedContainer(nil)
 	err := c.RegisterScoped("not-a-func")
 	require.Error(t, err)
+	_, err = c.NewScope()
+	require.NoError(t, err)
 }
 
 // ---------- Dependency injection chain ----------
@@ -970,63 +1043,51 @@ func Test_MultipleNamedRegistrations(t *testing.T) {
 	require.Equal(t, "Hola, B", es.Greet())
 }
 
-// ---------- Scoped with mixed named and unnamed ----------
-
-func Test_NewScope_MixedScopedBindings(t *testing.T) {
+func Test_ScopedBindingsRemainScopedInGrandchildren(t *testing.T) {
 	t.Parallel()
 
-	root := NewNestedContainer(nil)
-	// Unnamed scoped
-	root.MustRegisterScoped(func() *counterService {
-		return newCounterService()
-	})
-	// Named scoped
-	root.MustRegisterNamedScoped("named-counter", func() *counterService {
-		return newCounterService()
-	})
+	const name = "named-counter"
+	for _, tt := range []struct {
+		name     string
+		newChild func(*NestedContainer) (*NestedContainer, error)
+	}{
+		{"NewScope", (*NestedContainer).NewScope},
+		{"NewScopeRegistrationsOnly", (*NestedContainer).NewScopeRegistrationsOnly},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := NewNestedContainer(nil)
+			root.MustRegisterScoped(newCounterService)
+			root.MustRegisterNamedScoped(name, newCounterService)
 
-	scope, err := root.NewScope()
-	require.NoError(t, err)
+			resolveCounters := func(scope *NestedContainer) (unnamed, named *counterService) {
+				t.Helper()
+				require.NoError(t, scope.Resolve(&unnamed))
+				require.NoError(t, scope.ResolveNamed(name, &named))
+				require.NotNil(t, unnamed)
+				require.NotNil(t, named)
+				require.NotSame(t, unnamed, named)
+				return unnamed, named
+			}
 
-	var unnamed *counterService
-	err = scope.Resolve(&unnamed)
-	require.NoError(t, err)
-	require.NotNil(t, unnamed)
+			rootUnnamed, rootNamed := resolveCounters(root)
+			child, err := tt.newChild(root)
+			require.NoError(t, err)
+			childUnnamed, childNamed := resolveCounters(child)
+			require.NotSame(t, rootUnnamed, childUnnamed)
+			require.NotSame(t, rootNamed, childNamed)
 
-	var named *counterService
-	err = scope.ResolveNamed("named-counter", &named)
-	require.NoError(t, err)
-	require.NotNil(t, named)
+			grandchild, err := child.NewScope()
+			require.NoError(t, err)
+			grandchildUnnamed, grandchildNamed := resolveCounters(grandchild)
+			require.NotSame(t, childUnnamed, grandchildUnnamed)
+			require.NotSame(t, childNamed, grandchildNamed)
 
-	// They're different registrations so different instances
-	require.NotSame(t, unnamed, named)
-}
-
-// ---------- NewScopeRegistrationsOnly with mixed ----------
-
-func Test_NewScopeRegistrationsOnly_MixedScopedBindings(t *testing.T) {
-	t.Parallel()
-
-	root := NewNestedContainer(nil)
-	root.MustRegisterScoped(func() *counterService {
-		return newCounterService()
-	})
-	root.MustRegisterNamedScoped("named-counter", func() *counterService {
-		return newCounterService()
-	})
-
-	scope, err := root.NewScopeRegistrationsOnly()
-	require.NoError(t, err)
-
-	var unnamed *counterService
-	err = scope.Resolve(&unnamed)
-	require.NoError(t, err)
-	require.NotNil(t, unnamed)
-
-	var named *counterService
-	err = scope.ResolveNamed("named-counter", &named)
-	require.NoError(t, err)
-	require.NotNil(t, named)
+			unnamedAgain, namedAgain := resolveCounters(grandchild)
+			require.Same(t, grandchildUnnamed, unnamedAgain)
+			require.Same(t, grandchildNamed, namedAgain)
+		})
+	}
 }
 
 // ---------- Transient in nested scope ----------

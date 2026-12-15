@@ -2026,24 +2026,6 @@ func TestFolderDisplayForSubdir(t *testing.T) {
 	}
 }
 
-func TestStagedAzureYamlExists(t *testing.T) {
-	t.Run("azure.yaml present", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "azure.yaml"), []byte("name: x\n"), 0600))
-		require.True(t, stagedAzureYamlExists(dir))
-	})
-
-	t.Run("azure.yml present", func(t *testing.T) {
-		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "azure.yml"), []byte("name: x\n"), 0600))
-		require.True(t, stagedAzureYamlExists(dir))
-	})
-
-	t.Run("absent", func(t *testing.T) {
-		require.False(t, stagedAzureYamlExists(t.TempDir()))
-	})
-}
-
 func TestProjectManifestExists(t *testing.T) {
 	t.Run("azure.yaml present", func(t *testing.T) {
 		dir := t.TempDir()
@@ -2095,7 +2077,7 @@ func TestStageAzureYamlTemplate_LocalAzureYaml(t *testing.T) {
 	defer cleanup()
 
 	require.Equal(t, sampleDir, staging)
-	require.True(t, stagedAzureYamlExists(staging))
+	require.True(t, projectManifestExists(staging))
 }
 
 // TestStageAzureYamlTemplate_LocalAzureYmlRenamed verifies azure.yml is staged
@@ -2132,7 +2114,7 @@ func TestStageAzureYamlTemplate_LocalRenamesToAzureYaml(t *testing.T) {
 	defer cleanup()
 
 	require.NotEqual(t, sampleDir, staging)
-	require.True(t, stagedAzureYamlExists(staging))
+	require.True(t, projectManifestExists(staging))
 	require.False(t, fileExists(filepath.Join(staging, "sample.yaml")))
 	// Sibling files are carried into the staging directory.
 	require.True(t, fileExists(filepath.Join(staging, "agents", "main.py")))

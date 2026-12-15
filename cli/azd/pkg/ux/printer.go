@@ -87,6 +87,15 @@ func (p *printer) Width() int {
 	return int(p.consoleWidth.Load())
 }
 
+// refreshTerminalSize updates the width and returns the viewport height, or zero if it is unavailable.
+func (p *printer) refreshTerminalSize() int {
+	width, height := consolesize.GetConsoleSize()
+	if width > 0 {
+		p.consoleWidth.Store(int64(width))
+	}
+	return height
+}
+
 // CursorPosition represents the position of the cursor on the screen.
 func (p *printer) CursorPosition() CursorPosition {
 	cursorPosition := CursorPosition{

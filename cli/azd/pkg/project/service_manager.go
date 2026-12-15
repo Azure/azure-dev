@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/otiai10/copy"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/azure/azure-dev/cli/azd/internal"
@@ -452,12 +453,30 @@ func (sm *serviceManager) Package(
 	}
 
 	// Package path can be a file path or a container image name
-	// We only move to desired output path for file based packages
+	// File packages are moved to the output path and absolute directory packages are copied there
 	if packageArtifact, has := serviceContext.Package.FindLast(); has {
-		_, err = os.Stat(packageArtifact.Location)
-		hasPackageFile := err == nil
+		// Only absolute directory artifacts are exported. Relative ones (for example `dist` from static web apps) are
+		// interpreted by their service target, so they are neither resolved against the working directory nor moved.
+		isPackageDirectory := false
+		if packageArtifact.Kind == ArtifactKindDirectory && filepath.IsAbs(packageArtifact.Location) {
+			info, err := os.Stat(packageArtifact.Location)
+			isPackageDirectory = err == nil && info.IsDir()
+		}
 
-		if hasPackageFile && options.OutputPath != "" {
+		hasPackageFile := false
+		if packageArtifact.Kind != ArtifactKindDirectory {
+			packageInfo, err := os.Stat(packageArtifact.Location)
+			hasPackageFile = err == nil && !packageInfo.IsDir()
+		}
+
+		if isPackageDirectory && options.OutputPath != "" {
+			destDirectory, err := copyPackageDirectory(packageArtifact.Location, options.OutputPath, serviceConfig.Name)
+			if err != nil {
+				return nil, err
+			}
+
+			packageArtifact.Location = destDirectory
+		} else if hasPackageFile && options.OutputPath != "" {
 			var destFilePath string
 			var destDirectory string
 
@@ -1064,6 +1083,118 @@ func (sm *serviceManager) GetTargetResource(
 	}
 
 	return sm.resourceManager.GetTargetResource(ctx, sm.env.GetSubscriptionId(), serviceConfig)
+}
+
+// copyPackageDirectory exports a directory package to <outputPath>/<name>. The source is left intact because directory
+// packages usually point at build output folders. azd never deletes existing files here: the export folder must not
+// exist yet or be empty, so a previous export has to be removed (or a different output path chosen) first.
+func copyPackageDirectory(sourcePath string, outputPath string, name string) (string, error) {
+	if name == "" || name == "." || name == ".." || filepath.IsAbs(name) || filepath.Base(name) != name ||
+		strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("service name '%s' cannot be used as a package output folder name", name)
+	}
+
+	sourceDirectory, err := resolvePathAliases(sourcePath)
+	if err != nil {
+		return "", fmt.Errorf("resolving package directory '%s': %w", sourcePath, err)
+	}
+
+	outputDirectory, err := resolvePathAliases(outputPath)
+	if err != nil {
+		return "", fmt.Errorf("resolving output path '%s': %w", outputPath, err)
+	}
+	destDirectory := filepath.Join(outputDirectory, name)
+
+	// Symbolic links, bind mounts, or case-insensitive file systems can make two different paths the same folder.
+	sourceInfo, err := os.Stat(sourceDirectory)
+	if err != nil {
+		return "", fmt.Errorf("reading package directory '%s': %w", sourceDirectory, err)
+	}
+	if destInfo, err := os.Stat(destDirectory); err == nil && os.SameFile(sourceInfo, destInfo) {
+		return destDirectory, nil
+	}
+
+	if isSubPath(destDirectory, sourceDirectory) || isSubPath(sourceDirectory, destDirectory) {
+		return "", fmt.Errorf(
+			"output path '%s' and package directory '%s' cannot contain one another", destDirectory, sourceDirectory)
+	}
+
+	if err := ensureEmptyPackageExport(destDirectory); err != nil {
+		return "", err
+	}
+
+	if err := copy.Copy(sourceDirectory, destDirectory); err != nil {
+		return "", fmt.Errorf(
+			"failed copying package directory '%s' to '%s': %w", sourceDirectory, destDirectory, err)
+	}
+
+	return destDirectory, nil
+}
+
+// ensureEmptyPackageExport returns an error unless destDirectory is missing or an empty folder (not a symbolic link).
+func ensureEmptyPackageExport(destDirectory string) error {
+	destInfo, err := os.Lstat(destDirectory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading output folder '%s': %w", destDirectory, err)
+	}
+
+	if destInfo.Mode()&os.ModeSymlink == 0 && destInfo.IsDir() {
+		entries, err := os.ReadDir(destDirectory)
+		if err != nil {
+			return fmt.Errorf("reading output folder '%s': %w", destDirectory, err)
+		}
+		if len(entries) == 0 {
+			return nil
+		}
+	}
+
+	return &internal.ErrorWithSuggestion{
+		Err:     fmt.Errorf("output folder '%s' already exists and is not an empty folder", destDirectory),
+		Message: "azd does not delete existing files when exporting a directory package.",
+		Suggestion: fmt.Sprintf(
+			"Remove '%s' (for example, an earlier export) or choose a different --output-path.", destDirectory),
+	}
+}
+
+// resolvePathAliases returns the absolute path with symbolic links resolved for the longest existing prefix, so
+// paths that do not exist yet can still be compared with existing ones.
+func resolvePathAliases(path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+
+	missing := []string{}
+	current := absPath
+	for {
+		resolved, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, missing...)...), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+
+		parent := filepath.Dir(current)
+		if parent == current {
+			return absPath, nil
+		}
+		missing = append([]string{filepath.Base(current)}, missing...)
+		current = parent
+	}
+}
+
+// isSubPath reports whether path is dir or one of its descendants.
+func isSubPath(path string, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // Copies a file from the source path to the destination path

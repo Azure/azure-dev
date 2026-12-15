@@ -40,16 +40,18 @@ type fakeCapabilityClient struct {
 	postgresErr       map[string]error
 	providerCalls     int
 	postgresCalls     int
+	seenSubscriptions []string
 	delay             time.Duration
 }
 
 func (f *fakeCapabilityClient) ProviderLocations(
 	ctx context.Context,
-	_ string,
+	subscriptionID string,
 	namespace string,
 	resourceType string,
 ) (map[string]string, error) {
 	f.providerCalls++
+	f.seenSubscriptions = append(f.seenSubscriptions, subscriptionID)
 	if f.delay > 0 {
 		select {
 		case <-time.After(f.delay):
@@ -66,10 +68,11 @@ func (f *fakeCapabilityClient) ProviderLocations(
 
 func (f *fakeCapabilityClient) PostgresCapabilities(
 	ctx context.Context,
-	_ string,
+	subscriptionID string,
 	location string,
 ) (*PostgresLocationCapabilities, error) {
 	f.postgresCalls++
+	f.seenSubscriptions = append(f.seenSubscriptions, subscriptionID)
 	if f.delay > 0 {
 		select {
 		case <-time.After(f.delay):
@@ -604,5 +607,148 @@ func TestValidate_IncompleteLookupsTimeoutMissingSubAndDynamicExpressionsReturnW
 			require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, r.GetSeverity())
 			require.Equal(t, DiagnosticResourceUncertain, r.GetDiagnosticId())
 		}
+	})
+}
+
+func TestValidate_DisabledNestedModuleAndCrossSubscriptionScope(t *testing.T) {
+	fakeCaps := &fakeCapabilityClient{
+		providerLocations: standardProviderLocations(),
+		postgresCaps: map[string]*PostgresLocationCapabilities{
+			"westus2": makePGCaps("westus2", true, nil, map[string]*PostgresEditionCapability{
+				"burstable": {
+					Name:      "Burstable",
+					Available: true,
+					Versions: map[string]*PostgresVersionCapability{
+						"16": {
+							Name:      "16",
+							Available: true,
+							SKUs: map[string]*PostgresSKUCapability{
+								"standard_b1ms": {Name: "Standard_B1ms", Available: true},
+							},
+						},
+					},
+				},
+			}),
+		},
+	}
+
+	armTemplate := []byte(`{
+		"resources": [
+			{
+				"condition": false,
+				"type": "Microsoft.Resources/deployments",
+				"name": "disabled-db",
+				"properties": {
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-disabled",
+								"location": "unsupported-region",
+								"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+							}
+						]
+					}
+				}
+			},
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "cross-sub-db",
+				"subscriptionId": "sub-target-2",
+				"properties": {
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-sub2",
+								"location": "westus2",
+								"sku": {"name": "Standard_B1ms", "tier": "Burstable"},
+								"properties": {"version": "16"}
+							}
+						]
+					}
+				}
+			},
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "dyn-sub-db",
+				"subscriptionId": "[reference('cfg').subId]",
+				"properties": {
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-dyn-sub",
+								"location": "westus2",
+								"sku": {"name": "Standard_B1ms", "tier": "Burstable"}
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+
+	valCtx := &azdext.ValidationContext{
+		ContextID: "ctx-nested",
+		CheckType: azdext.ValidationCheckTypeArmProvision,
+		Data: map[string][]byte{
+			azdext.ValidationContextPredictedResources: []byte(`[]`),
+			azdext.ValidationContextARMTemplate:        armTemplate,
+			azdext.ValidationContextEnvLocation:        []byte("westus2"),
+		},
+	}
+
+	checker := newTestChecker(
+		newSpringProject(),
+		&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-root-1"}},
+		fakeCaps,
+	)
+
+	resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+	require.NoError(t, err)
+	// Disabled module produces 0 findings; pg-sub2 passes on sub-target-2; pg-dyn-sub emits WARNING.
+	require.Len(t, resp.GetResults(), 1)
+	require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, resp.GetResults()[0].GetSeverity())
+	require.Equal(t, DiagnosticResourceUncertain, resp.GetResults()[0].GetDiagnosticId())
+	require.Contains(t, fakeCaps.seenSubscriptions, "sub-target-2")
+	require.NotContains(t, fakeCaps.seenSubscriptions, "sub-root-1")
+}
+
+func TestValidate_ProcessEnvSubscriptionFallbackAndDotEnvPrecedence(t *testing.T) {
+	t.Setenv(springmodel.AzureSubscriptionIDEnv, "sub-from-process")
+
+	t.Run("uses process env when .env omits subscription", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{providerLocations: standardProviderLocations()}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{}},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{Type: ResourceTypeManagedEnvironment, Name: "cae-proc"},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Empty(t, resp.GetResults())
+		require.Equal(t, []string{"sub-from-process"}, fakeCaps.seenSubscriptions)
+	})
+
+	t.Run("prefers .env over process env", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{providerLocations: standardProviderLocations()}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-from-dotenv"}},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{Type: ResourceTypeManagedEnvironment, Name: "cae-dotenv"},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Empty(t, resp.GetResults())
+		require.Equal(t, []string{"sub-from-dotenv"}, fakeCaps.seenSubscriptions)
 	})
 }

@@ -155,6 +155,10 @@ func (c *ResourceCompatibilityChecker) resolveSubscriptionID(
 	}
 
 	if c.envStore == nil {
+		if envSub, ok := springmodel.EnvironmentLookup(nil)(springmodel.AzureSubscriptionIDEnv); ok &&
+			strings.TrimSpace(envSub) != "" {
+			return strings.TrimSpace(envSub), nil
+		}
 		return "", warningResult(
 			DiagnosticSubscriptionMissing,
 			"AZURE_SUBSCRIPTION_ID is unavailable; "+
@@ -165,6 +169,10 @@ func (c *ResourceCompatibilityChecker) resolveSubscriptionID(
 
 	_, values, err := c.envStore.Values(ctx)
 	if err != nil {
+		if envSub, ok := springmodel.EnvironmentLookup(nil)(springmodel.AzureSubscriptionIDEnv); ok &&
+			strings.TrimSpace(envSub) != "" {
+			return strings.TrimSpace(envSub), nil
+		}
 		return "", warningResult(
 			DiagnosticLookupIncomplete,
 			fmt.Sprintf(
@@ -175,7 +183,8 @@ func (c *ResourceCompatibilityChecker) resolveSubscriptionID(
 		)
 	}
 
-	subID := strings.TrimSpace(values[springmodel.AzureSubscriptionIDEnv])
+	rawSub, _ := springmodel.EnvironmentLookup(values)(springmodel.AzureSubscriptionIDEnv)
+	subID := strings.TrimSpace(rawSub)
 	if subID == "" {
 		return "", warningResult(
 			DiagnosticSubscriptionMissing,
@@ -191,10 +200,25 @@ func (c *ResourceCompatibilityChecker) resolveSubscriptionID(
 func (c *ResourceCompatibilityChecker) validateTarget(
 	ctx context.Context,
 	capClient CapabilityClient,
-	subscriptionID string,
+	rootSubscriptionID string,
 	target TargetResource,
 ) []*azdext.ValidationCheckResult {
 	var results []*azdext.ValidationCheckResult
+
+	if target.EligibilityDynamic {
+		return []*azdext.ValidationCheckResult{
+			warningResult(
+				DiagnosticResourceUncertain,
+				fmt.Sprintf(
+					"Could not verify deployment eligibility for %s %q because its condition or "+
+						"copy count is unresolved before deployment.",
+					target.ResourceType,
+					displayResourceName(target.Name),
+				),
+				"Use concrete condition and copy count values for deterministic pre-provision validation.",
+			),
+		}
+	}
 
 	// Always validate static ACR SKU values even if location is dynamic or subscription is unavailable.
 	if target.ResourceType == ResourceTypeContainerRegistry {
@@ -216,6 +240,24 @@ func (c *ResourceCompatibilityChecker) validateTarget(
 		return results
 	}
 
+	if target.SubscriptionDynamic {
+		results = append(results, warningResult(
+			DiagnosticResourceUncertain,
+			fmt.Sprintf(
+				"Could not verify subscription-scoped compatibility for %s %q because its target "+
+					"subscription is unresolved before deployment.",
+				target.ResourceType,
+				displayResourceName(target.Name),
+			),
+			"Use a concrete subscription ID or verify resource availability in the target subscription.",
+		))
+		return results
+	}
+
+	subscriptionID := rootSubscriptionID
+	if target.SubscriptionID != "" {
+		subscriptionID = target.SubscriptionID
+	}
 	if subscriptionID == "" {
 		return results
 	}

@@ -216,3 +216,27 @@ func TestAzureCapabilityClient_RedactsCredentialURLsInErrors(t *testing.T) {
 	require.NotContains(t, err.Error(), "code=xyz")
 	require.NotContains(t, err.Error(), "frag")
 }
+
+func TestAzureCapabilityClient_EmptyProviderLocationsReturnsError(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"namespace": "Microsoft.App",
+			"resourceTypes": [
+				{"resourceType": "managedEnvironments", "locations": []}
+			]
+		}`))
+	}))
+	defer server.Close()
+
+	client := newAzureCapabilityClientWithOptions(
+		func(context.Context, string) (azcore.TokenCredential, error) {
+			return staticTokenCredential{}, nil
+		},
+		newTestARMOptions(server),
+	)
+
+	_, err := client.ProviderLocations(context.Background(), "sub-1", "Microsoft.App", "managedEnvironments")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "did not return any supported locations")
+}

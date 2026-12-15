@@ -192,3 +192,168 @@ func TestExtractResourcesFromARMTemplate_ShortCircuitedNestedDeployment(t *testi
 	require.Equal(t, "16", targets[0].PostgresVersion)
 	require.Equal(t, "Disabled", targets[0].PostgresHAMode)
 }
+
+func TestExtractResourcesFromARMTemplate_ObjectFormAndExistingSkipped(t *testing.T) {
+	armTemplate := []byte(`{
+		"languageVersion": "2.0",
+		"parameters": {"location": {"type": "string"}},
+		"resources": {
+			"dbMod": {
+				"type": "Microsoft.Resources/deployments",
+				"name": "database",
+				"properties": {
+					"parameters": {"location": {"value": "[parameters('location')]"}},
+					"template": {
+						"languageVersion": "2.0",
+						"parameters": {"location": {"type": "string"}},
+						"resources": {
+							"existingServer": {
+								"existing": true,
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-existing",
+								"location": "[parameters('location')]",
+								"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+							},
+							"newServer": {
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-new",
+								"location": "[parameters('location')]",
+								"sku": {"name": "Standard_B1ms", "tier": "Burstable"},
+								"properties": {"version": "16"}
+							}
+						}
+					}
+				}
+			}
+		}
+	}`)
+	armParams := []byte(`{"parameters":{"location":{"value":"westus2"}}}`)
+
+	targets := extractResourcesFromARMTemplate(armTemplate, armParams, "westus2")
+	require.Len(t, targets, 1)
+	require.Equal(t, "pg-new", targets[0].Name)
+	require.Equal(t, "Standard_B1ms", targets[0].SKUName)
+}
+
+func TestExtractResourcesFromARMTemplate_EligibilityCompositeCaseSensitiveAndUnresolved(t *testing.T) {
+	armTemplate := []byte(`{
+		"parameters": {
+			"size": {"type": "string"},
+			"objA": {"type": "object"},
+			"objB": {"type": "object"},
+			"arrA": {"type": "array"},
+			"dynFlag": {"type": "bool"}
+		},
+		"variables": {
+			"caseSensitiveSku": "[if(equals(parameters('size'), 'small'), 'Standard_B1ms', 'Standard_B2s')]",
+			"compositeCheck": "[if(equals(parameters('objA'), parameters('objB')), 'Standard_B1ms', 'Standard_B2s')]",
+			"arrayCheck": "[if(equals(parameters('arrA'), parameters('arrA')), 'Basic', 'Premium')]",
+			"unresolvedVar": "[reference('missing').sku]",
+			"unresolvedBranch": "[if(equals(variables('unresolvedVar'), 'small'), 'Standard_B1ms', 'Standard_B99ms')]"
+		},
+		"resources": [
+			{
+				"condition": false,
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-disabled-cond",
+				"location": "unsupported-region",
+				"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+			},
+			{
+				"copy": {"name": "zeroCopy", "count": 0},
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-zero-copy",
+				"location": "unsupported-region",
+				"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+			},
+			{
+				"condition": "[parameters('dynFlag')]",
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-dyn-cond",
+				"location": "westus2",
+				"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+			},
+			{
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-case-and-composite",
+				"location": "westus2",
+				"sku": {"name": "[variables('caseSensitiveSku')]", "tier": "Burstable"},
+				"properties": {"version": "16"}
+			},
+			{
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-composite",
+				"location": "westus2",
+				"sku": {"name": "[variables('compositeCheck')]", "tier": "Burstable"}
+			},
+			{
+				"type": "Microsoft.ContainerRegistry/registries",
+				"name": "cr-array",
+				"location": "westus2",
+				"sku": {"name": "[variables('arrayCheck')]"}
+			},
+			{
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-unresolved-branch",
+				"location": "westus2",
+				"sku": {"name": "[variables('unresolvedBranch')]", "tier": "Burstable"}
+			}
+		]
+	}`)
+	armParams := []byte(`{
+		"parameters": {
+			"size": {"value": "Small"},
+			"objA": {"value": {"k": [1, 2]}},
+			"objB": {"value": {"k": [1, 2]}},
+			"arrA": {"value": ["a", "b"]},
+			"dynFlag": {"value": "[reference('runtime').enabled]"}
+		}
+	}`)
+
+	targets := extractResourcesFromARMTemplate(armTemplate, armParams, "westus2")
+	byName := make(map[string]TargetResource, len(targets))
+	for _, tgt := range targets {
+		byName[tgt.Name] = tgt
+	}
+
+	require.NotContains(t, byName, "pg-disabled-cond")
+	require.NotContains(t, byName, "pg-zero-copy")
+	require.True(t, byName["pg-dyn-cond"].EligibilityDynamic)
+	// Case-sensitive equals('Small', 'small') is false -> selects Standard_B2s.
+	require.Equal(t, "Standard_B2s", byName["pg-case-and-composite"].SKUName)
+	// Composite object & array equality succeeds without panicking.
+	require.Equal(t, "Standard_B1ms", byName["pg-composite"].SKUName)
+	require.Equal(t, "Basic", byName["cr-array"].SKUName)
+	// Unresolved variable inside if(equals(...)) remains dynamic instead of selecting Standard_B99ms.
+	require.True(t, byName["pg-unresolved-branch"].SKUNameDynamic)
+}
+
+func TestMergeFallbackTargets_MixedSnapshotPreservesMissingInstances(t *testing.T) {
+	primary := []TargetResource{
+		{
+			ResourceType: ResourceTypePostgresFlexibleServer,
+			Name:         "pg-a",
+			Location:     "westus2",
+			SKUName:      "Standard_B1ms",
+		},
+	}
+	fallback := []TargetResource{
+		{
+			ResourceType: ResourceTypePostgresFlexibleServer,
+			Name:         "pg-a",
+			Location:     "westus2",
+			SKUName:      "Standard_B1ms",
+		},
+		{
+			ResourceType: ResourceTypePostgresFlexibleServer,
+			Name:         "pg-b",
+			Location:     "eastus2",
+			SKUName:      "Standard_B99ms",
+		},
+	}
+
+	merged := mergeFallbackTargets(primary, fallback)
+	require.Len(t, merged, 2)
+	require.Equal(t, "pg-b", merged[0].Name)
+	require.Equal(t, "pg-a", merged[1].Name)
+}

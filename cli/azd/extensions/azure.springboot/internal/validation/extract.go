@@ -35,6 +35,7 @@ func ExtractTargetResources(resources []azdext.PredictedResource, envLocation st
 			Name:         strings.TrimSpace(res.Name),
 		}
 
+		resolveSubscriptionScope(&target, res.Scope)
 		resolveLocation(&target, res.Location, envLocation)
 		parseSKU(&target, res.SKU)
 		if canonicalType == ResourceTypePostgresFlexibleServer {
@@ -52,9 +53,48 @@ func ExtractTargetResources(resources []azdext.PredictedResource, envLocation st
 	return targets
 }
 
+func resolveSubscriptionScope(target *TargetResource, rawScope string) {
+	scope := strings.TrimSpace(rawScope)
+	if scope == "" {
+		return
+	}
+	if isARMExpression(scope) {
+		target.SubscriptionDynamic = true
+		return
+	}
+	if subID, ok := extractSubscriptionIDFromScope(scope); ok {
+		if isARMExpression(subID) {
+			target.SubscriptionDynamic = true
+			return
+		}
+		target.SubscriptionID = subID
+	}
+}
+
+func extractSubscriptionIDFromScope(scope string) (string, bool) {
+	lower := strings.ToLower(scope)
+	const prefix = "/subscriptions/"
+	idx := strings.Index(lower, prefix)
+	if idx < 0 {
+		return "", false
+	}
+	rest := scope[idx+len(prefix):]
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		rest = rest[:slash]
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return "", false
+	}
+	return rest, true
+}
+
 func sortTargets(targets []TargetResource) {
 	slices.SortFunc(targets, func(a, b TargetResource) int {
 		if c := cmp.Compare(a.ResourceType, b.ResourceType); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(strings.ToLower(a.SubscriptionID), strings.ToLower(b.SubscriptionID)); c != 0 {
 			return c
 		}
 		if c := cmp.Compare(NormalizeLocation(a.Location), NormalizeLocation(b.Location)); c != 0 {

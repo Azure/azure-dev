@@ -168,6 +168,18 @@ func (c *AzureCapabilityClient) ProviderLocations(
 		}
 	}
 
+	if len(locations) == 0 {
+		wrapped := fmt.Errorf(
+			"provider %s did not return any supported locations for resource type %s",
+			namespace,
+			resourceType,
+		)
+		c.mu.Lock()
+		c.providerCache[key] = providerCacheEntry{err: wrapped}
+		c.mu.Unlock()
+		return nil, wrapped
+	}
+
 	c.mu.Lock()
 	c.providerCache[key] = providerCacheEntry{locations: locations}
 	c.mu.Unlock()

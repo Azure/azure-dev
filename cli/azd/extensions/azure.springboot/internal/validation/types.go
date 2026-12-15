@@ -47,6 +47,9 @@ const (
 type TargetResource struct {
 	ResourceType           string
 	Name                   string
+	SubscriptionID         string
+	SubscriptionDynamic    bool
+	EligibilityDynamic     bool
 	Location               string
 	LocationExplicit       bool
 	LocationDynamic        bool

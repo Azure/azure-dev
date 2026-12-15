@@ -352,7 +352,6 @@ func runMain() error {
 func main() {
 	err := runMain()
 
-	var exitCodeErr *ErrExitCode
 	if errors.Is(err, errSignalTerm) {
 		p, err := os.FindProcess(os.Getpid())
 		if err != nil {
@@ -363,7 +362,7 @@ func main() {
 		// The current process should stop at this point.
 		// This should be unreachable, but in case anything happens, panic on err.
 		panic(err)
-	} else if errors.As(err, &exitCodeErr) {
+	} else if exitCodeErr, ok := errors.AsType[*ErrExitCode](err); ok {
 		os.Exit(exitCodeErr.ExitCode)
 	} else if err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())

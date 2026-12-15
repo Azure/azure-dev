@@ -53,6 +53,8 @@ stages:
       os: linux
     steps:
       - template: /eng/pipelines/templates/steps/setup-go.yml
+        parameters:
+          GoVersionFile: cli/azd/go.mod
       - pwsh: |
           # Install mage so `mage coverage:report` (used both for the merged
           # current profile below and for the baseline merge in the PR-diff

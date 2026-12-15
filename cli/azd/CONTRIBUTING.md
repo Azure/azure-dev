@@ -21,7 +21,10 @@ In general, to make contributions a smooth and easy experience, we encourage the
 
 Prerequisites:
 
-- [Go](https://go.dev/dl/) 1.26.1
+- [Go](https://go.dev/dl/) 1.27.5, or an earlier Go installation with automatic
+  toolchain selection enabled (`GOTOOLCHAIN=auto`, the default). The core
+  `toolchain` directive selects Go 1.27.5 for builds without raising the Go
+  1.26.4 minimum for modules that depend on the azd SDK.
 
 Build:
 

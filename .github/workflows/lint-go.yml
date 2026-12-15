@@ -8,10 +8,9 @@ on:
         required: true
         type: string
       go-version-file:
-        description: "Path to go.mod to read Go version from"
+        description: "Path to go.mod to read Go version from (defaults to the module being linted)"
         required: false
         type: string
-        default: "cli/azd/go.mod"
       golangci-lint-version:
         description: "GolangCI-Lint version to use"
         required: false
@@ -32,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: ${{ inputs.go-version-file }}
+          go-version-file: ${{ inputs.go-version-file || format('{0}/go.mod', inputs.working-directory) }}
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a  # v9.3.0
         with:
@@ -46,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: ${{ inputs.go-version-file }}
+          go-version-file: ${{ inputs.go-version-file || format('{0}/go.mod', inputs.working-directory) }}
       - name: Check for go fix suggestions
         working-directory: ${{ inputs.working-directory }}
         run: |

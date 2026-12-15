@@ -43,6 +43,8 @@ jobs:
       - template: /eng/common/pipelines/templates/steps/maven-authenticate.yml
 
       - template: /eng/pipelines/templates/steps/setup-go.yml
+        parameters:
+          GoVersionFile: cli/azd/go.mod
 
       - template: /eng/pipelines/templates/steps/set-cli-version-cd.yml
 

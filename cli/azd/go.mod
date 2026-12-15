@@ -2,6 +2,8 @@ module github.com/azure/azure-dev/cli/azd
 
 go 1.26.4
 
+toolchain go1.27.5
+
 tool github.com/magefile/mage
 
 require (

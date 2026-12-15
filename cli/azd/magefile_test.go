@@ -15,6 +15,64 @@ import (
 	"testing"
 )
 
+func TestGoModVersion(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		directive string
+		want      string
+	}{
+		{name: "uses minimum without override", want: "1.26.4"},
+		{name: "uses preferred toolchain", directive: "toolchain go1.27.5 // build version\n", want: "1.27.5"},
+		{name: "default keeps minimum", directive: "toolchain default\n", want: "1.26.4"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			content := "module example.com/test\n\ngo 1.26.4\n\n" + test.directive
+			if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := goModVersion(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("goModVersion() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestUpdateGoVersionClearsCoreToolchainOverride(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	coreDir := filepath.Join(root, "cli", "azd")
+	extensionDir := filepath.Join(coreDir, "extensions", "test")
+	if err := os.MkdirAll(extensionDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(coreDir, "go.mod")
+	extension := filepath.Join(extensionDir, "go.mod")
+	if err := os.WriteFile(core, []byte("module example.com/core\n\ngo 1.26.4\n\ntoolchain go1.27.5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extension, []byte("module example.com/ext\n\ngo 1.26.4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := UpdateGoVersion("1.27.5"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{core, extension} {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), "\ngo 1.27.5\n") || strings.Contains(string(content), "\ntoolchain ") {
+			t.Errorf("expected %s to use only the synchronized Go directive, got:\n%s", path, content)
+		}
+	}
+}
+
 func TestFindContainerRuntime(t *testing.T) {
 	tests := []struct {
 		name      string

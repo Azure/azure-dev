@@ -31,11 +31,13 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: cli/azd/go.mod
+          go-version-file: cli/azd/extensions/azure.ai.agents/go.mod
 
       - name: Validate tier test selectors
         working-directory: cli/azd
         shell: bash
+        env:
+          GOTOOLCHAIN: auto
         run: |
           set -euo pipefail
 
@@ -98,6 +100,8 @@ jobs:
 
       - name: Build azd
         working-directory: cli/azd
+        env:
+          GOTOOLCHAIN: auto
         run: |
           go build -tags=record -o azd-record ./
           # Make the record-tagged binary available as "azd" on PATH.
@@ -160,6 +164,7 @@ jobs:
       - name: Run Tier 0 tests (offline, production extension)
         working-directory: cli/azd
         env:
+          GOTOOLCHAIN: auto
           CLI_TEST_AZD_PATH: ${{ github.workspace }}/cli/azd/azd-record
         run: |
           go test -tags=record -run "$TIER_0_TEST_PATTERN" \
@@ -177,6 +182,7 @@ jobs:
       - name: Run Tier 1 tests (playback, record extension)
         working-directory: cli/azd
         env:
+          GOTOOLCHAIN: auto
           AZURE_RECORD_MODE: playback
           CLI_TEST_AZD_PATH: ${{ github.workspace }}/cli/azd/azd-record
         run: |

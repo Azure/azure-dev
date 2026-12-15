@@ -70,6 +70,28 @@ func TestSnapshotParameterSafety(t *testing.T) {
 	}
 }
 
+func TestSnapshotSchemaClassifierReusesCompletedDefinitions(t *testing.T) {
+	t.Parallel()
+
+	const ref = "#/definitions/label"
+	classifier := snapshotSchemaClassifier{
+		definitions: map[string]*snapshotParameterSchema{"label": {Type: "string"}},
+		active:      make(map[string]bool),
+		nonsecure:   make(map[string]bool),
+	}
+
+	require.False(t, classifier.mayBeSecure(&snapshotParameterSchema{Ref: ref}))
+	require.Equal(t, map[string]bool{"label": true}, classifier.nonsecure)
+	require.Empty(t, classifier.active)
+
+	// A sibling schema still needs checking even when the reference is cached.
+	require.True(t, classifier.mayBeSecure(&snapshotParameterSchema{
+		Ref:        ref,
+		Properties: map[string]*snapshotParameterSchema{"value": {Type: "secureString"}},
+	}))
+	require.False(t, classifier.mayBeSecure(&snapshotParameterSchema{Ref: ref}))
+}
+
 func TestSnapshotNestedSecureParameters(t *testing.T) {
 	t.Parallel()
 	const emptyListType = `{"type":"array","items":{"type":"secureString"}}`

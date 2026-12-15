@@ -5,6 +5,8 @@ package analysis
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -44,6 +46,75 @@ func TestPlanResultsUsesRelativePathsAndRejectsConflictingDestinations(t *testin
 	require.ErrorContains(t, plan.targets[1].err, "conflict")
 	_, err = os.Stat(directory)
 	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestNoResultJSONPreservesStableLocalOutputCollisionNames(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		llmInput bool
+		suffix   string
+	}{
+		{name: "json", suffix: resultJSONSuffix},
+		{name: "markdown", llmInput: true, suffix: ".result.md"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			inputs := discoverFiles(t, filepath.Join("north", "invoice.pdf"), filepath.Join("south", "invoice.pdf"))
+			directory := filepath.Join(testutil.TempDir(t), "out")
+			expected := make(map[string]string, len(inputs))
+			for _, input := range inputs {
+				digest := sha256.Sum256([]byte(input.Reference))
+				expected[input.Reference] = filepath.Join(directory,
+					"invoice.pdf."+hex.EncodeToString(digest[:])[:8]+test.suffix)
+			}
+			options := ResultOptions{
+				OutputOptions: OutputOptions{
+					Existing: "error", Directory: directory, LLMInput: test.llmInput,
+				},
+				NoResult: true,
+			}
+			plan, err := PlanResults(t.Context(), inputs, options)
+			require.NoError(t, err)
+			assertNoResultOutputNames(t, plan, expected)
+
+			reversed := []Input{inputs[1], inputs[0]}
+			plan, err = PlanResults(t.Context(), reversed, options)
+			require.NoError(t, err)
+			assertNoResultOutputNames(t, plan, expected)
+			assert.NoDirExists(t, directory, "planning must not create output files")
+		})
+	}
+}
+
+func TestNoResultJSONDoesNotRenameURLOutputCollisions(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{
+		"https://example.com/north/invoice.pdf",
+		"https://example.org/south/invoice.pdf",
+	}})
+	require.NoError(t, err)
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{
+			Existing: "error", Directory: filepath.Join(workDir, "out"), LLMInput: true,
+		},
+		NoResult: true,
+	})
+	require.NoError(t, err)
+	for _, target := range plan.targets {
+		require.ErrorContains(t, target.err, "conflict")
+	}
+	assert.Equal(t, *plan.Outputs[0].Path, *plan.Outputs[1].Path)
+}
+
+func assertNoResultOutputNames(t *testing.T, plan Plan, expected map[string]string) {
+	t.Helper()
+	require.Len(t, plan.Outputs, len(expected))
+	for index, output := range plan.Outputs {
+		require.NotNil(t, output.Path)
+		assert.Equal(t, expected[output.Input.Reference], *output.Path)
+		assert.Nil(t, plan.targets[index].resultPath)
+		assert.NoError(t, plan.targets[index].err)
+	}
 }
 
 func TestURLReservationFailurePreventsAnalysis(t *testing.T) {

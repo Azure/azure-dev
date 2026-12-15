@@ -5,12 +5,16 @@ package analysis
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"azure.ai.content-understanding/internal/localio"
 )
@@ -220,8 +224,85 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			out.Path = new(filepath.Join(options.Directory, entry.Name) + suffix)
 		}
 	}
+	if options.NoResult {
+		if err := resolveNoResultOutputCollisions(&plan); err != nil {
+			return Plan{}, err
+		}
+	}
 	validateResultPaths(&plan, inputs, index)
 	return plan, nil
+}
+
+func resolveNoResultOutputCollisions(plan *Plan) error {
+	destinations := make(map[string][]int)
+	reserved := make(map[string]bool)
+	remoteDestinations := make(map[string]bool)
+	for index, output := range plan.Outputs {
+		if output.Path == nil {
+			continue
+		}
+		key := pathKey(*output.Path, plan.workingDir)
+		destinations[key] = append(destinations[key], index)
+		reserved[key] = true
+		if output.Input.URL != "" {
+			remoteDestinations[urlPathKey(*output.Path, plan.workingDir)] = true
+		}
+	}
+
+	var collisions []int
+	for _, indexes := range destinations {
+		if len(indexes) < 2 {
+			continue
+		}
+		hasRemote := false
+		for _, index := range indexes {
+			if plan.Outputs[index].Input.URL != "" {
+				hasRemote = true
+				break
+			}
+		}
+		if hasRemote || remoteDestinations[urlPathKey(*plan.Outputs[indexes[0]].Path, plan.workingDir)] {
+			continue
+		}
+		collisions = append(collisions, indexes...)
+	}
+	slices.SortFunc(collisions, func(left, right int) int {
+		return strings.Compare(plan.Outputs[left].Input.Reference, plan.Outputs[right].Input.Reference)
+	})
+
+	suffix := resultJSONSuffix
+	if plan.LLMInput {
+		suffix = ".result.md"
+	}
+	for _, index := range collisions {
+		output := &plan.Outputs[index]
+		digest := sha256.Sum256([]byte(output.Input.Reference))
+		hash := hex.EncodeToString(digest[:])
+		original := *output.Path
+		resolved := false
+		for length := 8; length <= len(hash); length += 8 {
+			tail := "." + hash[:length] + suffix
+			name := strings.TrimSuffix(filepath.Base(original), suffix)
+			if len(name) > 240-len(tail) {
+				name = name[:240-len(tail)]
+				for !utf8.ValidString(name) {
+					name = name[:len(name)-1]
+				}
+			}
+			candidate := filepath.Join(filepath.Dir(original), name+tail)
+			key := pathKey(candidate, plan.workingDir)
+			if !reserved[key] {
+				reserved[key] = true
+				output.Path = new(candidate)
+				resolved = true
+				break
+			}
+		}
+		if !resolved {
+			return invalid("output_collision", "Result filename collisions could not be resolved.")
+		}
+	}
+	return nil
 }
 
 func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {

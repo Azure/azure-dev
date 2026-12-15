@@ -9,11 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
 )
 
 // MkdirPrivateTemp creates a temporary directory accessible only to its owner.
 func MkdirPrivateTemp() (string, error) {
-	dir, err := os.MkdirTemp("", "azd-snapshot-")
+	parent, err := trustedSnapshotTempParent(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(parent, "azd-snapshot-")
 	if err != nil {
 		return "", err
 	}
@@ -28,4 +35,55 @@ func MkdirPrivateTemp() (string, error) {
 		return "", err
 	}
 	return dir, nil
+}
+
+func trustedSnapshotTempParent(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+
+	// Check from the root down so each component is inspected only after
+	// verifying the directory that controls its name.
+	current := string(filepath.Separator)
+	uid := uint32(os.Geteuid())
+	if err := checkSnapshotTempComponent(current, uid); err != nil {
+		return "", err
+	}
+	for _, name := range strings.Split(strings.TrimPrefix(resolved, current), current) {
+		if name == "" {
+			continue
+		}
+		current = filepath.Join(current, name)
+		if err := checkSnapshotTempComponent(current, uid); err != nil {
+			return "", err
+		}
+	}
+	return resolved, nil
+}
+
+func checkSnapshotTempComponent(path string, uid uint32) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !snapshotTempComponentTrusted(info.Mode(), stat.Uid, uid) {
+		return errors.New("snapshot staging requires trusted temporary directory ancestry")
+	}
+	return nil
+}
+
+func snapshotTempComponentTrusted(mode os.FileMode, owner, uid uint32) bool {
+	if !mode.IsDir() || (owner != 0 && owner != uid) {
+		return false
+	}
+	// A sticky directory such as /tmp protects entries owned by root or this
+	// user from deletion by unrelated users. The next component's owner is
+	// checked by the caller.
+	return mode.Perm()&0o022 == 0 || mode&os.ModeSticky != 0
 }

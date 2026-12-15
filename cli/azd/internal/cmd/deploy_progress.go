@@ -16,7 +16,6 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
-	"github.com/azure/azure-dev/cli/azd/pkg/ux"
 )
 
 // Column widths for the progress table.
@@ -114,7 +113,7 @@ func newDeployProgressTracker(
 		serviceIdx:  idx,
 		writer:      writer,
 		interactive: interactive,
-		termWidth:   ux.ConsoleWidth,
+		termWidth:   terminalWrapWidth,
 	}
 }
 

@@ -401,6 +401,9 @@ func (l *provisionValidator) validate(
 	bicepParamFile, cleanup, err := stageSnapshot(armTemplate, armParameters)
 	if err != nil {
 		log.Printf("provision validation: skipping checks, cannot stage snapshot: %v", err)
+		if console != nil {
+			console.Message(ctx, "Warning: Skipped local provision checks because the snapshot could not be staged safely.")
+		}
 		return nil, nil, nil
 	}
 	defer cleanup()

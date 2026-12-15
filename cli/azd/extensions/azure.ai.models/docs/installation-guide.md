@@ -136,7 +136,10 @@ azd ai models validate --target managed-compute --weight-type FullWeight \
 ```
 
 Validation uses the Foundry project in your azd environment if you omit `--project-endpoint`.
-For CI, use `--no-prompt --output json` and supply the endpoint if it is not configured.
+By default, the command prints a text report with package and metadata sizes, a check table,
+and any findings grouped by outcome. Use `--output json` for machine-readable results.
+For unattended runs, add `--no-prompt` so the command fails instead of prompting when the
+project cannot be resolved. Supply the endpoint if it is not configured.
 You can give `--base-model` a registry version or a label such as `labels/latest`. For upload
 and registration, use the same project and source with the concrete version reported by validation.
 

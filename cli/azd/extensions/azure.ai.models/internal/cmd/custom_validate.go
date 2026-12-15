@@ -139,17 +139,19 @@ type validationOutput struct {
 }
 
 type assessmentSummary struct {
-	ResolvedBase string            `json:"resolvedBase"`
-	Status       string            `json:"status"`
-	Ruleset      string            `json:"ruleset"`
-	Checks       map[string]string `json:"checks"`
-	Findings     []struct {
-		Kind        string `json:"kind"`
-		Code        string `json:"code"`
-		Subject     string `json:"subject"`
-		Message     string `json:"message"`
-		Remediation string `json:"remediation"`
-	} `json:"findings"`
+	ResolvedBase string              `json:"resolvedBase"`
+	Status       string              `json:"status"`
+	Ruleset      string              `json:"ruleset"`
+	Checks       map[string]string   `json:"checks"`
+	Findings     []validationFinding `json:"findings"`
+}
+
+type validationFinding struct {
+	Kind        string `json:"kind"`
+	Code        string `json:"code"`
+	Subject     string `json:"subject"`
+	Message     string `json:"message"`
+	Remediation string `json:"remediation"`
 }
 
 func runValidation(
@@ -159,7 +161,8 @@ func runValidation(
 		progress = io.Discard
 	}
 	source := validationSource{Path: flags.source, FileCount: pkg.FileCount(), TotalBytes: pkg.TotalBytes()}
-	fmt.Fprintf(progress, "Found %d files (%d bytes). Preparing validation against the base model...\n", source.FileCount, source.TotalBytes)
+	fmt.Fprintf(progress, "Extracting metadata from %s\n  Files in package:     %d (%s)\n",
+		terminalText(source.Path), source.FileCount, formatValidationSize(source.TotalBytes))
 	prepared, err := api.PrepareModelValidation(ctx, preflight.PrepareRequest{
 		Target: flags.target, WeightType: flags.weightType, BaseModel: flags.baseModel,
 		AvailableTokenizerFiles: pkg.AvailableTokenizerFiles(),
@@ -186,8 +189,9 @@ func runValidation(
 			return err
 		}
 	}
-	fmt.Fprintf(progress, "Scanned %d SafeTensors headers. Sending %d bytes of metadata (no weight data)...\n",
-		payload.ShardCount, len(payload.Body))
+	fmt.Fprintf(progress, "  SafeTensors headers:  %d\n  Metadata to send:     %s (no weight data)\n",
+		payload.ShardCount, formatValidationSize(int64(len(payload.Body))))
+	fmt.Fprintln(progress, "Validating against the resolved base model...")
 	assessed, err := api.AssessModelValidation(ctx, payload)
 	if err != nil {
 		return err
@@ -256,45 +260,116 @@ func writeValidationResult(out io.Writer, format string, result validationOutput
 		if err := json.NewEncoder(out).Encode(result); err != nil {
 			return fmt.Errorf("write validation result: %w", err)
 		}
-	} else {
-		var text strings.Builder
-		if !result.Assessed {
-			fmt.Fprintf(&text, "Result: NOT ASSESSED (%s)\n", terminalText(result.Reason))
-		} else {
-			fmt.Fprintf(&text, "Result: %s (ruleset %s)\nRequested base: %s\nResolved base:  %s\n\n",
-				strings.ToUpper(terminalText(summary.Status)), terminalText(summary.Ruleset),
-				terminalText(result.RequestedBase), terminalText(summary.ResolvedBase))
-			table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(table, "Check\tResult")
-			for _, name := range []string{"package", "configuration", "weightStructure", "tokenizer"} {
-				fmt.Fprintf(table, "%s\t%s\n", name, terminalText(summary.Checks[name]))
-			}
-			_ = table.Flush()
-			for _, finding := range summary.Findings {
-				fmt.Fprintf(&text, "\n%s [%s] %s\n  %s\n", terminalText(finding.Kind), terminalText(finding.Code),
-					terminalText(finding.Subject), terminalText(finding.Message))
-				if finding.Remediation != "" {
-					fmt.Fprintf(&text, "  Fix: %s\n", terminalText(finding.Remediation))
-				}
-			}
-			if result.ExitCode == 4 && (summary.Status == "validated" || summary.Status == "validated_with_warnings") {
-				fmt.Fprintln(&text, "\nThe CLI could not confirm a pass from the returned check results.")
-			}
-		}
-		fmt.Fprintln(&text, "\nThis is a pre-check. Registration validates the package again after upload.")
-		if result.ExitCode == 0 || result.ExitCode == 2 {
-			fmt.Fprintln(&text, "To continue, use the same project and source folder with the resolved base version:")
-			fmt.Fprintln(&text, `  azd ai models create --project-endpoint "<project-url>" --name "<model-name>"`+
-				` --weight-type FullWeight --base-model "<resolved-base-id>" --source "<same-folder>"`)
-		}
-		if _, err := io.WriteString(out, text.String()); err != nil {
-			return fmt.Errorf("write validation result: %w", err)
-		}
+	} else if _, err := io.WriteString(out, formatValidationReport(result, summary)); err != nil {
+		return fmt.Errorf("write validation result: %w", err)
 	}
 	if result.ExitCode != 0 {
 		return validationExit{result.ExitCode}
 	}
 	return nil
+}
+
+func formatValidationReport(result validationOutput, summary assessmentSummary) string {
+	var text strings.Builder
+	if !result.Assessed {
+		fmt.Fprintf(&text, "\nResult: NOT ASSESSED\nReason: %s\n", terminalText(result.Reason))
+	} else {
+		status := "UNVERIFIED"
+		switch result.ExitCode {
+		case 0:
+			status = "VALIDATED"
+		case 2:
+			status = "VALIDATED WITH WARNINGS"
+		case 3:
+			status = "MISMATCH"
+		}
+		fmt.Fprintf(&text, "\nResult: %s", status)
+		if summary.Ruleset != "" {
+			fmt.Fprintf(&text, " (ruleset %s)", terminalText(summary.Ruleset))
+		}
+		fmt.Fprintln(&text)
+	}
+	if result.RequestedBase != summary.ResolvedBase {
+		fmt.Fprintf(&text, "Requested base: %s\n", terminalText(result.RequestedBase))
+	}
+	if summary.ResolvedBase != "" {
+		fmt.Fprintf(&text, "Resolved base:  %s\n", terminalText(summary.ResolvedBase))
+	}
+	if result.Assessed {
+		table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(table, "\n  Check\tResult")
+		for _, name := range []string{"package", "configuration", "weightStructure", "tokenizer"} {
+			check := summary.Checks[name]
+			if check == "" {
+				check = "not reported"
+			}
+			fmt.Fprintf(table, "  %s\t%s\n", name, terminalText(check))
+		}
+		_ = table.Flush()
+		if result.ExitCode == 4 && summary.Status != "unverified" {
+			switch summary.Status {
+			case "validated", "validated_with_warnings":
+				fmt.Fprintln(&text, "\nThe CLI could not confirm a pass from the returned check results.")
+			default:
+				fmt.Fprintf(&text, "\nUnrecognized server status: %s\n", terminalText(summary.Status))
+			}
+		}
+		writeValidationFindings(&text, summary.Findings)
+	}
+	fmt.Fprintln(&text, "\nThis is a pre-check. Registration validates the package again after upload.")
+	if result.ExitCode == 0 || result.ExitCode == 2 {
+		fmt.Fprintln(&text, "Next: use the same project and source folder with the resolved base version above.")
+		fmt.Fprintln(&text, `  azd ai models create --project-endpoint "<project-url>" --name "<model-name>"`+
+			` --weight-type FullWeight --base-model "<resolved-base-id>" --source "<same-folder>"`)
+	}
+	return text.String()
+}
+
+func writeValidationFindings(text *strings.Builder, findings []validationFinding) {
+	if len(findings) == 0 {
+		fmt.Fprintln(text, "\nNo findings reported.")
+		return
+	}
+	groups := map[string][]validationFinding{}
+	for _, finding := range findings {
+		kind := finding.Kind
+		switch kind {
+		case "failure", "warning", "incomplete":
+		default:
+			kind = "other"
+		}
+		groups[kind] = append(groups[kind], finding)
+	}
+	for _, group := range []struct{ kind, heading string }{
+		{"failure", "Failures"}, {"warning", "Warnings"}, {"incomplete", "Could not verify"}, {"other", "Other findings"},
+	} {
+		items := groups[group.kind]
+		if len(items) == 0 {
+			continue
+		}
+		fmt.Fprintf(text, "\n%s (%d)\n", group.heading, len(items))
+		for _, finding := range items {
+			fmt.Fprintf(text, "  [%s] %s\n    %s\n", terminalText(finding.Code),
+				terminalText(finding.Subject), terminalText(finding.Message))
+			if finding.Remediation != "" {
+				fmt.Fprintf(text, "    Next step: %s\n", terminalText(finding.Remediation))
+			}
+		}
+	}
+}
+
+func formatValidationSize(size int64) string {
+	const kiB = 1024
+	switch {
+	case size >= kiB*kiB*kiB:
+		return fmt.Sprintf("%.1f GiB", float64(size)/(kiB*kiB*kiB))
+	case size >= kiB*kiB:
+		return fmt.Sprintf("%.1f MiB", float64(size)/(kiB*kiB))
+	case size >= kiB:
+		return fmt.Sprintf("%.1f KiB", float64(size)/kiB)
+	default:
+		return fmt.Sprintf("%d B", size)
+	}
 }
 
 func terminalText(s string) string {

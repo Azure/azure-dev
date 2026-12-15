@@ -100,6 +100,113 @@ func TestValidateJSONOutcomes(t *testing.T) {
 	}
 }
 
+func TestValidateTextReport(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := preflight.OpenPackage(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pkg.Close()
+	api := &fakeValidationAPI{
+		prepared: preflight.PrepareResponse{Ready: new(true), ResolvedBase: baseFixture},
+		assessed: preflight.AssessResponse{Assessed: new(true), Result: json.RawMessage(`{
+			"status":"validated_with_warnings",
+			"resolvedBase":"` + baseFixture + `",
+			"ruleset":"test-ruleset",
+			"checks":{"package":"pass","configuration":"pass","weightStructure":"warning","tokenizer":"pass"},
+			"findings":[{"kind":"warning","code":"WeightPrecisionChanged","subject":"checkpoint precision",
+				"message":"The checkpoint uses F32.","remediation":"Review this permitted variation."}]
+		}`)},
+	}
+	var out, progress bytes.Buffer
+	err = runValidation(t.Context(), &out, &progress, api, pkg, validationFlags{
+		target: preflight.Target, weightType: preflight.WeightType, baseModel: labelFixture,
+		source: dir, output: "text",
+	}, "")
+	if code, ok := ValidationExitCode(err); !ok || code != 2 {
+		t.Fatalf("want warnings exit code, got %v", err)
+	}
+	want := `
+Result: VALIDATED WITH WARNINGS (ruleset test-ruleset)
+Requested base: ` + labelFixture + `
+Resolved base:  ` + baseFixture + `
+
+  Check            Result
+  package          pass
+  configuration    pass
+  weightStructure  warning
+  tokenizer        pass
+
+Warnings (1)
+  [WeightPrecisionChanged] checkpoint precision
+    The checkpoint uses F32.
+    Next step: Review this permitted variation.
+
+This is a pre-check. Registration validates the package again after upload.
+Next: use the same project and source folder with the resolved base version above.
+  azd ai models create --project-endpoint "<project-url>" --name "<model-name>" --weight-type FullWeight --base-model "<resolved-base-id>" --source "<same-folder>"
+`
+	if out.String() != want {
+		t.Fatalf("unexpected report:\n%s\nwant:\n%s", out.String(), want)
+	}
+	for _, line := range []string{
+		"Extracting metadata from " + dir + "\n",
+		"  Files in package:     1 (2 B)\n",
+		"  SafeTensors headers:  0\n",
+		"  Metadata to send:     ",
+		" (no weight data)\nValidating against the resolved base model...\n",
+	} {
+		if !strings.Contains(progress.String(), line) {
+			t.Errorf("missing %q in progress:\n%s", line, progress.String())
+		}
+	}
+}
+
+func TestValidateTextDoesNotSuggestUploadForNonPassingResults(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		summary assessmentSummary
+		reason  string
+		want    string
+	}{
+		{
+			name: "mismatch",
+			summary: assessmentSummary{
+				Status: "mismatch", ResolvedBase: baseFixture,
+				Findings: []validationFinding{
+					{Kind: "failure", Code: "ArchitectureMismatch", Subject: "config.json", Message: "Configuration differs."},
+					{Kind: "incomplete", Code: "UnsupportedArtifactRepresentation", Subject: "checkpoint", Message: "Unknown layout."},
+				},
+			},
+			want: "Failures (1)\n  [ArchitectureMismatch] config.json\n    Configuration differs.\n\n" +
+				"Could not verify (1)\n  [UnsupportedArtifactRepresentation] checkpoint\n    Unknown layout.\n",
+		},
+		{
+			name:    "unconfirmed pass",
+			summary: assessmentSummary{Status: "validated", ResolvedBase: baseFixture},
+			want:    "Result: UNVERIFIED\n",
+		},
+		{
+			name:   "not assessed",
+			reason: "BaseExcluded",
+			want:   "Result: NOT ASSESSED\nReason: BaseExcluded\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := validationOutput{
+				Assessed: tc.reason == "", Reason: tc.reason, RequestedBase: baseFixture, ExitCode: tc.summary.exitCode(),
+			}
+			report := formatValidationReport(result, tc.summary)
+			if !strings.Contains(report, tc.want) || strings.Contains(report, "azd ai models create") {
+				t.Fatalf("unexpected report:\n%s", report)
+			}
+		})
+	}
+}
+
 func TestValidateSkipsAssessForExcludedBaseOrMalformedHeader(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("not-a-header"), 0o600); err != nil {

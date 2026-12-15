@@ -318,12 +318,12 @@ func chooseURLEntry(
 		}
 		return entry, nil
 	}
-	used := func(path string) (bool, error) {
-		if claimed[pathKey(path, directory)] {
+	used := func(path string, includePlanned bool) (bool, error) {
+		if includePlanned && claimed[urlPathKey(path, directory)] {
 			return true, nil
 		}
 		for _, entry := range entries {
-			if pathKey(entry.Path, directory) == pathKey(path, directory) {
+			if urlPathKey(entry.Path, directory) == urlPathKey(path, directory) {
 				return true, nil
 			}
 		}
@@ -335,7 +335,7 @@ func chooseURLEntry(
 			name = source.blobPath
 			path = filepath.Join(directory, name) + resultJSONSuffix
 		}
-		exists, err := used(path)
+		exists, err := used(path, false)
 		if err != nil {
 			return urlEntry{}, err
 		}
@@ -351,7 +351,7 @@ func chooseURLEntry(
 			name = stem + "_" + strconv.Itoa(serial) + filepath.Ext(source.basename)
 		}
 		path := filepath.Join(directory, name) + resultJSONSuffix
-		exists, err := used(path)
+		exists, err := used(path, true)
 		if err != nil {
 			return urlEntry{}, err
 		}
@@ -390,30 +390,65 @@ type urlReservation struct {
 	entry urlEntry
 }
 
-func (i urlIndex) claim(ctx context.Context, source urlSource, scope string, desired urlEntry) (urlReservation, error) {
+func (i urlIndex) claim(
+	ctx context.Context, source urlSource, scope string, desired urlEntry, serialNames bool,
+) (urlReservation, error) {
 	reservation := urlReservation{index: i}
 	err := i.update(ctx, true, func(state *urlIndexState, key []byte) error {
 		id := urlEntryID(key, source, scope)
 		entry, found := state.Entries[id]
-		if found && entry.Path != desired.Path {
-			return fmt.Errorf("the URL destination changed since planning; run again to use %q", entry.Path)
+		if !found && serialNames {
+			dir := filepath.Dir(desired.Path)
+			stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
+			for serial := 0; ; serial++ {
+				name := source.basename
+				if serial > 0 {
+					name = stem + "_" + strconv.Itoa(serial) + filepath.Ext(source.basename)
+				}
+				candidate := urlEntry{
+					Path: filepath.Join(dir, name) + resultJSONSuffix,
+					Name: name,
+				}
+				occupied := false
+				for _, other := range state.Entries {
+					if pathsOverlap(urlPathKey(other.Path, dir), urlPathKey(candidate.Path, dir)) ||
+						sameExistingFile(other.Path, candidate.Path) {
+						occupied = true
+						break
+					}
+				}
+				if occupied {
+					continue
+				}
+				exists, err := localio.Check(candidate.Path)
+				if err != nil {
+					return err
+				}
+				if exists {
+					continue
+				}
+				desired = candidate
+				break
+			}
 		}
 		if !found {
 			dir := filepath.Dir(desired.Path)
 			for _, other := range state.Entries {
-				if pathsOverlap(pathKey(other.Path, dir), pathKey(desired.Path, dir)) ||
+				if pathsOverlap(urlPathKey(other.Path, dir), urlPathKey(desired.Path, dir)) ||
 					sameExistingFile(other.Path, desired.Path) {
 					return fmt.Errorf("destination %q was reserved by another URL; retry with a different destination",
 						desired.Path)
 				}
 			}
-			exists, err := localio.Check(desired.Path)
-			if err != nil {
-				return err
-			}
-			if exists {
-				return fmt.Errorf("destination %q is already occupied; move the file or choose another destination",
-					desired.Path)
+			if !serialNames {
+				exists, err := localio.Check(desired.Path)
+				if err != nil {
+					return err
+				}
+				if exists {
+					return fmt.Errorf("destination %q is already occupied; move the file or choose another destination",
+						desired.Path)
+				}
 			}
 			entry = desired
 			state.Entries[id] = entry

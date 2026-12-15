@@ -34,7 +34,9 @@ type remoteTarget struct {
 	index           urlIndex
 	source          urlSource
 	scope, name     string
+	outputDirectory string
 	generatedOutput bool
+	serialNames     bool
 	recoverable     bool
 }
 
@@ -209,10 +211,11 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		target.resultPath = new(entry.Path)
 		target.completed = entry.Digest != ""
 		target.remote = &remoteTarget{
-			index: index, source: source, scope: scope, name: entry.Name,
-			generatedOutput: options.Directory != "", recoverable: entry.Expected != "",
+			index: index, source: source, scope: scope, name: entry.Name, outputDirectory: options.Directory,
+			generatedOutput: options.Directory != "", serialNames: exact == "" && source.blobPath == "",
+			recoverable: entry.Expected != "",
 		}
-		claimed[pathKey(entry.Path, wd)] = true
+		claimed[urlPathKey(entry.Path, wd)] = true
 		if options.Directory != "" {
 			out.Path = new(filepath.Join(options.Directory, entry.Name) + suffix)
 		}
@@ -223,30 +226,37 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 
 func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
 	type owner struct {
-		n    int
-		path string
+		n      int
+		path   string
+		remote bool
 	}
 	var paths []owner
 	for n, out := range plan.Outputs {
 		target := &plan.targets[n]
+		remote := out.Input.URL != ""
 		for _, path := range []*string{target.resultPath, out.Path} {
 			if path == nil || (path == out.Path && sharedResult(out, *target, plan)) {
 				continue
 			}
-			key := pathKey(*path, plan.workingDir)
 			if aliasesIndex(*path, plan.workingDir, index) ||
 				AliasesInput(*path, inputs, plan.workingDir) {
 				target.err = fmt.Errorf("destination %q aliases an input or reserved state", *path)
 				continue
 			}
 			for _, other := range paths {
-				if pathsOverlap(key, pathKey(other.path, plan.workingDir)) || sameExistingFile(*path, other.path) {
+				key := pathKey(*path, plan.workingDir)
+				otherKey := pathKey(other.path, plan.workingDir)
+				if remote || other.remote {
+					key = urlPathKey(*path, plan.workingDir)
+					otherKey = urlPathKey(other.path, plan.workingDir)
+				}
+				if pathsOverlap(key, otherKey) || sameExistingFile(*path, other.path) {
 					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.path)
 					target.err = errors.Join(target.err, conflict)
 					plan.targets[other.n].err = errors.Join(plan.targets[other.n].err, conflict)
 				}
 			}
-			paths = append(paths, owner{n, *path})
+			paths = append(paths, owner{n: n, path: *path, remote: remote})
 		}
 	}
 	if plan.Report == "" {
@@ -258,7 +268,13 @@ func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
 	}
 	reportKey := pathKey(plan.Report, plan.workingDir)
 	for _, path := range paths {
-		if pathsOverlap(reportKey, pathKey(path.path, plan.workingDir)) || sameExistingFile(plan.Report, path.path) {
+		reportPathKey := reportKey
+		otherKey := pathKey(path.path, plan.workingDir)
+		if path.remote {
+			reportPathKey = urlPathKey(plan.Report, plan.workingDir)
+			otherKey = urlPathKey(path.path, plan.workingDir)
+		}
+		if pathsOverlap(reportPathKey, otherKey) || sameExistingFile(plan.Report, path.path) {
 			plan.reportErr = fmt.Errorf("report path conflicts with %q", path.path)
 			return
 		}
@@ -299,7 +315,20 @@ func (p Plan) CheckDestinations() error {
 	if target.err != nil {
 		return invalid("invalid_result_destination", target.err.Error())
 	}
+	shared := sharedResult(out, target, &p)
+	if out.Path != nil && !shared {
+		exists, err := localio.Check(*out.Path)
+		if err != nil {
+			return invalid("invalid_result_destination", fmt.Sprintf("unsafe destination %q: %s", *out.Path, err))
+		}
+		if exists && p.Existing != "reanalyze" {
+			return nil
+		}
+	}
 	for _, path := range []*string{target.resultPath, out.Path} {
+		if !shared && path == out.Path {
+			continue
+		}
 		if path != nil {
 			if _, err := localio.Check(*path); err != nil {
 				return invalid("invalid_result_destination", fmt.Sprintf("unsafe destination %q: %s", *path, err))
@@ -337,30 +366,41 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 		return exists, nil
 	}
-	resultExists, err := check(target.resultPath)
-	if err != nil {
-		return "failed", "", false, err
-	}
 	shared := sharedResult(out, target, plan)
-	outputExists = shared && resultExists
 	if !shared {
 		outputExists, err = check(out.Path)
 		if err != nil {
 			return "failed", "", false, err
 		}
+		if outputExists {
+			switch plan.Existing {
+			case "skip":
+				reason := "requested output already exists"
+				if target.remote != nil {
+					reason = fmt.Sprintf("requested output already exists; result JSON is at %q", *target.resultPath)
+					if target.remote.recoverable {
+						reason += "; use -u to finish index recovery if the saved bytes match"
+					}
+				}
+				return "skipped", reason, true, nil
+			case "reuse":
+				return "failed", "", true, fmt.Errorf(
+					"requested output already exists: %q; choose another output", *out.Path)
+			case "error":
+				return "failed", "", true, fmt.Errorf(
+					"requested output already exists: %q; choose another output or use -f", *out.Path)
+			}
+		}
+	}
+	resultExists, err := check(target.resultPath)
+	if err != nil {
+		return "failed", "", false, err
+	}
+	if shared {
+		outputExists = resultExists
 	}
 	switch plan.Existing {
 	case "skip":
-		if outputExists {
-			reason := "requested output already exists"
-			if target.remote != nil {
-				reason = fmt.Sprintf("requested output already exists; result JSON is at %q", *target.resultPath)
-				if target.remote.recoverable {
-					reason += "; use -u to finish index recovery if the saved bytes match"
-				}
-			}
-			return "skipped", reason, true, nil
-		}
 		if resultExists && target.remote != nil {
 			reason := fmt.Sprintf("result JSON already exists at %q; use -u to reuse it", *target.resultPath)
 			if target.remote.recoverable {
@@ -369,13 +409,12 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			return "skipped", reason, false, nil
 		}
 		if resultExists {
+			if shared {
+				return "skipped", "requested JSON result already exists", true, nil
+			}
 			return "reused", "", false, nil
 		}
 	case "error":
-		if outputExists && !shared {
-			return "failed", "", true, fmt.Errorf(
-				"requested output already exists: %q; choose another output or use -f", *out.Path)
-		}
 		if resultExists {
 			reason := fmt.Sprintf(
 				"result JSON already exists at %q; use -u or --on-existing reuse, -f/--force or --on-existing reanalyze",
@@ -388,9 +427,6 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			return "skipped", reason, outputExists, nil
 		}
 	case "reuse":
-		if outputExists && !shared {
-			return "failed", "", true, fmt.Errorf("requested output already exists: %q; choose another output", *out.Path)
-		}
 		if !resultExists {
 			return "failed", "", false, errors.New("no saved result JSON; use -f to analyze again if needed")
 		}

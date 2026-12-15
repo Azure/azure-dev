@@ -113,7 +113,7 @@ func executeResult(
 				if plan.LLMInput {
 					suffix = ".result.md"
 				}
-				out.Path = new(filepath.Join(filepath.Dir(*out.Path), r.entry.Name) + suffix)
+				out.Path = new(filepath.Join(target.remote.outputDirectory, r.entry.Name) + suffix)
 			}
 			if plan.Existing == "reuse" {
 				reservation = &r
@@ -133,7 +133,19 @@ func executeResult(
 			return fail("", reserveErr)
 		}
 		reservation = &r
+		target.resultPath = new(r.entry.Path)
 		target.completed = r.entry.Digest != ""
+		if target.remote.generatedOutput && out.Path != nil {
+			suffix := resultJSONSuffix
+			if plan.LLMInput {
+				suffix = ".result.md"
+			}
+			out.Path = new(filepath.Join(target.remote.outputDirectory, r.entry.Name) + suffix)
+		}
+		status, reason, _, err = outcomeFor(plan, out, target)
+		if err != nil {
+			return fail("", err)
+		}
 	}
 	record.Output, record.ResultPath = out.Path, target.resultPath
 	record.Status, record.Reason = status, reason
@@ -242,7 +254,7 @@ func (r remoteTarget) lookupEntry() (urlReservation, bool, error) {
 }
 
 func (r remoteTarget) reserve(ctx context.Context, path string) (urlReservation, error) {
-	return r.index.claim(ctx, r.source, r.scope, urlEntry{Path: path, Name: r.name})
+	return r.index.claim(ctx, r.source, r.scope, urlEntry{Path: path, Name: r.name}, r.serialNames)
 }
 
 func inputLabel(input Input) string {
@@ -258,7 +270,11 @@ func inputLabel(input Input) string {
 
 func fsDiagnostic(err error) error {
 	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
-		return pathErr.Err
+		message := strings.Replace(err.Error(), pathErr.Error(), pathErr.Err.Error(), 1)
+		if message == err.Error() {
+			message += ": " + pathErr.Err.Error()
+		}
+		return errors.New(message)
 	}
 	return err
 }

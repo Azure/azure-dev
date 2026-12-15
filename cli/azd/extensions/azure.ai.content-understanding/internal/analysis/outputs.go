@@ -59,6 +59,10 @@ func pathKey(path, workingDirectory string) string {
 	return absolute
 }
 
+func urlPathKey(path, workingDirectory string) string {
+	return strings.ToLower(pathKey(path, workingDirectory))
+}
+
 // AliasesInput detects lexical and physical aliases of discovered local files.
 func AliasesInput(path string, inputs []Input, workingDirectory string) bool {
 	info, err := os.Stat(path)

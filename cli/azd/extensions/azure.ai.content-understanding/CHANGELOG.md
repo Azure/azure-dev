@@ -9,13 +9,14 @@
   analyze again, or `--no-result-json` to opt out of saving.
   [[#11169]](https://github.com/Azure/azure-dev/pull/11169)
 - An existing result JSON alone is skipped with a warning under the default
-  policy, and batch runs write a report by default. URL results can be reused
-  only with an explicit command-line reuse option and a matching local index;
-  pending recovery requires the saved bytes to match the recorded digest.
-  The index does not store raw URLs, but URL reuse does not check source
-  freshness and the local filesystem may reveal host/path metadata. Local
-  result reuse is separate from service-side caching; `--force` may incur
-  charges and does not control that cache.
+  policy; local `--on-existing skip` can render missing output from a valid
+  saved result without another analysis. Batch runs write a report by default.
+  URL results can be reused only with an explicit command-line reuse option and
+  a matching local index; pending recovery requires the saved bytes to match
+  the recorded digest. The index does not store raw URLs, but URL reuse does
+  not check source freshness and the local filesystem may reveal host/path
+  metadata. Local result reuse is separate from service-side caching;
+  `--force` may incur charges and does not control that cache.
 
 ### Breaking Changes
 

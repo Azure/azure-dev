@@ -84,11 +84,11 @@ func TestURLIndexAllocatesStablePrivateMappings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, two, again)
 
-	first, err := index.claim(t.Context(), a, scope, one)
+	first, err := index.claim(t.Context(), a, scope, one, true)
 	require.NoError(t, err)
-	second, err := index.claim(t.Context(), b, scope, two)
+	second, err := index.claim(t.Context(), b, scope, two, true)
 	require.NoError(t, err)
-	repeated, err := index.claim(t.Context(), b, scope, two)
+	repeated, err := index.claim(t.Context(), b, scope, two, true)
 	require.NoError(t, err)
 	assert.Equal(t, first.entry, one)
 	assert.Equal(t, second.entry, two)
@@ -110,11 +110,11 @@ func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
 	require.NoError(t, err)
 	first, err := firstIndex.claim(ctx, a, "test-scope", urlEntry{
 		Path: filepath.Join(dir, a.basename) + resultJSONSuffix, Name: a.basename,
-	})
+	}, false)
 	require.NoError(t, err)
 	second, err := secondIndex.claim(ctx, b, "test-scope", urlEntry{
 		Path: filepath.Join(dir, b.basename) + resultJSONSuffix, Name: b.basename,
-	})
+	}, false)
 	require.NoError(t, err)
 	require.Equal(t, first.entry.Path, second.entry.Path)
 
@@ -160,7 +160,7 @@ func TestURLIndexEntryLockWaitsAndCancels(t *testing.T) {
 	require.NoError(t, err)
 	_, err = index.claim(ctx, source, "test-scope", urlEntry{
 		Path: filepath.Join(dir, source.basename) + resultJSONSuffix, Name: source.basename,
-	})
+	}, false)
 	require.NoError(t, err)
 	lock, err := index.lockEntry(ctx, source, dir)
 	require.NoError(t, err)

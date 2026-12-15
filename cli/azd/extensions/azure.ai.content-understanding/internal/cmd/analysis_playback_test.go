@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -324,6 +325,20 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		wanted, err := recordedJSON(fixture.Interactions[len(fixture.Interactions)-1].Response.Body)
 		require.NoError(t, err)
 		assert.Equal(t, wanted, actual, "synthetic URL contract reuses recorded responses, not URL service evidence")
+
+		offline := &recordedTransport{}
+		reuse := newRecordedCommand(t, offline, "prebuilt-layout")
+		var reusedStdout, reusedStderr bytes.Buffer
+		reuse.SetOut(&reusedStdout)
+		reuse.SetErr(&reusedStderr)
+		reuseArgs := append(slices.Clone(args), "-u")
+		reuse.SetArgs(reuseArgs)
+		require.NoError(t, reuse.ExecuteContext(t.Context()))
+		require.NoError(t, offline.complete())
+		assert.Contains(t, reusedStderr.String(), "Reused saved result")
+		reused, err := recordedJSON(reusedStdout.Bytes())
+		require.NoError(t, err)
+		assert.Equal(t, wanted, reused, "indexed URL reuse must not send another service request")
 	})
 }
 

@@ -125,6 +125,36 @@ func TestDuplicateURLIdentitiesFailBeforeAnalysis(t *testing.T) {
 	}
 }
 
+func TestBlobPathsRejectCaseFoldedBatchCollisions(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{
+		"https://contosostorage.blob.core.windows.net/container/Invoice.pdf",
+		"https://contosostorage.blob.core.windows.net/container/invoice.pdf",
+	}})
+	require.NoError(t, err)
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "reanalyze", Directory: filepath.Join(workDir, "out")},
+	})
+	require.NoError(t, err)
+	require.Len(t, plan.targets, 2)
+	for _, target := range plan.targets {
+		require.ErrorContains(t, target.err, "conflict")
+	}
+
+	var calls atomic.Int32
+	client := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls.Add(1)
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}
+	result, err := Execute(t.Context(), client, plan, runOptions())
+	requireCode(t, err, "analysis_failed")
+	require.Len(t, result.Records, 2)
+	assert.Zero(t, calls.Load())
+}
+
 func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
@@ -187,6 +217,74 @@ func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
 	assert.EqualValues(t, 1, calls.Load())
 }
 
+func TestConcurrentGenericURLsAllocateDistinctSerials(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	options := ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+	}
+	inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf?id=A"}})
+	require.NoError(t, err)
+	inputsB, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf?id=B"}})
+	require.NoError(t, err)
+	first, err := PlanResults(t.Context(), inputsA, options)
+	require.NoError(t, err)
+	second, err := PlanResults(t.Context(), inputsB, options)
+	require.NoError(t, err)
+	assert.Equal(t, *first.targets[0].resultPath, *second.targets[0].resultPath,
+		"both plans start from the same unreserved snapshot")
+
+	var calls atomic.Int32
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	client := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls.Add(1)
+		started <- struct{}{}
+		<-release
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}
+	type outcome struct {
+		result Execution
+		err    error
+	}
+	firstDone, secondDone := make(chan outcome, 1), make(chan outcome, 1)
+	go func() {
+		result, err := Execute(t.Context(), client, first, runOptions())
+		firstDone <- outcome{result, err}
+	}()
+	go func() {
+		result, err := Execute(t.Context(), client, second, runOptions())
+		secondDone <- outcome{result, err}
+	}()
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			close(release)
+			t.Fatalf("both URL analyses did not reach the service; calls=%d", calls.Load())
+		}
+	}
+	close(release)
+	firstResult, secondResult := <-firstDone, <-secondDone
+	require.NoError(t, firstResult.err)
+	require.NoError(t, secondResult.err)
+	assert.EqualValues(t, 2, calls.Load())
+	firstRecord, secondRecord := firstResult.result.Records[0], secondResult.result.Records[0]
+	require.NotNil(t, firstRecord.ResultPath)
+	require.NotNil(t, secondRecord.ResultPath)
+	require.NotNil(t, firstRecord.Output)
+	require.NotNil(t, secondRecord.Output)
+	assert.NotEqual(t, *firstRecord.ResultPath, *secondRecord.ResultPath)
+	assert.NotEqual(t, *firstRecord.Output, *secondRecord.Output)
+	for _, record := range []Record{firstRecord, secondRecord} {
+		assert.Equal(t, "analyzed", record.Status)
+		assert.FileExists(t, *record.ResultPath)
+		assert.FileExists(t, *record.Output)
+	}
+}
+
 func TestURLCompletionFailureKeepsPublishedResultAndPendingDigest(t *testing.T) {
 	ctx := t.Context()
 	workDir, privateDir := testutil.TempDir(t), testutil.TempDir(t)
@@ -196,7 +294,7 @@ func TestURLCompletionFailureKeepsPublishedResultAndPendingDigest(t *testing.T) 
 	directory := filepath.Join(workDir, urlResultDirectory)
 	reservation, err := index.claim(ctx, source, "test-scope", urlEntry{
 		Path: filepath.Join(directory, source.basename) + resultJSONSuffix, Name: source.basename,
-	})
+	}, false)
 	require.NoError(t, err)
 	result := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[]}}`)
 

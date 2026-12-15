@@ -275,8 +275,72 @@ func TestAnalyzeURLSkipNoticeNamesSavedResultPath(t *testing.T) {
 
 	_, stderr, err := f.execute(t.Context(), source, "--output-dir", dir, "--on-existing", "skip")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, filepath.Join(workDir, "cu-results", "example_com_invoice.pdf.result.json"))
+	assert.Contains(t, stderr, strconv.Quote(
+		filepath.Join(workDir, "cu-results", "example_com_invoice.pdf.result.json")))
 	assert.EqualValues(t, 1, f.client.calls.Load())
+}
+
+func TestAnalyzeBlobGeneratedJSONPathStaysSharedOnReanalysis(t *testing.T) {
+	f := savedResultFixture(t)
+	dir := testutil.TempDir(t)
+	const source = "https://contosostorage.blob.core.windows.net/container/nested/invoice.pdf"
+	args := []string{
+		source, "--output-dir", dir, "--result-json-dir", dir, "-o", "json",
+	}
+
+	_, _, err := f.execute(t.Context(), args...)
+	require.NoError(t, err)
+	expected := filepath.Join(dir, "contosostorage", "container", "nested", "invoice.pdf.result.json")
+	assert.FileExists(t, expected)
+
+	_, _, err = f.execute(t.Context(), append(args, "--force")...)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, f.client.calls.Load())
+
+	var files []string
+	err = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{expected}, files)
+}
+
+func TestAnalyzeExistingOutputIsCheckedBeforeSavedResult(t *testing.T) {
+	for _, policy := range []string{"skip", "reuse"} {
+		t.Run(policy, func(t *testing.T) {
+			f := savedResultFixture(t)
+			input := schemaFile(t, "input")
+			output := schemaFile(t, "already rendered")
+			target := schemaFile(t, "saved result target")
+			if err := os.Symlink(target, input+".result.json"); err != nil {
+				t.Skipf("symlink creation unavailable: %v", err)
+			}
+			report := filepath.Join(testutil.TempDir(t), "report.json")
+
+			_, stderr, err := f.execute(t.Context(), input, "--output-file", output,
+				"--on-existing", policy, "--report-file", report)
+			if policy == "skip" {
+				require.NoError(t, err)
+				assert.Contains(t, stderr, "requested output already exists")
+				body, readErr := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
+				require.NoError(t, readErr)
+				assert.Contains(t, string(body), `"status": "skipped"`)
+			} else {
+				require.ErrorContains(t, err, "requested output already exists")
+				body, readErr := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
+				require.NoError(t, readErr)
+				assert.Contains(t, string(body), `"status": "failed"`)
+				assert.Contains(t, string(body), "requested output already exists")
+			}
+			assert.Zero(t, f.client.calls.Load())
+		})
+	}
 }
 
 func TestAnalyzeReportConflictDryRunStillShowsPlan(t *testing.T) {

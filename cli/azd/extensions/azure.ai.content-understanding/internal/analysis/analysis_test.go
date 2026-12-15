@@ -494,6 +494,16 @@ func TestSafeDiagnostic(t *testing.T) {
 	assert.Equal(t, "https://example.com/a", RedactURL("https://example.com/a?#fragment"))
 }
 
+func TestFilesystemDiagnosticPreservesWrappedPublicationContext(t *testing.T) {
+	err := fmt.Errorf("saved result but index completion failed: %w", &fs.PathError{
+		Op: "write", Path: "/private/index.json", Err: fs.ErrPermission,
+	})
+	message := fsDiagnostic(err).Error()
+	assert.Contains(t, message, "saved result but index completion failed")
+	assert.Contains(t, message, "permission denied")
+	assert.NotContains(t, message, "/private/index.json")
+}
+
 func TestExecutionValidationAndPreview(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{

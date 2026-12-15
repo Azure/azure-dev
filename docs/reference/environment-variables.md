@@ -1,12 +1,18 @@
 # Environment Variables
 
-Environment variables that configure Azure Developer CLI behavior. These can be set in your shell, CI/CD pipeline, or `.env` files.
+Summary of commonly used environment variables that configure Azure Developer CLI behavior. These can be set in your shell or CI/CD pipeline.
+
+> [!IMPORTANT]
+> The canonical reference is [cli/azd/docs/environment-variables.md](../../cli/azd/docs/environment-variables.md).
+> It covers the variables that core azd reads, with accepted values and full behavior. This page is a curated summary;
+> when the two differ, the canonical reference wins. Add new variables there first, and add them here only when they are
+> useful to most readers. Document extension-only variables in the extension's own documentation.
 
 ## Feature Flags
 
 | Variable | Description |
 |---|---|
-| `AZD_ALPHA_ENABLE_<NAME>` | Enable a specific alpha feature |
+| `AZD_ALPHA_ENABLE_<NAME>` | Enable a specific alpha feature; uppercase its ID and replace dots with underscores (for example, `aks.helm` becomes `AZD_ALPHA_ENABLE_AKS_HELM`) |
 
 ## Configuration
 
@@ -22,6 +28,7 @@ Environment variables that configure Azure Developer CLI behavior. These can be 
 
 | Variable | Description |
 |---|---|
+| `AZD_PLATFORM_TYPE` | Process-environment fallback used only when neither `azure.yaml` nor user config supplies a `platform` section. Supports `devcenter` or `default`; unsupported values warn and fall back to `default`. |
 | `AZD_DEMO_MODE` | When set, hides PII (e.g., subscription IDs) in output |
 | `AZD_FORCE_TTY` | Force terminal detection mode (`true` forces TTY mode, `false` forces non-TTY mode) |
 | `AZD_IN_CLOUDSHELL` | Indicates azd is running in Azure Cloud Shell |
@@ -74,4 +81,4 @@ For details on the external authentication protocol, see [cli/azd/docs/external-
 
 ## See Also
 
-For the full reference with implementation details, see [cli/azd/docs/environment-variables.md](../../cli/azd/docs/environment-variables.md).
+For the canonical reference with full implementation details, see [cli/azd/docs/environment-variables.md](../../cli/azd/docs/environment-variables.md).

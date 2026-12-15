@@ -9,6 +9,9 @@ Internally, `azd` defines its own wrapper package — [`cli/azd/internal/tracing
 
 Start with the [privacy review checklist](../../../docs/specs/metrics-audit/privacy-review-checklist.md) before changing what is collected.
 
+For the contributor workflow, including how to view traces locally, start with the
+[Observability and Tracing guide](../../../docs/guides/observability.md). This page provides the full implementation detail.
+
 All `azd` commands automatically create a **root command event** with a namespace prefix of `cmd.` (for example, `cmd.provision`, `cmd.up`, etc.).
 
 ---

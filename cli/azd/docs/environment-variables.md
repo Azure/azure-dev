@@ -2,6 +2,10 @@
 
 Comprehensive reference of environment variables used by `azd`.
 
+This is the canonical environment-variable reference. The contributor docs keep a curated summary in
+[docs/reference/environment-variables.md](../../../docs/reference/environment-variables.md) that links here; update this
+page first when adding or changing a variable.
+
 For environment variables that accept a boolean, the values `1, t, T, TRUE, true, True` are accepted
 as "true"; the values `0, f, F, FALSE, false, False` are all accepted as "false".
 
@@ -37,6 +41,7 @@ integration.
 | `AZURE_DEVCENTER_ENVIRONMENT_TYPE` | The environment type in Dev Center (e.g., `Dev`, `Test`, `Prod`). |
 | `AZURE_DEVCENTER_ENVIRONMENT_DEFINITION` | The environment definition name. |
 | `AZURE_DEVCENTER_ENVIRONMENT_USER` | The user identity for the Dev Center environment. |
+| `AZD_PLATFORM_TYPE` | Process-environment fallback used only when neither `azure.yaml` nor user config supplies a `platform` section. Supports `devcenter` or `default`; unsupported values warn and fall back to `default`. |
 
 ## General Configuration
 
@@ -166,7 +171,7 @@ and the azd extension framework. They are not intended to be configured as gener
 
 | Variable | Description |
 | --- | --- |
-| `AZD_ALPHA_ENABLE_ALL` | Enables all alpha features at once. |
+| `AZD_ALPHA_ENABLE_ALL` | Not supported. Setting it doesn't enable alpha features. To enable all alpha features, run `azd config set alpha.all on`, or set the per-feature variables below. |
 | `AZD_ALPHA_ENABLE_<name>` | Enables or disables an alpha feature. `<name>` is the upper-cased name of the feature, with dot `.` characters replaced by underscore `_` characters. |
 
 ## External Authentication
@@ -291,6 +296,7 @@ These variables are read by `azd` to detect and integrate with CI/CD systems.
 | Variable | Description |
 | --- | --- |
 | `AZURE_PIPELINE_AUTH_TYPE` | The saved service-principal authentication method for `azd pipeline config`: `federated` or `client-credentials`. Read only from the selected environment's `.env` file (shell and CI process environment variables are ignored). `--auth-type` takes precedence over this value; other non-empty values fail on rerun until overridden with `--auth-type`. Cleared when configuring a managed identity. |
+| `AZD_INITIAL_ENVIRONMENT_CONFIG` | Deprecated. JSON used to seed a new environment's `config.json` in CI/CD. Supported for backward compatibility; use individual pipeline variables or secrets instead. |
 
 ### Azure Pipelines
 

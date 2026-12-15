@@ -286,6 +286,10 @@ func preparePreviewRequest(
 			options = append(options, agent_yaml.WithImageURL("preview.invalid/unknown"))
 		}
 	}
+	policyEnv := mergeAgentEnvironment(environment, service.GetEnvironment())
+	if err := expandHostedAgentPolicies(&definition, policyEnv); err != nil {
+		return nil, previewInputs{}, previewConfigurationError()
+	}
 	prepared, err := prepareDeployRequest(service, definition, resolved, options)
 	if err != nil {
 		return nil, previewInputs{}, previewConfigurationError()

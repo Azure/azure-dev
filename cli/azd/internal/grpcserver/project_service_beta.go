@@ -5,16 +5,19 @@ package grpcserver
 
 import (
 	"context"
+	"errors"
+	"log"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
+	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// betaProjectServiceOverride implements the v1beta typed AddServiceAcknowledgment contract
-// and shares mutation logic with the stable v1 handler (projectService.addService).
-// Completion acknowledgments are beta-only; stable callers receive ordinary errors.
+// betaProjectServiceOverride adds beta-only project error reasons and typed
+// AddService acknowledgments while reusing stable project logic.
 // See "Project service save acknowledgment" in docs/architecture/extension-framework.md.
 type betaProjectServiceOverride struct {
 	service *projectService
@@ -22,6 +25,33 @@ type betaProjectServiceOverride struct {
 }
 
 var _ BetaProjectServiceAddServiceOverride = (*betaProjectServiceOverride)(nil)
+var _ BetaProjectServiceGetOverride = (*betaProjectServiceOverride)(nil)
+
+func (o *betaProjectServiceOverride) Get(
+	ctx context.Context, req *v1beta.EmptyRequest,
+) (*v1beta.GetProjectResponse, error) {
+	response, err := adaptBetaUnary(
+		ctx, req, new(azdext.EmptyRequest), o.service.Get, new(v1beta.GetProjectResponse), "ProjectService.Get",
+	)
+	if err == nil {
+		return response, nil
+	}
+
+	reason := azdext.ProjectErrorReasonReadFailed
+	if errors.Is(err, azdcontext.ErrNoProject) {
+		reason = azdext.ProjectErrorReasonNotFound
+	}
+	mapped := mapHostError(err)
+	withDetails, detailErr := status.Convert(mapped).WithDetails(&errdetails.ErrorInfo{
+		Domain: azdext.ProjectErrorDomain,
+		Reason: reason,
+	})
+	if detailErr != nil {
+		log.Printf("failed to attach project ErrorInfo to gRPC status: %v", detailErr)
+		return nil, mapped
+	}
+	return nil, withDetails.Err()
+}
 
 // GetAddServiceCapabilities only advertises the built-in acknowledgment implementation.
 // A custom AddService override must supply its own capability implementation to opt in.

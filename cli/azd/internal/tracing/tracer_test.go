@@ -13,7 +13,7 @@ import (
 
 type typedSubSpanErr struct{}
 
-func (typedSubSpanErr) Error() string {
+func (*typedSubSpanErr) Error() string {
 	return "typed sub-span error"
 }
 
@@ -37,7 +37,7 @@ func TestSubSpanErrorDescription(t *testing.T) {
 		},
 		{
 			name: "WrappedTypedErrorUsesDeepestType",
-			err:  fmt.Errorf("ctx: %w", typedSubSpanErr{}),
+			err:  fmt.Errorf("ctx: %w", &typedSubSpanErr{}),
 			want: "internal.tracing_typedSubSpanErr",
 		},
 	}

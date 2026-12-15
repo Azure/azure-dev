@@ -8,9 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -53,31 +51,6 @@ type outcome struct {
 	err     error
 }
 
-type reportRecord struct {
-	Input    string          `json:"input"`
-	Status   string          `json:"status"`
-	Analyzer string          `json:"analyzer,omitempty"`
-	Output   *string         `json:"output"`
-	Usage    json.RawMessage `json:"usage,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	Error    string          `json:"error,omitempty"`
-}
-
-type reportCounts struct {
-	Succeeded int `json:"succeeded"`
-	Failed    int `json:"failed"`
-	Skipped   int `json:"skipped"`
-	Total     int `json:"total"`
-}
-
-type report struct {
-	Schema   string         `json:"schema"`
-	Analyzer string         `json:"analyzer"`
-	View     string         `json:"result_view"`
-	Counts   reportCounts   `json:"counts"`
-	Results  []reportRecord `json:"results"`
-}
-
 func Execute(ctx context.Context, client cuclient.Client, plan Plan, options RunOptions) (Execution, error) {
 	if err := ctx.Err(); err != nil {
 		return Execution{}, err
@@ -94,117 +67,10 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	if options.Mode != cuclient.AnalysisModeAsync && options.Mode != cuclient.AnalysisModeInline {
 		return Execution{}, invalid("invalid_analysis_mode", "Select async or inline analysis.")
 	}
-	if plan.targets != nil {
-		return executeResults(ctx, client, &plan, options)
+	if plan.targets == nil {
+		return Execution{}, invalid("invalid_analysis_plan", "Analyze inputs must be planned with result destinations.")
 	}
-	result := Execution{Records: make([]Record, len(plan.Outputs))}
-	inputs := make([]Input, len(plan.Outputs))
-	var jobs []int
-	for index, output := range plan.Outputs {
-		inputs[index] = output.Input
-		record := Record{
-			Input: output.Input.Reference, Output: output.Path,
-			Status: "failed", Error: "Analysis was stopped before completion.",
-		}
-		if output.Skipped {
-			record.Status, record.Error, record.Reason = "skipped", "", "result file already exists"
-		} else {
-			jobs = append(jobs, index)
-		}
-		result.Records[index] = record
-	}
-	workCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	completed := analyzeInputs(workCtx, client, inputs, jobs, plan.LLMInput, options)
-	var publishErr error
-	for item := range completed {
-		record := &result.Records[item.index]
-		if item.err != nil {
-			record.Error = safeDiagnostic(item.err)
-			continue
-		}
-		if err := workCtx.Err(); err != nil {
-			record.Error = safeDiagnostic(err)
-			continue
-		}
-		output := plan.Outputs[item.index]
-		if output.Path != nil {
-			if err := savePayload(*output.Path, item.payload, plan.Existing == "reanalyze"); err != nil {
-				record.Error = "The analysis result could not be saved."
-				publishErr = errors.Join(publishErr, err)
-				cancel()
-				continue
-			}
-		} else {
-			result.Stream = item.payload
-			if options.Usage && !plan.LLMInput {
-				result.Stream = struct {
-					Result any             `json:"result"`
-					Usage  json.RawMessage `json:"usage"`
-				}{item.payload, item.usage}
-			}
-		}
-		record.Status, record.Error, record.Analyzer = "succeeded", "", options.Analyzer
-		record.Usage = json.RawMessage("null")
-		if options.Usage {
-			record.Usage = item.usage
-		}
-	}
-	summary := makeReport(options.Analyzer, plan.LLMInput, result.Records)
-	if plan.Report != "" {
-		if err := savePayload(plan.Report, summary, false); err != nil {
-			return result, &cuclient.Error{
-				Kind: cuclient.ErrorService, Code: "report_write_failed",
-				Message: "The analysis report could not be saved; completed result files were retained.", Cause: err,
-			}
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
-	if publishErr != nil {
-		return result, &cuclient.Error{
-			Kind: cuclient.ErrorService, Code: "result_write_failed",
-			Message: "An analysis result could not be saved; pending analyses were stopped.", Cause: publishErr,
-		}
-	}
-	if summary.Counts.Failed != 0 {
-		var message strings.Builder
-		fmt.Fprintf(&message, "%d analysis input(s) failed (analyzer: %s).", summary.Counts.Failed, options.Analyzer)
-		for _, record := range result.Records {
-			if record.Status == "succeeded" && record.Output != nil {
-				message.WriteString(" Successful result files were retained.")
-				break
-			}
-		}
-		fmt.Fprintf(&message, "\nSummary: %d succeeded, %d failed, %d skipped.",
-			summary.Counts.Succeeded, summary.Counts.Failed, summary.Counts.Skipped)
-		var details strings.Builder
-		shown := 0
-		for index, record := range result.Records {
-			if record.Status != "failed" {
-				continue
-			}
-			diagnostic := fmt.Sprintf("\nInput %d: %s", index+1, record.Error)
-			if details.Len()+len(diagnostic) > 1400 && shown != 0 {
-				fmt.Fprintf(&details, "\n%d additional failed input(s).", summary.Counts.Failed-shown)
-				break
-			}
-			if len(diagnostic) > 1400 {
-				runes := []rune(diagnostic)
-				diagnostic = string(runes[:min(len(runes), 300)]) + "..."
-			}
-			details.WriteString(diagnostic)
-			shown++
-		}
-		return result, &cuclient.Error{
-			Kind: cuclient.ErrorService, Code: "analysis_failed",
-			Message: message.String() + details.String(),
-			Suggestion: "Correct the reported input or analyzer problem before retrying. " +
-				"Use --report-file on future runs to save all per-input outcomes.",
-		}
-	}
-	return result, nil
+	return executeResults(ctx, client, &plan, options)
 }
 
 func analyzeInputs(
@@ -335,31 +201,6 @@ func savePayload(path string, payload any, replace bool) error {
 		body = append(body, '\n')
 	}
 	return localio.Write(path, body, replace)
-}
-
-func makeReport(analyzer string, llm bool, records []Record) report {
-	summary := report{
-		Schema: "cu-cli/analyze-report/v1", Analyzer: analyzer, View: "full",
-		Counts: reportCounts{Total: len(records)}, Results: make([]reportRecord, len(records)),
-	}
-	if llm {
-		summary.View = "llm-input"
-	}
-	for index, record := range records {
-		switch record.Status {
-		case "succeeded":
-			summary.Counts.Succeeded++
-		case "skipped":
-			summary.Counts.Skipped++
-		case "failed":
-			summary.Counts.Failed++
-		}
-		summary.Results[index] = reportRecord{
-			Input: record.Input, Status: record.Status, Analyzer: record.Analyzer, Output: record.Output,
-			Usage: record.Usage, Reason: record.Reason, Error: record.Error,
-		}
-	}
-	return summary
 }
 
 func safeDiagnostic(err error) string {

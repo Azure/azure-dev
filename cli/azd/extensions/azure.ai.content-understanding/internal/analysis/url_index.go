@@ -217,6 +217,31 @@ func (i urlIndex) loadConsistent(ctx context.Context) (state urlIndexState, key 
 	return i.load()
 }
 
+func (i urlIndex) initialize(ctx context.Context) error {
+	lock, err := localio.Lock(ctx, i.path+".lock")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	state, key, err := i.load()
+	if err != nil || key != nil {
+		return err
+	}
+	key = make([]byte, sha256.Size)
+	if _, err := rand.Read(key); err != nil {
+		return err
+	}
+	state.KeyID = resultDigest(key)
+	body, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if err := localio.Write(i.keyPath, []byte(hex.EncodeToString(key)), false); err != nil {
+		return err
+	}
+	return localio.Write(i.path, body, false)
+}
+
 func readPrivateIndexFile(path string) ([]byte, error) {
 	body, info, err := localio.ReadBounded(path, 8*1024*1024)
 	if err != nil {

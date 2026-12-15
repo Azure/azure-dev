@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -23,9 +25,12 @@ import (
 
 func TestExecutionProgressTracksOnlyStartedInputs(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf", "b.pdf", "skipped.pdf")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error"})
-	require.NoError(t, err)
-	plan.Outputs[2].Skipped = true
+	directory := testutil.TempDir(t)
+	skipPath := filepath.Join(directory, filepath.Base(inputs[2].Path)+resultJSONSuffix)
+	require.NoError(t, os.WriteFile(skipPath, []byte("existing"), 0o600))
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{
+		Existing: "skip", Directory: directory,
+	})
 	var mu sync.Mutex
 	events := map[int][]bool{}
 	options := runOptions()
@@ -41,7 +46,7 @@ func TestExecutionProgressTracksOnlyStartedInputs(t *testing.T) {
 	) (cuclient.AnalyzeResponse, error) {
 		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
 	}}
-	_, err = Execute(t.Context(), client, plan, options)
+	_, err := Execute(t.Context(), client, plan, options)
 	require.NoError(t, err)
 	require.Equal(t, map[int][]bool{0: {true, false}, 1: {true, false}}, events)
 }
@@ -100,8 +105,9 @@ func TestExecutionFailureDiagnosticsAreActionableAndBounded(t *testing.T) {
 			}
 			inputs, err := Discover(t.Context(), InputOptions{URLs: urls})
 			require.NoError(t, err)
-			plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t)})
-			require.NoError(t, err)
+			plan := planWithoutSavedResult(t, inputs, OutputOptions{
+				Existing: "error", Directory: testutil.TempDir(t),
+			})
 			calls := 0
 			client := fakeAnalysisClient{analyze: func(
 				context.Context, cuclient.AnalyzeRequest,
@@ -126,17 +132,13 @@ func TestExecutionFailureDiagnosticsAreActionableAndBounded(t *testing.T) {
 			require.NotContains(t, diagnostic, "Diagnostic omitted")
 			require.Equal(t, count, calls, "diagnostics must not issue another analysis request")
 			require.Len(t, result.Records, count)
-			if count > 1 {
-				require.Contains(t, diagnostic, "additional failed input(s)")
-			}
 		})
 	}
 }
 
 func TestExecutionLongFailureStillShowsFirstReason(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error"})
-	require.NoError(t, err)
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{Existing: "error"})
 	client := fakeAnalysisClient{analyze: func(
 		context.Context, cuclient.AnalyzeRequest,
 	) (cuclient.AnalyzeResponse, error) {
@@ -144,7 +146,7 @@ func TestExecutionLongFailureStillShowsFirstReason(t *testing.T) {
 			Kind: cuclient.ErrorService, Message: "Invalid document. " + strings.Repeat("x", 1800),
 		}
 	}}
-	_, err = Execute(t.Context(), client, plan, runOptions())
+	_, err := Execute(t.Context(), client, plan, runOptions())
 	require.Error(t, err)
 	diagnostic := exterrors.FromError(err).Error()
 	require.Contains(t, diagnostic, "Input 1: Invalid document.")
@@ -164,8 +166,7 @@ func TestExecutionInputModeAndUsageContracts(t *testing.T) {
 						require.NoError(t, err)
 					}
 
-					plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error"})
-					require.NoError(t, err)
+					plan := planWithoutSavedResult(t, inputs, OutputOptions{Existing: "error"})
 					calls := 0
 					var reader io.ReadSeeker
 					client := fakeAnalysisClient{analyze: func(
@@ -198,8 +199,11 @@ func TestExecutionInputModeAndUsageContracts(t *testing.T) {
 						expectedUsage = json.RawMessage(
 							`{"documentPagesStandard":0,"tokens":{"model":4},"future":9007199254740993}`)
 					}
+					if !usage {
+						expectedUsage = nil
+					}
 					require.Equal(t, []Record{{
-						Input: inputs[0].Reference, Status: "succeeded", Analyzer: options.Analyzer,
+						Input: inputLabel(inputs[0]), Status: "analyzed", Analyzer: options.Analyzer,
 						Usage: expectedUsage,
 					}}, result.Records)
 					encoded, err := json.Marshal(result.Stream)

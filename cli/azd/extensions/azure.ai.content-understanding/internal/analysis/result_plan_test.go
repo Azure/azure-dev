@@ -1,0 +1,162 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package analysis
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/localio"
+	"azure.ai.content-understanding/internal/testutil"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPlanResultsUsesRelativePathsAndRejectsConflictingDestinations(t *testing.T) {
+	inputs := discoverFiles(t, "one/a.pdf", "two/a.pdf")
+	inputs[0].Relative = filepath.Join("one", "a.pdf")
+	inputs[1].Relative = filepath.Join("two", "a.pdf")
+	directory := filepath.Join(testutil.TempDir(t), "not-created")
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Directory: directory},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(directory, "one", "a.pdf.result.json"), *plan.Outputs[0].Path)
+	assert.Equal(t, filepath.Join(directory, "one", "a.pdf.result.json"), *plan.targets[0].resultPath)
+	assert.Equal(t, filepath.Join(directory, "two", "a.pdf.result.json"), *plan.Outputs[1].Path)
+	assert.Equal(t, filepath.Join(directory, "two", "a.pdf.result.json"), *plan.targets[1].resultPath)
+
+	inputs[1].Relative = inputs[0].Relative
+	plan, err = PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Directory: directory},
+	})
+	require.NoError(t, err)
+	require.ErrorContains(t, plan.targets[0].err, "conflict")
+	require.ErrorContains(t, plan.targets[1].err, "conflict")
+	_, err = os.Stat(directory)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestURLReservationFailurePreventsAnalysis(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+	require.NoError(t, err)
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+	})
+	require.NoError(t, err)
+	plan.targets[0].remote.index.path = workDir
+
+	var calls atomic.Int32
+	client := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls.Add(1)
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}
+	result, err := Execute(t.Context(), client, plan, runOptions())
+	requireCode(t, err, "analysis_failed")
+	assert.Zero(t, calls.Load())
+	require.Equal(t, "failed", result.Records[0].Status)
+	assert.NoFileExists(t, *plan.targets[0].resultPath)
+}
+
+func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+	require.NoError(t, err)
+	options := ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+	}
+	first, err := PlanResults(t.Context(), inputs, options)
+	require.NoError(t, err)
+	second, err := PlanResults(t.Context(), inputs, options)
+	require.NoError(t, err)
+
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	client := fakeAnalysisClient{analyze: func(
+		ctx context.Context, _ cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-release:
+			return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+		case <-ctx.Done():
+			return cuclient.AnalyzeResponse{}, ctx.Err()
+		}
+	}}
+	type outcome struct {
+		result Execution
+		err    error
+	}
+	firstDone, secondDone := make(chan outcome, 1), make(chan outcome, 1)
+	go func() {
+		result, err := Execute(t.Context(), client, first, runOptions())
+		firstDone <- outcome{result, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first run did not start analysis")
+	}
+	go func() {
+		result, err := Execute(t.Context(), client, second, runOptions())
+		secondDone <- outcome{result, err}
+	}()
+	select {
+	case result := <-secondDone:
+		t.Fatalf("concurrent run finished before the first publication: %v", result.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	assert.EqualValues(t, 1, calls.Load())
+	close(release)
+	firstResult := <-firstDone
+	secondResult := <-secondDone
+	require.NoError(t, firstResult.err)
+	require.NoError(t, secondResult.err)
+	assert.Equal(t, "analyzed", firstResult.result.Records[0].Status)
+	assert.Equal(t, "skipped", secondResult.result.Records[0].Status)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestURLCompletionFailureKeepsPublishedResultAndPendingDigest(t *testing.T) {
+	ctx := t.Context()
+	workDir, privateDir := testutil.TempDir(t), testutil.TempDir(t)
+	index := newURLIndex(workDir, privateDir)
+	source, err := describeURL("https://example.com/input.pdf")
+	require.NoError(t, err)
+	directory := filepath.Join(workDir, urlResultDirectory)
+	reservation, err := index.reserve(ctx, source, directory, directory, "", nil)
+	require.NoError(t, err)
+	result := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[]}}`)
+
+	expected := reservation.entry
+	expected.Expected = resultDigest(result)
+	require.NoError(t, reservation.setEntry(ctx, expected))
+	require.NoError(t, localio.Write(reservation.entry.Path, result, false))
+
+	reservation.index.path = workDir
+	err = reservation.complete(ctx)
+	require.Error(t, err)
+	saved, readErr := localio.Read(reservation.entry.Path)
+	require.NoError(t, readErr)
+	assert.Equal(t, result, saved)
+	state, _, loadErr := index.load()
+	require.NoError(t, loadErr)
+	assert.Equal(t, resultDigest(result), state.Entries[reservation.id].Expected)
+	assert.Empty(t, state.Entries[reservation.id].Digest)
+}

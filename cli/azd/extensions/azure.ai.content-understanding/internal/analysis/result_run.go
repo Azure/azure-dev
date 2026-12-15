@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,32 +81,61 @@ func executeResult(
 	if err := ctx.Err(); err != nil {
 		return fail("", err)
 	}
-	status, reason, _, err := outcomeFor(plan, out, target)
-	if err != nil {
-		return fail("", err)
-	}
 	var reservation *urlReservation
-	if target.remote != nil && (status == "analyzed" || status == "reused") {
+	if target.err == nil && target.remote != nil {
 		remote := target.remote
-		if _, reserveErr := remote.reserve(ctx, plan.Existing == "reuse", *target.resultPath); reserveErr != nil {
-			return fail("", reserveErr)
+		if plan.Existing == "reuse" {
+			_, key, loadErr := remote.index.loadConsistent(ctx)
+			if loadErr != nil {
+				return fail("", loadErr)
+			}
+			if key == nil {
+				return fail("", errors.New("no indexed URL result; use -f/--force to analyze again if needed"))
+			}
+		} else if err := remote.index.initialize(ctx); err != nil {
+			return fail("", err)
 		}
 		lock, lockErr := remote.index.lockEntry(ctx, remote.source, remote.scope)
 		if lockErr != nil {
 			return fail("", lockErr)
 		}
-		defer lock.Close()
-		r, lookupErr := remote.lookup(*target.resultPath)
+		defer func() { _ = lock.Close() }()
+		r, found, lookupErr := remote.lookupEntry()
 		if lookupErr != nil {
 			return fail("", lookupErr)
 		}
-		reservation = &r
-		target.completed = r.entry.Digest != ""
-		status, reason, _, err = outcomeFor(plan, out, target)
-		if err != nil {
-			return fail("", err)
+		if found {
+			target.resultPath = new(r.entry.Path)
+			target.completed = r.entry.Digest != ""
+			target.remote.recoverable = r.entry.Expected != ""
+			if target.remote.generatedOutput && out.Path != nil {
+				suffix := resultJSONSuffix
+				if plan.LLMInput {
+					suffix = ".result.md"
+				}
+				out.Path = new(filepath.Join(filepath.Dir(*out.Path), r.entry.Name) + suffix)
+			}
+			if plan.Existing == "reuse" {
+				reservation = &r
+			}
+		} else if plan.Existing == "reuse" {
+			return fail("", fmt.Errorf("no indexed URL result at %q; use -f/--force to analyze again if needed",
+				*target.resultPath))
 		}
 	}
+	status, reason, _, err := outcomeFor(plan, out, target)
+	if err != nil {
+		return fail("", err)
+	}
+	if target.remote != nil && status == "analyzed" {
+		r, reserveErr := target.remote.reserve(ctx, *target.resultPath)
+		if reserveErr != nil {
+			return fail("", reserveErr)
+		}
+		reservation = &r
+		target.completed = r.entry.Digest != ""
+	}
+	record.Output, record.ResultPath = out.Path, target.resultPath
 	record.Status, record.Reason = status, reason
 	if status == "skipped" {
 		return record, nil
@@ -198,22 +228,20 @@ func executeResult(
 	return record, nil
 }
 
-func (r remoteTarget) lookup(path string) (urlReservation, error) {
+func (r remoteTarget) lookupEntry() (urlReservation, bool, error) {
 	state, key, err := r.index.load()
 	if err != nil {
-		return urlReservation{}, err
+		return urlReservation{}, false, err
+	}
+	if key == nil {
+		return urlReservation{}, false, nil
 	}
 	id := urlEntryID(key, r.source, r.scope)
-	if entry, found := state.Entries[id]; found && entry.Path == path {
-		return urlReservation{r.index, id, entry}, nil
-	}
-	return urlReservation{}, fmt.Errorf("no URL reservation for %q; retry from the same directory and destination", path)
+	entry, found := state.Entries[id]
+	return urlReservation{r.index, id, entry}, found, nil
 }
 
-func (r remoteTarget) reserve(ctx context.Context, reuse bool, path string) (urlReservation, error) {
-	if reuse {
-		return r.lookup(path)
-	}
+func (r remoteTarget) reserve(ctx context.Context, path string) (urlReservation, error) {
 	return r.index.claim(ctx, r.source, r.scope, urlEntry{Path: path, Name: r.name})
 }
 

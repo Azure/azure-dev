@@ -35,6 +35,7 @@ type remoteTarget struct {
 	source          urlSource
 	scope, name     string
 	generatedOutput bool
+	recoverable     bool
 }
 
 // ValidateBatchOutputDirectory rejects URL batches that lack an output directory.
@@ -195,7 +196,7 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		target.completed = entry.Digest != ""
 		target.remote = &remoteTarget{
 			index: index, source: source, scope: scope, name: entry.Name,
-			generatedOutput: options.Directory != "",
+			generatedOutput: options.Directory != "", recoverable: entry.Expected != "",
 		}
 		claimed[pathKey(entry.Path, wd)] = true
 		if options.Directory != "" {
@@ -336,10 +337,21 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 	switch plan.Existing {
 	case "skip":
 		if outputExists {
-			return "skipped", "requested output already exists", true, nil
+			reason := "requested output already exists"
+			if target.remote != nil {
+				reason = fmt.Sprintf("requested output already exists; result JSON is at %q", *target.resultPath)
+				if target.remote.recoverable {
+					reason += "; use -u to finish index recovery if the saved bytes match"
+				}
+			}
+			return "skipped", reason, true, nil
 		}
 		if resultExists && target.remote != nil {
-			return "skipped", "result JSON already exists; use -u to reuse it", false, nil
+			reason := fmt.Sprintf("result JSON already exists at %q; use -u to reuse it", *target.resultPath)
+			if target.remote.recoverable {
+				reason += " and finish index recovery"
+			}
+			return "skipped", reason, false, nil
 		}
 		if resultExists {
 			return "reused", "", false, nil
@@ -354,6 +366,8 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 				"result JSON already exists at %q; use -u to reuse or -f to analyze again", *target.resultPath)
 			if target.remote == nil {
 				reason += ", or set CU_ON_EXISTS=reuse"
+			} else if target.remote.recoverable {
+				reason += "; use -u to finish index recovery if the saved bytes match"
 			}
 			return "skipped", reason, outputExists, nil
 		}

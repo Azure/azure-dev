@@ -103,9 +103,10 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 		"Save or reuse complete result JSON at this exact path")
 	flags.StringVar(&options.output.ResultDirectory, "result-json-dir", "", "Directory for complete result JSON")
 	flags.BoolVar(&options.output.NoResult, "no-result-json", false, "Do not save or read complete result JSON")
-	flags.BoolVarP(&options.reuse, "reuse", "u", false, "Reuse a saved result (same as --on-existing reuse)")
+	flags.BoolVarP(&options.reuse, "reuse", "u", false,
+		"Reuse a saved result (same as --on-existing reuse; URL results require an explicit command-line policy)")
 	flags.BoolVarP(&options.force, "force", "f", false,
-		"Analyze again (same as --on-existing reanalyze; may incur charges)")
+		"Analyze again (same as --on-existing reanalyze; may incur charges; does not control service-side cache reuse)")
 	flags.BoolVar(&options.dryRun, "dry-run", false,
 		"Plan without analyzing, prompting, creating directories, or writing files")
 	flags.BoolVarP(&options.yes, "yes", "y", false, "Confirm batches larger than 50 inputs without prompting")

@@ -141,6 +141,8 @@ func TestAnalyzeHelpShowsReuse(t *testing.T) {
 	stdout, _, err := f.execute(t.Context(), "--help")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "-u, --reuse")
+	assert.Contains(t, stdout, "URL results require an explicit command-line policy")
+	assert.Contains(t, stdout, "does not control service-side cache reuse")
 }
 
 func TestAnalyzeRejectsURLUserInfoWithoutDisclosingIt(t *testing.T) {
@@ -254,6 +256,21 @@ func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
 	_, _, err = f.execute(t.Context(), "https://example.com/invoice.pdf?sig=different", "-u", "--result-json-dir", dir)
 	require.ErrorContains(t, err, "no indexed URL result")
 	assert.EqualValues(t, 2, f.client.calls.Load())
+}
+
+func TestAnalyzeURLSkipNoticeNamesSavedResultPath(t *testing.T) {
+	f := savedResultFixture(t)
+	dir := testutil.TempDir(t)
+	workDir, err := os.Getwd()
+	require.NoError(t, err)
+	const source = "https://example.com/invoice.pdf"
+	_, _, err = f.execute(t.Context(), source, "--output-dir", dir)
+	require.NoError(t, err)
+
+	_, stderr, err := f.execute(t.Context(), source, "--output-dir", dir, "--on-existing", "skip")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, filepath.Join(workDir, "cu-results", "example_com_invoice.pdf.result.json"))
+	assert.EqualValues(t, 1, f.client.calls.Load())
 }
 
 func TestAnalyzeReportConflictDryRunStillShowsPlan(t *testing.T) {

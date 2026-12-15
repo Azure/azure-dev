@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -31,6 +32,9 @@ func MkdirPrivateTemp() (string, error) {
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
+		return "", err
+	}
+	if err := verifySnapshotWindowsAncestors(parent, user.User.Sid); err != nil {
 		return "", err
 	}
 	sid := user.User.Sid.String()
@@ -63,6 +67,104 @@ func MkdirPrivateTemp() (string, error) {
 		return dir, nil
 	}
 	return "", os.ErrExist
+}
+
+func verifySnapshotWindowsAncestors(parent string, user *windows.SID) error {
+	rejected := errors.New("snapshot staging requires trusted Windows temporary directory ancestry")
+	volume := filepath.VolumeName(parent)
+	if len(volume) != 2 || volume[1] != ':' {
+		return rejected
+	}
+	root := volume + string(filepath.Separator)
+	rootPtr, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return err
+	}
+	if windows.GetDriveType(rootPtr) != windows.DRIVE_FIXED {
+		return rejected
+	}
+
+	// Check the root first and each child only after its parent is verified.
+	current := root
+	if err := verifySnapshotWindowsComponent(current, user, rejected); err != nil {
+		return err
+	}
+	for _, name := range strings.Split(strings.TrimPrefix(parent, root), string(filepath.Separator)) {
+		if name == "" {
+			continue
+		}
+		current = filepath.Join(current, name)
+		if err := verifySnapshotWindowsComponent(current, user, rejected); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifySnapshotWindowsComponent(path string, user *windows.SID, rejected error) error {
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	attributes, err := windows.GetFileAttributes(ptr)
+	if err != nil {
+		return err
+	}
+	if attributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return rejected
+	}
+
+	info := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info)
+	if err != nil {
+		return err
+	}
+	return verifySnapshotWindowsDescriptor(sd, user, rejected)
+}
+
+func verifySnapshotWindowsDescriptor(sd *windows.SECURITY_DESCRIPTOR, user *windows.SID, rejected error) error {
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	if !trustedSnapshotWindowsSID(owner, user) || dacl == nil {
+		return rejected
+	}
+
+	// FILE_DELETE_CHILD is not declared by x/sys/windows.
+	const fileDeleteChild = 0x40
+	const mutable = windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | fileDeleteChild |
+		windows.FILE_WRITE_ATTRIBUTES | windows.GENERIC_ALL | windows.GENERIC_WRITE
+	for i := range dacl.AceCount {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, uint32(i), &ace); err != nil {
+			return err
+		}
+		if ace == nil {
+			return rejected
+		}
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+			continue
+		}
+		// Do not infer effective access from unfamiliar or conditional ACE types.
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return rejected
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if ace.Mask&mutable != 0 && !trustedSnapshotWindowsSID(sid, user) {
+			return rejected
+		}
+	}
+	return nil
+}
+
+func trustedSnapshotWindowsSID(sid, user *windows.SID) bool {
+	return sid != nil && (sid.Equals(user) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
+		sid.IsWellKnown(windows.WinLocalSystemSid))
 }
 
 func requirePersistentACLs(parent string) error {

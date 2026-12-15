@@ -328,7 +328,9 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   a warning; a conflicting requested output fails it. With
   `--on-existing skip`, an existing output skips the input. If only a local
   result JSON exists, `skip` validates it and renders the missing output without
-  another analysis. It does not read saved URL results.
+  another analysis. It does not read saved URL results. If a separate URL
+  output already exists, the skip notice names that file and the planned
+  result JSON path without implying that the result exists or suggesting reuse.
 - Use `-u` / `--reuse` or `--on-existing reuse` to render from a matching saved result.
   A miss, outdated local result, invalid JSON, or analyzer mismatch fails
   without sending an analysis request. Use `-f` / `--force` (equivalent to
@@ -345,10 +347,12 @@ suffixes when names collide. Their query strings affect the keyed fingerprint,
 not the filename. The index never stores the full URL. This does not hide
 host/path information or change shell history or the raw service response.
 Reuse does not check URL freshness. If saving the JSON succeeded but the final
-index update failed, `-u` can recover only when the file matches the digest
-recorded before publication.
-Keep both `./cu-results/.cu-url-index.json` and its associated private key in
-azd's private local user-config directory, separate from `azd config` settings.
+index update failed, `-u` can recover only when the file matches the expected
+digest recorded before publication. A reservation without an expected digest
+cannot be recovered.
+Keep the index at `./cu-results/.cu-url-index.json` in the working directory,
+and keep its key in azd's private local user-config directory, separate from
+`azd config` settings.
 If only one is missing, URL operations fail closed; if both are deleted, the
 URL-to-result mapping is lost and existing files are not adopted as indexed
 results. Before analysis, the CLI rejects a batch if multiple inputs resolve to
@@ -374,7 +378,10 @@ overwritten.
   `--no-result-json` do not change this requirement.
 - A requested report records successes, failures, and skipped inputs. Partial
   failures or cancellation return nonzero while retaining completed result
-  files and the requested report. Reports never overwrite existing files.
+  files and the requested report. If a result or output destination cannot be
+  checked or written, the report records the affected path and the
+  `save-result-json` or `write-output` stage. Reports never overwrite existing
+  files.
 
 ```bash
 # Save original results beside each local input.

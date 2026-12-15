@@ -354,7 +354,7 @@ func TestAnalyzeDefaultReportDirectoryPrecedence(t *testing.T) {
 	}
 }
 
-func TestAnalyzeURLSkipNoticeNamesSavedResultPath(t *testing.T) {
+func TestAnalyzeURLSkipNoticeDistinguishesExistingOutputFromPlannedResult(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)
 	workDir, err := os.Getwd()
@@ -363,11 +363,22 @@ func TestAnalyzeURLSkipNoticeNamesSavedResultPath(t *testing.T) {
 	_, _, err = f.execute(t.Context(), source, "--output-dir", dir)
 	require.NoError(t, err)
 
-	_, stderr, err := f.execute(t.Context(), source, "--output-dir", dir, "--on-existing", "skip")
-	require.NoError(t, err)
-	assert.Contains(t, stderr, strconv.Quote(
-		filepath.Join(workDir, "cu-results", "example_com_invoice.pdf.result.json")))
-	assert.EqualValues(t, 1, f.client.calls.Load())
+	result := filepath.Join(workDir, "cu-results", "example_com_invoice.pdf.result.json")
+	output := filepath.Join(dir, "example_com_invoice.pdf.result.md")
+	require.FileExists(t, output)
+	for _, saved := range []bool{true, false} {
+		if !saved {
+			require.NoError(t, os.Remove(result))
+		}
+		_, stderr, err := f.execute(t.Context(), source, "--output-dir", dir, "--on-existing", "skip")
+		require.NoError(t, err)
+		assert.Contains(t, stderr, "requested output already exists")
+		assert.Contains(t, stderr, strconv.Quote(output))
+		assert.Contains(t, stderr, "planned result JSON path: "+strconv.Quote(result))
+		assert.NotContains(t, stderr, "use -u")
+		assert.EqualValues(t, 1, f.client.calls.Load())
+	}
+	assert.NoFileExists(t, result)
 }
 
 func TestAnalyzeBlobGeneratedJSONPathStaysSharedOnReanalysis(t *testing.T) {

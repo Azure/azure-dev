@@ -313,6 +313,30 @@ func (i urlIndex) lockEntry(ctx context.Context, source urlSource, scope string)
 	return localio.Lock(ctx, filepath.Join(filepath.Dir(i.path), ".cu-url-locks", id))
 }
 
+var errURLDestinationOccupied = errors.New("already occupied")
+
+func (i urlIndex) planEntry(
+	ctx context.Context, entries map[string]urlEntry, id string, source urlSource,
+	scope, directory, exact string, claimed map[string]bool, dryRun bool,
+) (urlEntry, error) {
+	entry, err := chooseURLEntry(entries, id, source, directory, exact, claimed)
+	if dryRun || !errors.Is(err, errURLDestinationOccupied) {
+		return entry, err
+	}
+	// A matching run may have reserved the fixed path after our snapshot but before the file check.
+	state, key, loadErr := i.loadConsistent(ctx)
+	if loadErr != nil {
+		return entry, loadErr
+	}
+	if key != nil {
+		freshID := urlEntryID(key, source, scope)
+		if _, found := state.Entries[freshID]; found {
+			return chooseURLEntry(state.Entries, freshID, source, directory, exact, claimed)
+		}
+	}
+	return entry, err
+}
+
 func chooseURLEntry(
 	entries map[string]urlEntry, id string, source urlSource, directory, exact string, claimed map[string]bool,
 ) (urlEntry, error) {
@@ -345,14 +369,16 @@ func chooseURLEntry(
 			name = source.blobPath
 			path = filepath.Join(directory, name) + resultJSONSuffix
 		}
+		entry := urlEntry{Path: path, Name: name}
 		exists, err := used(path, false)
 		if err != nil {
-			return urlEntry{}, err
+			return entry, err
 		}
 		if exists {
-			return urlEntry{}, fmt.Errorf("result destination %q is already occupied; choose a different destination", path)
+			return urlEntry{}, fmt.Errorf("result destination %q is %w; choose a different destination or move the file",
+				path, errURLDestinationOccupied)
 		}
-		return urlEntry{Path: path, Name: name}, nil
+		return entry, nil
 	}
 	stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
 	for serial := 0; ; serial++ {
@@ -363,7 +389,7 @@ func chooseURLEntry(
 		path := filepath.Join(directory, name) + resultJSONSuffix
 		exists, err := used(path, true)
 		if err != nil {
-			return urlEntry{}, err
+			return urlEntry{Path: path, Name: name}, err
 		}
 		if !exists {
 			return urlEntry{Path: path, Name: name}, nil
@@ -444,6 +470,7 @@ func (i urlIndex) claim(
 				}
 				exists, err := localio.Check(candidate.Path)
 				if err != nil {
+					reservation.entry = candidate
 					return &destinationCheckError{
 						path: candidate.Path, stage: "save-result-json", err: err,
 					}
@@ -467,6 +494,7 @@ func (i urlIndex) claim(
 			if !serialNames {
 				exists, err := localio.Check(desired.Path)
 				if err != nil {
+					reservation.entry = desired
 					return &destinationCheckError{
 						path: desired.Path, stage: "save-result-json", err: err,
 					}

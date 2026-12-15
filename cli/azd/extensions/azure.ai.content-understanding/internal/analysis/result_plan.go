@@ -207,12 +207,17 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			target.err = fmt.Errorf("no indexed URL result; use -f/--force to analyze again if needed")
 			continue
 		}
-		entry, err := chooseURLEntry(state.Entries, id, source, dir, exact, claimed)
+		entry, err := index.planEntry(ctx, state.Entries, id, source, scope, dir, exact, claimed, options.DryRun)
+		if entry.Path != "" {
+			target.resultPath = new(entry.Path)
+			if options.Directory != "" {
+				out.Path = new(filepath.Join(options.Directory, entry.Name) + suffix)
+			}
+		}
 		if err != nil {
 			target.err = err
 			continue
 		}
-		target.resultPath = new(entry.Path)
 		target.completed = entry.Digest != ""
 		target.remote = &remoteTarget{
 			index: index, source: source, scope: scope, name: entry.Name, outputDirectory: options.Directory,
@@ -220,9 +225,6 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			recoverable: entry.Expected != "",
 		}
 		claimed[urlPathKey(entry.Path, wd)] = true
-		if options.Directory != "" {
-			out.Path = new(filepath.Join(options.Directory, entry.Name) + suffix)
-		}
 	}
 	if options.NoResult {
 		if err := resolveNoResultOutputCollisions(&plan); err != nil {
@@ -503,10 +505,8 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			case "skip":
 				reason := "requested output already exists"
 				if target.remote != nil {
-					reason = fmt.Sprintf("requested output already exists; result JSON is at %q", *target.resultPath)
-					if target.remote.recoverable {
-						reason += "; use -u to finish index recovery if the saved bytes match"
-					}
+					reason = fmt.Sprintf("requested output already exists at %q; planned result JSON path: %q",
+						*out.Path, *target.resultPath)
 				}
 				return "skipped", reason, true, nil
 			case "reuse":
@@ -528,9 +528,11 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 	switch plan.Existing {
 	case "skip":
 		if resultExists && target.remote != nil {
-			reason := fmt.Sprintf("result JSON already exists at %q; use -u to reuse it", *target.resultPath)
+			reason := fmt.Sprintf("result JSON already exists at %q", *target.resultPath)
 			if target.remote.recoverable {
-				reason += " and finish index recovery"
+				reason += "; use -u or --on-existing reuse to finish index recovery if the saved bytes match"
+			} else if target.completed {
+				reason += "; use -u or --on-existing reuse to reuse it"
 			}
 			return "skipped", reason, false, nil
 		}
@@ -542,13 +544,17 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 	case "error":
 		if resultExists {
-			reason := fmt.Sprintf(
-				"result JSON already exists at %q; use -u or --on-existing reuse, -f/--force or --on-existing reanalyze",
-				*target.resultPath)
+			reason := fmt.Sprintf("result JSON already exists at %q", *target.resultPath)
 			if target.remote == nil {
-				reason += ", or set CU_ON_EXISTS=reuse"
-			} else if target.remote.recoverable {
-				reason += "; use -u to finish index recovery if the saved bytes match"
+				reason += "; use -u or --on-existing reuse, -f/--force or --on-existing reanalyze, " +
+					"or set CU_ON_EXISTS=reuse"
+			} else {
+				if target.remote.recoverable {
+					reason += "; use -u or --on-existing reuse to finish index recovery if the saved bytes match"
+				} else if target.completed {
+					reason += "; use -u or --on-existing reuse"
+				}
+				reason += "; use -f/--force or --on-existing reanalyze"
 			}
 			return "skipped", reason, outputExists, nil
 		}

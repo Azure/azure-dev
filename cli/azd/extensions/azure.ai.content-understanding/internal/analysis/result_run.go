@@ -79,6 +79,11 @@ func executeResult(
 		Input: inputLabel(out.Input), Output: out.Path, ResultPath: target.resultPath, Analyzer: options.Analyzer,
 	}
 	fail := func(stage string, err error) (Record, any) {
+		if stage == "" {
+			if check, ok := errors.AsType[*destinationCheckError](err); ok {
+				stage = check.stage
+			}
+		}
 		record.Output, record.ResultPath = out.Path, target.resultPath
 		record.Status, record.Stage, record.Error = "failed", stage, err.Error()
 		return record, nil
@@ -87,6 +92,16 @@ func executeResult(
 		return fail("", err)
 	}
 	var reservation *urlReservation
+	reserve := func() error {
+		r, err := target.remote.reserve(ctx, *target.resultPath)
+		if err == nil {
+			reservation = &r
+		}
+		if r.entry.Path != "" {
+			applyURLReservation(r, &out, &target, plan)
+		}
+		return err
+	}
 	found := false
 	if target.err == nil && target.remote != nil {
 		remote := target.remote
@@ -123,39 +138,31 @@ func executeResult(
 		}
 	}
 	if target.err == nil && target.remote != nil && !found && target.remote.serialNames {
-		r, reserveErr := target.remote.reserve(ctx, *target.resultPath)
-		if reserveErr != nil {
-			return fail("", reserveErr)
+		if err := reserve(); err != nil {
+			return fail("", err)
 		}
-		reservation = &r
-		applyURLReservation(r, &out, &target, plan)
 	}
 	if target.err == nil && target.remote != nil {
 		if err := validateRuntimeResultPaths(plan, n, out, target); err != nil {
-			return fail("validate-result-path", err)
+			return fail("", err)
 		}
 	}
 	status, reason, _, err := outcomeFor(plan, out, target)
 	if err != nil {
-		stage, diagnostic := destinationCheckFailure(err)
-		return fail(stage, diagnostic)
+		return fail("", err)
 	}
 	if target.remote != nil && status == "analyzed" {
 		if reservation == nil {
-			r, reserveErr := target.remote.reserve(ctx, *target.resultPath)
-			if reserveErr != nil {
-				return fail("", reserveErr)
+			if err := reserve(); err != nil {
+				return fail("", err)
 			}
-			reservation = &r
-			applyURLReservation(r, &out, &target, plan)
 		}
 		if err := validateRuntimeResultPaths(plan, n, out, target); err != nil {
-			return fail("validate-result-path", err)
+			return fail("", err)
 		}
 		status, reason, _, err = outcomeFor(plan, out, target)
 		if err != nil {
-			stage, diagnostic := destinationCheckFailure(err)
-			return fail(stage, diagnostic)
+			return fail("", err)
 		}
 	}
 	record.Output, record.ResultPath = out.Path, target.resultPath
@@ -303,14 +310,6 @@ func inputLabel(input Input) string {
 		return "[invalid URL]"
 	}
 	return source.label
-}
-
-func destinationCheckFailure(err error) (stage string, diagnostic error) {
-	check, ok := errors.AsType[*destinationCheckError](err)
-	if !ok {
-		return "", err
-	}
-	return check.stage, err
 }
 
 func filesystemDestinationError(stage, path, action string, err error) error {

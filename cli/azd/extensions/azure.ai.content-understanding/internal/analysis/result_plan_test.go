@@ -391,6 +391,70 @@ func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
 	assert.EqualValues(t, 1, calls.Load())
 }
 
+func TestFixedURLPlanningRechecksIndexWhenResultAppearsAfterSnapshot(t *testing.T) {
+	for _, test := range []struct {
+		name, source string
+		exact        bool
+	}{
+		{name: "blob", source: "https://contosostorage.blob.core.windows.net/container/input.pdf"},
+		{name: "exact", source: "https://example.com/input.pdf", exact: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			workDir := testutil.TempDir(t)
+			t.Chdir(workDir)
+			dir := filepath.Join(workDir, urlResultDirectory)
+			options := ResultOptions{OutputOptions: OutputOptions{Existing: "error"}}
+			if test.exact {
+				options.ResultFile = filepath.Join(dir, "saved.json")
+			}
+			inputs, err := Discover(ctx, InputOptions{URLs: []string{test.source}})
+			require.NoError(t, err)
+			first, err := PlanResults(ctx, inputs, options)
+			require.NoError(t, err)
+			remote := first.targets[0].remote
+			require.NotNil(t, remote)
+			require.NotNil(t, first.targets[0].resultPath)
+			stale, key, err := remote.index.load()
+			require.NoError(t, err)
+			require.Empty(t, stale.Entries)
+			id := urlEntryID(key, remote.source, remote.scope)
+
+			path := *first.targets[0].resultPath
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(terminal), 0o600))
+			_, err = remote.index.planEntry(ctx, stale.Entries, id, remote.source, remote.scope,
+				dir, options.ResultFile, nil, false)
+			require.ErrorIs(t, err, errURLDestinationOccupied, "an unindexed file must remain a conflict")
+			require.NoError(t, os.Remove(path))
+
+			calls := 0
+			client := fakeAnalysisClient{analyze: func(context.Context, cuclient.AnalyzeRequest) (
+				cuclient.AnalyzeResponse, error,
+			) {
+				calls++
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+			}}
+			_, err = Execute(ctx, client, first, runOptions())
+			require.NoError(t, err)
+			// Planning has read the old index, but does not check the file until after publication.
+			entry, err := remote.index.planEntry(ctx, stale.Entries, id, remote.source, remote.scope,
+				dir, options.ResultFile, nil, false)
+			require.NoError(t, err)
+			require.Equal(t, *first.targets[0].resultPath, entry.Path)
+			assert.NotEmpty(t, entry.Digest)
+
+			second, err := PlanResults(ctx, inputs, options)
+			require.NoError(t, err)
+			result, err := Execute(ctx, client, second, runOptions())
+			require.NoError(t, err)
+			require.Len(t, result.Records, 1)
+			assert.Equal(t, "skipped", result.Records[0].Status)
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
 func TestConcurrentGenericURLsAllocateDistinctSerials(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
@@ -509,6 +573,81 @@ func TestStaleGenericURLPlansReserveTheirSerialBeforeExistingPolicy(t *testing.T
 	}
 }
 
+func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T) {
+	resultPath := filepath.Join(testutil.TempDir(t), "saved.json")
+	require.NoError(t, os.WriteFile(resultPath, []byte(terminal), 0o600))
+
+	for _, test := range []struct {
+		name        string
+		policy      string
+		completed   bool
+		recoverable bool
+		want        string
+		unwant      string
+	}{
+		{
+			name:   "error on unverified reservation",
+			policy: "error",
+			want:   "-f/--force or --on-existing reanalyze",
+			unwant: "-u",
+		},
+		{
+			name:   "error on completed result",
+			policy: "error", completed: true,
+			want: "-u or --on-existing reuse",
+		},
+		{
+			name:   "error on recoverable reservation",
+			policy: "error", recoverable: true,
+			want: "use -u or --on-existing reuse to finish index recovery if the saved bytes match",
+		},
+		{
+			name:   "skip on unverified reservation",
+			policy: "skip",
+			want:   "result JSON already exists at",
+			unwant: "-u",
+		},
+		{
+			name:   "skip on completed result",
+			policy: "skip", completed: true,
+			want: "-u or --on-existing reuse to reuse it",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			plan := &Plan{Existing: test.policy}
+			target := resultTarget{
+				resultPath: &resultPath,
+				remote:     &remoteTarget{recoverable: test.recoverable},
+				completed:  test.completed,
+			}
+			status, reason, _, err := outcomeFor(plan, Output{}, target)
+			require.NoError(t, err)
+			assert.Equal(t, "skipped", status)
+			assert.Contains(t, reason, test.want)
+			if test.unwant != "" {
+				assert.NotContains(t, reason, test.unwant)
+			}
+		})
+	}
+}
+
+func TestURLSkipWithExistingOutputDoesNotSuggestPendingResultRecovery(t *testing.T) {
+	dir := testutil.TempDir(t)
+	output := filepath.Join(dir, "output.md")
+	result := filepath.Join(dir, "result.json")
+	require.NoError(t, os.WriteFile(output, []byte("existing output"), 0o600))
+	require.NoError(t, os.WriteFile(result, []byte(terminal), 0o600))
+
+	status, reason, exists, err := outcomeFor(&Plan{Existing: "skip", LLMInput: true},
+		Output{Path: &output}, resultTarget{resultPath: &result, remote: &remoteTarget{recoverable: true}})
+	require.NoError(t, err)
+	assert.Equal(t, "skipped", status)
+	assert.True(t, exists)
+	assert.Contains(t, reason, "requested output already exists")
+	assert.NotContains(t, reason, "use -u")
+	assert.NotContains(t, reason, "--on-existing reuse")
+}
+
 func TestRuntimeURLSerialReportCollisionFailsBeforeAnalysisAndKeepsPaths(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
@@ -547,7 +686,10 @@ func TestRuntimeURLSerialReportCollisionFailsBeforeAnalysisAndKeepsPaths(t *test
 	require.Len(t, result.Records, 1)
 	record := result.Records[0]
 	assert.Equal(t, "failed", record.Status)
-	assert.Equal(t, "validate-result-path", record.Stage)
+	assert.Empty(t, record.Stage)
+	recordJSON, err := json.Marshal(record)
+	require.NoError(t, err)
+	assert.NotContains(t, string(recordJSON), `"stage"`)
 	require.NotNil(t, record.ResultPath)
 	require.NotNil(t, record.Output)
 	assert.Equal(t, report, *record.ResultPath)
@@ -662,6 +804,59 @@ func TestDestinationInspectionFailureIncludesStagePathAndAlternateDestination(t 
 				assert.Contains(t, record.Error, *record.ResultPath)
 			}
 			assert.Contains(t, record.Error, *record.Output)
+		})
+	}
+}
+
+func TestURLDestinationInspectionFailurePreservesV2ReportPathsAndStage(t *testing.T) {
+	for _, phase := range []string{"planning", "runtime serial allocation"} {
+		t.Run(phase, func(t *testing.T) {
+			workDir := testutil.TempDir(t)
+			t.Chdir(workDir)
+			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+			require.NoError(t, err)
+			dir, report := filepath.Join(workDir, "out"), filepath.Join(workDir, "report.json")
+			options := ResultOptions{OutputOptions: OutputOptions{Existing: "error", Directory: dir, Report: report}}
+			wantResult := filepath.Join(dir, "example_com_input.pdf.result.json")
+			if phase == "planning" {
+				options.ResultFile = wantResult
+				require.NoError(t, os.MkdirAll(wantResult, 0o700))
+			}
+			plan, err := PlanResults(t.Context(), inputs, options)
+			require.NoError(t, err)
+			if phase != "planning" {
+				require.NotNil(t, plan.targets[0].resultPath)
+				require.Equal(t, wantResult, *plan.targets[0].resultPath)
+				require.NoError(t, os.MkdirAll(dir, 0o700))
+				require.NoError(t, os.WriteFile(wantResult, []byte("occupied"), 0o600))
+				wantResult = filepath.Join(dir, "example_com_input_1.pdf.result.json")
+				require.NoError(t, os.Mkdir(wantResult, 0o700))
+			}
+
+			calls := 0
+			client := fakeAnalysisClient{analyze: func(context.Context, cuclient.AnalyzeRequest) (
+				cuclient.AnalyzeResponse, error,
+			) {
+				calls++
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+			}}
+			_, err = Execute(t.Context(), client, plan, runOptions())
+			requireCode(t, err, "analysis_failed")
+			assert.Zero(t, calls)
+
+			body, err := localio.Read(report)
+			require.NoError(t, err)
+			var summary resultReport
+			require.NoError(t, json.Unmarshal(body, &summary))
+			require.Equal(t, "cu-cli/analyze-report/v2", summary.Schema)
+			require.Len(t, summary.Results, 1)
+			record := summary.Results[0]
+			assert.Equal(t, "failed", record.Status)
+			assert.Equal(t, "save-result-json", record.Stage)
+			assert.Equal(t, &wantResult, record.ResultPath)
+			assert.Equal(t, &wantResult, record.Output)
+			assert.Contains(t, record.Error, "output must be a regular file")
+			assert.Contains(t, record.Error, "--result-json-dir")
 		})
 	}
 }

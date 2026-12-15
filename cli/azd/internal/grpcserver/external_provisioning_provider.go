@@ -7,12 +7,14 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
 	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
+	"github.com/azure/azure-dev/cli/azd/pkg/output/ux"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -42,15 +44,17 @@ func NewExternalProvisioningProviderFactory(
 	}
 }
 
-// reportProgress surfaces an extension progress message on the CLI spinner so
-// long-running Deploy/Preview/Destroy operations show live status, matching
-// built-in providers. Falls back to a debug log when no console is available.
+// reportProgress shows live status on the spinner and routes warnings through the command console.
 func (p *ExternalProvisioningProvider) reportProgress(ctx context.Context, msg string) {
-	if p.console != nil {
-		p.console.ShowSpinner(ctx, msg, input.Step)
+	if p.console == nil {
+		log.Printf("provisioning progress: %s", msg)
 		return
 	}
-	log.Printf("provisioning progress: %s", msg)
+	if warning, ok := strings.CutPrefix(msg, "Warning: "); ok {
+		p.console.MessageUxItem(ctx, &ux.WarningMessage{Description: warning})
+		return
+	}
+	p.console.ShowSpinner(ctx, msg, input.Step)
 }
 
 // stopProgress clears the spinner started by reportProgress once the operation

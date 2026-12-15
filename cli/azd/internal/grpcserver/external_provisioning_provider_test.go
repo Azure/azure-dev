@@ -9,7 +9,10 @@
 package grpcserver
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,7 +21,10 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/account"
 	"github.com/azure/azure-dev/cli/azd/pkg/azapi"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/contracts"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
+	"github.com/azure/azure-dev/cli/azd/pkg/input"
+	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/azure/azure-dev/cli/azd/pkg/prompt"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
 )
@@ -149,6 +155,37 @@ func Test_ExternalProvisioningProvider_NameAndProgress(t *testing.T) {
 		provider.stopProgress(t.Context(), nil)
 		assert.Equal(t, "no-console", provider.Name())
 	})
+}
+
+func Test_ExternalProvisioningProvider_ProgressWarningPreservesJSONEvents(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	// Match the command console: JSON events and its stderr handle share one stream.
+	console := input.NewConsole(true, false, input.Writers{Output: &stderr}, input.ConsoleHandles{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}, &output.JsonFormatter{}, nil)
+	provider := &ExternalProvisioningProvider{console: console}
+
+	console.Message(t.Context(), "Computing deployment plan.")
+	provider.reportProgress(t.Context(), "Checking AKS...")
+	provider.reportProgress(t.Context(), "Warning: AKS cluster checks were skipped.")
+	provider.reportProgress(t.Context(), "What-if analysis in progress...")
+	provider.stopProgress(t.Context(), nil)
+	console.Message(t.Context(), "Preview complete.")
+
+	assert.Empty(t, stdout.String())
+	wantMessages := []string{"Computing deployment plan.", "WARNING: AKS cluster checks were skipped.", "Preview complete."}
+	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
+	require.Len(t, lines, len(wantMessages), "stderr must contain only the expected console events")
+	for i, line := range lines {
+		var event struct {
+			Type contracts.EventDataType  `json:"type"`
+			Data contracts.ConsoleMessage `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &event))
+		assert.Equal(t, contracts.ConsoleMessageEventDataType, event.Type)
+		assert.Equal(t, wantMessages[i]+"\n", event.Data.Message)
+	}
 }
 
 func Test_convertFromProtoStateResult(t *testing.T) {

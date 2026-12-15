@@ -2,6 +2,8 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
+Capabilities define what an extension can do in `azd`, such as handling lifecycle events, deploying services, or generating infrastructure. This page explains how to implement each capability, register it with the extension host, and declare it in `extension.yaml`.
+
 ## Capabilities
 
 Extensions can provide different types of capabilities:

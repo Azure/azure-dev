@@ -2,6 +2,8 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
+The `azd` developer extension (`azd x`) handles the day-to-day loop of building, testing, releasing, and publishing an extension. This page walks through its commands, the expected project layout for each language, and the release and publishing workflows.
+
 ## Developer extension
 
 The easiest way to get started building extensions is to install the `azd` Developer extension.

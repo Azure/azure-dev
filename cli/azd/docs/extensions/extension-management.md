@@ -2,6 +2,8 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
+Use these `azd extension` commands to add extension sources and to find, install, update, and remove extensions. For how `azd` resolves versions and sources behind these commands, see [resolution and versioning](extension-resolution-and-versioning.md).
+
 ## Managing extensions
 
 ### Extension sources

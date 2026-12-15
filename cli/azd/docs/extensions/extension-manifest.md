@@ -2,6 +2,8 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
+Every extension describes itself in an `extension.yaml` manifest. This page lists the schema properties and capabilities you can declare, with examples for dependencies, extension packs, providers, MCP servers, and platform-specific settings.
+
 ## Extension manifest
 
 Each extension must declare an `extension.yaml` file that describes the metadata for the extension and the capabilities that it supports. This metadata is used within the extension registry to provide details to developers when searching for and installing extensions.

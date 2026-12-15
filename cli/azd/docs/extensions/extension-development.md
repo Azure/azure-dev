@@ -2,6 +2,8 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
+Use this page as you write an extension's code. It covers supported languages, root commands, tracing, error reporting, and calling back into `azd` over gRPC.
+
 ## Developing extensions
 
 The following guide will help you develop and ship extensions for `azd`.

@@ -2,6 +2,8 @@
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
+Extensions call back into `azd` through a set of gRPC services for projects, environments, prompts, deployments, and more. This page lists each service with its operations, request and response messages, and examples. For Go helpers that wrap these services, see the [SDK reference](extension-sdk-reference.md).
+
 ## gRPC services
 
 The following are a list of available gRPC services for extension developer to integrate with `azd` core.

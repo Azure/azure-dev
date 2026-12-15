@@ -184,10 +184,8 @@ func TestInitFromCodeAddToProjectRejectsUnqualifiedImage(t *testing.T) {
 		flags:     &initFlags{noPrompt: true},
 	}
 	definition := &agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "my-agent",
-		},
+		Kind:  agent_yaml.AgentKindHosted,
+		Name:  "my-agent",
 		Image: "agent:v1",
 	}
 
@@ -214,10 +212,8 @@ func TestInitFromCodeAddToProjectRebasesDotRelativeToProjectRoot(t *testing.T) {
 		flags:         &initFlags{noPrompt: true},
 	}
 	definition := &agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "chat-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "chat-agent",
 	}
 
 	err := action.addToProject(t.Context(), ".", definition, true)
@@ -466,16 +462,13 @@ func TestInitFromCodeValidatesACRBeforeSetupWrites(t *testing.T) {
 			}
 			before := maps.Clone(values)
 			environments := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					environments: map[string]*azdext.Environment{"test": {Name: "test"}},
-					values:       map[string]map[string]string{"test": values},
-				},
+				environments: map[string]*azdext.Environment{"test": {Name: "test"}},
+				values:       map[string]map[string]string{"test": values},
 			}
-			prompts := &sourceInitACRPromptServer{initACRPromptServer: initACRPromptServer{
+			prompts := &sourceInitACRPromptServer{
 				subscription: &azdext.Subscription{
 					Id: tt.promptedSubscription, TenantId: "resource-tenant", UserTenantId: "user-tenant",
-				},
-			}}
+				}}
 			account := &sourceInitACRAccountServer{}
 			workflow := &recordingProjectWorkflowServer{}
 			if tt.freshProject {
@@ -629,11 +622,10 @@ func TestInitFromCodeAgentDerivedEnvironmentBeforeWrites(t *testing.T) {
 			source := []byte("print('hello')\n")
 			require.NoError(t, os.WriteFile("azure.yaml", manifest, 0o600))
 			require.NoError(t, os.WriteFile("main.py", source, 0o600))
-			environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			environments := &reuseInitACREnvironmentServer{
 				environments: map[string]*azdext.Environment{},
 				values:       map[string]map[string]string{},
-				configErr:    errors.New("unexpected binding read before environment creation"),
-			}}
+				configErr:    errors.New("unexpected binding read before environment creation")}
 			projects := &recordingProjectServer{projectPath: root}
 			workflow := &recordingProjectWorkflowServer{}
 			workflow.runHook = func(call int) error {
@@ -648,9 +640,9 @@ func TestInitFromCodeAgentDerivedEnvironmentBeforeWrites(t *testing.T) {
 				return nil
 			}
 			prompts := &sourceInitACRPromptServer{
-				initACRPromptServer: initACRPromptServer{subscription: &azdext.Subscription{
+				subscription: &azdext.Subscription{
 					Id: "sub", UserTenantId: "user-tenant",
-				}},
+				},
 				agentName: tt.promptedName,
 			}
 			if tt.cancelName {
@@ -733,15 +725,14 @@ func TestInitFromCodeMissingEnvironmentACRScopeBeforeWrites(t *testing.T) {
 			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), content, 0o600))
 			}
-			environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			environments := &reuseInitACREnvironmentServer{
 				environments: map[string]*azdext.Environment{"current": {Name: "current"}},
 				current:      &azdext.Environment{Name: "current"},
 				values: map[string]map[string]string{"current": {
 					"AZURE_SUBSCRIPTION_ID": "other", "AZURE_RESOURCE_GROUP": "registry-rg",
 					"AZURE_FOUNDRY_RESOURCE_GROUP": "registry-rg",
 				}},
-				config: map[string][]byte{"keep": []byte(`"unchanged"`)},
-			}}
+				config: map[string][]byte{"keep": []byte(`"unchanged"`)}}
 			if tt.existing {
 				environments.environments["dev"] = &azdext.Environment{Name: "dev"}
 				environments.values["dev"] = map[string]string{
@@ -757,11 +748,10 @@ func TestInitFromCodeMissingEnvironmentACRScopeBeforeWrites(t *testing.T) {
 			beforeCurrent := proto.Clone(environments.current)
 			beforeConfig := maps.Clone(environments.config)
 			beforeEnvironments := maps.Clone(environments.environments)
-			prompts := &sourceInitACRPromptServer{initACRPromptServer: initACRPromptServer{
+			prompts := &sourceInitACRPromptServer{
 				subscription: &azdext.Subscription{
 					Id: "sub", TenantId: "resource-tenant", UserTenantId: "user-tenant",
-				},
-			}}
+				}}
 			workflow := &recordingProjectWorkflowServer{}
 			workflow.runHook = func(call int) error {
 				args := workflow.requests[call-1].GetWorkflow().GetSteps()[0].GetCommand().GetArgs()
@@ -859,12 +849,11 @@ func TestInitFromCodeEffectiveACRSelection(t *testing.T) {
 					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
 					"AZD_AGENT_SKIP_ACR":                   "true",
 				}
-				environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+				environments := &reuseInitACREnvironmentServer{
 					environments: map[string]*azdext.Environment{"test": {Name: "test"}},
 					current:      &azdext.Environment{Name: "test"},
 					values:       map[string]map[string]string{"test": values},
-					config:       map[string][]byte{},
-				}}
+					config:       map[string][]byte{}}
 				if canonical {
 					binding, err := json.Marshal(synthesis.ACRBinding{
 						Version: 1, Mode: "reuse-connect", RegistryResourceID: testInitACRID,

@@ -42,8 +42,8 @@ func stateStoreTargetFromEndpoint(endpoint string) (*stateStoreTarget, error) {
 	u.RawPath = ""
 	projectEndpoint := u.String()
 	return &stateStoreTarget{
-		AgentContext: AgentContext{ProjectEndpoint: projectEndpoint, Name: parsed.AgentName},
-		agentKey:     normalizeEndpoint(projectEndpoint) + "/agents/" + parsed.AgentName,
+		ProjectEndpoint: projectEndpoint, Name: parsed.AgentName,
+		agentKey: normalizeEndpoint(projectEndpoint) + "/agents/" + parsed.AgentName,
 	}, nil
 }
 

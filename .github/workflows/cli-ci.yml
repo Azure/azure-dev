@@ -32,7 +32,6 @@ jobs:
     uses: ./.github/workflows/lint-go.yml
     with:
       working-directory: cli/azd
-      golangci-lint-version: "v2.14.0"
 
   cspell-lint:
     runs-on: ubuntu-latest

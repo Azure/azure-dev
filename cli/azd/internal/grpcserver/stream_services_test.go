@@ -17,7 +17,6 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/lazy"
 	"github.com/azure/azure-dev/cli/azd/test/mocks"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -127,7 +126,7 @@ func newStreamTestExtensionManager(
 
 func extensionClaimsContext(ctx context.Context, extensionID string) context.Context {
 	return extensions.WithClaimsContext(ctx, &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: extensionID},
+		Subject: extensionID,
 	})
 }
 

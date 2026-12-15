@@ -297,7 +297,7 @@ func TestInitSimulationLocalRowsPreserveValidBounds(t *testing.T) {
 
 func TestInitSimulationValidatesAfterInteractiveModeAndModel(t *testing.T) {
 	t.Setenv("AZD_NO_PROMPT", "false")
-	prompts := &seedCorrectionPromptServer{conversationPromptServer: conversationPromptServer{mode: 1}}
+	prompts := &seedCorrectionPromptServer{mode: 1}
 	h := newInitHarness(t, nil, prompts)
 	require.NoError(t, os.WriteFile(h.seedRows, []byte(`{"test_case_description":""}`), 0o600))
 	before := initFileSnapshot(t, h.dir)
@@ -410,7 +410,7 @@ func TestInitSimulationCorrectionCancellationPreservesFiles(t *testing.T) {
 	for _, cancelAt := range []string{"correction", "confirmation"} {
 		t.Run(cancelAt, func(t *testing.T) {
 			t.Setenv("AZD_NO_PROMPT", "false")
-			prompts := &seedCorrectionPromptServer{conversationPromptServer: conversationPromptServer{decision: 2}}
+			prompts := &seedCorrectionPromptServer{decision: 2}
 			h := newInitHarness(t, nil, prompts)
 			require.NoError(t, os.WriteFile(h.seedRows, []byte(`{"test_case_description":" "}`), 0o600))
 			private := filepath.Join(h.dir, ".azure", "dev")

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -118,7 +117,7 @@ func TestEventMessageEnvelope_GetRequestId_NoContext(t *testing.T) {
 func TestEventMessageEnvelope_GetRequestId(t *testing.T) {
 	env := NewEventMessageEnvelope()
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "test-ext"},
+		Subject: "test-ext",
 	})
 
 	tests := []struct {

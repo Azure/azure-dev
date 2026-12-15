@@ -86,10 +86,8 @@ func NewResolver(credential azcore.TokenCredential, transport policy.Transporter
 	}
 	client, err := arm.NewClient("azd-cu-arm", "v0.0.1", discoveryCredential{inner: credential}, &arm.ClientOptions{
 		DisableRPRegistration: true,
-		ClientOptions: policy.ClientOptions{
-			Transport: boundedTransport{inner: transport},
-			Retry:     policy.RetryOptions{MaxRetries: 2, TryTimeout: 2 * time.Minute},
-		},
+		Transport:             boundedTransport{inner: transport},
+		Retry:                 policy.RetryOptions{MaxRetries: 2, TryTimeout: 2 * time.Minute},
 	})
 	if err != nil {
 		return nil, failure("arm_client_failed", "The ARM discovery client could not be initialized.", err)

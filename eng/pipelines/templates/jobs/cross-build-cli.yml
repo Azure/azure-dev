@@ -36,7 +36,6 @@ jobs:
 
       - template: /eng/pipelines/templates/steps/setup-go.yml
         parameters:
-          GoVersionFile: cli/azd/go.mod
           Condition: false
 
       # Installing goversioninfo on x86_64 Windows with GOARCH set to another

@@ -1147,8 +1147,8 @@ func TestMergeAgentRunEnvironment(t *testing.T) {
 
 	value := func(environment []string, key string) (string, bool) {
 		t.Helper()
-		for i := len(environment) - 1; i >= 0; i-- {
-			name, entryValue, found := strings.Cut(environment[i], "=")
+		for _, e := range slices.Backward(environment) {
+			name, entryValue, found := strings.Cut(e, "=")
 			if found && name == key {
 				return entryValue, true
 			}

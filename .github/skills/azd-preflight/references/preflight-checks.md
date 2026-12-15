@@ -103,7 +103,7 @@ resolved owning config.
 Before running preflight, these tools must be installed:
 
 - **Go** (version matching `cli/azd/go.mod`)
-- **golangci-lint**: `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0`
+- **golangci-lint**: `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`
 - **cspell**: `npm install -g cspell@8.13.1`
 - **GitHub CLI (`gh`)**: install from https://cli.github.com/
 - **bash or sh**: On Windows, Git for Windows provides this

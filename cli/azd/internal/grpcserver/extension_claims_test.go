@@ -96,13 +96,11 @@ func Test_ParseExtensionToken_AlgorithmSubstitution(t *testing.T) {
 	require.NoError(t, err)
 
 	claims := extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "azd",
-			Subject:   "microsoft.azd.evil",
-			Audience:  []string{serverInfo.Address},
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-		},
+		Issuer:       "azd",
+		Subject:      "microsoft.azd.evil",
+		Audience:     []string{serverInfo.Address},
+		IssuedAt:     jwt.NewNumericDate(time.Now()),
+		ExpiresAt:    jwt.NewNumericDate(time.Now().Add(time.Hour)),
 		Capabilities: []extensions.CapabilityType{extensions.CustomCommandCapability},
 	}
 
@@ -128,13 +126,11 @@ func Test_ParseExtensionToken_AlgorithmSubstitution_HS384(t *testing.T) {
 	}
 
 	claims := extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "azd",
-			Subject:   "microsoft.azd.evil",
-			Audience:  []string{serverInfo.Address},
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-		},
+		Issuer:       "azd",
+		Subject:      "microsoft.azd.evil",
+		Audience:     []string{serverInfo.Address},
+		IssuedAt:     jwt.NewNumericDate(time.Now()),
+		ExpiresAt:    jwt.NewNumericDate(time.Now().Add(time.Hour)),
 		Capabilities: []extensions.CapabilityType{extensions.CustomCommandCapability},
 	}
 
@@ -205,13 +201,11 @@ func Test_ParseExtensionToken_ExpiredToken(t *testing.T) {
 
 	// Create a token that expired 2 hours ago
 	claims := extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "azd",
-			Subject:   "microsoft.azd.expired",
-			Audience:  []string{serverInfo.Address},
-			IssuedAt:  jwt.NewNumericDate(time.Now().Add(-3 * time.Hour)),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-2 * time.Hour)),
-		},
+		Issuer:       "azd",
+		Subject:      "microsoft.azd.expired",
+		Audience:     []string{serverInfo.Address},
+		IssuedAt:     jwt.NewNumericDate(time.Now().Add(-3 * time.Hour)),
+		ExpiresAt:    jwt.NewNumericDate(time.Now().Add(-2 * time.Hour)),
 		Capabilities: []extensions.CapabilityType{extensions.CustomCommandCapability},
 	}
 

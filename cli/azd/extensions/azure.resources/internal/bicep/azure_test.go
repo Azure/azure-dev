@@ -41,7 +41,7 @@ func TestAzureBackendUsesConfiguredCloudEndpoints(t *testing.T) {
 				}, nil
 			})
 			backend, err := newBackend("sub", testCredential{}, &arm.ClientOptions{
-				ClientOptions: azcore.ClientOptions{Cloud: configured, Transport: transport},
+				Cloud: configured, Transport: transport,
 			})
 			require.NoError(t, err)
 			_, err = backend.group(t.Context(), "generated")
@@ -82,9 +82,8 @@ func TestAzureBackendMissingNestedDeployment(t *testing.T) {
 					Body: io.NopCloser(strings.NewReader(body)), Request: request,
 				}, nil
 			})
-			options := &arm.ClientOptions{ClientOptions: azcore.ClientOptions{
-				Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
-			}}
+			options := &arm.ClientOptions{
+				Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1}}
 			operations, err := armresources.NewDeploymentOperationsClient("sub", testCredential{}, options)
 			if err != nil {
 				t.Fatal(err)
@@ -137,9 +136,8 @@ func TestAzureBackendOfflineARMRequests(t *testing.T) {
 			Body: io.NopCloser(strings.NewReader(body)), Request: request,
 		}, nil
 	})
-	options := &arm.ClientOptions{ClientOptions: azcore.ClientOptions{
-		Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
-	}}
+	options := &arm.ClientOptions{
+		Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1}}
 	deployments, err := armresources.NewDeploymentsClient("sub", testCredential{}, options)
 	if err != nil {
 		t.Fatal(err)

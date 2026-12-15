@@ -69,11 +69,9 @@ func comparePreviewRequest(
 	if existing != nil {
 		latest := existing.Versions.Latest
 		remote := &agent_api.CreateAgentRequest{
-			Name: existing.Name,
-			CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-				Description: latest.Description, Metadata: latest.Metadata, Definition: latest.Definition,
-				DigitalWorkerType: existing.DigitalWorkerType,
-			},
+			Name:        existing.Name,
+			Description: latest.Description, Metadata: latest.Metadata, Definition: latest.Definition,
+			DigitalWorkerType: existing.DigitalWorkerType,
 		}
 		before, err = previewRequestState(remote)
 		if err != nil {

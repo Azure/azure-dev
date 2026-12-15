@@ -29,10 +29,8 @@ func TestActivityCoexistenceRegression(t *testing.T) {
 	assembleFromCode := func(t *testing.T, protocols []agent_yaml.ProtocolVersionRecord) (agent_yaml.ContainerAgent, []byte) {
 		t.Helper()
 		def := agent_yaml.ContainerAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Name: "echo",
-				Kind: agent_yaml.AgentKindHosted,
-			},
+			Name:      "echo",
+			Kind:      agent_yaml.AgentKindHosted,
 			Protocols: protocols,
 			CodeConfiguration: &agent_yaml.CodeConfiguration{
 				Runtime:    "python_3_13",

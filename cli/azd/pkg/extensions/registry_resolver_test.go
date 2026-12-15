@@ -355,7 +355,7 @@ func TestResolveUpgradeSourcePromotesTagOnlyStoredSource(t *testing.T) {
 
 	resolution := ClassifyInstallResolution(
 		[]*ExtensionMetadata{stored, main},
-		&InstallResolutionOptions{FilterOptions: FilterOptions{Id: installed.Id}},
+		&InstallResolutionOptions{Id: installed.Id},
 		semver.MustParse("1.36.0"),
 	)
 	require.Equal(t, "1.0.0", resolution.Candidate(main).Version.Version)
@@ -417,7 +417,7 @@ func TestInstallResolutionResult_ResolveUpgradeSourceUsesSelectedCompatibleVersi
 	installed := &Extension{Id: "test.ext", Source: "dev"}
 	result := ClassifyInstallResolution(
 		[]*ExtensionMetadata{stored, main},
-		&InstallResolutionOptions{FilterOptions: FilterOptions{Id: "test.ext"}},
+		&InstallResolutionOptions{Id: "test.ext"},
 		semver.MustParse("1.0.0"),
 	)
 
@@ -452,10 +452,9 @@ func TestInstallResolutionResult_ErrorForUpgradeSources(t *testing.T) {
 		}
 		result := ClassifyInstallResolution(
 			[]*ExtensionMetadata{stored, unrelated},
-			&InstallResolutionOptions{FilterOptions: FilterOptions{
+			&InstallResolutionOptions{
 				Id:      "test.ext",
-				Version: "2.0.0",
-			}},
+				Version: "2.0.0"},
 			semver.MustParse("1.0.0"),
 		)
 
@@ -486,10 +485,9 @@ func TestInstallResolutionResult_ErrorForUpgradeSources(t *testing.T) {
 		}
 		result := ClassifyInstallResolution(
 			[]*ExtensionMetadata{stored, unrelated},
-			&InstallResolutionOptions{FilterOptions: FilterOptions{
+			&InstallResolutionOptions{
 				Id:      "test.ext",
-				Version: "2.0.0",
-			}},
+				Version: "2.0.0"},
 			semver.MustParse("1.0.0"),
 		)
 

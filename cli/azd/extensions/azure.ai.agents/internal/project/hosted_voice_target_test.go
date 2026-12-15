@@ -105,7 +105,7 @@ func compatibleHostedVoiceVersion() *agent_api.AgentVersionObject {
 
 func TestResolveHostedVoiceTarget(t *testing.T) {
 	targetProps, err := AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "remote-target"},
+		Kind: agent_yaml.AgentKindHosted, Name: "remote-target",
 	}, nil)
 	require.NoError(t, err)
 	target := &azdext.ServiceConfig{
@@ -152,7 +152,7 @@ func TestResolveHostedVoiceTargetRequiresUses(t *testing.T) {
 
 func TestResolveHostedVoiceTargetSupportsLegacyEndpointMarker(t *testing.T) {
 	targetProps, err := AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "remote-target"},
+		Kind: agent_yaml.AgentKindHosted, Name: "remote-target",
 	}, nil)
 	require.NoError(t, err)
 	target := &azdext.ServiceConfig{Name: "voice-target", Host: foundryAgentHost, AdditionalProperties: targetProps}
@@ -176,7 +176,7 @@ func TestResolveHostedVoiceTargetSupportsLegacyEndpointMarker(t *testing.T) {
 
 func TestResolveHostedVoiceTargetRejectsDifferentProject(t *testing.T) {
 	targetProps, err := AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "remote-target"},
+		Kind: agent_yaml.AgentKindHosted, Name: "remote-target",
 	}, nil)
 	require.NoError(t, err)
 	target := &azdext.ServiceConfig{Name: "voice-target", Host: foundryAgentHost, AdditionalProperties: targetProps}
@@ -204,7 +204,7 @@ func TestResolveHostedVoiceTargetNotDeployedHintShellRoundTrip(t *testing.T) {
 
 	targetName := `voice's $(printf INJECTED) "target"`
 	targetProps, err := AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "remote-target"},
+		Kind: agent_yaml.AgentKindHosted, Name: "remote-target",
 	}, nil)
 	require.NoError(t, err)
 	target := &azdext.ServiceConfig{Name: targetName, Host: foundryAgentHost, AdditionalProperties: targetProps}

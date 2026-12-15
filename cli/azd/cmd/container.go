@@ -567,17 +567,15 @@ func registerCommonDependencies(container *ioc.NestedContainer) {
 
 	container.MustRegisterSingleton(func(transport policy.Transporter, cloud *cloud.Cloud) *arm.ClientOptions {
 		return &arm.ClientOptions{
-			ClientOptions: azcore.ClientOptions{
-				Cloud: cloud.Configuration,
-				Logging: policy.LogOptions{
-					AllowedHeaders: []string{azsdk.MsCorrelationIdHeader},
-				},
-				PerCallPolicies: []policy.Policy{
-					azsdk.NewMsCorrelationPolicy(),
-					azsdk.NewUserAgentPolicy(internal.UserAgent()),
-				},
-				Transport: transport,
+			Cloud: cloud.Configuration,
+			Logging: policy.LogOptions{
+				AllowedHeaders: []string{azsdk.MsCorrelationIdHeader},
 			},
+			PerCallPolicies: []policy.Policy{
+				azsdk.NewMsCorrelationPolicy(),
+				azsdk.NewUserAgentPolicy(internal.UserAgent()),
+			},
+			Transport: transport,
 		}
 	})
 

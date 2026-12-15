@@ -277,13 +277,13 @@ func promptProjectLayout(
 func promptAgentForScaffold(
 	agentName, description, model, instructions, harness string,
 ) agent_yaml.PromptAgent {
-	promptAgent := agent_yaml.PromptAgent{}
-	promptAgent.Kind = agent_yaml.AgentKindPrompt
-	promptAgent.Name = agentName
-	promptAgent.Model = model
-	promptAgent.Instructions = promptScaffoldInstructions(instructions)
-	promptAgent.Harness = promptScaffoldHarness(harness)
-	promptAgent.Description = nil
+	promptAgent := agent_yaml.PromptAgent{
+		Kind:         agent_yaml.AgentKindPrompt,
+		Name:         agentName,
+		Model:        model,
+		Instructions: promptScaffoldInstructions(instructions),
+		Harness:      promptScaffoldHarness(harness),
+		Description:  nil}
 	if description = strings.TrimSpace(description); description != "" {
 		promptAgent.Description = new(description)
 	}

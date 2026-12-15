@@ -22,13 +22,11 @@ func TestAZCLIWithUserAgent(t *testing.T) {
 		return request.Method == http.MethodGet && request.URL.Path == "/RESOURCE_ID"
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		response := armresources.ClientGetByIDResponse{
-			GenericResource: armresources.GenericResource{
-				ID:       new("RESOURCE_ID"),
-				Kind:     new("RESOURCE_KIND"),
-				Name:     new("RESOURCE_NAME"),
-				Type:     new("RESOURCE_TYPE"),
-				Location: new("RESOURCE_LOCATION"),
-			},
+			ID:       new("RESOURCE_ID"),
+			Kind:     new("RESOURCE_KIND"),
+			Name:     new("RESOURCE_NAME"),
+			Type:     new("RESOURCE_TYPE"),
+			Location: new("RESOURCE_LOCATION"),
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)
@@ -57,13 +55,11 @@ func Test_AzSdk_User_Agent_Policy(t *testing.T) {
 		return request.Method == http.MethodGet && request.URL.Path == "/RESOURCE_ID"
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		response := armresources.ClientGetByIDResponse{
-			GenericResource: armresources.GenericResource{
-				ID:       new("RESOURCE_ID"),
-				Kind:     new("RESOURCE_KIND"),
-				Name:     new("RESOURCE_NAME"),
-				Type:     new("RESOURCE_TYPE"),
-				Location: new("RESOURCE_LOCATION"),
-			},
+			ID:       new("RESOURCE_ID"),
+			Kind:     new("RESOURCE_KIND"),
+			Name:     new("RESOURCE_NAME"),
+			Type:     new("RESOURCE_TYPE"),
+			Location: new("RESOURCE_LOCATION"),
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)

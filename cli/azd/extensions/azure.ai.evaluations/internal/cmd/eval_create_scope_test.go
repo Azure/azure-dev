@@ -53,7 +53,7 @@ func TestEvalScopeLookupFailureStopsBeforeUsingAnotherConfigurationsState(t *tes
 			beforeCreated := len(service.created)
 
 			host := &recoveringProjectServer{
-				servingProjectServer: servingProjectServer{project: &azdext.ProjectConfig{Path: ec.root}},
+				project: &azdext.ProjectConfig{Path: ec.root},
 			}
 			fresh := *ec
 			fresh.azdClient = newTestAzdClient(t, env, host)

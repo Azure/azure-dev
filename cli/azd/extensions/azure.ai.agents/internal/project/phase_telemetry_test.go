@@ -199,7 +199,7 @@ func TestCodeArtifactUploadTimingRequiresUploadCall(t *testing.T) {
 			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
 			provider := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
 			definition := agent_yaml.ContainerAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "private-agent"},
+				Kind: agent_yaml.AgentKindHosted, Name: "private-agent",
 				CodeConfiguration: &agent_yaml.CodeConfiguration{
 					Runtime: "python_3_13", EntryPoint: "agent.py",
 				},

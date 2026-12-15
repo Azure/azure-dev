@@ -205,9 +205,7 @@ func convertYamlToolToApiTool(yamlTool any) (any, error) {
 	switch tool := yamlTool.(type) {
 	case FunctionTool:
 		return agent_api.FunctionTool{
-			Tool: agent_api.Tool{
-				Type: agent_api.ToolTypeFunction,
-			},
+			Type:        agent_api.ToolTypeFunction,
 			Name:        tool.Name,
 			Description: tool.Description,
 			Parameters:  convertPropertySchemaToInterface(tool.Parameters),
@@ -216,9 +214,7 @@ func convertYamlToolToApiTool(yamlTool any) (any, error) {
 
 	case WebSearchTool:
 		apiTool := agent_api.WebSearchPreviewTool{
-			Tool: agent_api.Tool{
-				Type: agent_api.ToolTypeWebSearchPreview,
-			},
+			Type: agent_api.ToolTypeWebSearchPreview,
 		}
 		// Extract options back to specific fields
 		if tool.Options != nil {
@@ -237,9 +233,7 @@ func convertYamlToolToApiTool(yamlTool any) (any, error) {
 
 	case BingGroundingTool:
 		apiTool := agent_api.BingGroundingAgentTool{
-			Tool: agent_api.Tool{
-				Type: agent_api.ToolTypeBingGrounding,
-			},
+			Type: agent_api.ToolTypeBingGrounding,
 		}
 		// Extract bingGrounding from options
 		if tool.Options != nil {
@@ -257,9 +251,7 @@ func convertYamlToolToApiTool(yamlTool any) (any, error) {
 			return nil, fmt.Errorf("file_search maximumResultCount: %w", err)
 		}
 		apiTool := agent_api.FileSearchTool{
-			Tool: agent_api.Tool{
-				Type: agent_api.ToolTypeFileSearch,
-			},
+			Type:           agent_api.ToolTypeFileSearch,
 			VectorStoreIds: tool.VectorStoreIds,
 			MaxNumResults:  maxResults,
 		}
@@ -282,9 +274,7 @@ func convertYamlToolToApiTool(yamlTool any) (any, error) {
 
 	case McpTool:
 		apiTool := agent_api.MCPTool{
-			Tool: agent_api.Tool{
-				Type: agent_api.ToolTypeMCP,
-			},
+			Type:        agent_api.ToolTypeMCP,
 			ServerLabel: tool.ServerName,
 			ServerURL:   tool.URL,
 		}
@@ -320,9 +310,7 @@ func convertYamlToolToApiTool(yamlTool any) (any, error) {
 
 	case OpenApiTool:
 		apiTool := agent_api.OpenApiAgentTool{
-			Tool: agent_api.Tool{
-				Type: agent_api.ToolTypeOpenAPI,
-			},
+			Type: agent_api.ToolTypeOpenAPI,
 		}
 
 		// Extract openapi from options
@@ -337,9 +325,7 @@ func convertYamlToolToApiTool(yamlTool any) (any, error) {
 
 	case CodeInterpreterTool:
 		apiTool := agent_api.CodeInterpreterTool{
-			Tool: agent_api.Tool{
-				Type: agent_api.ToolTypeCodeInterpreter,
-			},
+			Type: agent_api.ToolTypeCodeInterpreter,
 		}
 
 		// Extract container from options
@@ -480,10 +466,8 @@ func CreateHostedAgentAPIRequest(hostedAgent ContainerAgent, buildConfig *AgentB
 		}
 
 		codeDef := agent_api.HostedAgentDefinition{
-			AgentDefinition: agent_api.AgentDefinition{
-				Kind:      agent_api.AgentKindHosted,
-				RaiConfig: mapRaiConfig(hostedAgent.Policies),
-			},
+			Kind:                 agent_api.AgentKindHosted,
+			RaiConfig:            mapRaiConfig(hostedAgent.Policies),
 			ProtocolVersions:     protocolVersions,
 			CPU:                  cpu,
 			Memory:               memory,
@@ -511,10 +495,8 @@ func CreateHostedAgentAPIRequest(hostedAgent ContainerAgent, buildConfig *AgentB
 	}
 
 	imageDef := agent_api.HostedAgentDefinition{
-		AgentDefinition: agent_api.AgentDefinition{
-			Kind:      agent_api.AgentKindHosted,
-			RaiConfig: mapRaiConfig(hostedAgent.Policies),
-		},
+		Kind:                 agent_api.AgentKindHosted,
+		RaiConfig:            mapRaiConfig(hostedAgent.Policies),
 		ProtocolVersions:     protocolVersions,
 		CPU:                  cpu,
 		Memory:               memory,
@@ -663,10 +645,8 @@ func CreatePromptAgentAPIRequest(
 	}
 
 	promptDef := agent_api.ManagedAgentDefinition{
-		AgentDefinition: agent_api.AgentDefinition{
-			Kind:      agent_api.AgentKindPrompt,
-			RaiConfig: mapRaiConfig(promptAgent.Policies),
-		},
+		Kind:         agent_api.AgentKindPrompt,
+		RaiConfig:    mapRaiConfig(promptAgent.Policies),
 		Model:        promptAgent.Model,
 		Harness:      mapHarness(promptAgent),
 		Instructions: promptAgent.Instructions,
@@ -1052,10 +1032,8 @@ func createVoiceAgentAPIRequest(
 		Transcription:    transcription,
 	}
 	voiceDef := agent_api.VoiceAgentDefinition{
-		AgentDefinition: agent_api.AgentDefinition{
-			// Translate authoring kind prompt-voice -> service kind voice.
-			Kind: agent_api.AgentKindVoice,
-		},
+		// Translate authoring kind prompt-voice -> service kind voice.
+		Kind:               agent_api.AgentKindVoice,
 		ModelType:          voiceWireModelType(modelType, hostedAgent),
 		SubProtocol:        string(voiceAgent.SubProtocol),
 		Model:              modelID,
@@ -1244,10 +1222,8 @@ func createLiveVoiceAgentAPIRequest(voiceAgent VoiceAgent) (*agent_api.CreateAge
 		return nil, fmt.Errorf("invalid GPT Live configuration: %s", strings.Join(errors, "; "))
 	}
 	definition := agent_api.VoiceAgentDefinition{
-		AgentDefinition: agent_api.AgentDefinition{
-			Kind:      agent_api.AgentKindVoice,
-			RaiConfig: mapRaiConfig(voiceAgent.Policies),
-		},
+		Kind:             agent_api.AgentKindVoice,
+		RaiConfig:        mapRaiConfig(voiceAgent.Policies),
 		SubProtocol:      string(VoiceSubProtocolLive),
 		ModelType:        agent_api.VoiceModelTypeSelfDeployed,
 		Model:            strings.TrimSpace(voiceAgent.Model.Id),
@@ -1396,10 +1372,8 @@ func createAgentAPIRequest(
 
 	// Create the agent request
 	request := &agent_api.CreateAgentRequest{
-		Name: agentName,
-		CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-			Definition: agentDef,
-		},
+		Name:       agentName,
+		Definition: agentDef,
 	}
 
 	if agentDefinition.Description != nil && *agentDefinition.Description != "" {

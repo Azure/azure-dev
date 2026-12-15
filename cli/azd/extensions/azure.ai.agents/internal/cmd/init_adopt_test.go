@@ -841,11 +841,9 @@ func TestFinalizeAdoptedProject_PendingModelDeploymentSignalAndNextSteps(t *test
 				envValues[pendingProvisionEnvVar] = tt.initialPending
 			}
 			envServer := &reuseInitACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					current:      &azdext.Environment{Name: "dev"},
-					environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
-					values:       map[string]map[string]string{"dev": envValues},
-				},
+				current:      &azdext.Environment{Name: "dev"},
+				environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
+				values:       map[string]map[string]string{"dev": envValues},
 			}
 
 			projectProps := map[string]any{}
@@ -1043,11 +1041,9 @@ func TestRunInitManaged_PendingModelDeploymentSignalAndNextSteps(t *testing.T) {
 				envValues[pendingProvisionEnvVar] = tt.initialPending
 			}
 			envServer := &reuseInitACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					current:      &azdext.Environment{Name: "dev"},
-					environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
-					values:       map[string]map[string]string{"dev": envValues},
-				},
+				current:      &azdext.Environment{Name: "dev"},
+				environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
+				values:       map[string]map[string]string{"dev": envValues},
 			}
 			projServer := &recordingProjectServer{
 				projectPath: root,
@@ -1227,11 +1223,9 @@ func TestRunInitManaged_PreservesPendingSignalBeforeModelAuthoringCompletes(t *t
 				envValues[pendingProvisionEnvVar] = tt.initialPending
 			}
 			envServer := &reuseInitACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					current:      &azdext.Environment{Name: "dev"},
-					environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
-					values:       map[string]map[string]string{"dev": envValues},
-				},
+				current:      &azdext.Environment{Name: "dev"},
+				environments: map[string]*azdext.Environment{"dev": {Name: "dev"}},
+				values:       map[string]map[string]string{"dev": envValues},
 			}
 			projServer := &recordingProjectServer{
 				projectPath: root,
@@ -1247,7 +1241,7 @@ func TestRunInitManaged_PreservesPendingSignalBeforeModelAuthoringCompletes(t *t
 				}
 			}
 			promptServer := &managedInitCancelRaiPromptServer{
-				helpersPromptServer: helpersPromptServer{promptValue: "gpt-4.1-mini"},
+				promptValue: "gpt-4.1-mini",
 			}
 
 			grpcServer := grpc.NewServer()

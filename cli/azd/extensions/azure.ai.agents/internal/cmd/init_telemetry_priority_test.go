@@ -90,7 +90,7 @@ func TestRootInitReportsExistingTelemetryBeforeFullTimingBuffer(t *testing.T) {
 			initCmd, _, err := root.Find([]string{"init"})
 			require.NoError(t, err)
 			capture := &initBudgetTelemetryServer{
-				helpersProjectServer: helpersProjectServer{project: project},
+				project: project,
 				fillBuffer: func() {
 					for range 96 {
 						inittelemetry.Start(initCmd.Context(), inittelemetry.ModelSelection)()

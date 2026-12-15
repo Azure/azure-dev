@@ -57,8 +57,8 @@ From each independently released extension directory, use its published
 dependencies:
 
 ```bash
-GOWORK=off GOTOOLCHAIN=go1.26.4 go build ./...
-GOWORK=off GOTOOLCHAIN=go1.26.4 go test ./internal/cmd ./internal/helpformat/... -short
+GOWORK=off GOTOOLCHAIN=go1.27.5 go build ./...
+GOWORK=off GOTOOLCHAIN=go1.27.5 go test ./internal/cmd ./internal/helpformat/... -short
 ```
 
 To update help snapshots, set `UPDATE_SNAPSHOTS=true` and run

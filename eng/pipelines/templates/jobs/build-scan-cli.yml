@@ -40,8 +40,6 @@ jobs:
       steps:
         - checkout: self
         - template: /eng/pipelines/templates/steps/setup-go.yml
-          parameters:
-            GoVersionFile: cli/azd/go.mod
 
         - task: PowerShell@2
           inputs:

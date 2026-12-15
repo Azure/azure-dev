@@ -683,14 +683,12 @@ func setupGetClusterMock(mockContext *mocks.MockContext, statusCode int) {
 		)
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		managedCluster := armcontainerservice.ManagedClustersClientGetResponse{
-			ManagedCluster: armcontainerservice.ManagedCluster{
-				ID:       new("cluster1"),
-				Location: new("eastus2"),
-				Type:     new("Microsoft.ContainerService/managedClusters"),
-				Properties: &armcontainerservice.ManagedClusterProperties{
-					EnableRBAC:           new(true),
-					DisableLocalAccounts: new(false),
-				},
+			ID:       new("cluster1"),
+			Location: new("eastus2"),
+			Type:     new("Microsoft.ContainerService/managedClusters"),
+			Properties: &armcontainerservice.ManagedClusterProperties{
+				EnableRBAC:           new(true),
+				DisableLocalAccounts: new(false),
 			},
 		}
 
@@ -838,13 +836,11 @@ func setupMocksForKubectl(mockContext *mocks.MockContext) {
 		return strings.Contains(command, "kubectl get deployment")
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		deployment := &kubectl.Deployment{
-			Resource: kubectl.Resource{
-				ApiVersion: "apps/v1",
-				Kind:       "Deployment",
-				Metadata: kubectl.ResourceMetadata{
-					Name:      "api-deployment",
-					Namespace: "api-namespace",
-				},
+			ApiVersion: "apps/v1",
+			Kind:       "Deployment",
+			Metadata: kubectl.ResourceMetadata{
+				Name:      "api-deployment",
+				Namespace: "api-namespace",
 			},
 			Spec: kubectl.DeploymentSpec{
 				Replicas: 2,
@@ -874,13 +870,11 @@ func setupMocksForKubectl(mockContext *mocks.MockContext) {
 		return strings.Contains(command, "kubectl get svc")
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		service := &kubectl.Service{
-			Resource: kubectl.Resource{
-				ApiVersion: "v1",
-				Kind:       "Service",
-				Metadata: kubectl.ResourceMetadata{
-					Name:      "api-service",
-					Namespace: "api-namespace",
-				},
+			ApiVersion: "v1",
+			Kind:       "Service",
+			Metadata: kubectl.ResourceMetadata{
+				Name:      "api-service",
+				Namespace: "api-namespace",
 			},
 			Spec: kubectl.ServiceSpec{
 				Type: kubectl.ServiceTypeClusterIp,
@@ -907,13 +901,11 @@ func setupMocksForKubectl(mockContext *mocks.MockContext) {
 		return strings.Contains(command, "kubectl get ing")
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		ingress := &kubectl.Ingress{
-			Resource: kubectl.Resource{
-				ApiVersion: "networking.k8s.io/v1",
-				Kind:       "Ingress",
-				Metadata: kubectl.ResourceMetadata{
-					Name:      "api-ingress",
-					Namespace: "api-namespace",
-				},
+			ApiVersion: "networking.k8s.io/v1",
+			Kind:       "Ingress",
+			Metadata: kubectl.ResourceMetadata{
+				Name:      "api-ingress",
+				Namespace: "api-namespace",
 			},
 			Spec: kubectl.IngressSpec{
 				IngressClassName: "webapprouting.kubernetes.azure.com",
@@ -992,13 +984,11 @@ func setupMocksForDocker(mockContext *mocks.MockContext) {
 
 func createK8sResourceList[T any](resource T) *kubectl.List[T] {
 	return &kubectl.List[T]{
-		Resource: kubectl.Resource{
-			ApiVersion: "list",
-			Kind:       "List",
-			Metadata: kubectl.ResourceMetadata{
-				Name:      "list",
-				Namespace: "namespace",
-			},
+		ApiVersion: "list",
+		Kind:       "List",
+		Metadata: kubectl.ResourceMetadata{
+			Name:      "list",
+			Namespace: "namespace",
 		},
 		Items: []T{
 			resource,

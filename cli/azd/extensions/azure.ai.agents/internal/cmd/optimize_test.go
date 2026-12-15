@@ -134,7 +134,7 @@ func TestResolveOptimizeAgent_ServiceDefinition(t *testing.T) {
 			require.Equal(t, "2", resolved.agentVersion)
 			require.Equal(t, "assistant", resolved.serviceName)
 			cfg := &OptimizeConfig{
-				Config: optconfig.Config{Agent: optconfig.AgentRef{Name: resolved.agentName}},
+				Agent: optconfig.AgentRef{Name: resolved.agentName},
 				Options: &optconfig.Options{OptimizationConfig: optconfig.OptimizationConfig{
 					"model":              json.RawMessage(`"gpt-5"`),
 					"system_prompt":      json.RawMessage(`"Be helpful."`),
@@ -510,11 +510,9 @@ func TestApplyOverrides_DatasetFlag_LocalFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(dataFile, []byte(`{"input":"hi"}`+"\n"), 0600))
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:      optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
-			Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
+		Agent:      optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
+		Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		Options:    &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
 	}
 
 	action := &OptimizeAction{
@@ -532,11 +530,9 @@ func TestApplyOverrides_DatasetFlag_RegisteredName(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:      optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
-			Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
+		Agent:      optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
+		Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		Options:    &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
 	}
 
 	action := &OptimizeAction{
@@ -559,12 +555,10 @@ func TestApplyOverrides_DatasetFlag_OverridesExisting(t *testing.T) {
 	require.NoError(t, os.WriteFile(dataFile, []byte(`{"input":"hi"}`+"\n"), 0600))
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:      optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
-			Dataset:    &optconfig.DatasetRef{Name: "old-ref"},
-			Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
+		Agent:      optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
+		Dataset:    &optconfig.DatasetRef{Name: "old-ref"},
+		Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		Options:    &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
 	}
 
 	action := &OptimizeAction{
@@ -634,12 +628,10 @@ func TestApplyOverrides_NoPrompt_EvalYAML_WithDataset_Succeeds(t *testing.T) {
 
 	// Resolved configuration already contains a dataset.
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "travel-agent", Instruction: optconfig.InstructionRef{Value: "You are a travel agent."}},
-			DatasetFile: dataFile,
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
+		Agent:       optconfig.AgentRef{Name: "travel-agent", Instruction: optconfig.InstructionRef{Value: "You are a travel agent."}},
+		DatasetFile: dataFile,
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		Options:     &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
 	}
 
 	action := &OptimizeAction{
@@ -670,15 +662,13 @@ func TestApplyOverrides_NoPromptGoalAndTargetModels(t *testing.T) {
 			t.Parallel()
 			dataFile := writeTestFile(t, t.TempDir(), "data.jsonl", `{"input":"hi"}`+"\n")
 			cfg := &OptimizeConfig{
-				Config: optconfig.Config{
-					Agent: optconfig.AgentRef{
-						Name: "travel-agent", Model: "gpt-4o",
-						Instruction: optconfig.InstructionRef{Value: "You are a travel agent."},
-					},
-					DatasetFile: dataFile,
-					Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+				Agent: optconfig.AgentRef{
+					Name: "travel-agent", Model: "gpt-4o",
+					Instruction: optconfig.InstructionRef{Value: "You are a travel agent."},
 				},
-				Options: &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
+				DatasetFile: dataFile,
+				Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+				Options:     &optconfig.Options{EvalModel: "gpt-4o", OptimizationModel: "gpt-5"},
 			}
 			action := &OptimizeAction{
 				flags:    &optimizeFlags{goal: tt.goal, targetModels: tt.targetModels},
@@ -733,9 +723,7 @@ func TestResolveOptimizeDataset_NoPrompt_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{Name: "a"},
-		},
+		Agent:   optconfig.AgentRef{Name: "a"},
 		Options: &optconfig.Options{EvalModel: "gpt-4o"},
 	}
 
@@ -749,9 +737,7 @@ func TestApplyOverrides_NoPrompt_NoDataset_ReturnsError(t *testing.T) {
 
 	// Config without dataset — simulates using defaultOptimizeConfig in --no-prompt.
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
-		},
+		Agent:   optconfig.AgentRef{Name: "a", Instruction: optconfig.InstructionRef{Value: "test"}},
 		Options: &optconfig.Options{EvalModel: "gpt-4o"},
 	}
 
@@ -820,14 +806,12 @@ func TestApplyOverrides_PromptAgentUsesServiceSideDefinition(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{Name: "prompt-agent"},
-			Dataset: &optconfig.DatasetRef{
-				Name: "optimization-dataset", Version: "1",
-			},
-			Evaluators: optconfig.EvaluatorList{
-				{Name: "builtin.task_adherence"},
-			},
+		Agent: optconfig.AgentRef{Name: "prompt-agent"},
+		Dataset: &optconfig.DatasetRef{
+			Name: "optimization-dataset", Version: "1",
+		},
+		Evaluators: optconfig.EvaluatorList{
+			{Name: "builtin.task_adherence"},
 		},
 		Options: &optconfig.Options{
 			EvalModel:         "gpt-4.1-mini",
@@ -856,12 +840,10 @@ func TestOptimizeRequestConfig_PromptAgentOmitsServiceSideDefinition(t *testing.
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{
-				Name:        "prompt-agent",
-				Model:       "gpt-4.1-mini",
-				Instruction: optconfig.InstructionRef{File: "missing-instructions.md"},
-			},
+		Agent: optconfig.AgentRef{
+			Name:        "prompt-agent",
+			Model:       "gpt-4.1-mini",
+			Instruction: optconfig.InstructionRef{File: "missing-instructions.md"},
 		},
 		SkillDir:  "missing-skills",
 		ToolsFile: "missing-tools.json",

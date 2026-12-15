@@ -21,7 +21,7 @@ jobs:
 
       - name: Validate Go version consistency
         run: |
-          # Compare shared minimums, not the optional core build toolchain.
+          # Source of truth: cli/azd/go.mod
           EXPECTED=$(grep -m1 '^go ' cli/azd/go.mod | awk '{print $2}')
           echo "Expected Go version (from cli/azd/go.mod): $EXPECTED"
 
@@ -83,7 +83,7 @@ jobs:
 
           echo ""
           if [ "$ERRORS" -gt 0 ]; then
-            echo "::error::$ERRORS Go version mismatch(es) found. To synchronize all modules and the build toolchain, run 'cd cli/azd && go tool mage updateGoVersion $EXPECTED'."
+            echo "::error::$ERRORS Go version mismatch(es) found. Run 'cd cli/azd && mage updateGoVersion $EXPECTED' to fix."
             exit 1
           fi
           echo "All Go versions are consistent ($EXPECTED)."

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
 	"github.com/stretchr/testify/assert"
@@ -88,9 +87,7 @@ func TestBlobClientGetProperties(t *testing.T) {
 	}
 
 	blobClient, err := blockblob.NewClientWithNoCredential(server.URL+"/test.txt", &blockblob.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: transport,
-		},
+		Transport: transport,
 	})
 	assert.NoError(t, err)
 

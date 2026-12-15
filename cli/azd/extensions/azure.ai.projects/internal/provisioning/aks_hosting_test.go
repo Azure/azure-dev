@@ -289,9 +289,8 @@ func offlineBYOProvider(t *testing.T) (*FoundryProvisioningProvider, *byoARMFake
 		Compiled: `{"parametersJson":"{\"parameters\":{\"result\":{\"value\":\"abcdefghijklm\"},` +
 			`\"resourceToken\":{\"value\":\"abcdefghijklm\"}}}"}`,
 	}}
-	p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
-		Transport: fake, Retry: policy.RetryOptions{MaxRetries: -1},
-	}}
+	p.armClientOptions = &arm.ClientOptions{
+		Transport: fake, Retry: policy.RetryOptions{MaxRetries: -1}}
 	return p, fake
 }
 

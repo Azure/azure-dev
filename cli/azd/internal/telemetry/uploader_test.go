@@ -54,12 +54,10 @@ func (tq *InMemoryTelemetryQueue) save(message []byte, delayDuration time.Durati
 	}
 
 	item := InMemoryItem{
-		StoredItem: StoredItem{
-			retryCount: retryCount,
-			message:    message,
-			fileName:   fileName,
-		},
-		readyTime: tq.clock.Now().Add(delayDuration),
+		retryCount: retryCount,
+		message:    message,
+		fileName:   fileName,
+		readyTime:  tq.clock.Now().Add(delayDuration),
 	}
 
 	tq.itemQueue = append(tq.itemQueue, item)

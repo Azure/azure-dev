@@ -3220,8 +3220,8 @@ func TestEjectInfraAfterInit_EnvironmentFailureIsNotGeneration(t *testing.T) {
 	), 0o600))
 	t.Chdir(root)
 	environment := &helpersFailingEnvironmentServer{
-		testEnvironmentServiceServer: testEnvironmentServiceServer{current: &azdext.Environment{Name: "dev"}},
-		getValuesErr:                 errors.New("environment loading stopped"),
+		current:      &azdext.Environment{Name: "dev"},
+		getValuesErr: errors.New("environment loading stopped"),
 	}
 	client := newTestAzdClient(t, environment, nil)
 	ctx, timing := inittelemetry.NewContext(t.Context())

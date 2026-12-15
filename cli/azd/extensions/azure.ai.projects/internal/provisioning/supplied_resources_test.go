@@ -171,9 +171,8 @@ func suppliedProvider(t *testing.T, mask int) (*FoundryProvisioningProvider, *su
 	fake := &suppliedARMFake{
 		base: base, overrides: map[string]suppliedReply{}, selection: result.Hosting,
 	}
-	p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
-		Transport: fake, Retry: policy.RetryOptions{MaxRetries: -1},
-	}}
+	p.armClientOptions = &arm.ClientOptions{
+		Transport: fake, Retry: policy.RetryOptions{MaxRetries: -1}}
 	inner, err := json.Marshal(map[string]any{"parameters": map[string]any{
 		"resourceToken": map[string]any{"value": "abcdefghijklm"},
 		"result":        map[string]any{"value": "abcdefghijklm"},

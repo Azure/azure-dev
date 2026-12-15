@@ -4,6 +4,7 @@
 package project
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -27,8 +28,8 @@ func appendDeployWarning(result *azdext.ServiceDeployResult, componentID, warnin
 			},
 		})
 	}
-	for i := len(result.Artifacts) - 1; i >= 0; i-- {
-		artifact := result.Artifacts[i]
+	for _, artifact := range slices.Backward(result.Artifacts) {
+
 		if artifact == nil {
 			continue
 		}

@@ -217,7 +217,7 @@ func Preflight() error {
 
 	// Check required tools are installed before running anything.
 	if err := requireTool("golangci-lint",
-		"go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0"); err != nil {
+		"go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"); err != nil {
 		return err
 	}
 	if err := requireTool("cspell", "npm install -g cspell@8.13.1"); err != nil {
@@ -639,7 +639,7 @@ func findContainerRuntime(lookPath func(string) (string, error)) (string, error)
 // so that every cli/azd go.mod (core, extensions, and testdata samples), the
 // ADO setup-go pipeline template, Dockerfiles, and the devcontainer Go feature
 // stay in sync. cli/azd/go.mod is the source of truth enforced by the
-// validate-go-version workflow. This clears any core-only toolchain override.
+// validate-go-version workflow.
 //
 // This is the single source of truth for the version-sync logic.
 //
@@ -701,11 +701,6 @@ func UpdateGoVersion(version string) error {
 
 	// Update go.mod files (including testdata samples) and Dockerfiles.
 	goDirective := regexp.MustCompile(`(?m)^go\s+\S+`)
-	toolchainDirective := regexp.MustCompile(`(?m)^toolchain[ \t]+[^\r\n]+\r?\n(?:\r?\n)?`)
-	coreGoMod := filepath.Join(azdDir, "go.mod")
-	if err := replaceInFile(coreGoMod, toolchainDirective, ""); err != nil {
-		return err
-	}
 	dockerImage := regexp.MustCompile(`golang:\d+[\d.]*`)
 	walkErr := filepath.WalkDir(azdDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -746,10 +741,6 @@ func UpdateGoVersion(version string) error {
 	}
 
 	slices.Sort(updated)
-	updated = slices.Compact(updated)
-	skipped = slices.DeleteFunc(skipped, func(path string) bool {
-		return slices.Contains(updated, path)
-	})
 	slices.Sort(skipped)
 
 	fmt.Println()
@@ -785,7 +776,7 @@ func mageInit() (azdDir string, cleanup func(), err error) {
 	}
 	azdDir = filepath.Join(repoRoot, "cli", "azd")
 
-	// Pin GOTOOLCHAIN to the preferred version in go.mod when it isn't already
+	// Pin GOTOOLCHAIN to the version declared in go.mod when it isn't already
 	// set. Prevents parallel compilation races when the system Go version
 	// differs from go.mod (see Preflight for full rationale).
 	var restoreToolchain func()
@@ -956,28 +947,19 @@ func discoverPlaybackTests(recordingsDir string, applyExclusions bool) ([]string
 	return slices.Sorted(maps.Keys(seen)), nil
 }
 
-// goModVersion reads the preferred toolchain from go.mod, falling back to the go directive.
+// goModVersion reads the "go X.Y.Z" directive from go.mod in the given dir.
 func goModVersion(dir string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {
 		return "", err
 	}
-	var minimum string
-	for line := range strings.SplitSeq(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		switch fields[0] {
-		case "go":
-			minimum = fields[1]
-		case "toolchain":
-			if version, ok := strings.CutPrefix(fields[1], "go"); ok {
-				return version, nil
-			}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "go ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "go ")), nil
 		}
 	}
-	return minimum, nil
+	return "", nil
 }
 
 // runCapture runs a command and returns its combined stdout/stderr.

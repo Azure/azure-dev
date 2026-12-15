@@ -138,8 +138,8 @@ func generateInfraSpec(config Config) (*scaffold.InfraSpec, error) {
 			models := make([]scaffold.AiFoundryModel, 0, len(resource.Models))
 			for _, model := range resource.Models {
 				models = append(models, scaffold.AiFoundryModel{
-					AIModelModel: scaffold.AIModelModel{Name: model.Name, Version: model.Version},
-					Format:       model.Format,
+					Name: model.Name, Version: model.Version,
+					Format: model.Format,
 					Sku: scaffold.AiFoundryModelSku{
 						Name:      model.Sku.Name,
 						UsageName: model.Sku.UsageName,
@@ -173,7 +173,7 @@ func generateInfraSpec(config Config) (*scaffold.InfraSpec, error) {
 func DependentResourcesOf(resource *resourceConfig) *resourceConfig {
 	switch resource.Type {
 	case Mongo, Redis:
-		return &resourceConfig{Name: "vault", Definition: Definition{Type: KeyVault}}
+		return &resourceConfig{Name: "vault", Type: KeyVault}
 	default:
 		return nil
 	}

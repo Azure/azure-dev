@@ -423,9 +423,8 @@ func TestQueryProjectStorageRBAC(t *testing.T) {
 					Body: io.NopCloser(strings.NewReader(string(encoded))), Request: request,
 				}, nil
 			})
-			options := &arm.ClientOptions{ClientOptions: policy.ClientOptions{
-				Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
-			}}
+			options := &arm.ClientOptions{
+				Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1}}
 			result, err := queryProjectStorageRBAC(t.Context(), projectID, storageTestCredential{}, options)
 			if testCase.wantError {
 				require.Error(t, err)

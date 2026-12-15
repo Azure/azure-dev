@@ -18,7 +18,7 @@ live case. A separate opt-in variable (not the existing Tier 2 gate) is required
 
 ## Prerequisites
 
-- Linux/WSL and the Go 1.26 toolchain specified by the extension's `go.mod`.
+- Linux/WSL and the Go 1.27 toolchain specified by the extension's `go.mod`.
 - An explicit executable azd host with the matching locally built
   `azure.ai.agents` extension **already registered** in the selected azd config.
   This test does not build/install extensions or change shared configuration.

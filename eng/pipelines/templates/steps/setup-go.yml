@@ -1,22 +1,9 @@
 parameters:
-  GoVersion: 1.26.4
-  GoVersionFile: ''
+  GoVersion: 1.27.5
   Condition: succeeded()
 
 steps:
   - pwsh: |
-      $goVersion = $env:DEFAULT_GO_VERSION
-      if ($env:GO_VERSION_FILE) {
-        $goMod = Get-Content -Raw -LiteralPath $env:GO_VERSION_FILE -ErrorAction Stop
-        if ($goMod -match '(?m)^toolchain[ \t]+go(\d+\.\d+\.\d+)(?:[ \t]|[\r\n]|$)' -or
-            $goMod -match '(?m)^go[ \t]+(\d+\.\d+\.\d+)(?:[ \t]|[\r\n]|$)') {
-          $goVersion = $Matches[1]
-        } else {
-          throw "No Go version found in $env:GO_VERSION_FILE"
-        }
-      }
-      Write-Host "##vso[task.setvariable variable=RESOLVED_GO_VERSION]$goVersion"
-
       if (!$IsWindows -and (arch) -in @('arm64', 'aarch64')) {
         Write-Host "Circumventing GoTool@0 because it does not support ARM64"
         $tempDir = [System.IO.Path]::GetTempPath()
@@ -24,7 +11,7 @@ steps:
         if ($IsLinux) { 
           $os = 'linux'
         }
-        $goFile = "go$goVersion.$os-arm64.tar.gz"
+        $goFile = "go${{ parameters.GoVersion }}.$os-arm64.tar.gz"
         curl -L https://golang.google.cn/dl/$goFile -o "$tempDir/$goFile"
         sudo rm -rf /usr/local/go && sudo tar -C /usr/local -xzf "$tempDir/$goFile"
 
@@ -38,15 +25,12 @@ steps:
         Write-Host "Use tools"
         Write-Host "##vso[task.setvariable variable=DEFAULT_GO_SETUP]true"
       }
-    displayName: Resolve Go version and set up Go on ARM64
-    env:
-      DEFAULT_GO_VERSION: ${{ parameters.GoVersion }}
-      GO_VERSION_FILE: ${{ parameters.GoVersionFile }}
+    displayName: Setup Go (ARM64)
 
   - task: GoTool@0
     condition: eq(variables['DEFAULT_GO_SETUP'], 'true')
     inputs:
-      version: $(RESOLVED_GO_VERSION)
+      version: ${{ parameters.GoVersion }}
 
   - pwsh: |
       $goBin = go env GOBIN

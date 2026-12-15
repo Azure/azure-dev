@@ -20,17 +20,15 @@ import (
 // This includes correlation headers, user agent, and logging configuration.
 func NewArmClientOptions() *arm.ClientOptions {
 	opts := &arm.ClientOptions{
-		ClientOptions: policy.ClientOptions{
-			Logging: policy.LogOptions{
-				AllowedHeaders: []string{azsdk.MsCorrelationIdHeader},
-			},
-			PerCallPolicies: []policy.Policy{
-				azsdk.NewMsCorrelationPolicy(),
-				azsdk.NewUserAgentPolicy(useragent.Default()),
-			},
-			PerRetryPolicies: []policy.Policy{
-				exterrors.NewResponseReadClassificationPolicy(),
-			},
+		Logging: policy.LogOptions{
+			AllowedHeaders: []string{azsdk.MsCorrelationIdHeader},
+		},
+		PerCallPolicies: []policy.Policy{
+			azsdk.NewMsCorrelationPolicy(),
+			azsdk.NewUserAgentPolicy(useragent.Default()),
+		},
+		PerRetryPolicies: []policy.Policy{
+			exterrors.NewResponseReadClassificationPolicy(),
 		},
 	}
 

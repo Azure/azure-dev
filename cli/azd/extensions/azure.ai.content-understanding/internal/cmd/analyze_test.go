@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -382,7 +383,7 @@ func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
 
 	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, resultPath)
+	assert.Contains(t, stderr, strconv.Quote(resultPath))
 	assert.Contains(t, stderr, "-u or --on-existing reuse")
 	assert.Contains(t, stderr, "-f/--force or --on-existing reanalyze")
 	assert.EqualValues(t, 1, f.client.calls.Load())

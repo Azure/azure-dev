@@ -186,7 +186,8 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		id := urlEntryID(key, source, scope)
 		if previous, found := seenURLIdentities[id]; found {
 			duplicateErr := fmt.Errorf(
-				"inputs %d and %d resolve to the same URL identity and result destination; remove the duplicate input or choose a different result destination",
+				"inputs %d and %d resolve to the same URL identity and result destination; "+
+					"remove the duplicate input or choose a different result destination",
 				previous+1, n+1,
 			)
 			target.err = errors.Join(target.err, duplicateErr)

@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +47,7 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	assert.Equal(t, savedEnvelope, string(body))
 	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, path)
+	assert.Contains(t, stderr, strconv.Quote(path))
 	assert.Contains(t, stderr, "use -u")
 
 	report := filepath.Join(testutil.TempDir(t), "report.json")
@@ -147,7 +149,11 @@ func TestAnalyzeHelpShowsReuse(t *testing.T) {
 
 func TestAnalyzeRejectsURLUserInfoWithoutDisclosingIt(t *testing.T) {
 	f := savedResultFixture(t)
-	const source = "https://private-user:private-password@example.com/input.pdf?sig=private-query#private-fragment"
+	sourceURL := url.URL{
+		Scheme: "https", User: url.UserPassword("private-user", "private-password"),
+		Host: "example.com", Path: "/input.pdf", RawQuery: "sig=private-query", Fragment: "private-fragment",
+	}
+	source := sourceURL.String()
 	stdout, stderr, err := f.execute(t.Context(), source)
 	require.Error(t, err)
 	assert.NotContains(t, stdout+stderr+err.Error(), "private-")

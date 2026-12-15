@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,6 +47,39 @@ func TestPlanResultsUsesRelativePathsAndRejectsConflictingDestinations(t *testin
 	require.ErrorContains(t, plan.targets[1].err, "conflict")
 	_, err = os.Stat(directory)
 	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestPlanResultsRejectsDestinationsAliasingInput(t *testing.T) {
+	inputs := discoverFiles(t, "input.pdf")
+	for _, test := range []struct {
+		name    string
+		options ResultOptions
+	}{
+		{
+			name: "output",
+			options: ResultOptions{
+				OutputOptions: OutputOptions{
+					Existing: "reanalyze", File: inputs[0].Path,
+				},
+				NoResult: true,
+			},
+		},
+		{
+			name: "saved result",
+			options: ResultOptions{
+				OutputOptions: OutputOptions{Existing: "error"},
+				ResultFile:    inputs[0].Path,
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			plan, err := PlanResults(t.Context(), inputs, test.options)
+			require.NoError(t, err)
+			require.Len(t, plan.targets, 1)
+			require.ErrorContains(t, plan.targets[0].err, "aliases an input")
+			assert.NoFileExists(t, inputs[0].Path+".result.json")
+		})
+	}
 }
 
 func TestNoResultJSONPreservesStableLocalOutputCollisionNames(t *testing.T) {
@@ -140,6 +174,75 @@ func TestURLReservationFailurePreventsAnalysis(t *testing.T) {
 	assert.Zero(t, calls.Load())
 	require.Equal(t, "failed", result.Records[0].Status)
 	assert.NoFileExists(t, *plan.targets[0].resultPath)
+}
+
+func TestURLReservationPublicationFailurePreventsAnalysis(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(workDir, "config"))
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+	require.NoError(t, err)
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, plan.targets[0].remote)
+
+	index := plan.targets[0].remote.index
+	index.writeFile = func(string, []byte, bool) error {
+		return errors.New("injected reservation publication failure")
+	}
+	plan.targets[0].remote.index = index
+
+	var calls atomic.Int32
+	client := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls.Add(1)
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}
+	result, err := Execute(t.Context(), client, plan, runOptions())
+	requireCode(t, err, "analysis_failed")
+	assert.Zero(t, calls.Load())
+	require.Len(t, result.Records, 1)
+	assert.Equal(t, "failed", result.Records[0].Status)
+	assert.Contains(t, result.Records[0].Error, "injected reservation publication failure")
+	assert.NoFileExists(t, *plan.targets[0].resultPath)
+}
+
+func TestURLReservationConflictPreventsAnalysis(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/second.pdf"}})
+	require.NoError(t, err)
+	path := filepath.Join(workDir, "shared.json")
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error"},
+		ResultFile:    path,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, plan.targets[0].remote)
+
+	first, err := describeURL("https://example.com/first.pdf")
+	require.NoError(t, err)
+	_, err = plan.targets[0].remote.index.claim(t.Context(), first, plan.targets[0].remote.scope,
+		urlEntry{Path: path, Name: "shared"}, false)
+	require.NoError(t, err)
+
+	var calls atomic.Int32
+	client := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls.Add(1)
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}
+	result, err := Execute(t.Context(), client, plan, runOptions())
+	requireCode(t, err, "analysis_failed")
+	assert.Zero(t, calls.Load())
+	require.Len(t, result.Records, 1)
+	assert.Equal(t, "failed", result.Records[0].Status)
+	assert.Contains(t, result.Records[0].Error, "reserved by another URL")
+	assert.NoFileExists(t, path)
 }
 
 func TestDuplicateURLIdentitiesFailBeforeAnalysis(t *testing.T) {
@@ -356,6 +459,213 @@ func TestConcurrentGenericURLsAllocateDistinctSerials(t *testing.T) {
 	}
 }
 
+func TestStaleGenericURLPlansReserveTheirSerialBeforeExistingPolicy(t *testing.T) {
+	for _, policy := range []string{"error", "skip"} {
+		t.Run(policy, func(t *testing.T) {
+			workDir := testutil.TempDir(t)
+			t.Chdir(workDir)
+			options := ResultOptions{
+				OutputOptions: OutputOptions{
+					Existing: policy, Directory: filepath.Join(workDir, "out"),
+				},
+			}
+			inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{
+				"https://example.com/input.pdf?id=A",
+			}})
+			require.NoError(t, err)
+			inputsB, err := Discover(t.Context(), InputOptions{URLs: []string{
+				"https://example.com/input.pdf?id=B",
+			}})
+			require.NoError(t, err)
+			planA, err := PlanResults(t.Context(), inputsA, options)
+			require.NoError(t, err)
+			planB, err := PlanResults(t.Context(), inputsB, options)
+			require.NoError(t, err)
+			require.Equal(t, *planA.targets[0].resultPath, *planB.targets[0].resultPath,
+				"both plans should begin with the same unreserved path")
+
+			calls := 0
+			client := fakeAnalysisClient{analyze: func(
+				context.Context, cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				calls++
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+			}}
+			first, err := Execute(t.Context(), client, planA, runOptions())
+			require.NoError(t, err)
+			require.Equal(t, "analyzed", first.Records[0].Status)
+
+			second, err := Execute(t.Context(), client, planB, runOptions())
+			require.NoError(t, err)
+			require.Equal(t, "analyzed", second.Records[0].Status)
+			require.Equal(t, 2, calls)
+			require.NotNil(t, second.Records[0].ResultPath)
+			require.NotNil(t, second.Records[0].Output)
+			expected := filepath.Join(options.Directory, "example_com_input_1.pdf.result.json")
+			assert.Equal(t, expected, *second.Records[0].ResultPath)
+			assert.Equal(t, expected, *second.Records[0].Output)
+			assert.FileExists(t, expected)
+		})
+	}
+}
+
+func TestRuntimeURLSerialReportCollisionFailsBeforeAnalysisAndKeepsPaths(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	directory := filepath.Join(workDir, "out")
+	options := ResultOptions{OutputOptions: OutputOptions{
+		Existing: "error", Directory: directory,
+	}}
+	inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{
+		"https://example.com/input.pdf?id=A",
+	}})
+	require.NoError(t, err)
+	inputsB, err := Discover(t.Context(), InputOptions{URLs: []string{
+		"https://example.com/input.pdf?id=B",
+	}})
+	require.NoError(t, err)
+	planA, err := PlanResults(t.Context(), inputsA, options)
+	require.NoError(t, err)
+	report := filepath.Join(directory, "example_com_input_1.pdf.result.json")
+	options.Report = report
+	planB, err := PlanResults(t.Context(), inputsB, options)
+	require.NoError(t, err)
+	require.NotEqual(t, report, *planB.targets[0].resultPath)
+
+	calls := 0
+	client := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls++
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}
+	_, err = Execute(t.Context(), client, planA, runOptions())
+	require.NoError(t, err)
+
+	result, err := Execute(t.Context(), client, planB, runOptions())
+	require.ErrorContains(t, err, "report path conflicts")
+	require.Len(t, result.Records, 1)
+	record := result.Records[0]
+	assert.Equal(t, "failed", record.Status)
+	assert.Equal(t, "validate-result-path", record.Stage)
+	require.NotNil(t, record.ResultPath)
+	require.NotNil(t, record.Output)
+	assert.Equal(t, report, *record.ResultPath)
+	assert.Equal(t, report, *record.Output)
+	assert.Equal(t, 1, calls, "the colliding URL must not be analyzed")
+	assert.NoFileExists(t, report, "the report must not overwrite the reserved result path")
+}
+
+func TestFailedURLReportUsesRuntimeAllocatedPaths(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	options := ResultOptions{OutputOptions: OutputOptions{
+		Existing: "error", Directory: filepath.Join(workDir, "out"),
+	}}
+	inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{
+		"https://example.com/input.pdf?id=A",
+	}})
+	require.NoError(t, err)
+	inputsB, err := Discover(t.Context(), InputOptions{URLs: []string{
+		"https://example.com/input.pdf?id=B",
+	}})
+	require.NoError(t, err)
+	planA, err := PlanResults(t.Context(), inputsA, options)
+	require.NoError(t, err)
+	report := filepath.Join(workDir, "report.json")
+	options.Report = report
+	planB, err := PlanResults(t.Context(), inputsB, options)
+	require.NoError(t, err)
+
+	_, err = Execute(t.Context(), successfulClient(), planA, runOptions())
+	require.NoError(t, err)
+	failureClient := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		return cuclient.AnalyzeResponse{}, errors.New("analysis unavailable")
+	}}
+	result, err := Execute(t.Context(), failureClient, planB, runOptions())
+	require.ErrorContains(t, err, "analysis input(s) failed")
+	require.Len(t, result.Records, 1)
+	record := result.Records[0]
+	assert.Equal(t, "failed", record.Status)
+	require.NotNil(t, record.ResultPath)
+	require.NotNil(t, record.Output)
+	expected := filepath.Join(options.Directory, "example_com_input_1.pdf.result.json")
+	assert.Equal(t, expected, *record.ResultPath)
+	assert.Equal(t, expected, *record.Output)
+
+	body, err := os.ReadFile(report)
+	require.NoError(t, err)
+	var summary resultReport
+	require.NoError(t, json.Unmarshal(body, &summary))
+	require.Len(t, summary.Results, 1)
+	assert.Equal(t, expected, *summary.Results[0].ResultPath)
+	assert.Equal(t, expected, *summary.Results[0].Output)
+}
+
+func TestDestinationInspectionFailureIncludesStagePathAndAlternateDestination(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		llmInput bool
+		stage    string
+		hint     string
+	}{
+		{
+			name:  "saved result JSON",
+			stage: "save-result-json",
+			hint:  "--result-json-dir",
+		},
+		{
+			name:     "presentation output",
+			llmInput: true,
+			stage:    "write-output",
+			hint:     "--output-dir",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			workDir := testutil.TempDir(t)
+			blocker := filepath.Join(workDir, "not-a-directory")
+			require.NoError(t, os.WriteFile(blocker, []byte("block"), 0o600))
+			inputs := discoverFiles(t, "invoice.pdf")
+			options := ResultOptions{OutputOptions: OutputOptions{
+				Existing: "error", Directory: filepath.Join(blocker, "out"), LLMInput: test.llmInput,
+				Report: filepath.Join(workDir, "report.json"),
+			}}
+			plan, err := PlanResults(t.Context(), inputs, options)
+			require.NoError(t, err)
+
+			earlyCheck := plan
+			earlyCheck.Report = ""
+			err = earlyCheck.CheckDestinations()
+			require.ErrorContains(t, err, test.hint)
+
+			calls := 0
+			client := fakeAnalysisClient{analyze: func(
+				context.Context, cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				calls++
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+			}}
+			result, err := Execute(t.Context(), client, plan, runOptions())
+			requireCode(t, err, "analysis_failed")
+			require.Len(t, result.Records, 1)
+			record := result.Records[0]
+			assert.Equal(t, "failed", record.Status)
+			assert.Equal(t, test.stage, record.Stage)
+			assert.Contains(t, record.Error, test.hint)
+			assert.Contains(t, record.Error, "output parent must be a directory")
+			assert.Equal(t, 0, calls, "destination inspection must fail before analysis")
+			require.NotNil(t, record.Output)
+			if test.stage == "save-result-json" {
+				require.NotNil(t, record.ResultPath)
+				assert.Contains(t, record.Error, *record.ResultPath)
+			}
+			assert.Contains(t, record.Error, *record.Output)
+		})
+	}
+}
+
 func TestURLCompletionFailureKeepsPublishedResultAndPendingDigest(t *testing.T) {
 	ctx := t.Context()
 	workDir, privateDir := testutil.TempDir(t), testutil.TempDir(t)
@@ -384,4 +694,62 @@ func TestURLCompletionFailureKeepsPublishedResultAndPendingDigest(t *testing.T) 
 	require.NoError(t, loadErr)
 	assert.Equal(t, resultDigest(result), state.Entries[reservation.id].Expected)
 	assert.Empty(t, state.Entries[reservation.id].Digest)
+}
+
+func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	t.Chdir(workDir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(workDir, "config"))
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+	require.NoError(t, err)
+	report := filepath.Join(workDir, "report.json")
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{
+			Existing: "error", Directory: filepath.Join(workDir, "out"), Report: report,
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, plan.targets[0].remote)
+	index := plan.targets[0].remote.index
+	index.writeFile = func(path string, body []byte, replace bool) error {
+		var state urlIndexState
+		if err := json.Unmarshal(body, &state); err != nil {
+			return err
+		}
+		for _, entry := range state.Entries {
+			if entry.Digest != "" {
+				return errors.New("injected index completion failure")
+			}
+		}
+		return localio.Write(path, body, replace)
+	}
+	plan.targets[0].remote.index = index
+
+	var calls atomic.Int32
+	client := fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls.Add(1)
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}
+	result, err := Execute(t.Context(), client, plan, runOptions())
+	requireCode(t, err, "analysis_failed")
+	assert.EqualValues(t, 1, calls.Load())
+	require.Len(t, result.Records, 1)
+	record := result.Records[0]
+	assert.Equal(t, "failed", record.Status)
+	assert.Equal(t, "save-result-json", record.Stage)
+	require.NotNil(t, record.ResultPath)
+	assert.Contains(t, record.Error, *record.ResultPath)
+	assert.Contains(t, record.Error, "injected index completion failure")
+
+	saved, err := os.ReadFile(*record.ResultPath) // #nosec G304 -- Reads the test's private result.
+	require.NoError(t, err)
+	assert.JSONEq(t, terminal, string(saved))
+	body, err := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"failed": 1`)
+	assert.Contains(t, string(body), `"stage": "save-result-json"`)
+	assert.Contains(t, string(body), *record.ResultPath)
+	assert.Contains(t, string(body), "injected index completion failure")
 }

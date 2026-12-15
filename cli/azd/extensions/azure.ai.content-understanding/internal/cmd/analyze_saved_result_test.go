@@ -84,6 +84,41 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	}
 }
 
+func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
+	for _, test := range []struct {
+		name, data, want string
+		stale            bool
+	}{
+		{name: "missing", want: "no saved result JSON"},
+		{name: "invalid", data: "not-json", want: "not a complete"},
+		{
+			name: "wrong analyzer",
+			data: strings.Replace(savedEnvelope, "prebuilt-image", "prebuilt-invoice", 1),
+			want: "different analyzer",
+		},
+		{name: "stale", data: savedEnvelope, want: "older than the source", stale: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := savedResultFixture(t)
+			input := schemaFile(t, "input")
+			if test.data != "" {
+				require.NoError(t, os.WriteFile(input+".result.json", []byte(test.data), 0o600))
+			}
+			if test.stale {
+				future := time.Now().Add(time.Hour)
+				require.NoError(t, os.Chtimes(input, future, future))
+			}
+			output := filepath.Join(testutil.TempDir(t), "rendered.json")
+
+			_, _, err := f.execute(t.Context(), input, "--reuse", "--output-file", output)
+			require.ErrorContains(t, err, test.want)
+			assert.ErrorContains(t, err, "-f")
+			assert.Zero(t, f.client.calls.Load())
+			assert.NoFileExists(t, output)
+		})
+	}
+}
+
 func TestAnalyzeForceURLGeneratedOutput(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)
@@ -264,6 +299,61 @@ func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
 	assert.EqualValues(t, 2, f.client.calls.Load())
 }
 
+func TestAnalyzeDefaultReportDirectoryPrecedence(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		outputDir  bool
+		resultDir  bool
+		wantOutput string
+	}{
+		{name: "output directory takes precedence", outputDir: true, resultDir: true, wantOutput: "output"},
+		{name: "result directory only", resultDir: true, wantOutput: "results"},
+		{name: "working directory default", wantOutput: "."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := savedResultFixture(t)
+			workDir, err := os.Getwd()
+			require.NoError(t, err)
+			inputDir := testutil.TempDir(t)
+			for _, name := range []string{"one.pdf", "two.pdf"} {
+				require.NoError(t, os.WriteFile(filepath.Join(inputDir, name), []byte("input"), 0o600))
+			}
+			outputDir := filepath.Join(workDir, "output")
+			resultDir := filepath.Join(workDir, "results")
+			args := []string{"--source", inputDir}
+			if test.outputDir {
+				args = append(args, "--output-dir", outputDir)
+			}
+			if test.resultDir {
+				args = append(args, "--result-json-dir", resultDir)
+			}
+
+			_, _, err = f.execute(t.Context(), args...)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, f.client.calls.Load())
+
+			wantDir := workDir
+			switch test.wantOutput {
+			case "output":
+				wantDir = outputDir
+			case "results":
+				wantDir = resultDir
+			}
+			reports, err := filepath.Glob(filepath.Join(wantDir, "cu-analyze-report-*.json"))
+			require.NoError(t, err)
+			require.Len(t, reports, 1)
+			for _, other := range []string{workDir, outputDir, resultDir} {
+				if other == wantDir {
+					continue
+				}
+				matches, err := filepath.Glob(filepath.Join(other, "cu-analyze-report-*.json"))
+				require.NoError(t, err)
+				assert.Empty(t, matches)
+			}
+		})
+	}
+}
+
 func TestAnalyzeURLSkipNoticeNamesSavedResultPath(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)
@@ -309,6 +399,24 @@ func TestAnalyzeBlobGeneratedJSONPathStaysSharedOnReanalysis(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{expected}, files)
+}
+
+func TestAnalyzeJSONWritesDistinctOutputAndResultTargets(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	output := filepath.Join(testutil.TempDir(t), "output.json")
+	result := filepath.Join(testutil.TempDir(t), "saved.json")
+
+	_, stderr, err := f.execute(t.Context(), input,
+		"--output-file", output, "--result-json-file", result, "-o", "json")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	for _, path := range []string{output, result} {
+		body, err := os.ReadFile(path) // #nosec G304 -- Reads the test's private output paths.
+		require.NoError(t, err)
+		assert.JSONEq(t, savedEnvelope, string(body))
+	}
+	assert.EqualValues(t, 1, f.client.calls.Load())
 }
 
 func TestAnalyzeExistingOutputIsCheckedBeforeSavedResult(t *testing.T) {

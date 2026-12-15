@@ -386,7 +386,25 @@ func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
 	assert.Contains(t, stderr, strconv.Quote(resultPath))
 	assert.Contains(t, stderr, "-u or --on-existing reuse")
 	assert.Contains(t, stderr, "-f/--force or --on-existing reanalyze")
+	assert.Contains(t, stderr, "CU_ON_EXISTS=reuse")
 	assert.EqualValues(t, 1, f.client.calls.Load())
+}
+
+func TestAnalyzeRejectsConflictingPolicySelectors(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--reuse", "--force"},
+		{"-u", "--on-existing", "skip"},
+		{"-f", "--reuse"},
+	} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			input := schemaFile(t, "input")
+			_, _, err := f.execute(t.Context(), append([]string{input}, flags...)...)
+			require.ErrorContains(t, err, "cannot be combined")
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+		})
+	}
 }
 
 func TestAnalyzeForcePolicy(t *testing.T) {

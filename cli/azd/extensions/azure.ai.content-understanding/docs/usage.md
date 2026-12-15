@@ -347,6 +347,15 @@ host/path information or change shell history or the raw service response.
 Reuse does not check URL freshness. If saving the JSON succeeded but the final
 index update failed, `-u` can recover only when the file matches the digest
 recorded before publication.
+Keep both `./cu-results/.cu-url-index.json` and its associated private key in
+azd's private local user-config directory, separate from `azd config` settings.
+If only one is missing, URL operations fail closed; if both are deleted, the
+URL-to-result mapping is lost and existing files are not adopted as indexed
+results. Before analysis, the CLI rejects a batch if multiple inputs resolve to
+the same keyed URL identity and result-destination scope. URL fragments do not
+distinguish identities; generic URL query strings do, while recognized Blob SAS
+authorization parameters do not. Blob `versionid` and `snapshot` remain
+identity selectors.
 URLs with embedded user information are rejected. After a successful analysis,
 `--force` replaces an unverifiable file at a reserved result path and warns on
 stderr. An existing, separate generated output is replaced only if the URL
@@ -632,6 +641,8 @@ applies only to local inputs. Legacy `FOUNDRY_ENDPOINT` values are not an alias 
 `CU_ENDPOINT` in service-command configuration. Infrastructure choices are
 generated from flags into Bicep parameters and azd environment config; see
 [provisioning settings](provisioning.md#generated-post-provision-behavior).
+The equivalent direct azd user-config command is
+`azd config set extensions.ai-content-understanding.CU_ON_EXISTS reuse`.
 
 The table below covers CU runtime settings and shared azd context inputs.
 Provisioning state and controls are documented separately as

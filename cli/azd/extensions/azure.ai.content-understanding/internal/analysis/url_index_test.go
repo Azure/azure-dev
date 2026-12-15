@@ -10,7 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +55,47 @@ func TestURLNamingAndIdentity(t *testing.T) {
 		fallback, err := describeURL(blob + query)
 		require.NoError(t, err)
 		assert.Empty(t, fallback.blobPath)
+	}
+}
+
+func TestChooseURLEntryMatchesCaseFoldedStoredPaths(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	source, err := describeURL("https://example.com/invoice.pdf")
+	require.NoError(t, err)
+	key := []byte("test URL index key")
+
+	for _, test := range []struct {
+		name      string
+		directory string
+		exact     string
+	}{
+		{
+			name:      "exact destination",
+			directory: filepath.Join(workDir, "Results"),
+			exact:     filepath.Join(workDir, "Results", "Invoice.json"),
+		},
+		{
+			name:      "generated destination",
+			directory: filepath.Join(workDir, "Results"),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			name := source.basename
+			path := test.exact
+			if path == "" {
+				path = filepath.Join(test.directory, name) + resultJSONSuffix
+			}
+			entry := urlEntry{Path: strings.ToLower(path), Name: name}
+			scope := "dir:" + pathKey(test.directory, workDir)
+			if test.exact != "" {
+				scope = "file:" + pathKey(test.exact, workDir)
+			}
+			id := urlEntryID(key, source, scope)
+			selected, err := chooseURLEntry(map[string]urlEntry{id: entry}, id, source, test.directory,
+				test.exact, nil)
+			require.NoError(t, err)
+			assert.Equal(t, entry, selected)
+		})
 	}
 }
 
@@ -97,6 +141,80 @@ func TestURLIndexAllocatesStablePrivateMappings(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), "private-")
 	assert.NotContains(t, string(body), "https://")
+}
+
+func TestURLIndexRejectsIncompleteCorruptAndUnprivateState(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit func(*testing.T, urlIndex)
+		want string
+	}{
+		{
+			name: "missing key",
+			edit: func(t *testing.T, index urlIndex) {
+				require.NoError(t, os.Remove(index.keyPath))
+			},
+			want: "URL index and key must both be accessible",
+		},
+		{
+			name: "missing index",
+			edit: func(t *testing.T, index urlIndex) {
+				require.NoError(t, os.Remove(index.path))
+			},
+			want: "URL index and key must both be accessible",
+		},
+		{
+			name: "corrupt index",
+			edit: func(t *testing.T, index urlIndex) {
+				require.NoError(t, localio.Write(index.path, []byte("{"), true))
+			},
+			want: "invalid URL index",
+		},
+		{
+			name: "invalid key",
+			edit: func(t *testing.T, index urlIndex) {
+				require.NoError(t, localio.Write(index.keyPath, []byte("invalid"), true))
+			},
+			want: "invalid URL index key",
+		},
+		{
+			name: "unprivate index",
+			edit: func(t *testing.T, index urlIndex) {
+				if runtime.GOOS == "windows" {
+					t.Skip("POSIX permission bits are not enforced on Windows")
+				}
+				require.NoError(t, os.Chmod(index.path, 0o644))
+			},
+			want: "private permissions",
+		},
+		{
+			name: "unprivate key",
+			edit: func(t *testing.T, index urlIndex) {
+				if runtime.GOOS == "windows" {
+					t.Skip("POSIX permission bits are not enforced on Windows")
+				}
+				require.NoError(t, os.Chmod(index.keyPath, 0o644))
+			},
+			want: "private permissions",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			index := newURLIndex(testutil.TempDir(t), testutil.TempDir(t))
+			key := make([]byte, sha256.Size)
+			key[0] = 1
+			state := urlIndexState{
+				Schema: urlIndexSchema, KeyID: resultDigest(key), Entries: map[string]urlEntry{},
+			}
+			body, err := json.Marshal(state)
+			require.NoError(t, err)
+			require.NoError(t, localio.Write(index.keyPath, []byte(hex.EncodeToString(key)), false))
+			require.NoError(t, localio.Write(index.path, body, false))
+
+			test.edit(t, index)
+			_, _, err = index.load()
+			require.ErrorContains(t, err, test.want)
+		})
+	}
 }
 
 func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
@@ -176,6 +294,29 @@ func TestURLIndexEntryLockWaitsAndCancels(t *testing.T) {
 	require.NoError(t, lock.Close())
 }
 
+func TestURLIndexSerialAllocationRejectsIndexedAncestorPath(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	index := newURLIndex(workDir, testutil.TempDir(t))
+	directory := filepath.Join(workDir, urlResultDirectory)
+	first, err := describeURL("https://example.com/first.pdf?id=A")
+	require.NoError(t, err)
+	second, err := describeURL("https://example.com/second.pdf?id=B")
+	require.NoError(t, err)
+	const scope = "test-scope"
+	err = index.update(t.Context(), true, func(state *urlIndexState, key []byte) error {
+		state.Entries[urlEntryID(key, first, scope)] = urlEntry{Path: directory, Name: "reserved"}
+		return nil
+	})
+	require.NoError(t, err)
+
+	_, err = index.claim(t.Context(), second, scope, urlEntry{
+		Path: filepath.Join(directory, second.basename) + resultJSONSuffix,
+		Name: second.basename,
+	}, true)
+	require.ErrorContains(t, err, "blocks URL result allocation")
+	require.ErrorContains(t, err, "different result directory")
+}
+
 func TestURLIndexLoadWaitsForFirstInitialization(t *testing.T) {
 	ctx := t.Context()
 	index := newURLIndex(testutil.TempDir(t), testutil.TempDir(t))
@@ -217,6 +358,67 @@ func TestURLIndexLoadWaitsForFirstInitialization(t *testing.T) {
 		assert.Equal(t, urlIndexSchema, result.state.Schema)
 	case <-time.After(time.Second):
 		t.Fatal("load did not continue after first initialization completed")
+	}
+}
+
+func TestURLIndexReadersWaitForAtomicUpdates(t *testing.T) {
+	ctx := t.Context()
+	workDir := testutil.TempDir(t)
+	index := newURLIndex(workDir, testutil.TempDir(t))
+	source, err := describeURL("https://example.com/input.pdf")
+	require.NoError(t, err)
+	const scope = "test-scope"
+	_, err = index.claim(ctx, source, scope, urlEntry{
+		Path: filepath.Join(workDir, "input.pdf") + resultJSONSuffix,
+		Name: "input.pdf",
+	}, false)
+	require.NoError(t, err)
+	remote := remoteTarget{index: index, source: source, scope: scope}
+
+	for _, test := range []struct {
+		name string
+		read func() error
+	}{
+		{
+			name: "entry lock",
+			read: func() error {
+				lock, err := index.lockEntry(ctx, source, scope)
+				if err != nil {
+					return err
+				}
+				return lock.Close()
+			},
+		},
+		{
+			name: "entry lookup",
+			read: func() error {
+				_, found, err := remote.lookupEntry(ctx)
+				if err == nil && !found {
+					return errors.New("expected URL index entry")
+				}
+				return err
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			indexLock, err := localio.Lock(ctx, index.path+".lock")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = indexLock.Close() })
+			readDone := make(chan error, 1)
+			go func() { readDone <- test.read() }()
+			select {
+			case err := <-readDone:
+				require.FailNow(t, "index read returned during an atomic update", "%v", err)
+			case <-time.After(50 * time.Millisecond):
+			}
+			require.NoError(t, indexLock.Close())
+			select {
+			case err := <-readDone:
+				require.NoError(t, err)
+			case <-time.After(time.Second):
+				t.Fatal("index read did not continue after the update completed")
+			}
+		})
 	}
 }
 

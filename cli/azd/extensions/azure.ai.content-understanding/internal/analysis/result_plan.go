@@ -325,13 +325,7 @@ func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
 				continue
 			}
 			for _, other := range paths {
-				key := pathKey(*path, plan.workingDir)
-				otherKey := pathKey(other.path, plan.workingDir)
-				if remote || other.remote {
-					key = urlPathKey(*path, plan.workingDir)
-					otherKey = urlPathKey(other.path, plan.workingDir)
-				}
-				if pathsOverlap(key, otherKey) || sameExistingFile(*path, other.path) {
+				if pathsConflict(*path, remote, other.path, other.remote, plan.workingDir) {
 					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.path)
 					target.err = errors.Join(target.err, conflict)
 					plan.targets[other.n].err = errors.Join(plan.targets[other.n].err, conflict)
@@ -347,15 +341,8 @@ func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
 		plan.reportErr = fmt.Errorf("report path aliases an input or reserved state")
 		return
 	}
-	reportKey := pathKey(plan.Report, plan.workingDir)
 	for _, path := range paths {
-		reportPathKey := reportKey
-		otherKey := pathKey(path.path, plan.workingDir)
-		if path.remote {
-			reportPathKey = urlPathKey(plan.Report, plan.workingDir)
-			otherKey = urlPathKey(path.path, plan.workingDir)
-		}
-		if pathsOverlap(reportPathKey, otherKey) || sameExistingFile(plan.Report, path.path) {
+		if pathsConflict(plan.Report, false, path.path, path.remote, plan.workingDir) {
 			plan.reportErr = fmt.Errorf("report path conflicts with %q", path.path)
 			return
 		}
@@ -365,6 +352,60 @@ func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
 		err = errors.New("report file already exists")
 	}
 	plan.reportErr = err
+}
+
+func validateRuntimeResultPaths(plan *Plan, current int, out Output, target resultTarget) error {
+	inputs := make([]Input, len(plan.Outputs))
+	for n := range plan.Outputs {
+		inputs[n] = plan.Outputs[n].Input
+	}
+	var index urlIndex
+	if target.remote != nil {
+		index = target.remote.index
+	}
+	remote := out.Input.URL != ""
+	shared := sharedResult(out, target, plan)
+	for _, path := range []*string{target.resultPath, out.Path} {
+		if path == nil || (path == out.Path && shared) {
+			continue
+		}
+		if aliasesIndex(*path, plan.workingDir, index) || AliasesInput(*path, inputs, plan.workingDir) {
+			return fmt.Errorf("destination %q aliases an input or reserved state", *path)
+		}
+		for n := range plan.Outputs {
+			if n == current {
+				continue
+			}
+			otherTarget := plan.targets[n]
+			if otherTarget.remote != nil && otherTarget.remote.serialNames {
+				continue
+			}
+			otherOut := plan.Outputs[n]
+			for _, otherPath := range []*string{otherTarget.resultPath, otherOut.Path} {
+				if otherPath == nil || (otherPath == otherOut.Path &&
+					sharedResult(otherOut, otherTarget, plan)) {
+					continue
+				}
+				if pathsConflict(
+					*path, remote, *otherPath, otherOut.Input.URL != "", plan.workingDir,
+				) {
+					return fmt.Errorf("destinations %q and %q conflict", *path, *otherPath)
+				}
+			}
+		}
+		if plan.Report != "" && pathsConflict(plan.Report, false, *path, remote, plan.workingDir) {
+			return fmt.Errorf("report path conflicts with %q", *path)
+		}
+	}
+	return nil
+}
+
+func pathsConflict(first string, firstRemote bool, second string, secondRemote bool, workingDir string) bool {
+	firstKey, secondKey := pathKey(first, workingDir), pathKey(second, workingDir)
+	if firstRemote || secondRemote {
+		firstKey, secondKey = urlPathKey(first, workingDir), urlPathKey(second, workingDir)
+	}
+	return pathsOverlap(firstKey, secondKey) || sameExistingFile(first, second)
 }
 
 func aliasesIndex(path, wd string, index urlIndex) bool {
@@ -400,7 +441,9 @@ func (p Plan) CheckDestinations() error {
 	if out.Path != nil && !shared {
 		exists, err := localio.Check(*out.Path)
 		if err != nil {
-			return invalid("invalid_result_destination", fmt.Sprintf("unsafe destination %q: %s", *out.Path, err))
+			return invalid("invalid_result_destination", filesystemDestinationError(
+				"write-output", *out.Path, "inspect", err,
+			).Error())
 		}
 		if exists && p.Existing != "reanalyze" {
 			return nil
@@ -412,7 +455,9 @@ func (p Plan) CheckDestinations() error {
 		}
 		if path != nil {
 			if _, err := localio.Check(*path); err != nil {
-				return invalid("invalid_result_destination", fmt.Sprintf("unsafe destination %q: %s", *path, err))
+				return invalid("invalid_result_destination", filesystemDestinationError(
+					"save-result-json", *path, "inspect", err,
+				).Error())
 			}
 		}
 	}
@@ -437,19 +482,19 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 	if target.err != nil {
 		return "failed", "", false, target.err
 	}
-	check := func(path *string) (bool, error) {
+	check := func(path *string, stage string) (bool, error) {
 		if path == nil {
 			return false, nil
 		}
 		exists, err := localio.Check(*path)
 		if err != nil {
-			return false, fmt.Errorf("inspect destination %q: %w", *path, err)
+			return false, &destinationCheckError{path: *path, stage: stage, err: err}
 		}
 		return exists, nil
 	}
 	shared := sharedResult(out, target, plan)
 	if !shared {
-		outputExists, err = check(out.Path)
+		outputExists, err = check(out.Path, "write-output")
 		if err != nil {
 			return "failed", "", false, err
 		}
@@ -473,7 +518,7 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			}
 		}
 	}
-	resultExists, err := check(target.resultPath)
+	resultExists, err := check(target.resultPath, "save-result-json")
 	if err != nil {
 		return "failed", "", false, err
 	}
@@ -520,3 +565,14 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 	}
 	return "analyzed", "", outputExists, nil
 }
+
+type destinationCheckError struct {
+	path, stage string
+	err         error
+}
+
+func (e *destinationCheckError) Error() string {
+	return filesystemDestinationError(e.stage, e.path, "inspect", e.err).Error()
+}
+
+func (e *destinationCheckError) Unwrap() error { return e.err }

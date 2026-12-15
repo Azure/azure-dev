@@ -157,6 +157,8 @@ func encodeBlobSegment(part string) string {
 
 type urlIndex struct {
 	path, keyPath string
+	// writeFile allows tests to inject persistence failures at specific update stages.
+	writeFile func(string, []byte, bool) error
 }
 
 type urlIndexState struct {
@@ -288,6 +290,9 @@ func (i urlIndex) update(
 			return err
 		}
 	}
+	if i.writeFile != nil {
+		return i.writeFile(i.path, body, !created)
+	}
 	return localio.Write(i.path, body, !created)
 }
 
@@ -300,7 +305,7 @@ func urlEntryID(key []byte, source urlSource, scope string) string {
 func (i urlIndex) lockEntry(ctx context.Context, source urlSource, scope string) (*os.File, error) {
 	// This lock name does not depend on the source, which can include credentials,
 	// until the private key is available. Initialization uses the index lock.
-	_, key, err := i.load()
+	_, key, err := i.loadConsistent(ctx)
 	if err != nil || key == nil {
 		return nil, errors.Join(err, errors.New("URL index is not initialized"))
 	}
@@ -312,8 +317,9 @@ func chooseURLEntry(
 	entries map[string]urlEntry, id string, source urlSource, directory, exact string, claimed map[string]bool,
 ) (urlEntry, error) {
 	if entry, found := entries[id]; found {
-		if (exact != "" && entry.Path != exact) ||
-			(exact == "" && entry.Path != filepath.Join(directory, entry.Name)+resultJSONSuffix) {
+		if (exact != "" && urlPathKey(entry.Path, directory) != urlPathKey(exact, directory)) ||
+			(exact == "" && urlPathKey(entry.Path, directory) !=
+				urlPathKey(filepath.Join(directory, entry.Name)+resultJSONSuffix, directory)) {
 			return urlEntry{}, errors.New("indexed result path is outside the selected destination")
 		}
 		return entry, nil
@@ -327,7 +333,11 @@ func chooseURLEntry(
 				return true, nil
 			}
 		}
-		return localio.Check(path)
+		exists, err := localio.Check(path)
+		if err != nil {
+			return false, &destinationCheckError{path: path, stage: "save-result-json", err: err}
+		}
+		return exists, nil
 	}
 	if exact != "" || source.blobPath != "" {
 		name, path := source.basename, exact
@@ -399,8 +409,20 @@ func (i urlIndex) claim(
 		entry, found := state.Entries[id]
 		if !found && serialNames {
 			dir := filepath.Dir(desired.Path)
+			dirKey := urlPathKey(dir, dir)
+			for _, other := range state.Entries {
+				if pathIsAncestor(urlPathKey(other.Path, dir), dirKey) {
+					return fmt.Errorf(
+						"indexed destination %q blocks URL result allocation; choose a different result directory",
+						other.Path,
+					)
+				}
+			}
 			stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
 			for serial := 0; ; serial++ {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				name := source.basename
 				if serial > 0 {
 					name = stem + "_" + strconv.Itoa(serial) + filepath.Ext(source.basename)
@@ -422,7 +444,9 @@ func (i urlIndex) claim(
 				}
 				exists, err := localio.Check(candidate.Path)
 				if err != nil {
-					return err
+					return &destinationCheckError{
+						path: candidate.Path, stage: "save-result-json", err: err,
+					}
 				}
 				if exists {
 					continue
@@ -443,7 +467,9 @@ func (i urlIndex) claim(
 			if !serialNames {
 				exists, err := localio.Check(desired.Path)
 				if err != nil {
-					return err
+					return &destinationCheckError{
+						path: desired.Path, stage: "save-result-json", err: err,
+					}
 				}
 				if exists {
 					return fmt.Errorf("destination %q is already occupied; move the file or choose another destination",
@@ -457,6 +483,13 @@ func (i urlIndex) claim(
 		return nil
 	})
 	return reservation, err
+}
+
+func pathIsAncestor(parent, child string) bool {
+	relative, err := filepath.Rel(parent, child)
+	return err == nil && (relative == "." ||
+		(relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) &&
+			!filepath.IsAbs(relative)))
 }
 
 func (r *urlReservation) setEntry(ctx context.Context, entry urlEntry) error {

@@ -119,6 +119,7 @@ func TestDiscoveryInputModesAndValidation(t *testing.T) {
 func TestDiscoveryDeduplicatesPhysicalOverlapAndDoesNotFollowDirectoryLinks(t *testing.T) {
 	directory := testutil.TempDir(t)
 	file := writeInput(t, directory, "file.pdf")
+	writeInput(t, directory, "cu-analyze-report-fixture.json")
 	require.NoError(t, os.Link(file, filepath.Join(directory, "hardlink.pdf")))
 	inputs, err := Discover(t.Context(), InputOptions{Positional: []string{file, directory}})
 	require.NoError(t, err)
@@ -409,8 +410,9 @@ func TestExecutionPublicationFailurePreservesTargetAndContinues(t *testing.T) {
 	client := fakeAnalysisClient{analyze: func(
 		context.Context, cuclient.AnalyzeRequest,
 	) (cuclient.AnalyzeResponse, error) {
-		if calls.Add(1) == 1 {
-			require.NoError(t, os.WriteFile(*plan.Outputs[0].Path, []byte("other writer"), 0o600))
+		call := calls.Add(1)
+		if call <= 2 {
+			require.NoError(t, os.WriteFile(*plan.Outputs[call-1].Path, []byte("other writer"), 0o600))
 		}
 		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
 	}}
@@ -420,13 +422,27 @@ func TestExecutionPublicationFailurePreservesTargetAndContinues(t *testing.T) {
 	requireCode(t, err, "analysis_failed")
 	assert.EqualValues(t, 3, calls.Load())
 	assert.Equal(t, "failed", result.Records[0].Status)
+	assert.Equal(t, "failed", result.Records[1].Status)
 	assert.Equal(t, "write-output", result.Records[0].Stage)
-	assert.Equal(t, "analyzed", result.Records[1].Status)
+	assert.Contains(t, result.Records[0].Error, *plan.Outputs[0].Path)
+	assert.Contains(t, result.Records[0].Error, "file already exists")
+	assert.Contains(t, result.Records[0].Error, "--output-dir")
+	assert.Equal(t, "write-output", result.Records[1].Stage)
+	assert.Contains(t, result.Records[1].Error, *plan.Outputs[1].Path)
 	assert.Equal(t, "analyzed", result.Records[2].Status)
 	// #nosec G304 -- The result path was planned inside this test's temporary directory.
 	body, err := os.ReadFile(*plan.Outputs[0].Path)
 	require.NoError(t, err)
 	assert.Equal(t, "other writer", string(body))
+	// #nosec G304 -- The result path was planned inside this test's private directory.
+	body, err = os.ReadFile(*plan.Outputs[1].Path)
+	require.NoError(t, err)
+	assert.Equal(t, "other writer", string(body))
+	// #nosec G304 -- Reads only the report planned inside this test's private directory.
+	body, err = os.ReadFile(plan.Report)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"failed": 2`)
+	assert.Contains(t, string(body), `"analyzed": 1`)
 	reportPath := writeInput(t, testutil.TempDir(t), "report")
 	plan = planWithoutSavedResult(t, inputs[:1], OutputOptions{Existing: "error"})
 	plan.Report = reportPath
@@ -495,6 +511,8 @@ func TestSafeDiagnostic(t *testing.T) {
 }
 
 func TestFilesystemDiagnosticPreservesWrappedPublicationContext(t *testing.T) {
+	assert.Equal(t, "wrapped permission denied", fsDiagnostic(fmt.Errorf("wrapped %w", fs.ErrPermission)).Error())
+
 	err := fmt.Errorf("saved result but index completion failed: %w", &fs.PathError{
 		Op: "write", Path: "/private/index.json", Err: fs.ErrPermission,
 	})
@@ -502,6 +520,15 @@ func TestFilesystemDiagnosticPreservesWrappedPublicationContext(t *testing.T) {
 	assert.Contains(t, message, "saved result but index completion failed")
 	assert.Contains(t, message, "permission denied")
 	assert.NotContains(t, message, "/private/index.json")
+
+	linkErr := fmt.Errorf("output publication failed: %w", &os.LinkError{
+		Op: "link", Old: "/private/staging/result", New: "/private/output/result", Err: fs.ErrPermission,
+	})
+	message = fsDiagnostic(linkErr).Error()
+	assert.Contains(t, message, "output publication failed")
+	assert.Contains(t, message, "permission denied")
+	assert.NotContains(t, message, "/private/staging/result")
+	assert.NotContains(t, message, "/private/output/result")
 }
 
 func TestExecutionValidationAndPreview(t *testing.T) {

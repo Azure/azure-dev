@@ -557,7 +557,7 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 	for _, preview := range []bool{false, true} {
 		for _, scenario := range []string{
 			"renamed parameter", "resource loop", "shallowMerge properties",
-			"disabled agentHosting parameter", "preflight failure",
+			"disabled agentHosting parameter", "preflight failure", "unresolved cluster",
 		} {
 			t.Run(fmt.Sprintf("preview=%t/%s", preview, scenario), func(t *testing.T) {
 				props := any(customBYOProperties("[parameters('aksClusterId')]"))
@@ -565,6 +565,8 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 					props = customBYOProperties("[createArray('unused', parameters('aksClusterId'))[copyIndex()]]")
 				} else if scenario == "shallowMerge properties" {
 					props = "[shallowMerge(createArray(variables('baseProps'), variables('aksProps')))]"
+				} else if scenario == "unresolved cluster" {
+					props = customBYOProperties("[reference('runtimeSource').clusterId]")
 				}
 				p, fake, source := customTemplateWithoutAgentHosting(t, 7, props)
 				if scenario == "resource loop" {
@@ -588,21 +590,43 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 					}}
 				}
 
+				var warnings []string
+				progress := func(message string) {
+					if strings.HasPrefix(message, "Warning: ") {
+						warnings = append(warnings, message)
+					}
+				}
 				var err error
 				if preview {
-					_, err = p.Preview(t.Context(), func(string) {})
+					_, err = p.Preview(t.Context(), progress)
 				} else {
-					_, err = p.Deploy(t.Context(), func(string) {})
+					_, err = p.Deploy(t.Context(), progress)
 				}
 
-				assert.Contains(t, fake.requests, "GET "+customClusterID)
 				if scenario == "preflight failure" {
 					require.ErrorContains(t, err, "The running Kubernetes version is below the required minimum")
+					assert.Contains(t, fake.requests, "GET "+customClusterID)
+					assert.Empty(t, warnings)
 					assert.Zero(t, fake.base.writes)
 					assert.Zero(t, fake.base.previews)
 					return
 				}
 				require.NoError(t, err)
+				if scenario == "unresolved cluster" {
+					assert.NotContains(t, fake.requests, "GET "+customClusterID)
+					require.Len(t, warnings, 1)
+					assert.Contains(t, warnings[0], "Cluster-specific prerequisites and kubelet identity were not verified")
+					assert.Contains(t, warnings[0], "complete AKS resource ID")
+					if preview {
+						assert.Equal(t, 1, fake.base.previews)
+						assert.Zero(t, fake.base.writes)
+					} else {
+						assert.Equal(t, 1, fake.base.writes)
+					}
+				} else {
+					assert.Contains(t, fake.requests, "GET "+customClusterID)
+					assert.Empty(t, warnings)
+				}
 				assert.Equal(t, map[string]any{"value": suppliedHostingPrincipal},
 					fake.base.parameters["hostingPrincipalId"])
 				assert.Equal(t, map[string]any{"value": suppliedWorkloadPrincipal},
@@ -614,6 +638,67 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestBYOFallbackPreviewSkipsUnneededProjectIdentity(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			p, fake, _ := customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
+			deploymentID := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/" + p.deploymentName()
+			fake.overrides[strings.ToLower(deploymentID)] = suppliedReply{status: http.StatusOK, body: map[string]any{
+				"properties": map[string]any{
+					"provisioningState": "Succeeded",
+					"outputs": map[string]any{
+						"AZURE_AI_PROJECT_ID": map[string]any{"value": offlineProjectID},
+					},
+				},
+			}}
+			fake.overrides[strings.ToLower(offlineProjectID)] = suppliedReply{status: status, body: map[string]any{
+				"error": map[string]string{"code": http.StatusText(status)},
+			}}
+
+			_, err := p.Preview(t.Context(), func(string) {})
+			require.NoError(t, err)
+			assert.Contains(t, fake.requests, "GET "+deploymentID)
+			assert.NotContains(t, fake.requests, "GET "+offlineProjectID)
+			assert.Equal(t, 1, fake.base.previews)
+			assert.Zero(t, fake.base.writes)
+		})
+	}
+}
+
+func TestBYOFallbackPreviewRejectsUnresolvedRetainedACRGrant(t *testing.T) {
+	t.Setenv(synthesis.ACRReuseEnvVar, "true")
+	p, fake, _ := customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
+	deploymentID := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/" + p.deploymentName()
+	registryID := "/subscriptions/target-sub/resourceGroups/shared/providers/" +
+		"Microsoft.ContainerRegistry/registries/registry"
+	owned := synthesis.ACRAssignment{
+		ID:               registryID + "/providers/Microsoft.Authorization/roleAssignments/" + testACRToken,
+		PrincipalID:      suppliedHostingPrincipal,
+		RoleDefinitionID: "/subscriptions/target-sub/providers/Microsoft.Authorization/roleDefinitions/" + acrPullRole,
+		OwnershipToken:   testACRToken,
+		DeploymentIDs:    acrAccessDeploymentIDs(registryID, testACRToken),
+	}
+	fake.overrides[strings.ToLower(deploymentID)] = suppliedReply{status: http.StatusOK, body: map[string]any{
+		"properties": map[string]any{
+			"provisioningState": "Succeeded",
+			"outputs":           map[string]any{"AZURE_AI_PROJECT_ID": map[string]any{"value": offlineProjectID}},
+			"parameters": map[string]any{
+				"acrOwnedAssignments": map[string]any{"value": []synthesis.ACRAssignment{owned}},
+			},
+		},
+	}}
+	connectionsID := offlineProjectID + "/connections"
+	fake.overrides[strings.ToLower(connectionsID)] = suppliedReply{status: http.StatusOK, body: map[string]any{
+		"value": []any{},
+	}}
+
+	_, err := p.Preview(t.Context(), func(string) {})
+	require.ErrorContains(t, err, "cannot recover registry grant ownership")
+	assert.Contains(t, fake.requests, "GET "+connectionsID)
+	assert.Zero(t, fake.base.previews)
+	assert.Zero(t, fake.base.writes)
 }
 
 func TestBYOFallbackRegistryRouting(t *testing.T) {

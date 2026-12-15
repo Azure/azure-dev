@@ -7,7 +7,7 @@ Use this page to find extension development guidance without loading the entire 
 The `azd` extension framework is generally available (GA). See the [Azure Developer CLI extension framework is GA](https://devblogs.microsoft.com/azure-sdk/azd-extension-framework-ga/) announcement for release context. Individual extensions or capabilities might have their own preview status.
 
 - Official Microsoft-authored extensions must be developed in a fork of the [azure/azure-dev](https://github.com/azure/azure-dev) GitHub repo.
-- Our official pipelines ship extension binaries as `azd` releases.
+- Our official pipelines publish each extension as its own release in this repo, separate from `azd` CLI releases.
 
 Start with [Creating an extension](../../../../docs/guides/creating-an-extension.md) for the scaffold, build, and publishing path, or the [end-to-end walkthrough](extension-e2e-walkthrough.md) for a complete worked example.
 

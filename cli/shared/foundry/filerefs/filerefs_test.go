@@ -435,12 +435,17 @@ project: ./src/root
 	raw2Items := requireType[[]any](t, raw2["items"])
 	require.NotEmpty(t, raw2Items)
 	assert.Equal(t, "one", requireType[map[string]any](t, raw2Items[0])["label"])
+	assert.Equal(t, "alpha", requireType[map[any]any](t, raw2["nonStringMap"])[1])
 
 	resolvedDefault, err := doc.Resolve()
 	require.NoError(t, err)
 	assert.Equal(t, "src/entry", resolvedDefault["project"])
 	assert.Equal(t, "./entry.json", resolvedDefault["source"])
 	assert.Equal(t, "./base.json", requireType[map[string]any](t, resolvedDefault["nested"])["source"])
+
+	// Mutating a map[any]any returned by Document.Resolve() must not mutate subsequent Document.Raw() calls.
+	requireType[map[any]any](t, resolvedDefault["nonStringMap"])[1] = "tampered-via-resolve"
+	assert.Equal(t, "alpha", requireType[map[any]any](t, doc.Raw()["nonStringMap"])[1])
 
 	resolvedWithSource, err := doc.Resolve(WithPathKeys("source"))
 	require.NoError(t, err)
@@ -492,6 +497,75 @@ absInstr: "  /abs/prompt.md  "
 	assert.Equal(t, "  https://example.com/guide.md  ", item["instructions"])
 	assert.Equal(t, "   ", item["blankProject"])
 	assert.Equal(t, "  /abs/prompt.md  ", item["absInstr"])
+}
+
+func TestResolve_NestedMapAnyAny(t *testing.T) {
+	dir := t.TempDir()
+	writeTextFixture(t, dir, "agents/base.yaml", `
+name: base
+project: ../src/base
+`)
+	writeTextFixture(t, dir, "agents/mixed-ref.yaml", `
+nested:
+  $ref: ./base.yaml
+  1: numeric-sibling
+`)
+	writeTextFixture(t, dir, "agents/mixed-nonref.yaml", `
+nested:
+  1: alpha
+  2:
+    $ref: ./base.yaml
+  project: ../src/from-mixed
+  child:
+    $ref: ./base.yaml
+`)
+	writeTextFixture(t, dir, "agents/mixed-invalid-child.yaml", `
+nested:
+  1: alpha
+  child:
+    $ref: https://user:supersecret@private.example.com/a.yaml
+`)
+
+	// Pure-string map[any]any containing $ref resolves and overlays sibling keys.
+	callerAny := map[any]any{1: "orig"}
+	var nilAnyMap map[any]any
+	got, err := Resolve(map[string]any{
+		"item": map[any]any{
+			"$ref": "./agents/base.yaml",
+			"name": "overridden",
+		},
+		"keep":   callerAny,
+		"nilAny": nilAnyMap,
+	}, dir)
+	require.NoError(t, err)
+	item := requireType[map[string]any](t, got["item"])
+	assert.Equal(t, "overridden", item["name"])
+	assert.Equal(t, "src/base", item["project"])
+	assert.Nil(t, requireType[map[any]any](t, got["nilAny"]))
+
+	// Mutating the resolved map[any]any must not alias the caller's input map.
+	requireType[map[any]any](t, got["keep"])[1] = "mutated"
+	assert.Equal(t, "orig", callerAny[1])
+
+	// Mixed non-string sibling keys on a $ref object fail explicitly instead of silently skipping $ref.
+	_, err = Resolve(map[string]any{"$ref": "./agents/mixed-ref.yaml"}, dir)
+	requireInvalidFileRef(t, err, "$ref object keys must be strings")
+
+	// Non-$ref map[any]any resolves nested $ref children (under string and non-string keys) and rebases path keys.
+	mixedGot, err := Resolve(map[string]any{"$ref": "./agents/mixed-nonref.yaml"}, dir)
+	require.NoError(t, err)
+	nested := requireType[map[any]any](t, mixedGot["nested"])
+	assert.Equal(t, "alpha", nested[1])
+	assert.Equal(t, "src/from-mixed", nested["project"])
+	assert.Equal(t, "base", requireType[map[string]any](t, nested["child"])["name"])
+	assert.Equal(t, "src/base", requireType[map[string]any](t, nested["child"])["project"])
+	assert.Equal(t, "base", requireType[map[string]any](t, nested[2])["name"])
+
+	// Invalid/remote $ref nested inside a map[any]any is validated and credentials are redacted.
+	_, err = Resolve(map[string]any{"$ref": "./agents/mixed-invalid-child.yaml"}, dir)
+	requireInvalidFileRef(t, err, "remote includes are not supported")
+	assert.NotContains(t, err.Error(), "supersecret")
+	assert.NotContains(t, err.Error(), "private.example.com")
 }
 
 func TestReadFile_PreservesRawBytesAndUTF8BOM(t *testing.T) {

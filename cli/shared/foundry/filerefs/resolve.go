@@ -248,6 +248,59 @@ func (res *resolver) resolveValue(
 			out[key] = resolvedChild
 		}
 		return out, nil
+	case map[any]any:
+		if typed == nil {
+			return map[any]any(nil), nil
+		}
+		if err := checkContainerDepth(containerDepth); err != nil {
+			return nil, err
+		}
+
+		if _, isRef := typed[refKey]; isRef {
+			strMap := make(map[string]any, len(typed))
+			for key, child := range typed {
+				strKey, ok := key.(string)
+				if !ok {
+					return nil, ferrors.InvalidFileRefValidation(
+						fmt.Sprintf("%s object keys must be strings, got %T", refKey, key),
+						fmt.Sprintf("Use string keys for all fields in an object containing %s.", refKey),
+					)
+				}
+				strMap[strKey] = child
+			}
+			return res.resolveRef(strMap, baseRelDir, chain, refDepth, containerDepth)
+		}
+
+		out := make(map[any]any, len(typed))
+		for key, child := range typed {
+			var (
+				resolvedChild any
+				childErr      error
+			)
+			if strKey, ok := key.(string); ok {
+				resolvedChild, childErr = res.resolveMapEntry(
+					strKey,
+					child,
+					baseRelDir,
+					chain,
+					refDepth,
+					containerDepth+1,
+				)
+			} else {
+				resolvedChild, childErr = res.resolveValue(
+					child,
+					baseRelDir,
+					chain,
+					refDepth,
+					containerDepth+1,
+				)
+			}
+			if childErr != nil {
+				return nil, childErr
+			}
+			out[key] = resolvedChild
+		}
+		return out, nil
 	case []any:
 		if typed == nil {
 			return []any(nil), nil

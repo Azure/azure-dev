@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	defaultMaxYAMLNodes = 100_000
-	defaultMaxYAMLDepth = 128
+	defaultMaxYAMLNodes       = 100_000
+	defaultMaxYAMLDepth       = 128
+	defaultMaxYAMLMappingKeys = 1_024
 )
 
 var (
@@ -126,8 +127,9 @@ func decodeSingleObject(
 	return out, nil
 }
 
-// validateYAMLNode bounds nesting depth, expanded node count (including aliases), cyclic YAML
-// aliases, and duplicate scalar mapping keys in linear time before yaml/v3 decodes into Go maps.
+// validateYAMLNode bounds nesting depth, per-mapping key count (preventing quadratic duplicate-key
+// scans in yaml/v3), expanded node count (including aliases), cyclic YAML aliases, and duplicate
+// scalar mapping keys in linear time before yaml/v3 decodes into Go maps.
 func validateYAMLNode(
 	node *yaml.Node,
 	depth int,
@@ -193,7 +195,19 @@ func validateYAMLNode(
 				"Fix the file so it parses as a YAML or JSON object.",
 			)
 		}
-		seen := make(map[yamlScalarKey]struct{}, len(node.Content)/2)
+		keyCount := len(node.Content) / 2
+		if keyCount > defaultMaxYAMLMappingKeys {
+			return ferrors.InvalidFileRefValidation(
+				fmt.Sprintf(
+					"%s %q exceeds maximum mapping key count of %d",
+					fileLabel,
+					displayPath,
+					defaultMaxYAMLMappingKeys,
+				),
+				"Reduce the number of keys in a single YAML or JSON object.",
+			)
+		}
+		seen := make(map[yamlScalarKey]struct{}, keyCount)
 		for i := 0; i < len(node.Content); i += 2 {
 			keyNode := node.Content[i]
 			valNode := node.Content[i+1]

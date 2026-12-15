@@ -530,6 +530,11 @@ func TestCycles_DirectSymlinkAliasAndDocumentSelfCycle(t *testing.T) {
 	_, err = root.Resolve(map[string]any{"items": cyclicSlice})
 	requireInvalidFileRef(t, err, "nesting exceeds maximum depth")
 
+	cyclicAnyMap := map[any]any{1: "cycle"}
+	cyclicAnyMap["self"] = cyclicAnyMap
+	_, err = root.Resolve(map[string]any{"any": cyclicAnyMap})
+	requireInvalidFileRef(t, err, "nesting exceeds maximum depth")
+
 	// Symlink alias cycle must be caught by os.SameFile identity even via a different path.
 	writeTextFixture(t, dir, "alias-origin.yaml", "name: origin\nnext:\n  $ref: ./alias-link.yaml\n")
 	createSymlinkOrSkip(t, "alias-origin.yaml", filepath.Join(dir, "alias-link.yaml"))
@@ -616,6 +621,48 @@ func TestBudgets_MaxDepthDiamondFanoutFileSizeAndAggregateBytes(t *testing.T) {
 
 		_, err = root.Resolve(map[string]any{"$ref": "./bomb.yaml"})
 		requireInvalidFileRef(t, err, "complexity budget")
+	})
+
+	t.Run("mapping key count cap prevents quadratic yaml/v3 decode", func(t *testing.T) {
+		dir := t.TempDir()
+
+		buildMappingYAML := func(prefix string, count int) string {
+			var sb strings.Builder
+			for i := range count {
+				fmt.Fprintf(&sb, "%ssecret_key_%04d: %d\n", prefix, i, i)
+			}
+			return sb.String()
+		}
+
+		// Exact cap (defaultMaxYAMLMappingKeys) succeeds via both LoadDocument and Resolve.
+		writeTextFixture(t, dir, "at-cap.yaml", buildMappingYAML("", defaultMaxYAMLMappingKeys))
+		// One key over cap fails closed at both root and nested mapping levels without leaking key names.
+		writeTextFixture(t, dir, "over-cap.yaml", buildMappingYAML("", defaultMaxYAMLMappingKeys+1))
+		writeTextFixture(t, dir, "nested-over-cap.yaml", "nested:\n"+buildMappingYAML("  ", defaultMaxYAMLMappingKeys+1))
+
+		root, openErr := Open(dir)
+		require.NoError(t, openErr)
+		defer root.Close()
+
+		doc, err := root.LoadDocument("at-cap.yaml")
+		require.NoError(t, err)
+		assert.Len(t, doc.Raw(), defaultMaxYAMLMappingKeys)
+
+		got, err := root.Resolve(map[string]any{"$ref": "./at-cap.yaml"})
+		require.NoError(t, err)
+		assert.Len(t, got, defaultMaxYAMLMappingKeys)
+
+		for _, file := range []string{"over-cap.yaml", "nested-over-cap.yaml"} {
+			_, err = root.LoadDocument(file)
+			requireInvalidFileRef(t, err, "exceeds maximum mapping key count")
+			assert.NotContains(t, err.Error(), dir)
+			assert.NotContains(t, err.Error(), "secret_key_")
+
+			_, err = root.Resolve(map[string]any{"$ref": "./" + file})
+			requireInvalidFileRef(t, err, "exceeds maximum mapping key count")
+			assert.NotContains(t, err.Error(), dir)
+			assert.NotContains(t, err.Error(), "secret_key_")
+		}
 	})
 
 	t.Run("cyclic YAML aliases fail immediately without echoing anchor names while DAG reuse succeeds", func(t *testing.T) {

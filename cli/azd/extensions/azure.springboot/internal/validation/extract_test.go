@@ -1,0 +1,194 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package validation
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/stretchr/testify/require"
+)
+
+func TestExtractTargetResources_NormalizationDedupAndSorting(t *testing.T) {
+	resources := []azdext.PredictedResource{
+		{
+			Type:     "Microsoft.Storage/storageAccounts",
+			Name:     "ignored-storage",
+			Location: "westus2",
+		},
+		{
+			Type:     "microsoft.containerregistry/registries",
+			Name:     "cr-z",
+			Location: "",
+			SKU:      json.RawMessage(`{"name":"Basic"}`),
+		},
+		{
+			Type:     "MICROSOFT.DBFORPOSTGRESQL/FLEXIBLESERVERS",
+			Name:     "pg-b",
+			Location: "East US 2",
+			SKU:      json.RawMessage(`{"name":"Standard_B1ms","tier":"Burstable"}`),
+			Properties: json.RawMessage(`{
+				"version": 16,
+				"highAvailability": {"mode": "ZoneRedundant"}
+			}`),
+		},
+		// Exact duplicate with different casing on type should be deduplicated.
+		{
+			Type:     "Microsoft.DBforPostgreSQL/flexibleServers",
+			Name:     "pg-b",
+			Location: "East US 2",
+			SKU:      json.RawMessage(`{"name":"Standard_B1ms","tier":"Burstable"}`),
+			Properties: json.RawMessage(`{
+				"version": "16",
+				"highAvailability": {"mode": "ZoneRedundant"}
+			}`),
+		},
+		{
+			Type:     "microsoft.app/managedenvironments",
+			Name:     "cae-a",
+			Location: "westus2",
+		},
+		{
+			Type:     "Microsoft.DBforPostgreSQL/flexibleServers",
+			Name:     "pg-a",
+			Location: "westus2",
+			SKU:      json.RawMessage(`{"name":"Standard_D2s_v3","tier":"GeneralPurpose"}`),
+			Properties: json.RawMessage(`{
+				"version": "16",
+				"highAvailability": {"mode": "Disabled"}
+			}`),
+		},
+	}
+
+	got := ExtractTargetResources(resources, "westus2")
+	require.Len(t, got, 4)
+
+	// Sorted deterministically by (ResourceType, normalized Location, Name).
+	require.Equal(t, ResourceTypeManagedEnvironment, got[0].ResourceType)
+	require.Equal(t, "cae-a", got[0].Name)
+	require.Equal(t, "westus2", got[0].Location)
+	require.True(t, got[0].LocationExplicit)
+
+	require.Equal(t, ResourceTypeContainerRegistry, got[1].ResourceType)
+	require.Equal(t, "cr-z", got[1].Name)
+	require.Equal(t, "westus2", got[1].Location)
+	require.False(t, got[1].LocationExplicit)
+	require.Equal(t, "Basic", got[1].SKUName)
+
+	require.Equal(t, ResourceTypePostgresFlexibleServer, got[2].ResourceType)
+	require.Equal(t, "pg-b", got[2].Name)
+	require.Equal(t, "East US 2", got[2].Location)
+	require.True(t, got[2].LocationExplicit)
+	require.Equal(t, "Standard_B1ms", got[2].SKUName)
+	require.Equal(t, "Burstable", got[2].SKUTier)
+	require.Equal(t, "16", got[2].PostgresVersion)
+	require.Equal(t, "ZoneRedundant", got[2].PostgresHAMode)
+
+	require.Equal(t, ResourceTypePostgresFlexibleServer, got[3].ResourceType)
+	require.Equal(t, "pg-a", got[3].Name)
+	require.Equal(t, "westus2", got[3].Location)
+}
+
+func TestExtractTargetResources_DynamicARMExpressions(t *testing.T) {
+	resources := []azdext.PredictedResource{
+		{
+			Type:     ResourceTypePostgresFlexibleServer,
+			Name:     "pg-dynamic",
+			Location: "[parameters('pgLocation')]",
+			SKU:      json.RawMessage(`{"name":"[parameters('skuName')]","tier":"[parameters('skuTier')]"}`),
+			Properties: json.RawMessage(`{
+				"version": "[parameters('pgVersion')]",
+				"highAvailability": {"mode": "[parameters('haMode')]"}
+			}`),
+		},
+		{
+			Type:     ResourceTypeContainerRegistry,
+			Name:     "cr-dynamic-sku",
+			Location: "",
+			SKU:      json.RawMessage(`"[parameters('acrSku')]"`),
+		},
+	}
+
+	got := ExtractTargetResources(resources, "")
+	require.Len(t, got, 2)
+
+	require.Equal(t, ResourceTypeContainerRegistry, got[0].ResourceType)
+	require.True(t, got[0].LocationDynamic)
+	require.True(t, got[0].SKUNameDynamic)
+
+	require.Equal(t, ResourceTypePostgresFlexibleServer, got[1].ResourceType)
+	require.True(t, got[1].LocationDynamic)
+	require.True(t, got[1].SKUNameDynamic)
+	require.True(t, got[1].SKUTierDynamic)
+	require.True(t, got[1].PostgresVersionDynamic)
+	require.True(t, got[1].PostgresHAModeDynamic)
+}
+
+func TestIsARMExpression(t *testing.T) {
+	require.True(t, isARMExpression("[parameters('location')]"))
+	require.True(t, isARMExpression(" [resourceGroup().location] "))
+	require.False(t, isARMExpression("westus2"))
+	require.False(t, isARMExpression("[[escaped]]"))
+	require.False(t, isARMExpression(""))
+}
+
+func TestExtractResourcesFromARMTemplate_ShortCircuitedNestedDeployment(t *testing.T) {
+	armTemplate := []byte(`{
+		"parameters": {
+			"location": {"type": "string"},
+			"databaseSize": {"type": "string", "defaultValue": "small"}
+		},
+		"resources": [
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "database",
+				"properties": {
+					"parameters": {
+						"location": {"value": "[parameters('location')]"},
+						"size": {"value": "[parameters('databaseSize')]"}
+					},
+					"template": {
+						"parameters": {
+							"location": {"type": "string"},
+							"size": {"type": "string"}
+						},
+						"variables": {
+							"skuName": "[if(equals(parameters('size'), 'small'), 'Standard_B1ms', 'Standard_B2s')]"
+						},
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "[format('pg-{0}', uniqueString(resourceGroup().id))]",
+								"location": "[parameters('location')]",
+								"sku": {"name": "[variables('skuName')]", "tier": "Burstable"},
+								"properties": {
+									"version": "16",
+									"highAvailability": {"mode": "Disabled"}
+								}
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+	armParams := []byte(`{
+		"parameters": {
+			"location": {"value": "eastus2"},
+			"databaseSize": {"value": "larger"}
+		}
+	}`)
+
+	targets := extractResourcesFromARMTemplate(armTemplate, armParams, "westus2")
+	require.Len(t, targets, 1)
+	require.Equal(t, ResourceTypePostgresFlexibleServer, targets[0].ResourceType)
+	require.Equal(t, "eastus2", targets[0].Location)
+	require.False(t, targets[0].LocationDynamic)
+	require.Equal(t, "Standard_B2s", targets[0].SKUName)
+	require.False(t, targets[0].SKUNameDynamic)
+	require.Equal(t, "Burstable", targets[0].SKUTier)
+	require.Equal(t, "16", targets[0].PostgresVersion)
+	require.Equal(t, "Disabled", targets[0].PostgresHAMode)
+}

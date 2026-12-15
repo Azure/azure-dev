@@ -64,6 +64,17 @@ Valid configured `DATABASE_ADMIN_OBJECT_ID` and `DATABASE_ADMIN_NAME` values byp
 
 Provide `DATABASE_ADMIN_NAME` (and optionally `DATABASE_ADMIN_OBJECT_ID` to select another User; omitted IDs default to the signed-in User) alongside normal `azd` subscription/location inputs before running `azd up --no-prompt` or `azd provision --no-prompt`. An `azd` User login is required on the Entra PostgreSQL path (service principals are not supported).
 
+## Pre-Provision SKU & Location Validation
+
+Before ARM deployment starts (`azd up` / `azd provision`), `azure.springboot` runs a local `arm-provision` validation check (`springboot_resource_compatibility`) for projects containing at least one `host: springbootapp` service. Non-Spring projects are skipped with zero Azure calls.
+
+It inspects predicted `Microsoft.DBforPostgreSQL/flexibleServers`, `Microsoft.App/managedEnvironments`, and `Microsoft.ContainerRegistry/registries` resources against your selected subscription and target region(s):
+
+- **Error (blocks provisioning before ARM deployment):** Confirmed unsupported Azure region for PG/ACA/ACR, restricted/disabled PostgreSQL Flexible Server region, unsupported PostgreSQL tier/version/SKU/HA mode (with compatible same-region SKU suggestions when available), or invalid ACR SKU (`Basic`, `Standard`, or `Premium`).
+- **Warning (does not block provisioning):** Incomplete capability lookups (for example, network/auth/timeout errors), missing `AZURE_SUBSCRIPTION_ID`, or dynamic unresolved ARM template expressions (`[...]`).
+
+To disable local provision validation checks in `azd`, run `azd config set validation.provision off` (re-enable with `azd config unset validation.provision`).
+
 ## Operational Notes
 
 - **Local `postprovision` SQL setup**: Privileged `pgaadauth` role creation and least-privilege `public`-schema grants run locally during `postprovision` over hostname-verified TLS. Your network must permit outbound **TCP 5432** to Azure PostgreSQL.

@@ -6,12 +6,17 @@ package recording
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
@@ -97,4 +102,56 @@ func TestBlobClientGetProperties(t *testing.T) {
 	assert.Equal(t, int64(len(msg)), *props.ContentLength)
 
 	server.Close()
+}
+
+type echoConnHandler struct{}
+
+func (echoConnHandler) ServeConn(w io.Writer, req *http.Request) {
+	body, _ := io.ReadAll(req.Body)
+	body = append([]byte(req.Method+" "), body...)
+	resp := &http.Response{
+		StatusCode:    http.StatusOK,
+		ProtoMajor:    1,
+		ProtoMinor:    1,
+		Header:        http.Header{},
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+	}
+	_ = resp.Write(w)
+}
+
+// Test_connectHandler_DirectHTTPKeepAlive verifies that plain HTTP requests reusing a
+// keep-alive proxy connection are served instead of waiting for a response.
+func Test_connectHandler_DirectHTTPKeepAlive(t *testing.T) {
+	var connections atomic.Int32
+	handler := &connectHandler{
+		Log:         slog.New(slog.DiscardHandler),
+		HttpHandler: echoConnHandler{},
+	}
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connections.Add(1)
+		handler.ServeHTTP(w, r)
+	}))
+	defer proxy.Close()
+
+	proxyUrl, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+	transport := &http.Transport{
+		Proxy:           http.ProxyURL(proxyUrl),
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test proxy certificate
+		MaxConnsPerHost: 1,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+
+	for _, body := range []string{"first", "second"} {
+		resp, err := client.Post("http://127.0.0.1:1/token", "text/plain", strings.NewReader(body))
+		require.NoError(t, err)
+		got, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, "POST "+body, string(got))
+	}
+
+	require.Equal(t, int32(1), connections.Load())
 }

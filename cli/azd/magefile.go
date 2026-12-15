@@ -640,24 +640,24 @@ func findContainerRuntime(lookPath func(string) (string, error)) (string, error)
 
 // UpdateGoVersion updates the pinned Go toolchain version across the repository
 // so that every cli/azd go.mod (core, extensions, and testdata samples), the
-// ADO setup-go pipeline template, Dockerfiles, and the devcontainer Go feature
-// stay in sync. cli/azd/go.mod is the source of truth enforced by the
+// Go extension scaffold template, the ADO setup-go pipeline template, Dockerfiles,
+// and the devcontainer Go feature stay in sync. cli/azd/go.mod is the source of truth enforced by the
 // validate-go-version workflow.
 //
 // This is the single source of truth for the version-sync logic.
 //
-// Usage: mage updateGoVersion 1.26.4
+// Usage: mage updateGoVersion 1.27.5
 func UpdateGoVersion(version string) error {
 	version = strings.TrimSpace(version)
 	if version == "" {
-		return errors.New("a Go version is required, e.g. 'mage updateGoVersion 1.26.4'")
+		return errors.New("a Go version is required, e.g. 'mage updateGoVersion 1.27.5'")
 	}
 
 	// Require a bare X.Y.Z version to avoid corrupting go.mod, Dockerfiles, and
 	// templates with typos like "1.26" or "go1.26.4".
 	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(version) {
 		return fmt.Errorf(
-			"invalid Go version %q: expected a X.Y.Z version such as 1.26.4 (no 'go' prefix)", version)
+			"invalid Go version %q: expected a X.Y.Z version such as 1.27.5 (no 'go' prefix)", version)
 	}
 
 	repoRoot, err := findRepoRoot()
@@ -722,6 +722,13 @@ func UpdateGoVersion(version string) error {
 	})
 	if walkErr != nil {
 		return walkErr
+	}
+
+	// Update the go.mod template that `azd x init` uses to scaffold Go extensions.
+	scaffoldGoMod := filepath.Join(azdDir, "extensions", "microsoft.azd.extensions", "internal", "resources",
+		"languages", "go", "go.mod.tmpl")
+	if err := replaceInFile(scaffoldGoMod, goDirective, "go "+version); err != nil {
+		return err
 	}
 
 	// Update the ADO pipeline template that pins the Go toolchain version.

@@ -45,7 +45,7 @@ helper. The matching `AZD_PROJECT_PREVIEW_EXTENSION_TEST_BINARY` and
 `AZD_PROJECT_PREVIEW_EXTENSION_PROCESS` select the project helper, while
 `AZD_PROJECT_PREVIEW_TEST_RESULT` carries its forwarded result between tests.
 These are test-only inputs, set by the runner/fixture, not product settings.
-The runner uses `GOWORK=off` and the repository-pinned Go 1.27.5 toolchain, restores
+The runner uses `GOWORK=off` and the Go toolchain from the extension's `go.mod`, restores
 the caller's environment, and removes its temporary binaries, result, and overlay.
 Cleanup retries transient Windows file locks after the synchronous commands and
 fixture children have exited. It deletes only known artifacts and an empty

@@ -7,6 +7,7 @@ on:
       - "**/Dockerfile"
       - ".devcontainer/devcontainer.json"
       - "eng/pipelines/templates/steps/setup-go.yml"
+      - "cli/azd/extensions/microsoft.azd.extensions/internal/resources/languages/go/go.mod.tmpl"
       - ".github/workflows/validate-go-version.yml"
     branches: [main]
 
@@ -39,6 +40,18 @@ jobs:
               echo "  OK: $f ($VERSION)"
             fi
           done < <(find cli/azd -name 'go.mod')
+
+          # Check the go.mod template used to scaffold Go extensions
+          echo ""
+          echo "Checking Go extension scaffold template..."
+          SCAFFOLD="cli/azd/extensions/microsoft.azd.extensions/internal/resources/languages/go/go.mod.tmpl"
+          SCAFFOLD_VERSION=$(grep -m1 '^go ' "$SCAFFOLD" | awk '{print $2}')
+          if [ "$SCAFFOLD_VERSION" != "$EXPECTED" ]; then
+            echo "::error file=$SCAFFOLD::Go version mismatch: found '$SCAFFOLD_VERSION', expected '$EXPECTED'"
+            ERRORS=$((ERRORS + 1))
+          else
+            echo "  OK: $SCAFFOLD ($SCAFFOLD_VERSION)"
+          fi
 
           # Check ADO pipeline template
           echo ""

@@ -63,12 +63,17 @@ type snapshotParameterInfo struct {
 
 func snapshotParameterIndex(schema *snapshotTemplateSchema) (map[string]snapshotParameterInfo, error) {
 	entries := make(map[string]snapshotParameterInfo, len(schema.Parameters))
+	classifier := snapshotSchemaClassifier{
+		definitions: schema.Definitions,
+		active:      make(map[string]bool),
+		nonsecure:   make(map[string]bool),
+	}
 	for name, param := range schema.Parameters {
 		key := strings.ToLower(name)
 		if _, exists := entries[key]; exists {
 			return nil, errUnsafeSnapshotParameters
 		}
-		sensitive := snapshotMayBeSecure(param, schema.Definitions, make(map[string]bool))
+		sensitive := classifier.mayBeSecure(param)
 		entries[key] = snapshotParameterInfo{name, sensitive, param}
 	}
 	return entries, nil
@@ -314,9 +319,13 @@ func snapshotEmptyContainer(decoder *json.Decoder, schema *snapshotParameterSche
 	}
 }
 
-func snapshotMayBeSecure(
-	schema *snapshotParameterSchema, definitions map[string]*snapshotParameterSchema, active map[string]bool,
-) bool {
+type snapshotSchemaClassifier struct {
+	definitions map[string]*snapshotParameterSchema
+	active      map[string]bool
+	nonsecure   map[string]bool
+}
+
+func (c *snapshotSchemaClassifier) mayBeSecure(schema *snapshotParameterSchema) bool {
 	if schema == nil || schema.Secure {
 		return true
 	}
@@ -336,33 +345,37 @@ func snapshotMayBeSecure(
 			return true
 		}
 		name = strings.NewReplacer("~1", "/", "~0", "~").Replace(name)
-		if active[name] {
+		if c.active[name] {
 			return true
 		}
-		active[name] = true
-		secure := snapshotMayBeSecure(definitions[name], definitions, active)
-		delete(active, name)
-		if secure {
-			return true
+		if !c.nonsecure[name] {
+			c.active[name] = true
+			secure := c.mayBeSecure(c.definitions[name])
+			delete(c.active, name)
+			if secure {
+				return true
+			}
+			// Cache only fully checked definitions, not the schema that references them.
+			c.nonsecure[name] = true
 		}
 	}
 	for _, members := range []map[string]*snapshotParameterSchema{schema.Properties, schema.PatternProperties} {
 		for _, member := range members {
-			if snapshotMayBeSecure(member, definitions, active) {
+			if c.mayBeSecure(member) {
 				return true
 			}
 		}
 	}
 	if schema.Discriminator != nil {
 		for _, variant := range schema.Discriminator.Mapping {
-			if snapshotMayBeSecure(variant, definitions, active) {
+			if c.mayBeSecure(variant) {
 				return true
 			}
 		}
 	}
 	for _, variants := range [][]*snapshotParameterSchema{schema.PrefixItems, schema.AllOf, schema.AnyOf, schema.OneOf} {
 		for _, variant := range variants {
-			if snapshotMayBeSecure(variant, definitions, active) {
+			if c.mayBeSecure(variant) {
 				return true
 			}
 		}
@@ -378,14 +391,14 @@ func snapshotMayBeSecure(
 				return true
 			}
 			for _, item := range items {
-				if snapshotMayBeSecure(item, definitions, active) {
+				if c.mayBeSecure(item) {
 					return true
 				}
 			}
 			continue
 		}
 		var member snapshotParameterSchema
-		if json.Unmarshal(raw, &member) != nil || snapshotMayBeSecure(&member, definitions, active) {
+		if json.Unmarshal(raw, &member) != nil || c.mayBeSecure(&member) {
 			return true
 		}
 	}

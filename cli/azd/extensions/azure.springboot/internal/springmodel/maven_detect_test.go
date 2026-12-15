@@ -4,8 +4,10 @@
 package springmodel
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -445,6 +447,21 @@ spring:
 	require.True(t, codes["ambiguous_service_reference"])
 	require.True(t, codes["multiple_entry_points"])
 	require.True(t, codes["partial_spring_config"])
+}
+
+func TestScanJavaEntryPointsPropagatesContextCancellation(t *testing.T) {
+	root := writeRepoFiles(t, map[string]string{
+		"src/main/java/com/example/App.java": "package com.example;\n@SpringBootApplication\npublic class App {}\n",
+	})
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var diagnostics []DetectionDiagnostic
+	_, _, err = scanJavaEntryPoints(ctx, resolvedRoot, resolvedRoot, ".", &diagnostics)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestDetectMavenProjectStartClassDisambiguatesMultipleEntryPoints(t *testing.T) {

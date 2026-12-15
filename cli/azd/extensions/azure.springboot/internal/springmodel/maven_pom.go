@@ -175,10 +175,10 @@ type effectiveMavenModule struct {
 	javaVersion       *DetectedJavaVersion
 	springBootVersion *DetectedSpringBootVersion
 
-	hasSpringBootPlugin bool
-	springBootPluginSkp bool
-	mainClass           string
-	mainClassProvenance Provenance
+	hasSpringBootPlugin     bool
+	springBootPluginSkipped bool
+	mainClass               string
+	mainClassProvenance     Provenance
 }
 
 type sourcedExternalParent struct {
@@ -783,11 +783,11 @@ func (e *effectiveMavenModule) inspectSpringBootPlugin(interpolate func(string, 
 
 	if hasActive {
 		e.hasSpringBootPlugin = true
-		e.springBootPluginSkp = isSpringBootPluginSkipped(active.plugin, interpolate, active.sourceFile)
-		if !e.springBootPluginSkp && hasManaged {
+		e.springBootPluginSkipped = isSpringBootPluginSkipped(active.plugin, interpolate, active.sourceFile)
+		if !e.springBootPluginSkipped && hasManaged {
 			if isSpringBootPluginSkipped(managed.plugin, interpolate, managed.sourceFile) &&
 				!isSpringBootPluginExplicitlyEnabled(active.plugin, interpolate, active.sourceFile) {
-				e.springBootPluginSkp = true
+				e.springBootPluginSkipped = true
 			}
 		}
 		if mc := interpolate(active.plugin.Configuration.MainClass, active.sourceFile); mc != "" &&
@@ -956,17 +956,22 @@ func (e *effectiveMavenModule) resolveSpringBootVersion(
 		}
 	}
 
-	// 3. spring-boot-maven-plugin version
-	bootPluginKey := pluginKey("org.springframework.boot", "spring-boot-maven-plugin")
+	// 3. spring-boot-maven-plugin version (with or without explicit groupId)
+	bootPluginKeys := []string{
+		pluginKey("org.springframework.boot", "spring-boot-maven-plugin"),
+		pluginKey("", "spring-boot-maven-plugin"),
+	}
 	for _, pluginMap := range []map[string]sourcedPlugin{e.activePlugins, e.managedPlugins} {
-		if sp, ok := pluginMap[bootPluginKey]; ok {
-			raw := interpolate(sp.plugin.Version, sp.sourceFile)
-			if parsed, ok := parseSpringBootVersion(raw, Provenance{
-				SourceFile: sp.sourceFile,
-				Kind:       ProvenancePOMPlugin,
-				Detail:     "org.springframework.boot:spring-boot-maven-plugin",
-			}); ok {
-				return parsed
+		for _, pk := range bootPluginKeys {
+			if sp, ok := pluginMap[pk]; ok {
+				raw := interpolate(sp.plugin.Version, sp.sourceFile)
+				if parsed, ok := parseSpringBootVersion(raw, Provenance{
+					SourceFile: sp.sourceFile,
+					Kind:       ProvenancePOMPlugin,
+					Detail:     "org.springframework.boot:spring-boot-maven-plugin",
+				}); ok {
+					return parsed
+				}
 			}
 		}
 	}
@@ -1108,10 +1113,15 @@ func interpolateMavenRecursive(
 			out.WriteString(value[i+start:])
 			break
 		}
-		key := strings.TrimSpace(value[tokenStart : tokenStart+end])
+		rawToken := value[tokenStart : tokenStart+end]
+		key := strings.TrimSpace(rawToken)
 		i = tokenStart + end + 1
 
-		if key == "" || stack[key] {
+		if key == "" {
+			out.WriteString("${" + rawToken + "}")
+			continue
+		}
+		if stack[key] {
 			*unresolved = append(*unresolved, key)
 			out.WriteString("${" + key + "}")
 			continue

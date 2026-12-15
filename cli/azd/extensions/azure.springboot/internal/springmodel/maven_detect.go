@@ -83,9 +83,12 @@ func DetectMavenProject(ctx context.Context, rootDir string) (*MavenDetectionRes
 			return nil, err
 		}
 		eff := reactor.buildEffectiveModule(pom)
-		entryPoints, hasMainJava := scanJavaEntryPoints(
+		entryPoints, hasMainJava, err := scanJavaEntryPoints(
 			ctx, resolvedRoot, eff.moduleDir, eff.modulePath, &reactor.diagnostics,
 		)
+		if err != nil {
+			return nil, err
+		}
 		hasTestJava := dirHasJavaFiles(resolvedRoot, filepath.Join(eff.moduleDir, "src", "test", "java"))
 		hasSpring := moduleHasSpringBootSignal(eff, entryPoints)
 		if hasSpring {
@@ -219,7 +222,7 @@ func classifySkippedModule(
 	}
 
 	// Explicitly skipped spring-boot-maven-plugin means a library or build-only module.
-	if eff.hasSpringBootPlugin && eff.springBootPluginSkp {
+	if eff.hasSpringBootPlugin && eff.springBootPluginSkipped {
 		if !hasMainJava && hasTestJava {
 			return SkipReasonTestOnly, "test-only module with skipped repackage"
 		}
@@ -235,7 +238,7 @@ func classifySkippedModule(
 	if len(entryPoints) > 0 {
 		return "", ""
 	}
-	if eff.hasSpringBootPlugin && !eff.springBootPluginSkp && (hasBootDep || eff.mainClass != "") {
+	if eff.hasSpringBootPlugin && !eff.springBootPluginSkipped && (hasBootDep || eff.mainClass != "") {
 		return "", ""
 	}
 
@@ -920,18 +923,21 @@ func scanJavaEntryPoints(
 	moduleDir string,
 	modulePath string,
 	diagnostics *[]DetectionDiagnostic,
-) ([]EntryPoint, bool) {
+) ([]EntryPoint, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	srcDir := filepath.Join(moduleDir, "src", "main", "java")
 	info, err := os.Stat(srcDir)
 	if err != nil || !info.IsDir() {
-		return nil, false
+		return nil, false, nil
 	}
 
 	var entryPoints []EntryPoint
 	hasJava := false
 	scanned := 0
 
-	_ = filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+	walkErr := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
@@ -1000,6 +1006,9 @@ func scanJavaEntryPoints(
 		})
 		return nil
 	})
+	if walkErr != nil {
+		return nil, false, walkErr
+	}
 
 	slices.SortFunc(entryPoints, func(a, b EntryPoint) int {
 		if c := cmp.Compare(a.ClassName, b.ClassName); c != 0 {
@@ -1007,7 +1016,7 @@ func scanJavaEntryPoints(
 		}
 		return cmp.Compare(a.Provenance.SourceFile, b.Provenance.SourceFile)
 	})
-	return entryPoints, hasJava
+	return entryPoints, hasJava, nil
 }
 
 func dirHasJavaFiles(resolvedRoot, dir string) bool {

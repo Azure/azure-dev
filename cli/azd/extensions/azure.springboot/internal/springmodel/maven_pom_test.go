@@ -170,6 +170,21 @@ func TestMavenSpringBootVersionPrecedenceAndMajors(t *testing.T) {
 			wantMajor: 5, wantMinor: 1, wantPatch: 2, wantRaw: "5.1.2-SNAPSHOT", wantProvKind: ProvenancePOMPlugin,
 		},
 		{
+			name: "boot 3.x from plugin without groupId",
+			pomXML: `<project>
+				<artifactId>app</artifactId>
+				<build>
+					<plugins>
+						<plugin>
+							<artifactId>spring-boot-maven-plugin</artifactId>
+							<version>3.4.5</version>
+						</plugin>
+					</plugins>
+				</build>
+			</project>`,
+			wantMajor: 3, wantMinor: 4, wantPatch: 5, wantRaw: "3.4.5", wantProvKind: ProvenancePOMPlugin,
+		},
+		{
 			name: "boot 3.x from starter dependency",
 			pomXML: `<project>
 				<artifactId>app</artifactId>
@@ -310,6 +325,11 @@ func TestMavenPropertyInterpolationCycleAndUnresolvedDiagnostics(t *testing.T) {
 					<artifactId>missing-prop-dep</artifactId>
 					<version>${undefined.ver}</version>
 				</dependency>
+				<dependency>
+					<groupId>com.example</groupId>
+					<artifactId>empty-placeholder-dep</artifactId>
+					<version>${}-${   }</version>
+				</dependency>
 			</dependencies>
 		</project>`,
 	})
@@ -334,6 +354,7 @@ func TestMavenPropertyInterpolationCycleAndUnresolvedDiagnostics(t *testing.T) {
 	var unresolvedCodes int
 	for _, diag := range reactor.diagnostics {
 		if diag.Code == "unresolved_pom_property" {
+			require.NotContains(t, diag.Message, "${}", "empty placeholder must not emit unresolved property diagnostic")
 			unresolvedCodes++
 		}
 	}
@@ -441,11 +462,11 @@ func TestMavenPluginManagementVsActivePluginAndSkip(t *testing.T) {
 	require.NoError(t, err)
 	effSkip := reactor.buildEffectiveModule(skipPOM)
 	require.True(t, effSkip.hasSpringBootPlugin)
-	require.True(t, effSkip.springBootPluginSkp)
+	require.True(t, effSkip.springBootPluginSkipped)
 
 	phaseNonePOM, err := reactor.loadPOM(filepath.Join(resolvedRoot, "repackage-none", "pom.xml"))
 	require.NoError(t, err)
 	effPhaseNone := reactor.buildEffectiveModule(phaseNonePOM)
 	require.True(t, effPhaseNone.hasSpringBootPlugin)
-	require.True(t, effPhaseNone.springBootPluginSkp)
+	require.True(t, effPhaseNone.springBootPluginSkipped)
 }

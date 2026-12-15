@@ -4,14 +4,18 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/azure/azure-dev/cli/azd/internal"
 	cmdinternal "github.com/azure/azure-dev/cli/azd/internal/cmd"
+	"github.com/azure/azure-dev/cli/azd/internal/grpcserver"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
@@ -82,13 +86,29 @@ func TestExtensionAction_Run_ExitCode(t *testing.T) {
 			mockCtx := mocks.NewMockContext(t.Context())
 			extension := &extensions.Extension{Id: "test-ext", Path: extensionPath, Version: "1.0.0"}
 			manager := newExtensionActionTestManager(t, mockCtx, extension)
-			installed, err := manager.GetInstalled(extensions.FilterOptions{Id: extension.Id})
-			require.NoError(t, err)
 			mockCtx.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
 				return args.Cmd == filepath.Join(configDir, extensionPath)
-			}).RespondFn(func(exec.RunArgs) (exec.RunResult, error) {
+			}).RespondContextFn(func(ctx context.Context, args exec.RunArgs) (exec.RunResult, error) {
 				if tt.reportedErr != nil {
-					installed.SetReportedError(tt.reportedErr)
+					var address, token string
+					for _, entry := range args.Env {
+						key, value, _ := strings.Cut(entry, "=")
+						switch key {
+						case "AZD_SERVER":
+							address = value
+						case "AZD_ACCESS_TOKEN":
+							token = value
+						}
+					}
+					client, err := azdext.NewAzdClient(azdext.WithAddress(address))
+					require.NoError(t, err)
+					defer client.Close()
+					reportCtx, cancel := context.WithTimeout(azdext.WithAccessToken(ctx, token), 5*time.Second)
+					defer cancel()
+					_, err = client.Extension().ReportError(reportCtx, &azdext.ReportErrorRequest{
+						Error: azdext.WrapError(tt.reportedErr),
+					})
+					require.NoError(t, err)
 				}
 				return exec.NewRunResult(tt.exitCode, "", ""), tt.runErr
 			})
@@ -98,7 +118,7 @@ func TestExtensionAction_Run_ExitCode(t *testing.T) {
 				extensionRunner:  extensions.NewRunner(mockCtx.CommandRunner),
 				lazyEnv:          lazy.From[*environment.Environment](nil),
 				extensionManager: manager,
-				azdServer:        newExtensionActionTestServer(),
+				azdServer:        newExtensionActionTestServerWithService(grpcserver.NewExtensionService(manager)),
 				globalOptions:    &internal.GlobalCommandOptions{PreParsedOutput: "json"},
 				cmd:              &cobra.Command{Annotations: map[string]string{"extension.id": extension.Id}},
 			}
@@ -125,7 +145,7 @@ func TestExtensionAction_Run_ExitCode(t *testing.T) {
 			require.Equal(t, extension.Id, runErr.ExtensionId)
 			require.Equal(t, extension.Version, runErr.ExtensionVersion)
 			if tt.reportedErr != nil {
-				require.ErrorIs(t, err, tt.reportedErr)
+				require.ErrorContains(t, err, tt.reportedErr.Error())
 				require.Equal(t, azdext.ErrorSuggestion(tt.reportedErr), azdext.ErrorSuggestion(err))
 			}
 			span := &mocktracing.Span{}

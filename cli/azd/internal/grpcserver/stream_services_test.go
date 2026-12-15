@@ -242,19 +242,19 @@ func TestEventService_EventStream_HandlesInvalidSubscription(t *testing.T) {
 	require.NotNil(t, stream.response)
 }
 
-func TestExtensionService_Ready_InitializesExtension(t *testing.T) {
+func TestExtensionService_Ready_SignalsInvocation(t *testing.T) {
 	extension := &extensions.Extension{Id: "test.ready"}
 	service := NewExtensionService(
 		newStreamTestExtensionManager(t, extension),
 	).(*ExtensionService)
+	invocation := &ExtensionInvocation{ready: make(chan struct{})}
+	ctx := context.WithValue(extensionClaimsContext(t.Context(), extension.Id), extensionInvocationKey{}, invocation)
 
-	response, err := service.Ready(
-		extensionClaimsContext(t.Context(), extension.Id),
-		&azdext.ReadyRequest{},
-	)
+	response, err := service.Ready(ctx, &azdext.ReadyRequest{})
 
 	require.NoError(t, err)
 	require.NotNil(t, response)
+	require.NoError(t, invocation.WaitUntilReady(t.Context()))
 }
 
 func TestExtensionService_ReportError_StoresStructuredError(t *testing.T) {
@@ -263,14 +263,17 @@ func TestExtensionService_ReportError_StoresStructuredError(t *testing.T) {
 		newStreamTestExtensionManager(t, extension),
 	).(*ExtensionService)
 	reported := &azdext.LocalError{Message: "extension failed"}
+	invocation := &ExtensionInvocation{extensionID: extension.Id}
+	ctx := context.WithValue(extensionClaimsContext(t.Context(), extension.Id), extensionInvocationKey{}, invocation)
 
 	response, err := service.ReportError(
-		extensionClaimsContext(t.Context(), extension.Id),
+		ctx,
 		&azdext.ReportErrorRequest{Error: azdext.WrapError(reported)},
 	)
 
 	require.NoError(t, err)
 	require.NotNil(t, response)
+	require.ErrorContains(t, invocation.ReportedError(), reported.Message)
 }
 
 func TestProviderStreams_RejectUnsupportedCapabilities(t *testing.T) {

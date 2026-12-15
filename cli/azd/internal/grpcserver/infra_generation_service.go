@@ -92,9 +92,9 @@ func (s *InfraGenerationService) registerStreamHandlers(
 	broker *grpcbroker.MessageBroker[v1beta.InfraGenerationMessage],
 ) error {
 	return broker.On(func(
-		_ context.Context, request *v1beta.RegisterInfraGenerationProviderRequest,
+		ctx context.Context, request *v1beta.RegisterInfraGenerationProviderRequest,
 	) (*v1beta.InfraGenerationMessage, error) {
-		if err := s.registerProvider(extension, broker, request.GetName()); err != nil {
+		if err := s.registerProvider(ctx, extension, broker, request.GetName()); err != nil {
 			return nil, err
 		}
 
@@ -107,6 +107,7 @@ func (s *InfraGenerationService) registerStreamHandlers(
 }
 
 func (s *InfraGenerationService) registerProvider(
+	ctx context.Context,
 	extension *extensions.Extension,
 	broker *grpcbroker.MessageBroker[v1beta.InfraGenerationMessage],
 	name string,
@@ -119,6 +120,10 @@ func (s *InfraGenerationService) registerProvider(
 		return provider.Name == name && provider.Type == extensions.InfraGenerationProviderType
 	}) {
 		return status.Errorf(codes.PermissionDenied, "extension does not declare infrastructure generator %q", name)
+	}
+
+	if ExtensionListenerScopeFromContext(ctx).AddOnly {
+		return nil
 	}
 
 	return s.providers.Register(name, broker, func() error {

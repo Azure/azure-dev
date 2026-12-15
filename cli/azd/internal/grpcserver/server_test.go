@@ -940,7 +940,9 @@ func TestServer_VersionedExtensionReportErrorPreservesPreviewDetails(t *testing.
 		require.NoError(t, server.Stop())
 	}()
 
-	accessToken, err := GenerateExtensionToken(extension, serverInfo)
+	accessToken, invocation, err := RegisterExtensionInvocation(t.Context(), extension, serverInfo)
+	require.NoError(t, err)
+	_, otherInvocation, err := RegisterExtensionInvocation(t.Context(), extension, serverInfo)
 	require.NoError(t, err)
 	connection, err := grpc.NewClient(
 		serverInfo.Address,
@@ -985,9 +987,7 @@ func TestServer_VersionedExtensionReportErrorPreservesPreviewDetails(t *testing.
 			})
 			require.NoError(t, err)
 
-			installed, err := manager.GetInstalled(extensions.FilterOptions{Id: extension.Id})
-			require.NoError(t, err)
-			localErr, ok := errors.AsType[*azdext.LocalError](installed.GetReportedError())
+			localErr, ok := errors.AsType[*azdext.LocalError](invocation.ReportedError())
 			require.True(t, ok)
 			require.Equal(t, []string{"*agents.TransportError"}, localErr.CauseTypes)
 
@@ -1006,11 +1006,12 @@ func TestServer_VersionedExtensionReportErrorPreservesPreviewDetails(t *testing.
 			})
 			require.NoError(t, err)
 
-			toolErr, ok := errors.AsType[*azdext.ToolError](installed.GetReportedError())
+			toolErr, ok := errors.AsType[*azdext.ToolError](invocation.ReportedError())
 			require.True(t, ok)
 			require.Equal(t, "docker", toolErr.ToolName)
 			require.Equal(t, azdext.ToolErrorKindFailed, toolErr.Kind)
 			require.Equal(t, 42, *toolErr.ExitCode)
+			require.NoError(t, otherInvocation.ReportedError())
 		})
 	}
 }

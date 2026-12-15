@@ -13,6 +13,7 @@ import (
 	surveyterm "github.com/AlecAivazis/survey/v2/terminal"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	uxlib "github.com/azure/azure-dev/cli/azd/pkg/ux"
+	"github.com/nathan-fiscaletti/consolesize-go"
 )
 
 // The interactive prompts below are rendered with the in-repo ux package instead
@@ -59,6 +60,11 @@ func selectChoices(options ConsoleOptions) ([]*uxlib.SelectChoice, int) {
 		} else {
 			choice.Label = optionLabel(options, i)
 		}
+
+		if i < len(options.DisabledReasons) {
+			choice.DisabledReason = options.DisabledReasons[i]
+		}
+
 		choices[i] = choice
 	}
 
@@ -116,10 +122,9 @@ func newPromptOptions(writer io.Writer, options ConsoleOptions) *uxlib.PromptOpt
 }
 
 // newSelectOptions builds the ux select options from the console options.
-func newSelectOptions(writer io.Writer, options ConsoleOptions) *uxlib.SelectOptions {
+func newSelectOptions(writer io.Writer, options ConsoleOptions, consoleSize func() (int, int)) *uxlib.SelectOptions {
 	choices, selectedIndex := selectChoices(options)
-
-	return &uxlib.SelectOptions{
+	selectOptions := &uxlib.SelectOptions{
 		Writer:          writer,
 		Message:         options.Message,
 		HelpMessage:     options.Help,
@@ -127,6 +132,10 @@ func newSelectOptions(writer io.Writer, options ConsoleOptions) *uxlib.SelectOpt
 		SelectedIndex:   new(selectedIndex),
 		EnableFiltering: options.EnableFiltering,
 	}
+	if options.FitToTerminal {
+		selectOptions.FitToTerminal = consoleSize
+	}
+	return selectOptions
 }
 
 // newConfirmOptions builds the ux confirm options from the console options.
@@ -228,7 +237,8 @@ func (c *AskerConsole) promptUx(ctx context.Context, options ConsoleOptions) (st
 }
 
 func (c *AskerConsole) selectUx(ctx context.Context, options ConsoleOptions) (int, error) {
-	return selectResult(runComponent(ctx, c, uxlib.NewSelect(newSelectOptions(c.writer, options))))
+	selectOptions := newSelectOptions(c.writer, options, consolesize.GetConsoleSize)
+	return selectResult(runComponent(ctx, c, uxlib.NewSelect(selectOptions)))
 }
 
 func (c *AskerConsole) confirmUx(ctx context.Context, options ConsoleOptions) (bool, error) {

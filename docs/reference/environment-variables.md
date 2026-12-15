@@ -7,6 +7,7 @@ Environment variables that configure Azure Developer CLI behavior. These can be 
 | Variable | Description |
 |---|---|
 | `AZD_ALPHA_ENABLE_<NAME>` | Enable a specific alpha feature |
+| `AZD_ALPHA_ENABLE_ADD_PROVIDER` | Set to `true` to try extension-provided `azd add` items, or `false` to use the built-in wizard (default). |
 
 ## Configuration
 

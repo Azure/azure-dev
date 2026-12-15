@@ -270,7 +270,7 @@ func (a *extensionAction) Run(ctx context.Context) (*actions.ActionResult, error
 
 	defer a.azdServer.Stop()
 
-	jwtToken, err := grpcserver.GenerateExtensionTokenWithContext(ctx, extension, serverInfo)
+	jwtToken, invocation, err := grpcserver.RegisterExtensionInvocation(ctx, extension, serverInfo)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"generating extension token: %w",
@@ -325,7 +325,7 @@ func (a *extensionAction) Run(ctx context.Context) (*actions.ActionResult, error
 		// Check if the extension reported a structured error via gRPC.
 		// This gives us a typed LocalError/ServiceError for telemetry classification
 		// instead of just a generic exit-code error.
-		if reportedErr := extension.GetReportedError(); reportedErr != nil {
+		if reportedErr := invocation.ReportedError(); reportedErr != nil {
 			// Wrap both errors so the chain contains both:
 			// - reportedErr (LocalError/ServiceError) for telemetry classification
 			// - invokeErr (ExtensionRunError) for UX middleware handling

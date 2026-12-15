@@ -7,6 +7,7 @@ Current maturity status of Azure Developer CLI features. See [Feature Stages](..
 | Feature | Stage |
 |---|---|
 | `add` | Beta |
+| [`add` extension-provided interactive items (enable `alpha.add.provider`)](../../cli/azd/docs/extensions/extension-sdk-reference.md#add-providers-beta) | Beta, opt-in |
 | `auth` | Stable |
 | `config` | Stable |
 | `deploy` | Stable |

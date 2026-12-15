@@ -40,6 +40,7 @@ func NewAddCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "add",
 		Short: "Add a component to your project.",
+		Args:  cobra.NoArgs,
 	}
 }
 

@@ -21,6 +21,11 @@
   type: string
   allowedValues: ["on", "off"]
   envVar: "AZD_ALPHA_ENABLE_ALL"
+- key: alpha.add.provider
+  description: "Enables extension-provided items in azd add."
+  type: string
+  allowedValues: ["on", "off"]
+  envVar: "AZD_ALPHA_ENABLE_ADD_PROVIDER"
 - key: alpha.aks.helm
   description: "Enable Helm support for AKS deployments."
   type: string

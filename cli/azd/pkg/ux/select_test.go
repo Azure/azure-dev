@@ -65,6 +65,22 @@ func TestNewSelect_custom_hint(t *testing.T) {
 	assert.Equal(t, "[my hint]", s.options.Hint)
 }
 
+func TestSelectRestoresCursorAfterWrappedFilter(t *testing.T) {
+	const columns = 40
+	filter := strings.Repeat("x", 35)
+	s := NewSelect(&SelectOptions{
+		Writer:        io.Discard,
+		Choices:       []*SelectChoice{{Value: filter, Label: filter}},
+		FitToTerminal: func() (int, int) { return columns, 20 },
+	})
+	s.filter = filter
+	printer := newPrinterAtWidth(io.Discard, columns)
+
+	require.NoError(t, s.Render(printer))
+	require.NotNil(t, printer.cursorPosition)
+	assert.Equal(t, CursorPosition{Row: 4, Col: 5}, *printer.cursorPosition)
+}
+
 func TestSelect_Render_initial(t *testing.T) {
 	var buf bytes.Buffer
 	printer := NewPrinter(&buf)
@@ -274,6 +290,21 @@ func TestSelect_Render_hintedLayoutStaysStableAcrossSelections(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSelectShowsDisabledReasonWhenFiltered(t *testing.T) {
+	var buf bytes.Buffer
+	s := NewSelect(&SelectOptions{
+		Writer: io.Discard,
+		Choices: []*SelectChoice{
+			{Value: "a", Label: "Event Hubs", DisabledReason: "HOW COOL ARE PLATYPII!?"},
+			{Value: "b", Label: "Service Bus"},
+		},
+	})
+	s.filter = "hubs"
+	require.NoError(t, s.Render(NewPrinter(&buf)))
+	require.Contains(t, buf.String(), "Unavailable: HOW COOL ARE PLATYPII!?")
+	require.NotContains(t, buf.String(), "Service Bus")
 }
 
 func TestSelect_Render_initial_withoutFilteringSeparatesPromptAndChoices(t *testing.T) {

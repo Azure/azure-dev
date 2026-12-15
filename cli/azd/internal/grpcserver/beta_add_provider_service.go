@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 
@@ -31,6 +32,34 @@ func NewAddProviderRegistry() *AddProviderRegistry {
 	return &AddProviderRegistry{providers: make(map[string]*addProvider)}
 }
 
+// Items returns a sorted snapshot of items on live streams.
+func (r *AddProviderRegistry) Items() []AddProviderItem {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var items []AddProviderItem
+	for _, provider := range r.providers {
+		if provider.streamErr() == nil {
+			items = append(items, provider.items...)
+		}
+	}
+	slices.SortFunc(items, func(a, b AddProviderItem) int {
+		if c := strings.Compare(a.Provider, b.Provider); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID(), b.ID())
+	})
+	return items
+}
+
+// HasProvider reports whether the extension has a live Add provider stream.
+func (r *AddProviderRegistry) HasProvider(extensionID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	provider := r.providers[extensionID]
+	return provider != nil && provider.streamErr() == nil
+}
+
 // AddProviderItem is an add action offered by an extension.
 type AddProviderItem struct {
 	DisplayName string // label shown in the Add menu
@@ -52,6 +81,36 @@ func (i AddProviderItem) DisabledReason() string {
 	return i.disabledReason
 }
 
+// AttachOutput forwards the owning listener's output and returns a function that detaches it.
+func (i AddProviderItem) AttachOutput(stdout, stderr io.Writer) func() {
+	if i.owner == nil || i.owner.invocation == nil {
+		return func() {}
+	}
+
+	listenerOut, listenerErr := i.owner.invocation.OutputWriters()
+	// The CLI can send both streams to the same writer.
+	mu := new(sync.Mutex)
+	out := &addOutputWriter{writer: stdout, mu: mu}
+	errOut := &addOutputWriter{writer: stderr, mu: mu}
+	listenerOut.AddWriter(out)
+	listenerErr.AddWriter(errOut)
+	return func() {
+		listenerOut.RemoveWriter(out)
+		listenerErr.RemoveWriter(errOut)
+	}
+}
+
+type addOutputWriter struct {
+	writer io.Writer
+	mu     *sync.Mutex // serializes writes from both listener streams
+}
+
+func (w *addOutputWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.writer.Write(p)
+}
+
 // Run invokes this item on the stream that advertised it and waits for completion.
 func (i AddProviderItem) Run(ctx context.Context) error {
 	if reason := i.DisabledReason(); reason != "" {
@@ -64,11 +123,12 @@ func (i AddProviderItem) Run(ctx context.Context) error {
 }
 
 type addProvider struct {
-	items     []AddProviderItem                                    // validated before publication and unchanged afterward
-	streamCtx context.Context                                      // tracks the RPC lifetime, not an invocation
-	broker    *grpcbroker.MessageBroker[v1beta.AddProviderMessage] // routes Add invocation messages
-	readyCh   chan struct{}                                        // closed after the registration acknowledgment is sent
-	extension *extensions.Extension                                // identity for registration and error reporting
+	items      []AddProviderItem                                    // validated before publication and unchanged afterward
+	streamCtx  context.Context                                      // tracks the RPC lifetime, not an invocation
+	broker     *grpcbroker.MessageBroker[v1beta.AddProviderMessage] // routes Add invocation messages
+	readyCh    chan struct{}                                        // closed after the registration acknowledgment is sent
+	extension  *extensions.Extension                                // identity for registration and error reporting
+	invocation *ExtensionInvocation
 }
 
 // streamErr reports why the Add stream is no longer usable, or nil if it is live.
@@ -151,11 +211,13 @@ func (s *addProviderService) Stream(stream v1beta.AddProviderService_StreamServe
 		&azdext.BetaAddProviderEnvelope{}, extension.Id, nil,
 	)
 
+	invocation, _ := ctx.Value(extensionInvocationKey{}).(*ExtensionInvocation)
 	provider := &addProvider{
-		streamCtx: ctx,
-		broker:    broker,
-		readyCh:   make(chan struct{}),
-		extension: extension,
+		streamCtx:  ctx,
+		broker:     broker,
+		readyCh:    make(chan struct{}),
+		extension:  extension,
+		invocation: invocation,
 	}
 
 	defer func() {

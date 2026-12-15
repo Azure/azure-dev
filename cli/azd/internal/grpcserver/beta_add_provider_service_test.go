@@ -213,7 +213,7 @@ func TestAddProviderPreCanceledInvocationDoesNotDispatch(t *testing.T) {
 	// Simulate a completed registration so readiness and cancellation are both selectable.
 	close(provider.readyCh)
 
-	items := registeredAddItems(registry)
+	items := registry.Items()
 	require.Len(t, items, 1)
 
 	precancelledCtx, cancel := context.WithCancel(t.Context())
@@ -231,8 +231,6 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	extension := generationExtension()
 	extension.Capabilities = append(extension.Capabilities, extensions.AddProviderCapability)
 	manager := newStreamTestExtensionManager(t, extension)
-	installed, err := manager.GetInstalled(extensions.FilterOptions{Id: extension.Id})
-	require.NoError(t, err)
 	server := newTestServer(azdext.UnimplementedContainerServiceServer{}, NewExtensionService(manager))
 	container := ioc.NewNestedContainer(nil)
 	server.infraGenerationService = NewInfraGenerationService(container, manager)
@@ -242,7 +240,7 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, server.Stop()) })
 	require.NotContains(t, server.grpcServer.GetServiceInfo(), "azd.extensions.v1.AddProviderService")
-	token, err := GenerateExtensionTokenWithContext(ctx, extension, info)
+	token, invocation, err := RegisterExtensionInvocation(ctx, extension, info)
 	require.NoError(t, err)
 	conn, err := grpc.NewClient(info.Address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
@@ -290,14 +288,18 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 	defer stopHost()
 	done := make(chan error, 1)
 	go func() { done <- host.Run(hostCtx) }()
-	require.NoError(t, installed.WaitUntilReady(ctx))
+	require.NoError(t, invocation.WaitUntilReady(ctx))
+	require.True(t, registry.HasProvider(extension.Id))
 	var generator project.InfrastructureGenerator
 	require.NoError(t, container.ResolveNamed(project.InfraGenerationProviderKey("resources"), &generator))
-	items := registeredAddItems(registry)
+	items := registry.Items()
 	require.Len(t, items, 5)
-	// All five items come from one provider, so their order matches the registration above.
-	wait, fail, success, blocked := items[0], items[1], items[2], items[3]
-	unresponsive := items[4]
+	itemsByID := make(map[string]AddProviderItem, len(items))
+	for _, item := range items {
+		itemsByID[item.ID()] = item
+	}
+	wait, fail, success, blocked := itemsByID["wait"], itemsByID["fail"], itemsByID["success"], itemsByID["blocked"]
+	unresponsive := itemsByID["unresponsive"]
 	require.Equal(t, "wait", wait.ID())
 	require.Equal(t, "Wait", wait.DisplayName)
 	require.Equal(t, "Resources", wait.Category)
@@ -356,7 +358,7 @@ func TestAddProviderRoutesThroughBetaSDK(t *testing.T) {
 		t.Fatal("add invocation did not return after the cancellation grace period")
 	}
 	require.Equal(t, codes.Unavailable, status.Code(success.Run(ctx)))
-	require.NoError(t, success.owner.streamCtx.Err())
+	require.Error(t, success.owner.streamErr())
 
 	stopHost()
 	select {

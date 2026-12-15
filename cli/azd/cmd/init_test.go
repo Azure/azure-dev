@@ -249,6 +249,33 @@ func TestInitNoPromptRequiresMode(t *testing.T) {
 	})
 }
 
+func TestInitMinimalExplainsAddProviderRequirement(t *testing.T) {
+	t.Setenv(environment.EnvNameEnvVarName, "")
+	mockContext := mocks.NewMockContext(t.Context())
+	mockContext.Console.SetNoPromptMode(true)
+	mockContext.Console.WhenPrompt(func(options input.ConsoleOptions) bool {
+		return options.Message == "What is the name of your project?"
+	}).Respond("minimal-project")
+	action := setupInitAction(t, mockContext, &initFlags{
+		minimal: true,
+		global:  &internal.GlobalCommandOptions{NoPrompt: true},
+	})
+	action.repoInitializer = repository.NewInitializer(
+		mockContext.Console, action.gitCli, nil, action.featuresManager, nil,
+	)
+	mockContext.CommandRunner.When(func(_ exec.RunArgs, command string) bool {
+		return strings.Contains(command, "branch --show-current") || strings.Contains(command, " add ")
+	}).RespondFn(func(exec.RunArgs) (exec.RunResult, error) {
+		return exec.NewRunResult(0, "main", ""), nil
+	})
+
+	result, err := action.Run(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, result.Message)
+	require.Contains(t, result.Message.FollowUp, "install an extension")
+	require.Contains(t, result.Message.FollowUp, "see which extensions are available")
+}
+
 func TestInitArchivedTemplateDeclinedCleansCreatedDirectory(t *testing.T) {
 	mockContext := mocks.NewMockContext(t.Context())
 	mockContext.Console.SetTerminal(true)

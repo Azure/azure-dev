@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/internal/grpcserver"
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
 	"github.com/azure/azure-dev/cli/azd/pkg/config"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
@@ -232,25 +234,36 @@ func Test_EnsureInfraGenerationProviders_StartsOnlyMatchingListenerAndStopsIt(t 
 			Id: "unrelated", Capabilities: []extensions.CapabilityType{extensions.LifecycleEventsCapability},
 		},
 	})
-	installed, err := activator.extensionManager.ListInstalled()
-	require.NoError(t, err)
 	started := make(chan exec.RunArgs, 2)
 	stopped := make(chan struct{})
 	mockCtx.CommandRunner.When(func(exec.RunArgs, string) bool { return true }).
 		RespondContextFn(func(ctx context.Context, args exec.RunArgs) (exec.RunResult, error) {
+			client, auth, err := listenerClient(ctx, args)
+			if err != nil {
+				return exec.RunResult{}, err
+			}
+			defer client.Close()
+			if _, err := client.Extension().Ready(auth, &azdext.ReadyRequest{}); err != nil {
+				return exec.RunResult{}, err
+			}
 			started <- args
-			installed["azure.resources"].Initialize()
 			<-ctx.Done()
 			close(stopped)
 			return exec.RunResult{}, ctx.Err()
 		})
 	activator.extensionRunner = extensions.NewRunner(mockCtx.CommandRunner)
-	ioc.RegisterInstance[*grpcserver.Server](mockCtx.Container, newExtensionsMiddlewareTestServer())
+	ioc.RegisterInstance(mockCtx.Container,
+		newExtensionsMiddlewareTestServer(grpcserver.NewExtensionService(activator.extensionManager)))
 	cleanup, err := activator.EnsureInfraGenerationProviders(t.Context(), []string{"resources", "resources"}, "test-env")
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
-	require.Len(t, started, 1)
-	args := <-started
+	var args exec.RunArgs
+	select {
+	case args = <-started:
+	case <-time.After(time.Second):
+		t.Fatal("listener process did not receive the readiness acknowledgement")
+	}
+	require.Empty(t, started)
 	require.Equal(t, fullPath, args.Cmd)
 	require.Equal(t, []string{"listen"}, args.Args)
 	require.Contains(t, args.Env, "AZD_ENVIRONMENT=test-env")

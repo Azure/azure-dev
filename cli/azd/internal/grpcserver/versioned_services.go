@@ -62,6 +62,13 @@ func WithBetaServiceOverride(service BetaService, override any) ServerOption {
 	}
 }
 
+// WithAddProviderRegistry enables the beta Add provider service with the supplied registry.
+func WithAddProviderRegistry(registry *AddProviderRegistry) ServerOption {
+	return func(server *Server) {
+		server.addProviderRegistry = registry
+	}
+}
+
 func validateBetaServiceOverride(
 	service string,
 	override any,

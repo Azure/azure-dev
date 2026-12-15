@@ -19,6 +19,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/internal/grpcserver"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
+	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
 	"github.com/azure/azure-dev/cli/azd/pkg/input"
 	"github.com/azure/azure-dev/cli/azd/pkg/ioc"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
@@ -77,9 +78,17 @@ func NewExtensionsMiddleware(
 }
 
 func (m *ExtensionsMiddleware) Run(ctx context.Context, next NextFn) (*actions.ActionResult, error) {
-	// Extensions were already started in the root parent command
+	// Workflow children reuse inherited providers. Add-only listeners without inherited providers
+	// must start their own listeners to fulfill the workflow.
+	scope := grpcserver.ExtensionListenerScopeFromContext(ctx)
 	if IsChildAction(ctx) {
-		return next(ctx)
+		if scope.ProvisioningProviders != nil {
+			ctx = provisioning.WithInheritedProviders(ctx, scope.ProvisioningProviders)
+			return next(ctx)
+		}
+		if !scope.AddOnly {
+			return next(ctx)
+		}
 	}
 
 	installedExtensions, err := m.extensionManager.ListInstalled()
@@ -115,6 +124,9 @@ func (m *ExtensionsMiddleware) Run(ctx context.Context, next NextFn) (*actions.A
 		return nil, err
 	}
 
+	ctx = grpcserver.WithExtensionListenerScope(ctx, grpcserver.ExtensionListenerScope{
+		ProvisioningProviders: m.serviceLocator,
+	})
 	processCtx, cancelProcesses := context.WithCancel(context.WithoutCancel(ctx))
 	var processes []*extensionProcess
 
@@ -159,7 +171,7 @@ func (m *ExtensionsMiddleware) Run(ctx context.Context, next NextFn) (*actions.A
 			if err != nil {
 				elapsed := time.Since(startTime)
 				log.Printf("'%s' extension failed to become ready after %v: %v\n", ext.Id, elapsed, err)
-				if reportedErr := ext.GetReportedError(); reportedErr != nil {
+				if reportedErr := process.reportedError(); reportedErr != nil {
 					log.Printf("'%s' extension reported error: %v\n", ext.Id, reportedErr)
 				}
 
@@ -340,11 +352,20 @@ type extensionStartOptions struct {
 	environment string
 	noPrompt    bool
 	forceColor  bool
+	addOnly     bool
 }
 
 type extensionProcess struct {
-	extension *extensions.Extension
-	done      chan struct{}
+	extension  *extensions.Extension
+	invocation *grpcserver.ExtensionInvocation
+	done       chan struct{}
+}
+
+func (p *extensionProcess) reportedError() error {
+	if p == nil {
+		return nil
+	}
+	return p.invocation.ReportedError()
 }
 
 // startAndWaitExtension launches an extension's `listen` process against the gRPC server described
@@ -359,19 +380,21 @@ func startAndWaitExtension(
 	serverInfo *grpcserver.ServerInfo,
 	opts extensionStartOptions,
 ) (*extensionProcess, error) {
-	jwtToken, err := grpcserver.GenerateExtensionTokenWithContext(readyParentCtx, ext, serverInfo)
+	jwtToken, invocation, err := grpcserver.RegisterExtensionInvocation(readyParentCtx, ext, serverInfo)
 	if err != nil {
-		err = fmt.Errorf("generating extension token for '%s': %w", ext.Id, err)
-		ext.Fail(err)
-		return nil, err
+		return nil, fmt.Errorf("generating extension token for '%s': %w", ext.Id, err)
 	}
 
-	stdin := ext.StdIn()
-	stdout := ext.StdOut()
-	stderr := ext.StdErr()
+	stdout, stderr := invocation.OutputWriters()
+	if !opts.addOnly && ext.HasCapability(extensions.LifecycleEventsCapability) {
+		// Lifecycle previews subscribe to the installed extension's stdout, which is shared
+		// with the parent command. Add-only listeners should only use their invocation's writers.
+		stdout.AddWriter(ext.StdOut())
+	}
 	process := &extensionProcess{
-		extension: ext,
-		done:      make(chan struct{}),
+		extension:  ext,
+		invocation: invocation,
+		done:       make(chan struct{}),
 	}
 
 	// processCtx is shared by every extension and lives until the command exits, so a per-extension
@@ -405,7 +428,6 @@ func startAndWaitExtension(
 		invokeOptions := &extensions.InvokeOptions{
 			Args:        args,
 			Env:         allEnv,
-			StdIn:       stdin,
 			StdOut:      stdout,
 			StdErr:      stderr,
 			Debug:       opts.debug,
@@ -418,11 +440,11 @@ func startAndWaitExtension(
 			if !errors.Is(err, context.Canceled) {
 				log.Printf("%v", err)
 			}
-			ext.Fail(err)
+			invocation.FailStartup(err)
 			return
 		}
 
-		ext.Fail(fmt.Errorf("extension '%s' exited before signaling readiness", ext.Id))
+		invocation.FailStartup(fmt.Errorf("extension '%s' exited before signaling readiness", ext.Id))
 	}()
 
 	// Wait for the extension to signal readiness or failure.
@@ -431,7 +453,7 @@ func startAndWaitExtension(
 	readyCtx, cancel := getReadyContext(readyParentCtx)
 	defer cancel()
 
-	if err := ext.WaitUntilReady(readyCtx); err != nil {
+	if err := invocation.WaitUntilReady(readyCtx); err != nil {
 		// The command reports this extension as failed and continues without it, so stop it now rather
 		// than let it register providers or handle requests partway through the command.
 		stopExtension()

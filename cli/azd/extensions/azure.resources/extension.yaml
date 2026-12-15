@@ -12,6 +12,7 @@ capabilities:
     - metadata
     - provisioning-provider
     - infra-generation-provider
+    - add-provider
 providers:
     - name: resources
       type: provisioning-provider

@@ -5,11 +5,13 @@ package grpcserver
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
+	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/golang-jwt/jwt/v5"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -26,11 +28,23 @@ func GenerateExtensionTokenWithContext(
 	extension *extensions.Extension,
 	serverInfo *ServerInfo,
 ) (string, error) {
+	token, _, err := RegisterExtensionInvocation(ctx, extension, serverInfo)
+	return token, err
+}
+
+// RegisterExtensionInvocation creates a signed access token and matching state for one extension process.
+func RegisterExtensionInvocation(
+	ctx context.Context,
+	extension *extensions.Extension,
+	serverInfo *ServerInfo,
+) (string, *ExtensionInvocation, error) {
 	traceContext := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(ctx, traceContext)
 
 	claims := extensions.ExtensionClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			// The same extension can have multiple active processes on the host.
+			ID:        rand.Text(),
 			Issuer:    "azd",
 			Subject:   extension.Id,
 			Audience:  []string{serverInfo.Address},
@@ -44,10 +58,19 @@ func GenerateExtensionTokenWithContext(
 
 	jwtToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(serverInfo.SigningKey)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	return jwtToken, nil
+	invocation := &ExtensionInvocation{
+		extensionID:      extension.Id,
+		extensionVersion: extension.Version,
+		listenerScope:    ExtensionListenerScopeFromContext(ctx),
+		stdout:           output.NewDynamicMultiWriter(),
+		stderr:           output.NewDynamicMultiWriter(),
+		ready:            make(chan struct{}),
+	}
+	serverInfo.invocations.Store(claims.ID, invocation)
+	return jwtToken, invocation, nil
 }
 
 // ParseExtensionToken parses and validates the extension token.

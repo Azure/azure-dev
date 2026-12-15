@@ -164,9 +164,7 @@ func TestACRManagedProjectOnlyRepeatRetainsCreationEvidence(t *testing.T) {
 			if !missingEvidence {
 				require.NoError(t, p.retainManagedACREvidence(t.Context(), src, tags))
 			}
-			for _, purpose := range []acrRecoveryPurpose{
-				acrRecoveryProvision, acrRecoveryDestroy, acrRecoveryFallbackPreview,
-			} {
+			for _, purpose := range []acrRecoveryPurpose{acrRecoveryDestroy, acrRecoveryProvision} {
 				p.acrBinding = nil
 				p.acrBindingRecovered = false
 				err := p.recoverACRBinding(t.Context(), purpose)

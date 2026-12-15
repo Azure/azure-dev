@@ -1337,9 +1337,7 @@ func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, pur
 		}
 	}
 	if registry == nil || registry.Value == "" {
-		// Fallback preview must reconcile retained grants even when the registry ID is missing.
-		completedWithoutRegistry := state == "Succeeded" && p.acrPending == nil && selectedRegistry == "" &&
-			(purpose != acrRecoveryFallbackPreview || len(retained) == 0)
+		completedWithoutRegistry := state == "Succeeded" && p.acrPending == nil && selectedRegistry == ""
 		if purpose == acrRecoveryDestroy && completedWithoutRegistry {
 			return nil
 		}

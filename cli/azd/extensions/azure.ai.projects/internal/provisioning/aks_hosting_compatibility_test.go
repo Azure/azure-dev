@@ -627,7 +627,8 @@ func TestBYOPreviewWarnsWhenClusterChecksAreSkipped(t *testing.T) {
 		}
 	})
 	require.NoError(t, err)
-	assert.Contains(t, warning, "not verified")
+	const summary = "Warning: BYO AKS cluster and kubelet checks skipped."
+	assert.True(t, strings.HasPrefix(warning, summary), "skipped checks should appear first: %q", warning)
 	assert.Equal(t, 1, fake.base.previews)
 }
 

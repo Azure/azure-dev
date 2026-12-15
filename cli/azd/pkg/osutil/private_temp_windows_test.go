@@ -4,6 +4,7 @@
 package osutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,4 +42,15 @@ func TestMkdirPrivateTempWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, dacl.AceCount)
 	require.Contains(t, sd.String(), user.User.Sid.String())
+}
+
+func TestVerifiedSnapshotWindowsDescriptor(t *testing.T) {
+	t.Parallel()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	// Ordinary readable ancestors can still protect their own namespace.
+	sid := user.User.Sid.String()
+	sd, err := windows.SecurityDescriptorFromString("O:" + sid + "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;AU)")
+	require.NoError(t, err)
+	require.NoError(t, verifySnapshotWindowsDescriptor(sd, user.User.Sid, errors.New("not trusted")))
 }

@@ -52,6 +52,7 @@ The initial feature-stage assessment was made for azd `1.21.1`. Later-added entr
 |---|---|
 | Azure App Service | Stable |
 | Azure Static Web Apps | Stable |
+| Azure Storage static website | Beta |
 | Azure Container Apps | Stable |
 | Azure Functions | Stable |
 | Azure Kubernetes Service (AKS) | Beta |

@@ -48,7 +48,7 @@ func configure(t *Tree) {
 		t.Cmd.SysProcAttr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP
 	}
 	// Keep the initial thread from running until the process is assigned to the
-	// Job Object. Go 1.26 does not expose atomic job-list process creation.
+	// Job Object. Go's process creation API does not support assigning it atomically.
 	if t.Cmd.SysProcAttr.CreationFlags&windows.CREATE_SUSPENDED == 0 {
 		t.Cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 		t.platform.resumeAfterJobAssignment = true

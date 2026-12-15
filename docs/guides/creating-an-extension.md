@@ -2,7 +2,7 @@
 
 # Creating an extension
 
-This guide covers how to create, build, and publish an Azure Developer CLI extension using Go 1.26 or later, which the `--internal` scaffold requires for Microsoft-authored extensions. The `azd x init` command also offers extension templates for .NET (C#), Python, and JavaScript.
+This guide covers how to create, build, and publish an Azure Developer CLI extension using Go. For Microsoft-authored extensions, use the Go version declared in the [repository's `go.mod`](../../cli/azd/go.mod), which the `--internal` scaffold matches. The `azd x init` command also offers extension templates for .NET (C#), Python, and JavaScript.
 
 ## Design before implementation
 

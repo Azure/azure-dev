@@ -390,4 +390,4 @@ validation failures, and non-disclosure of transport credentials. The opt-in
 `tier2/2.17b-deploy-rbac-warnings.yaml` scenario enables the switch through scenario process `env:` for its
 readable and JSON retention checks.
 
-Run offline tests, the full agents module build, and scoped static checks with Go 1.26.4. Tier 0 scenarios cover switch discovery and enabled/disabled help. Scenario execution remains opt-in through the `foundry-extension-scenario-orchestrator` agent; no Azure scenarios are required for this integration.
+Run offline tests, the full agents module build, and scoped static checks with the Go version declared in the extension's [`go.mod`](../../go.mod). Tier 0 scenarios cover switch discovery and enabled/disabled help. Scenario execution remains opt-in through the `foundry-extension-scenario-orchestrator` agent; no Azure scenarios are required for this integration.

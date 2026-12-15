@@ -652,10 +652,9 @@ func findContainerRuntime(lookPath func(string) (string, error)) (string, error)
 }
 
 // UpdateGoVersion updates the pinned Go toolchain version across the repository
-// so that every cli/azd go.mod (core, extensions, and testdata samples), the
-// Go extension scaffold template, the ADO setup-go pipeline template, Dockerfiles,
-// and the devcontainer Go feature stay in sync. cli/azd/go.mod is the source of truth enforced by the
-// validate-go-version workflow.
+// so that the azd modules, Go test samples, shared Foundry module, Go extension scaffold,
+// ADO setup-go template, Dockerfiles, and devcontainers stay in sync. cli/azd/go.mod
+// is the source of truth enforced by the validate-go-version workflow.
 //
 // This is the single source of truth for the version-sync logic.
 //
@@ -667,7 +666,7 @@ func UpdateGoVersion(version string) error {
 	}
 
 	// Require a bare X.Y.Z version to avoid corrupting go.mod, Dockerfiles, and
-	// templates with typos like "1.26" or "go1.26.4".
+	// templates with incomplete versions or a "go" prefix.
 	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(version) {
 		return fmt.Errorf(
 			"invalid Go version %q: expected a X.Y.Z version such as 1.27.5 (no 'go' prefix)", version)
@@ -726,7 +725,7 @@ func UpdateGoVersion(version string) error {
 			return nil
 		}
 		switch d.Name() {
-		case "go.mod":
+		case "go.mod", "go.mod.txt":
 			return replaceInFile(path, goDirective, "go "+version)
 		case "Dockerfile":
 			return replaceInFile(path, dockerImage, "golang:"+version)
@@ -735,6 +734,11 @@ func UpdateGoVersion(version string) error {
 	})
 	if walkErr != nil {
 		return walkErr
+	}
+
+	sharedGoMod := filepath.Join(repoRoot, "cli", "shared", "foundry", "go.mod")
+	if err := replaceInFile(sharedGoMod, goDirective, "go "+version); err != nil {
+		return err
 	}
 
 	// Update the go.mod template that `azd x init` uses to scaffold Go extensions.
@@ -753,12 +757,13 @@ func UpdateGoVersion(version string) error {
 		}
 	}
 
-	// Update the devcontainer Go feature version.
-	devcontainer := filepath.Join(repoRoot, ".devcontainer", "devcontainer.json")
-	if _, err := os.Stat(devcontainer); err == nil {
-		dcVersion := regexp.MustCompile(
-			`("ghcr\.io/devcontainers/features/go:\d+":\s*\{\s*"version":\s*")[\d.]+(")`)
-		if err := replaceInFile(devcontainer, dcVersion, "${1}"+version+"${2}"); err != nil {
+	dcVersion := regexp.MustCompile(
+		`("ghcr\.io/devcontainers/features/go:\d+":\s*\{\s*"version":\s*")[\d.]+(")`)
+	for _, path := range []string{
+		filepath.Join(".devcontainer", "devcontainer.json"),
+		filepath.Join(".devcontainer", "light", "devcontainer.json"),
+	} {
+		if err := replaceInFile(filepath.Join(repoRoot, path), dcVersion, "${1}"+version+"${2}"); err != nil {
 			return err
 		}
 	}

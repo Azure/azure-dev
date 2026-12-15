@@ -216,9 +216,22 @@ func Preflight() error {
 	repoRoot := filepath.Dir(filepath.Dir(azdDir))
 
 	// Check required tools are installed before running anything.
-	lintInstall := "GOTOOLCHAIN=go1.27.5 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"
+	goVersion, err := goModVersion(azdDir)
+	if err != nil {
+		return fmt.Errorf("reading Go version from go.mod: %w", err)
+	}
+	if goVersion == "" {
+		return errors.New("go.mod is missing its Go version directive")
+	}
+	lintInstall := fmt.Sprintf(
+		"GOTOOLCHAIN=go%s go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0",
+		goVersion,
+	)
 	if runtime.GOOS == "windows" {
-		lintInstall = `$env:GOTOOLCHAIN="go1.27.5"; go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`
+		lintInstall = fmt.Sprintf(
+			`$env:GOTOOLCHAIN="go%s"; go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`,
+			goVersion,
+		)
 	}
 	if err := requireTool("golangci-lint", lintInstall); err != nil {
 		return err

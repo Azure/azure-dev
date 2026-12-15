@@ -120,7 +120,7 @@ All local modes (`Get-LocalCoverageReport.ps1`) support:
 
 ### Unit Only
 
-- [Go](https://go.dev/dl/) 1.26
+- [Go](https://go.dev/dl/) 1.27.5
 - Set `$env:GOWORK="off"` (required for this monorepo layout)
 
 ### Hybrid (-MergeWithCI) and CI Baseline

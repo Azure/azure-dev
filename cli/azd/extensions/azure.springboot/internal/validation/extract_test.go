@@ -666,6 +666,22 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 	dedupedNoLiteral := mergeFallbackTargets(primary, fbNoLiteralRG, "sub-1")
 	require.Len(t, dedupedNoLiteral, 1)
 	require.False(t, dedupedNoLiteral[0].DeploymentNameDynamic)
+
+	// Composite format specifiers such as {0:D1} stay unresolved instead of producing a bogus literal SKU.
+	compositeFormatTemplate := []byte(`{
+		"parameters": {"cores": {"type": "int", "defaultValue": 1}},
+		"resources": [
+			{
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-composite-fmt",
+				"location": "westus2",
+				"sku": {"name": "[format('Standard_B{0:D1}ms', parameters('cores'))]", "tier": "Burstable"}
+			}
+		]
+	}`)
+	fbFmt := extractResourcesFromARMTemplate(compositeFormatTemplate, nil, "westus2")
+	require.Len(t, fbFmt, 1)
+	require.True(t, fbFmt[0].SKUNameDynamic)
 }
 
 func TestExtractResourcesFromARMTemplate_ContainingLanguageVersionScopeDefault(t *testing.T) {

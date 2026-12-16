@@ -764,23 +764,71 @@ func (s *armEvalScope) evalExpr(expr string, depth int) (any, bool) {
 		if !ok {
 			return nil, false
 		}
-		result, isStr := fmtVal.(string)
+		tmpl, isStr := fmtVal.(string)
 		if !isStr {
 			return nil, false
 		}
+		evalArgs := make([]any, 0, len(args)-1)
 		for i := 1; i < len(args); i++ {
 			argVal, ok := s.evalExpr(args[i], depth+1)
 			if !ok {
 				return nil, false
 			}
-			placeholder := fmt.Sprintf("{%d}", i-1)
-			result = strings.ReplaceAll(result, placeholder, fmt.Sprint(argVal))
+			evalArgs = append(evalArgs, argVal)
 		}
-		return result, true
+		return evalARMFormat(tmpl, evalArgs)
 
 	default:
 		return nil, false
 	}
+}
+
+// evalARMFormat evaluates simple {N} placeholders and {{ / }} escapes, returning false
+// for unsupported composite format items (e.g. {0:D1}, alignment specifiers) or malformed braces.
+func evalARMFormat(tmpl string, args []any) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(tmpl))
+	for i := 0; i < len(tmpl); i++ {
+		switch tmpl[i] {
+		case '{':
+			if i+1 < len(tmpl) && tmpl[i+1] == '{' {
+				b.WriteByte('{')
+				i++
+				continue
+			}
+			closeIdx := strings.IndexByte(tmpl[i+1:], '}')
+			if closeIdx < 0 {
+				return "", false
+			}
+			token := tmpl[i+1 : i+1+closeIdx]
+			if len(token) == 0 {
+				return "", false
+			}
+			idx := 0
+			for j := 0; j < len(token); j++ {
+				if token[j] < '0' || token[j] > '9' {
+					// Composite format specifier (e.g. ":D1", ",4") or invalid index -> leave unresolved.
+					return "", false
+				}
+				idx = idx*10 + int(token[j]-'0')
+			}
+			if idx >= len(args) {
+				return "", false
+			}
+			b.WriteString(fmt.Sprint(args[idx]))
+			i += closeIdx + 1
+		case '}':
+			if i+1 < len(tmpl) && tmpl[i+1] == '}' {
+				b.WriteByte('}')
+				i++
+				continue
+			}
+			return "", false
+		default:
+			b.WriteByte(tmpl[i])
+		}
+	}
+	return b.String(), true
 }
 
 // armValuesEqual performs panic-safe, case-sensitive ARM structural equality across scalars, slices, and maps.
@@ -967,7 +1015,7 @@ func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID
 			if _, matched := primaryByInstance[instKey]; matched {
 				continue
 			}
-			if fb.ResourceGroup == "" || fb.ResourceGroupDynamic {
+			if !fb.fromShortCircuited && (fb.ResourceGroup == "" || fb.ResourceGroupDynamic) {
 				if _, matched := primaryByName[targetNameKey{
 					resourceType:   fb.ResourceType,
 					subscriptionID: subKey,

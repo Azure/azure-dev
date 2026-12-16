@@ -290,9 +290,7 @@ func identityResponse(request *http.Request, statusCode int, body string) *http.
 
 func identityClientOptions(transport policy.Transporter) *arm.ClientOptions {
 	return &arm.ClientOptions{
-		ClientOptions: policy.ClientOptions{
-			Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
-		},
+		Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
 		DisableRPRegistration: true,
 	}
 }

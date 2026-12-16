@@ -253,7 +253,7 @@ func validateSimulationModel(model string) error {
 }
 
 func validateSimulationModelConnection(model string, connections []eval_api.Connection) error {
-	connectionName := strings.SplitN(model, "/", 2)[0]
+	connectionName, _, _ := strings.Cut(model, "/")
 	var found *eval_api.Connection
 	for i := range connections {
 		connection := &connections[i]

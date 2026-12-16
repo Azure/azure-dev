@@ -52,9 +52,9 @@ func TestEvaluateProjectModelDeploymentsPolicy_DenyBlocksAndAuditAllows(t *testi
 	)
 
 	var postBody evaluateDeploymentPoliciesRequest
-	var postCount int32
+	var postCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&postCount, 1)
+		postCount.Add(1)
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(
 			t,
@@ -138,7 +138,7 @@ func TestEvaluateProjectModelDeploymentsPolicy_DenyBlocksAndAuditAllows(t *testi
 		deployments,
 	)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), atomic.LoadInt32(&postCount))
+	assert.Equal(t, int32(1), postCount.Load())
 	require.Len(t, postBody.Deployments, 3)
 
 	require.Len(t, violations, 1)
@@ -259,9 +259,9 @@ func TestEvaluateProjectModelDeploymentsPolicy_ResolvesMissingMetadataViaGetDepl
 }
 
 func TestParseFoundryProjectResourceIDAndPortalURL(t *testing.T) {
-	var httpCalls int32
+	var httpCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&httpCalls, 1)
+		httpCalls.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -310,7 +310,7 @@ func TestParseFoundryProjectResourceIDAndPortalURL(t *testing.T) {
 		)
 		require.Error(t, err)
 	}
-	assert.Zero(t, atomic.LoadInt32(&httpCalls), "invalid project IDs must make 0 HTTP calls")
+	assert.Zero(t, httpCalls.Load(), "invalid project IDs must make 0 HTTP calls")
 
 	scopes := []struct {
 		name         string
@@ -494,9 +494,9 @@ func TestEvaluateModelDeploymentsWithPipeline_PreservesConfirmedDenyAcrossPartia
 	const denyAssignmentID = "/subscriptions/00000000-0000-0000-0000-000000000001/providers/" +
 		"Microsoft.Authorization/policyAssignments/approved-models-only"
 
-	var batchCalls int32
+	var batchCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		call := atomic.AddInt32(&batchCalls, 1)
+		call := batchCalls.Add(1)
 		if call == 1 {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -552,12 +552,12 @@ func TestEvaluateModelDeploymentsWithPipeline_PreservesConfirmedDenyAcrossPartia
 		deployments,
 	)
 	require.Error(t, err)
-	assert.Equal(t, int32(2), atomic.LoadInt32(&batchCalls))
+	assert.Equal(t, int32(2), batchCalls.Load())
 	require.Len(t, violations, 1)
 	assert.Equal(t, "dep-0", violations[0].DeploymentName)
 	assert.Equal(t, "approved-models-only", violations[0].DisplayName)
 
-	atomic.StoreInt32(&batchCalls, 0)
+	batchCalls.Store(0)
 	checkErr := CheckProjectModelDeploymentsPolicy(
 		t.Context(),
 		monitoringTestCredential{},
@@ -566,7 +566,7 @@ func TestEvaluateModelDeploymentsWithPipeline_PreservesConfirmedDenyAcrossPartia
 		nil,
 	)
 	require.Error(t, checkErr)
-	assert.Equal(t, int32(2), atomic.LoadInt32(&batchCalls))
+	assert.Equal(t, int32(2), batchCalls.Load())
 	localErr, ok := errors.AsType[*azdext.LocalError](checkErr)
 	require.True(t, ok)
 	assert.Equal(t, exterrors.CodeModelBlockedByPolicy, localErr.Code)

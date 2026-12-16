@@ -81,9 +81,7 @@ func mockSlotsResponse(mockContext *mocks.MockContext, slotNames []string) {
 			strings.Contains(request.URL.Path, "/slots")
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		response := armappservice.WebAppsClientListSlotsResponse{
-			WebAppCollection: armappservice.WebAppCollection{
-				Value: sites,
-			},
+			Value: sites,
 		}
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)
 	})
@@ -601,13 +599,11 @@ func Test_appServiceTarget_Deploy_ContainerPath(t *testing.T) {
 				!strings.Contains(request.URL.Path, "/slots")
 		}).RespondFn(func(request *http.Request) (*http.Response, error) {
 			response := armappservice.WebAppsClientGetResponse{
-				Site: armappservice.Site{
-					Kind: new("app,linux,container"),
-					Properties: &armappservice.SiteProperties{
-						DefaultHostName: new("webapp.azurewebsites.net"),
-						SiteConfig: &armappservice.SiteConfig{
-							LinuxFxVersion: new("DOCKER|placeholder:latest"),
-						},
+				Kind: new("app,linux,container"),
+				Properties: &armappservice.SiteProperties{
+					DefaultHostName: new("webapp.azurewebsites.net"),
+					SiteConfig: &armappservice.SiteConfig{
+						LinuxFxVersion: new("DOCKER|placeholder:latest"),
 					},
 				},
 			}
@@ -697,13 +693,11 @@ func Test_appServiceTarget_Deploy_ContainerSlotPath(t *testing.T) {
 				!strings.Contains(request.URL.Path, "/slots")
 		}).RespondFn(func(request *http.Request) (*http.Response, error) {
 			response := armappservice.WebAppsClientGetResponse{
-				Site: armappservice.Site{
-					Kind: new("app,linux,container"),
-					Properties: &armappservice.SiteProperties{
-						DefaultHostName: new("webapp.azurewebsites.net"),
-						SiteConfig: &armappservice.SiteConfig{
-							LinuxFxVersion: new("DOCKER|placeholder:latest"),
-						},
+				Kind: new("app,linux,container"),
+				Properties: &armappservice.SiteProperties{
+					DefaultHostName: new("webapp.azurewebsites.net"),
+					SiteConfig: &armappservice.SiteConfig{
+						LinuxFxVersion: new("DOCKER|placeholder:latest"),
 					},
 				},
 			}

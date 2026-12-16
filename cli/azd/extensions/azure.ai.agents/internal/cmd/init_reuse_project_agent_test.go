@@ -73,6 +73,7 @@ func executeReuseInitACR(
 	azdext.RegisterEnvironmentServiceServer(server, environments)
 	azdext.RegisterWorkflowServiceServer(server, workflow)
 	azdext.RegisterProjectServiceServer(server, project)
+	registerInitBetaProject(server, project)
 	azdext.RegisterPromptServiceServer(server, prompts)
 	azdext.RegisterAccountServiceServer(server, account)
 	azdext.RegisterAiModelServiceServer(server, &initAuthOrderingAiServer{})
@@ -142,11 +143,10 @@ func TestInitACRReusePlansBeforeEnvironmentCreation(t *testing.T) {
 				},
 			}}
 			beforeProject := proto.Clone(project.project)
-			environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			environments := &reuseInitACREnvironmentServer{
 				environments: map[string]*azdext.Environment{},
 				values:       map[string]map[string]string{},
-				config:       map[string][]byte{},
-			}}
+				config:       map[string][]byte{}}
 			if tt.existing {
 				environments.current = &azdext.Environment{Name: tt.envName}
 				environments.environments[tt.envName] = environments.current
@@ -159,12 +159,11 @@ func TestInitACRReusePlansBeforeEnvironmentCreation(t *testing.T) {
 			beforeCurrent := proto.Clone(environments.current)
 			beforeConfig := maps.Clone(environments.config)
 			beforeEnvironmentCount := len(environments.environments)
-			prompts := &reuseInitACRPromptServer{initACRPromptServer: initACRPromptServer{
+			prompts := &reuseInitACRPromptServer{
 				subscription: &azdext.Subscription{
 					Id: tt.prompted, TenantId: "resource-tenant", UserTenantId: "user-tenant",
 				},
-				err: tt.promptError,
-			}}
+				err: tt.promptError}
 			account := &sourceInitACRAccountServer{}
 			envName := tt.envName
 			if envName == "" {

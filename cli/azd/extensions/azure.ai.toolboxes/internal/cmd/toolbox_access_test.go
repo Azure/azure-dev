@@ -214,7 +214,7 @@ func accessHTTPResponse(request *http.Request, code int, body any) *http.Respons
 func testToolboxAccess(t *testing.T, transport accessTransport) *toolboxAccess {
 	t.Helper()
 	client, err := armauthorization.NewRoleAssignmentsClient(accessTestSubscription, accessCredentialStub{}, &arm.ClientOptions{
-		ClientOptions: policy.ClientOptions{Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1}},
+		Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
 	})
 	require.NoError(t, err)
 	return &toolboxAccess{

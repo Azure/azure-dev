@@ -180,16 +180,14 @@ func TestDeployPromptAgentReconcilesMemoryModels(t *testing.T) {
 			agent.AdditionalProperties = props
 
 			envServer := &promptMemoryEnvServer{
-				stubEnvServer: stubEnvServer{
-					values: map[string]string{
-						"FOUNDRY_PROJECT_ENDPOINT":       endpoint,
-						"AZURE_SUBSCRIPTION_ID":          "00000000-0000-0000-0000-000000000001",
-						"AZURE_RESOURCE_GROUP":           "rg-test",
-						"AI_PROJECT_DEPLOYMENT_BINDINGS": tt.bindings,
-						"AI_PROJECT_DEPLOYMENTS":         "[]",
-						"AZURE_AI_MODEL_DEPLOYMENT_NAME": "unrelated-default",
-						"MEMORY_CHAT":                    "authored-chat",
-					},
+				values: map[string]string{
+					"FOUNDRY_PROJECT_ENDPOINT":       endpoint,
+					"AZURE_SUBSCRIPTION_ID":          "00000000-0000-0000-0000-000000000001",
+					"AZURE_RESOURCE_GROUP":           "rg-test",
+					"AI_PROJECT_DEPLOYMENT_BINDINGS": tt.bindings,
+					"AI_PROJECT_DEPLOYMENTS":         "[]",
+					"AZURE_AI_MODEL_DEPLOYMENT_NAME": "unrelated-default",
+					"MEMORY_CHAT":                    "authored-chat",
 				},
 			}
 			provider := &AgentServiceTargetProvider{

@@ -1,4 +1,4 @@
-# Extension End-to-End Walkthrough
+# Extension end-to-end walkthrough
 
 Build a complete azd extension from scratch using the `azdext` SDK helpers. This
 walkthrough creates a **resource-tagging** extension that:
@@ -8,6 +8,10 @@ walkthrough creates a **resource-tagging** extension that:
 3. Hooks into the `postprovision` lifecycle event to auto-tag resources.
 4. Uses `MCPSecurityPolicy` to validate user-supplied URLs.
 
+> [!NOTE]
+> This walkthrough is an end-to-end example. For the getting-started path, design guidance, and publishing steps,
+> start with [Creating an extension](../../../../docs/guides/creating-an-extension.md).
+
 > **Prerequisites:**
 >
 > - Go ≥ 1.22
@@ -16,7 +20,7 @@ walkthrough creates a **resource-tagging** extension that:
 
 ---
 
-## Table of Contents
+## Table of contents
 
 - [Step 1: Scaffold the Extension](#step-1-scaffold-the-extension)
 - [Step 2: Define the Root Command](#step-2-define-the-root-command)
@@ -30,7 +34,7 @@ walkthrough creates a **resource-tagging** extension that:
 
 ---
 
-## Step 1: Scaffold the Extension
+## Step 1: scaffold the extension
 
 ```bash
 cd cli/azd/extensions
@@ -63,7 +67,7 @@ capabilities:
 
 ---
 
-## Step 2: Define the Root Command
+## Step 2: define the root command
 
 Replace `main.go` with the SDK-helper entry point:
 
@@ -71,7 +75,7 @@ Replace `main.go` with the SDK-helper entry point:
 package main
 
 import (
-    "github.com/azure/azure-dev/cli/azd/extensions/contoso.azd.tagger/internal/cmd"
+    "contoso.azd.tagger/internal/cmd"
     "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
@@ -125,7 +129,7 @@ func NewRootCommand() *cobra.Command {
 
 ---
 
-## Step 3: Add a Custom Command
+## Step 3: add a custom command
 
 Create `internal/cmd/tag.go`:
 
@@ -206,7 +210,7 @@ func newTagCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 
 ---
 
-## Step 4: Build an MCP Server with Tools
+## Step 4: build an MCP server with tools
 
 Create `internal/cmd/mcp.go`:
 
@@ -405,7 +409,7 @@ func newSetTagHandler(builder *azdext.MCPServerBuilder) azdext.MCPToolHandler {
 
 ---
 
-## Step 5: Register Lifecycle Event Handlers
+## Step 5: register lifecycle event handlers
 
 Create `internal/cmd/listen.go`:
 
@@ -414,32 +418,35 @@ package cmd
 
 import (
     "context"
-    "fmt"
+    "os"
 
     "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
 // configureListen is called by NewListenCommand to register event handlers.
 func configureListen(host *azdext.ExtensionHost) {
-    host.WithProjectEventHandler("postprovision", handlePostProvision)
+    client := host.Client()
+    host.WithProjectEventHandler("postprovision", func(ctx context.Context, args *azdext.ProjectEventArgs) error {
+        return handlePostProvision(ctx, client, args)
+    })
 }
 
-func handlePostProvision(ctx context.Context, args *azdext.ProjectEventArgs) error {
+func handlePostProvision(ctx context.Context, client *azdext.AzdClient, args *azdext.ProjectEventArgs) error {
     logger := azdext.NewLogger("tagger.postprovision")
     logger.Info("auto-tagging resources after provision", "project", args.Project.Name)
 
-    client := args.Client // The host provides access to the azd gRPC client
-
-    // Read environment values
-    envResp, err := client.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{})
+    // azd sets AZD_ENVIRONMENT to the environment the user selected, such as with -e.
+    envResp, err := client.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
+        Name: os.Getenv("AZD_ENVIRONMENT"),
+    })
     if err != nil {
-        logger.Warn("could not read environment", "error", err)
+        logger.Warn("could not read environment values", "error", err)
         return nil // Non-fatal: don't block provisioning
     }
 
     // Apply standard tags to all resources
-    for key, value := range envResp.Values {
-        logger.Debug("found env value", "key", key, "value", value)
+    for _, value := range envResp.GetKeyValues() {
+        logger.Debug("found environment key", "key", value.GetKey())
     }
 
     logger.Info("auto-tagging complete")
@@ -450,14 +457,16 @@ func handlePostProvision(ctx context.Context, args *azdext.ProjectEventArgs) err
 **Key patterns demonstrated:**
 
 - `NewListenCommand` + configure callback for clean lifecycle registration.
-- Project event handlers receive `ProjectEventArgs` with access to the project
-  metadata and gRPC client.
+- Project event handlers receive project metadata in `ProjectEventArgs`. Reuse
+  the host's azd client from `host.Client()` when the handler needs host APIs.
+- Read `AZD_ENVIRONMENT` to get the environment the user asked for, such as
+  `azd provision -e prod`. `GetCurrent` returns the saved default instead.
 - Non-fatal error handling — the handler logs warnings but doesn't block the
   parent azd workflow.
 
 ---
 
-## Step 6: Wire It All Together
+## Step 6: wire it all together
 
 Your final `main.go`:
 
@@ -465,7 +474,7 @@ Your final `main.go`:
 package main
 
 import (
-    "github.com/azure/azure-dev/cli/azd/extensions/contoso.azd.tagger/internal/cmd"
+    "contoso.azd.tagger/internal/cmd"
     "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
@@ -484,7 +493,7 @@ That is the **entire** entry point. `azdext.Run` handles:
 
 ---
 
-## Step 7: Build, Install, and Test
+## Step 7: build, install, and test
 
 ```bash
 # Build for current platform
@@ -505,7 +514,7 @@ azd provision  # postprovision handler fires
 
 ---
 
-## Project Structure Summary
+## Project structure summary
 
 ```
 contoso.azd.tagger/
@@ -526,7 +535,7 @@ contoso.azd.tagger/
 
 ---
 
-## What You Have Built
+## What you have built
 
 | Capability | SDK Helper Used | Lines Saved |
 |------------|----------------|-------------|
@@ -542,10 +551,11 @@ contoso.azd.tagger/
 
 ---
 
-## See Also
+## See also
 
 - [Extension SDK Reference](./extension-sdk-reference.md) — Full API reference for all helpers.
 - [Extension Migration Guide](./extension-migration-guide.md) — Migrate existing extensions from legacy patterns.
 - [Extension Framework](./extension-framework.md) — General framework documentation.
-- [Extension Framework Services](./extension-framework-services.md) — gRPC service reference.
+- [gRPC Services Reference](./extension-grpc-services.md) — Host service operations, messages, and examples.
+- [Custom Language Frameworks](./custom-language-frameworks.md) — Implement custom language framework providers.
 - [Extension Style Guide](./extensions-style-guide.md) — Design guidelines.

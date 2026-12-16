@@ -1,4 +1,4 @@
-# Azure Developer CLI Documentation
+# Azure Developer CLI documentation
 
 > Documentation for contributors and coding agents working on the Azure Developer CLI (`azd`).
 
@@ -37,10 +37,10 @@ Task-oriented how-tos for common contributor workflows.
 
 Schemas, flags, environment variables, and configuration details.
 
-- [Environment Variables](reference/environment-variables.md) — All environment variables that configure azd behavior
+- [Environment Variables](reference/environment-variables.md) — Curated summary of common variables, with a link to the canonical reference
 - [azure.yaml Schema](reference/azure-yaml-schema.md) — Project configuration file reference
 - [Feature Status](reference/feature-status.md) — Current maturity status of all features
-- [Telemetry Data Reference](reference/telemetry-data.md) — Complete schema of all telemetry events and fields
+- [Telemetry Data Reference](reference/telemetry-data.md) — Consumer guide to emitted telemetry, feature mappings, and analysis nuances
 - [Network Endpoints](reference/network-endpoints.md) — External hosts `azd` contacts at runtime (for firewall allowlisting)
 
 ## Architecture
@@ -55,6 +55,12 @@ System overviews, design context, and decision records.
 - [ADR-001: Extension Telemetry Events](architecture/adr-001-extension-telemetry-events.md) — Why extensions report named events with dynamic attributes
 - [ADR Template](architecture/adr-template.md) — Template for lightweight architecture decision records
 
+## Style guide
+
+Core CLI user experience and code standards remain in the
+[Azure Developer CLI style guide](../cli/azd/docs/style-guidelines/azd-style-guide.md).
+Add or update style guides in `cli/azd/docs/style-guidelines/`.
+
 ---
 
 ## Where do new docs go?
@@ -65,9 +71,21 @@ System overviews, design context, and decision records.
 | A how-to for contributors | `docs/guides/` |
 | A configuration reference | `docs/reference/` |
 | A system design or ADR | `docs/architecture/` |
+| Authentication or networking implementation | `cli/azd/docs/auth-and-networking/` |
+| IDE and host integration protocols | `cli/azd/docs/integrations/` |
+| Environment variables and secrets | `cli/azd/docs/environment/` |
+| Project hooks and template file handling | `cli/azd/docs/project/` |
+| Provisioning, Bicep parameter substitution, and deployment pipelines | `cli/azd/docs/deployment/` |
+| Command implementation and completion generation | `cli/azd/docs/commands/` |
+| Tracing implementation | `cli/azd/docs/observability/` |
+| Test recording and code coverage | `cli/azd/docs/testing/` |
+| Concurrency, SDK versioning, dependency policy, and API migrations | `cli/azd/docs/engineering/` |
 | Detailed implementation design | `cli/azd/docs/design/` |
 | Extension development details | `cli/azd/docs/extensions/` |
 | Core CLI user experience and code standards | `cli/azd/docs/style-guidelines/` |
+
+Add implementation pages to the matching topic directory, not the `cli/azd/docs/` root.
+The old root Markdown paths are compatibility pointers; update their topic pages instead.
 
 ## Related documentation
 
@@ -82,7 +100,7 @@ Use the existing [link verification script](../eng/common/scripts/Verify-Links.p
 from the repository root to check a documentation page:
 
 ```powershell
-& "./eng/common/scripts/Verify-Links.ps1" -urls "./docs/README.md" -recursive:$false
+& ".\eng\common\scripts\Verify-Links.ps1" -urls ".\docs\README.md" -recursive:$false
 ```
 
 The script checks linked local paths and HTTP URLs, but does not validate anchors, images, or whether

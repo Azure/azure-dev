@@ -56,7 +56,7 @@ func TestSaveEvalConfigNeverExposesAHalfWrittenFile(t *testing.T) {
 	// a run where both occurred looking like whichever won the race.
 	var readErrors, mismatches int
 	var firstReadError, firstMismatch string
-	var replacements int64
+	var replacements atomic.Int64
 
 	wg.Go(func() {
 		deadline := time.Now().Add(500 * time.Millisecond)
@@ -93,19 +93,19 @@ func TestSaveEvalConfigNeverExposesAHalfWrittenFile(t *testing.T) {
 				return
 			default:
 				if SaveEvalConfigTo(path, full) == nil {
-					atomic.AddInt64(&replacements, 1)
+					replacements.Add(1)
 				}
 			}
 		}
 	})
 	wg.Wait()
 
-	require.NotZero(t, atomic.LoadInt64(&replacements),
+	require.NotZero(t, replacements.Load(),
 		"the writer has to have replaced the file, or nothing was under test")
 	assert.Zerof(t, readErrors+mismatches,
 		"over %d replacements a concurrent reader saw %d incomplete configs (first: %s) "+
 			"and %d failed reads (first: %s)",
-		atomic.LoadInt64(&replacements),
+		replacements.Load(),
 		mismatches, orNone(firstMismatch),
 		readErrors, orNone(firstReadError))
 }

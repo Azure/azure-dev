@@ -794,10 +794,8 @@ func TestResolveRemoteContextServiceLookupErrorPropagates(t *testing.T) {
 	)
 
 	agentProperties, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: agentName,
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: agentName,
 		Protocols: []agent_yaml.ProtocolVersionRecord{{
 			Protocol: "invocations",
 			Version:  "1.0.0",
@@ -815,9 +813,7 @@ func TestResolveRemoteContextServiceLookupErrorPropagates(t *testing.T) {
 		{
 			name: "environment name lookup fails",
 			environment: &helpersFailingEnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					current: &azdext.Environment{Name: "test"},
-				},
+				current:      &azdext.Environment{Name: "test"},
 				getValuesErr: errors.New("environment name lookup failed"),
 			},
 		},
@@ -941,9 +937,7 @@ func TestResolveRemoteContextDeployedNameLookupErrorFails(t *testing.T) {
 	}
 	lookupErr := errors.New("environment values lookup failed")
 	environmentServer := &helpersFailingEnvironmentServer{
-		testEnvironmentServiceServer: testEnvironmentServiceServer{
-			current: &azdext.Environment{Name: "test"},
-		},
+		current:      &azdext.Environment{Name: "test"},
 		getValuesErr: lookupErr,
 	}
 	address := newInvokeRemoteContextTestAzdServer(t, projectServer, environmentServer)
@@ -967,10 +961,8 @@ func TestResolveRemoteContextDirectNameEndpointLookupErrorFails(t *testing.T) {
 	const serviceName = "target-agent"
 
 	agentProperties, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "deployed-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "deployed-agent",
 		Protocols: []agent_yaml.ProtocolVersionRecord{{
 			Protocol: "invocations",
 			Version:  "1.0.0",
@@ -993,14 +985,12 @@ func TestResolveRemoteContextDirectNameEndpointLookupErrorFails(t *testing.T) {
 		},
 	}
 	environmentServer := &helpersFailingEnvironmentServer{
-		testEnvironmentServiceServer: testEnvironmentServiceServer{
-			current: &azdext.Environment{Name: "test"},
-			values: map[string]map[string]string{
-				"test": {
-					"AGENT_TARGET_AGENT_NAME":                       "deployed-agent",
-					"AGENT_TARGET_AGENT_PROTOCOL_ENDPOINTS_VERSION": "1",
-					"AGENT_TARGET_AGENT_RESPONSES_ENDPOINT":         "https://example.test/responses",
-				},
+		current: &azdext.Environment{Name: "test"},
+		values: map[string]map[string]string{
+			"test": {
+				"AGENT_TARGET_AGENT_NAME":                       "deployed-agent",
+				"AGENT_TARGET_AGENT_PROTOCOL_ENDPOINTS_VERSION": "1",
+				"AGENT_TARGET_AGENT_RESPONSES_ENDPOINT":         "https://example.test/responses",
 			},
 		},
 		getValuesErr: errors.New("environment values lookup failed"),
@@ -1028,10 +1018,8 @@ func TestResolveProtocolRejectsLegacyMetadataBeforeLocalFallback(t *testing.T) {
 	)
 
 	agentProperties, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "deployed-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "deployed-agent",
 		Protocols: []agent_yaml.ProtocolVersionRecord{{
 			Protocol: "responses",
 			Version:  "1.0.0",
@@ -3007,13 +2995,11 @@ func TestInvocationsRemoteOpenAPIProbeUsesInvocationSession(t *testing.T) {
 				}
 				action := &InvokeAction{
 					flags: &invokeFlags{
-						message:    `{"input":"test"}`,
-						newSession: tt.newSession,
-						session:    tt.explicitSession,
-						outputFmt:  outputRaw,
-						userIdentityFlags: userIdentityFlags{
-							userIdentity: "user-1",
-						},
+						message:      `{"input":"test"}`,
+						newSession:   tt.newSession,
+						session:      tt.explicitSession,
+						outputFmt:    outputRaw,
+						userIdentity: "user-1",
 					},
 					clientHeaders: http.Header{
 						"X-Client-Request-Id": []string{"request-1"},

@@ -43,12 +43,11 @@ func TestInitACRDisabledBeforeDaemon(t *testing.T) {
 
 func acrFeatureEnvironment(t *testing.T, state string) *initACREnvironmentServer {
 	t.Helper()
-	env := &initACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+	env := &initACREnvironmentServer{
 		current: &azdext.Environment{Name: "test"},
 		values: map[string]map[string]string{"test": {
 			"AZURE_SUBSCRIPTION_ID": "sub", "AZURE_RESOURCE_GROUP": "foundry-rg",
-		}},
-	}}
+		}}}
 	switch state {
 	case "selector":
 		env.values["test"]["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = testInitACRID

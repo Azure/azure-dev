@@ -197,8 +197,7 @@ func (d *detector) detectCLI(
 		// (non-zero exit code). Other errors (permission denied,
 		// missing shared libraries, etc.) are recorded and returned
 		// without marking installed.
-		var exitErr *osexec.ExitError
-		if !errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*osexec.ExitError](err); !ok {
 			status.Error = fmt.Errorf(
 				"running %s: %w", tool.DetectCommand, err,
 			)
@@ -265,8 +264,7 @@ func (d *detector) detectVSCodeExtension(
 
 		// Only treat as potentially installed if the error is an
 		// exit error. Other errors are recorded without marking installed.
-		var exitErr *osexec.ExitError
-		if !errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*osexec.ExitError](err); !ok {
 			status.Error = fmt.Errorf(
 				"listing VS Code extensions: %w", err,
 			)
@@ -341,8 +339,7 @@ func (d *detector) detectServer(
 
 		// Only treat as potentially installed if the error is an
 		// exit error. Other errors are recorded without marking installed.
-		var exitErr *osexec.ExitError
-		if !errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*osexec.ExitError](err); !ok {
 			status.Error = fmt.Errorf(
 				"running %s: %w", tool.DetectCommand, err,
 			)
@@ -431,8 +428,7 @@ func (d *detector) detectAzdExtension(
 			return status
 		}
 
-		var exitErr *osexec.ExitError
-		if !errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*osexec.ExitError](err); !ok {
 			status.Error = fmt.Errorf(
 				"running %s: %w", tool.DetectCommand, err,
 			)

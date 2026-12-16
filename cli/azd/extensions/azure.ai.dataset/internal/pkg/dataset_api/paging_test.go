@@ -54,9 +54,9 @@ func TestListDatasetsFollowsNextLinkAcrossPages(t *testing.T) {
 // nextLink is service-supplied and the pipeline attaches the caller's token, so
 // a link off the project's origin must be refused rather than followed.
 func TestListDatasetsRefusesANextLinkOffTheEndpointOrigin(t *testing.T) {
-	var elsewhereHits int32
+	var elsewhereHits atomic.Int32
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&elsewhereHits, 1)
+		elsewhereHits.Add(1)
 		fmt.Fprint(w, `{"value":[{"name":"leaked"}]}`)
 	}))
 	t.Cleanup(elsewhere.Close)
@@ -69,16 +69,16 @@ func TestListDatasetsRefusesANextLinkOffTheEndpointOrigin(t *testing.T) {
 
 	require.Error(t, err, "an off-origin nextLink must fail the call, not be followed")
 	assert.Contains(t, err.Error(), "not the project endpoint")
-	assert.Zero(t, atomic.LoadInt32(&elsewhereHits), "the other host must never be contacted")
+	assert.Zero(t, elsewhereHits.Load(), "the other host must never be contacted")
 }
 
 // A service that keeps returning the same link must not spin forever, and the
 // short list it leaves behind must not be mistaken for the whole catalog.
 func TestListDatasetsStopsOnARepeatedNextLink(t *testing.T) {
 	var srvURL string
-	var hits int32
+	var hits atomic.Int32
 	c, srv := pagingClient(t, func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		fmt.Fprintf(w, `{"value":[{"name":"loop"}],"nextLink":%q}`, srvURL+"/datasets?page=same")
 	})
 	srvURL = srv.URL
@@ -86,5 +86,5 @@ func TestListDatasetsStopsOnARepeatedNextLink(t *testing.T) {
 	list, err := c.ListDatasets(t.Context(), testAPIVersion)
 	require.Error(t, err, "an incomplete listing must not be reported as the listing")
 	assert.Nil(t, list, "a caller must not be handed the pages that happened to arrive")
-	assert.LessOrEqual(t, atomic.LoadInt32(&hits), int32(3), "the repeated link is followed at most once")
+	assert.LessOrEqual(t, hits.Load(), int32(3), "the repeated link is followed at most once")
 }

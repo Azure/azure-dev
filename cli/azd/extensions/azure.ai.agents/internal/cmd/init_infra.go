@@ -1440,9 +1440,9 @@ func mergeStagedInfra(stageDir string, plan *infraEjectPlan) (func(), error) {
 
 	createdFiles := make([]string, 0, len(files))
 	rollback := func() {
-		for i := len(createdFiles) - 1; i >= 0; i-- {
-			_ = os.Remove(createdFiles[i])
-			removeEmptyParents(filepath.Dir(createdFiles[i]), plan.targetDir)
+		for _, createdFile := range slices.Backward(createdFiles) {
+			_ = os.Remove(createdFile)
+			removeEmptyParents(filepath.Dir(createdFile), plan.targetDir)
 		}
 	}
 	for _, file := range files {
@@ -2316,7 +2316,7 @@ func foundryEndpointIdentity(endpoint string) (string, string) {
 	if projectStart < 0 {
 		return "", ""
 	}
-	projectName := strings.Split(strings.Trim(path[projectStart+len(projectSegment):], "/"), "/")[0]
+	projectName, _, _ := strings.Cut(strings.Trim(path[projectStart+len(projectSegment):], "/"), "/")
 	return strings.TrimSuffix(host, hostSuffix), projectName
 }
 

@@ -123,11 +123,9 @@ func TestExecInfra(t *testing.T) {
 					Name: "project",
 					Models: []AiFoundryModel{
 						{
-							AIModelModel: AIModelModel{
-								Name:    "model",
-								Version: "1.0",
-							},
-							Format: "OpenAI",
+							Name:    "model",
+							Version: "1.0",
+							Format:  "OpenAI",
 							Sku: AiFoundryModelSku{
 								Name:      "S0",
 								UsageName: "S0",

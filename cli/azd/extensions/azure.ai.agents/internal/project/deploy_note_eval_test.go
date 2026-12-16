@@ -202,7 +202,7 @@ func TestFinalizeDeployGuidance(t *testing.T) {
 			if tt.unavailableProject {
 				project = nil
 			}
-			env := &deployNoteEnvServer{stubEnvServer: stubEnvServer{values: map[string]string{}}}
+			env := &deployNoteEnvServer{values: map[string]string{}}
 			client := newEnvTestClient(t, env, &stubProjectServer{project: project})
 			provider := &AgentServiceTargetProvider{
 				azdClient:       client,

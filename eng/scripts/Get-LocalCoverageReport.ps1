@@ -33,7 +33,7 @@
 
     For CI-produced coverage (which includes multi-platform merges), use
     Get-CICoverageReport.ps1. For a full overview of all coverage modes,
-    see cli/azd/docs/code-coverage-guide.md.
+    see cli/azd/docs/testing/code-coverage-guide.md.
 
 .PARAMETER ShowReport
     Prints a per-package coverage table sorted by coverage percentage.

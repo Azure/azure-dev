@@ -403,9 +403,7 @@ func TestValidate_MissingAgentName(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
-		},
+		Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
 		Options: &optconfig.Options{EvalModel: "gpt-4o-mini"},
 	}
 
@@ -418,10 +416,8 @@ func TestValidate_MissingEvalModel(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:   optconfig.AgentRef{Name: "agent"},
-			Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
-		},
+		Agent:   optconfig.AgentRef{Name: "agent"},
+		Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
 	}
 
 	err := cfg.Validate()
@@ -433,10 +429,8 @@ func TestValidate_MissingOptimizationModel(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:   optconfig.AgentRef{Name: "agent"},
-			Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
-		},
+		Agent:   optconfig.AgentRef{Name: "agent"},
+		Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
 		Options: &optconfig.Options{EvalModel: "gpt-4o-mini"},
 	}
 
@@ -449,10 +443,8 @@ func TestValidate_MissingEvaluators(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:   optconfig.AgentRef{Name: "agent"},
-			Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
-		},
+		Agent:   optconfig.AgentRef{Name: "agent"},
+		Dataset: &optconfig.DatasetRef{Name: "ds", Version: "1"},
 		Options: &optconfig.Options{EvalModel: "gpt-4o-mini", OptimizationModel: "gpt-5"},
 	}
 
@@ -467,13 +459,11 @@ func TestValidate_DatasetFileTakesPrecedence(t *testing.T) {
 	// dataset_file is the deprecated local form; it remains valid for backward
 	// compatibility and takes precedence over a registered dataset_reference.
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			DatasetFile: "tasks.jsonl",
-			Dataset:     &optconfig.DatasetRef{Name: "ds", Version: "1"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o-mini", OptimizationModel: "gpt-5"},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		DatasetFile: "tasks.jsonl",
+		Dataset:     &optconfig.DatasetRef{Name: "ds", Version: "1"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		Options:     &optconfig.Options{EvalModel: "gpt-4o-mini", OptimizationModel: "gpt-5"},
 	}
 
 	require.NoError(t, cfg.Validate())
@@ -484,11 +474,9 @@ func TestValidate_NeitherDatasetFileNorReference(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:      optconfig.AgentRef{Name: "agent"},
-			Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o-mini", OptimizationModel: "gpt-5"},
+		Agent:      optconfig.AgentRef{Name: "agent"},
+		Evaluators: optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		Options:    &optconfig.Options{EvalModel: "gpt-4o-mini", OptimizationModel: "gpt-5"},
 	}
 
 	err := cfg.Validate()
@@ -501,11 +489,9 @@ func TestValidate_MaxStallsZeroIsRejected(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:         "gpt-4o-mini",
 			OptimizationModel: "gpt-5",
@@ -525,11 +511,9 @@ func TestValidate_MaxStallsNegativeIsRejected(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:         "gpt-4o-mini",
 			OptimizationModel: "gpt-5",
@@ -547,11 +531,9 @@ func TestValidate_MaxStallsPositiveIsAccepted(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:         "gpt-4o-mini",
 			OptimizationModel: "gpt-5",
@@ -568,11 +550,9 @@ func TestValidate_MaxConcurrentAgentRunsZeroIsRejected(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:              "gpt-4o-mini",
 			OptimizationModel:      "gpt-5",
@@ -590,11 +570,9 @@ func TestValidate_MaxConcurrentAgentRunsPositiveIsAccepted(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:              "gpt-4o-mini",
 			OptimizationModel:      "gpt-5",
@@ -611,11 +589,9 @@ func TestToRequest_MaxConcurrentAgentRunsForwardedToAPI(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:              "gpt-4o-mini",
 			OptimizationModel:      "gpt-5",
@@ -634,11 +610,9 @@ func TestToRequest_MaxConcurrentAgentRunsNilWhenOmitted(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:         "gpt-4o-mini",
 			OptimizationModel: "gpt-5",
@@ -901,10 +875,8 @@ func TestToRequest_WithToolsFile(t *testing.T) {
 	toolsPath := writeTestFile(t, dir, "tools.json", toolsContent)
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "test-agent"},
-			DatasetFile: writeTestFile(t, dir, "dataset.jsonl", `{"query":"test"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "test-agent"},
+		DatasetFile: writeTestFile(t, dir, "dataset.jsonl", `{"query":"test"}`),
 		Options: &optconfig.Options{
 			EvalModel: "gpt-4o",
 		},
@@ -926,11 +898,9 @@ func TestToRequest_SetsBaselineModelInOptimizationConfig(t *testing.T) {
 	dir := t.TempDir()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent", Model: "gpt-4o"},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o-mini"},
+		Agent:       optconfig.AgentRef{Name: "agent", Model: "gpt-4o"},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
+		Options:     &optconfig.Options{EvalModel: "gpt-4o-mini"},
 	}
 
 	req, _, err := cfg.ToRequest()
@@ -945,11 +915,9 @@ func TestToRequest_BaselineModelOmittedWhenEmpty(t *testing.T) {
 	dir := t.TempDir()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o-mini"},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
+		Options:     &optconfig.Options{EvalModel: "gpt-4o-mini"},
 	}
 
 	req, _, err := cfg.ToRequest()
@@ -963,11 +931,9 @@ func TestToRequest_BaselineModelInJSON(t *testing.T) {
 	dir := t.TempDir()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent", Model: "gpt-4o"},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
-		Options: &optconfig.Options{EvalModel: "gpt-4o-mini"},
+		Agent:       optconfig.AgentRef{Name: "agent", Model: "gpt-4o"},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
+		Options:     &optconfig.Options{EvalModel: "gpt-4o-mini"},
 	}
 
 	req, _, err := cfg.ToRequest()
@@ -1096,10 +1062,8 @@ func TestToRequest_MaxStalls(t *testing.T) {
 	dir := t.TempDir()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel: "gpt-4o-mini",
 			MaxStalls: new(3),
@@ -1117,19 +1081,17 @@ func TestToRequest_EvaluatorInitParamsForwardedToAPI(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{Name: "agent"},
-			Evaluators: optconfig.EvaluatorList{
-				{
-					Name:    "builtin.regex_match",
-					Version: "4",
-					InitializationParameters: map[string]any{
-						"patterns": []any{"(?i)Answer:\\s*{{ground_truth}}"},
-					},
+		Agent: optconfig.AgentRef{Name: "agent"},
+		Evaluators: optconfig.EvaluatorList{
+			{
+				Name:    "builtin.regex_match",
+				Version: "4",
+				InitializationParameters: map[string]any{
+					"patterns": []any{"(?i)Answer:\\s*{{ground_truth}}"},
 				},
 			},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi","ground_truth":"yes"}`),
 		},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi","ground_truth":"yes"}`),
 		Options: &optconfig.Options{
 			EvalModel:         "gpt-4o-mini",
 			OptimizationModel: "gpt-5",
@@ -1151,11 +1113,9 @@ func TestToRequest_EvaluatorInitParamsNilWhenAbsent(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent:       optconfig.AgentRef{Name: "agent"},
-			Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
-			DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
-		},
+		Agent:       optconfig.AgentRef{Name: "agent"},
+		Evaluators:  optconfig.EvaluatorList{{Name: "builtin.task_adherence"}},
+		DatasetFile: writeTestFile(t, dir, "ds.jsonl", `{"query":"hi"}`),
 		Options: &optconfig.Options{
 			EvalModel:         "gpt-4o-mini",
 			OptimizationModel: "gpt-5",

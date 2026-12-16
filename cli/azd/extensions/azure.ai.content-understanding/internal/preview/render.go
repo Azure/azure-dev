@@ -369,7 +369,7 @@ func renderTable(value table, width int) (string, bool, error) {
 		columns := make([]output.PrettyColumn, len(value.headers))
 		for index, heading := range value.headers {
 			columns[index] = output.PrettyColumn{
-				Column: output.Column{Heading: heading, ValueTemplate: fmt.Sprintf("{{index . %d}}", index)}, Priority: 1,
+				Heading: heading, ValueTemplate: fmt.Sprintf("{{index . %d}}", index), Priority: 1,
 			}
 		}
 		formatter := output.PrettyTableFormatter{ConsoleWidthFn: func() int { return width }}

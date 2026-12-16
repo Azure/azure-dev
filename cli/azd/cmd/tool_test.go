@@ -2084,13 +2084,13 @@ func TestToolNameColumn_PlainValueWrapsUnlikeAnsiValue(t *testing.T) {
 			output.PrettyTableFormatterOptions{
 				Columns: []output.PrettyColumn{
 					{
-						Column:    output.Column{Heading: "NAME", ValueTemplate: "{{.DisplayName}}"},
+						Heading: "NAME", ValueTemplate: "{{.DisplayName}}",
 						Priority:  2,
 						Wrappable: true,
 						ColorFunc: colorFn,
 					},
-					{Column: output.Column{Heading: "STATUS", ValueTemplate: "Installed"}, Priority: 1},
-					{Column: output.Column{Heading: "INSTALLED", ValueTemplate: "1.1.87"}, Priority: 1},
+					{Heading: "STATUS", ValueTemplate: "Installed", Priority: 1},
+					{Heading: "INSTALLED", ValueTemplate: "1.1.87", Priority: 1},
 				},
 			},
 		)

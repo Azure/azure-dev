@@ -67,8 +67,8 @@ func TestInitStepTimingSuccessRetryAndCancellation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := &initTimingPromptServer{
-				testPromptServiceServer: testPromptServiceServer{promptResponses: test.answers},
-				err:                     test.err,
+				promptResponses: test.answers,
+				err:             test.err,
 			}
 			client := newTestAzdClient(t, &testEnvironmentServiceServer{}, nil, server)
 			ctx, timing := inittelemetry.NewContext(t.Context())
@@ -165,9 +165,14 @@ func TestInitStepTimingGeneratedProjectOnlyRecordsScaffolding(t *testing.T) {
 						Path: root, Infra: &azdext.InfraOptions{Provider: "microsoft.foundry"},
 					}}, &helpersPromptServer{})
 				} else {
-					client = newTestAzdClient(t, &testEnvironmentServiceServer{}, &testWorkflowServiceServer{
-						runErr: status.Error(codes.Internal, "scaffolding stopped"),
-					})
+					host := &initScopeHost{project: helpersProjectServer{
+						err: initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND"),
+					}}
+					host.start(t)
+					var err error
+					client, err = azdext.NewAzdClient()
+					require.NoError(t, err)
+					t.Cleanup(client.Close)
 				}
 				ctx, timing := inittelemetry.NewContext(t.Context())
 				action := &InitFromCodeAction{azdClient: client, flags: &initFlags{}, projectTargetDir: target}
@@ -175,7 +180,7 @@ func TestInitStepTimingGeneratedProjectOnlyRecordsScaffolding(t *testing.T) {
 				if existing {
 					require.NoError(t, err)
 				} else {
-					require.ErrorContains(t, err, "scaffolding stopped")
+					require.ErrorContains(t, err, "fixture stopped before init writes")
 				}
 				recorder := &initTimingRecorder{}
 				timing.Flush(ctx, recorder)
@@ -316,6 +321,7 @@ func executeTimedInit(
 	azdext.RegisterAiModelServiceServer(server, &initAuthOrderingAiServer{})
 	if project != nil {
 		azdext.RegisterProjectServiceServer(server, project)
+		registerInitBetaProject(server, project)
 	}
 	if prompts != nil {
 		azdext.RegisterPromptServiceServer(server, prompts)
@@ -462,8 +468,8 @@ func TestInitStepTimingVoiceConfigurationBothEntryPoints(t *testing.T) {
 			}}
 			prompts := &helpersPromptServer{selectIndex: 2, promptValue: "voice-agent"}
 			environment := &helpersFailingEnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{current: &azdext.Environment{Name: "dev"}},
-				getValuesErr:                 status.Error(codes.Internal, "voice setup stopped"),
+				current:      &azdext.Environment{Name: "dev"},
+				getValuesErr: status.Error(codes.Internal, "voice setup stopped"),
 			}
 			var args []string
 			if explicit {

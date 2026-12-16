@@ -1,5 +1,34 @@
 # Release History
 
+## 1.42.0-beta.1 (Unreleased)
+
+### Features Added
+
+### Breaking Changes
+
+### Bugs Fixed
+
+### Other Changes
+
+## 1.41.0 (2026-12-16)
+
+### Features Added
+
+- [[#11004]](https://github.com/Azure/azure-dev/pull/11004) Add `host: storage` service target for deploying static web content to Azure Storage static websites.
+- [[#11094]](https://github.com/Azure/azure-dev/pull/11094) Add a preview extension contract and Go SDK support for registering `azd add` providers.
+
+### Bugs Fixed
+
+- [[#11039]](https://github.com/Azure/azure-dev/pull/11039) Fix `azd pipeline config` reruns switching an existing client-credentials pipeline to federated credentials, and fix the generated Azure DevOps pipeline failing with client-secret service connections.
+- [[#11151]](https://github.com/Azure/azure-dev/pull/11151) Fix `azd update` on Windows failing with exit code 1 when upgrading through winget.
+- [[#11068]](https://github.com/Azure/azure-dev/pull/11068) Fix detection of single-file Aspire AppHosts that use `#:package Aspire.Hosting.AppHost`. Thanks @yuvasreexgit for the contribution!
+
+### Other Changes
+
+- [[#11046]](https://github.com/Azure/azure-dev/pull/11046) Improve the preview extension project API to distinguish missing projects from project read failures.
+- [[#11172]](https://github.com/Azure/azure-dev/pull/11172) Update GitHub CLI to v2.107.0.
+- [[#11181]](https://github.com/Azure/azure-dev/pull/11181) Update Go to v1.27.5.
+
 ## 1.40.2 (2026-12-09)
 
 ### Features Added
@@ -124,7 +153,7 @@
 ### Breaking Changes
 
 - [[#10439]](https://github.com/Azure/azure-dev/pull/10439) Update `AzdClient.Telemetry()` and the shared Foundry telemetry client to use stable v1 types; extension source adopting SDK v1.36.0 must migrate beta-typed requests and mocks.
-- [[#10243]](https://github.com/Azure/azure-dev/pull/10243) Update exported environment and state path APIs to return errors and require an `AzdContext` when constructing state cache managers; see the [migration guide](docs/environment-state-api-migration.md).
+- [[#10243]](https://github.com/Azure/azure-dev/pull/10243) Update exported environment and state path APIs to return errors and require an `AzdContext` when constructing state cache managers; see the [migration guide](docs/engineering/environment-state-api-migration.md).
 
 ### Bugs Fixed
 
@@ -1417,7 +1446,7 @@
 ### Features Added
 
 - [[4729]](https://github.com/Azure/azure-dev/pull/4729) Improve Maven project detection using effective POM. Thanks @rujche for the contribution!
-- [[4517]](https://github.com/Azure/azure-dev/pull/4517) New `azd env set-secret` command and hooks support for using Azure Key Vault secrets in an azd environment. [Learn more](docs/using-environment-secrets.md).
+- [[4517]](https://github.com/Azure/azure-dev/pull/4517) New `azd env set-secret` command and hooks support for using Azure Key Vault secrets in an azd environment. [Learn more](docs/environment/using-environment-secrets.md).
 - [[2856]](https://github.com/Azure/azure-dev/pull/2856) Show identity info after successful `azd auth login` and new `azd auth login --check-status` standalone command. Thanks @john0isaac for the contribution!
 - [[4595]](https://github.com/Azure/azure-dev/pull/4595) Support custom `pwsh` arguments in hook definitions. Thanks @Yionse for the contribution!
 

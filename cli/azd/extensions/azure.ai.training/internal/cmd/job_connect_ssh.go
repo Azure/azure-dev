@@ -233,8 +233,7 @@ func runSSH(ctx context.Context, sshPath, selfPath, proxyEndpoint, privateKeyFil
 		// Pass ssh's exit code through transparently so callers/scripts can
 		// react to it. ssh already prints its own diagnostics on stderr;
 		// re-run with --debug to get verbose ssh output (-vvv).
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			os.Exit(exitErr.ExitCode())
 		}
 		return fmt.Errorf("ssh failed: %w", err)

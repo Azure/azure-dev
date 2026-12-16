@@ -253,13 +253,11 @@ func TestConvertYamlToolToApiTool_Function(t *testing.T) {
 	t.Parallel()
 	desc := "adds two numbers"
 	yamlTool := FunctionTool{
-		Tool: Tool{
-			Name:        "add",
-			Kind:        ToolKindFunction,
-			Description: &desc,
-		},
-		Parameters: PropertySchema{},
-		Strict:     new(true),
+		Name:        "add",
+		Kind:        ToolKindFunction,
+		Description: &desc,
+		Parameters:  PropertySchema{},
+		Strict:      new(true),
 	}
 
 	result, err := convertYamlToolToApiTool(yamlTool)
@@ -287,10 +285,8 @@ func TestConvertYamlToolToApiTool_Function(t *testing.T) {
 func TestConvertYamlToolToApiTool_FunctionNilDescription(t *testing.T) {
 	t.Parallel()
 	yamlTool := FunctionTool{
-		Tool: Tool{
-			Name: "noop",
-			Kind: ToolKindFunction,
-		},
+		Name:       "noop",
+		Kind:       ToolKindFunction,
 		Parameters: PropertySchema{},
 	}
 
@@ -310,7 +306,7 @@ func TestConvertYamlToolToApiTool_FunctionNilDescription(t *testing.T) {
 func TestConvertYamlToolToApiTool_WebSearch(t *testing.T) {
 	t.Parallel()
 	yamlTool := WebSearchTool{
-		Tool: Tool{Name: "websearch", Kind: ToolKindWebSearch},
+		Name: "websearch", Kind: ToolKindWebSearch,
 		Options: map[string]any{
 			"searchContextSize": "high",
 		},
@@ -335,7 +331,7 @@ func TestConvertYamlToolToApiTool_WebSearch(t *testing.T) {
 func TestConvertYamlToolToApiTool_WebSearchNoOptions(t *testing.T) {
 	t.Parallel()
 	yamlTool := WebSearchTool{
-		Tool: Tool{Name: "ws", Kind: ToolKindWebSearch},
+		Name: "ws", Kind: ToolKindWebSearch,
 	}
 
 	result, err := convertYamlToolToApiTool(yamlTool)
@@ -359,7 +355,7 @@ func TestConvertYamlToolToApiTool_BingGrounding(t *testing.T) {
 		},
 	}
 	yamlTool := BingGroundingTool{
-		Tool: Tool{Name: "bing", Kind: ToolKindBingGrounding},
+		Name: "bing", Kind: ToolKindBingGrounding,
 		Options: map[string]any{
 			"bingGrounding": bgParams,
 		},
@@ -384,7 +380,7 @@ func TestConvertYamlToolToApiTool_BingGrounding(t *testing.T) {
 func TestConvertYamlToolToApiTool_BingGroundingNoOptions(t *testing.T) {
 	t.Parallel()
 	yamlTool := BingGroundingTool{
-		Tool: Tool{Name: "bing", Kind: ToolKindBingGrounding},
+		Name: "bing", Kind: ToolKindBingGrounding,
 	}
 
 	result, err := convertYamlToolToApiTool(yamlTool)
@@ -403,7 +399,7 @@ func TestConvertYamlToolToApiTool_FileSearch(t *testing.T) {
 	threshold := 0.8
 	maxResults := 10
 	yamlTool := FileSearchTool{
-		Tool:               Tool{Name: "fs", Kind: ToolKindFileSearch},
+		Name: "fs", Kind: ToolKindFileSearch,
 		VectorStoreIds:     []string{"vs-1", "vs-2"},
 		MaximumResultCount: &maxResults,
 		Ranker:             &ranker,
@@ -447,7 +443,7 @@ func TestConvertYamlToolToApiTool_FileSearch(t *testing.T) {
 func TestConvertYamlToolToApiTool_FileSearchMinimal(t *testing.T) {
 	t.Parallel()
 	yamlTool := FileSearchTool{
-		Tool:           Tool{Name: "fs", Kind: ToolKindFileSearch},
+		Name: "fs", Kind: ToolKindFileSearch,
 		VectorStoreIds: []string{"vs-1"},
 	}
 
@@ -468,7 +464,7 @@ func TestConvertYamlToolToApiTool_FileSearchOverflow(t *testing.T) {
 	t.Parallel()
 	overflow := math.MaxInt32 + 1
 	yamlTool := FileSearchTool{
-		Tool:               Tool{Name: "fs", Kind: ToolKindFileSearch},
+		Name: "fs", Kind: ToolKindFileSearch,
 		VectorStoreIds:     []string{"vs-1"},
 		MaximumResultCount: &overflow,
 	}
@@ -485,7 +481,7 @@ func TestConvertYamlToolToApiTool_FileSearchOverflow(t *testing.T) {
 func TestConvertYamlToolToApiTool_MCP(t *testing.T) {
 	t.Parallel()
 	yamlTool := McpTool{
-		Tool:       Tool{Name: "mcp-server", Kind: ToolKindMcp},
+		Name: "mcp-server", Kind: ToolKindMcp,
 		ServerName: "my-mcp-server",
 		Options: map[string]any{
 			"serverUrl":           "https://mcp.example.com",
@@ -524,7 +520,7 @@ func TestConvertYamlToolToApiTool_MCP(t *testing.T) {
 func TestConvertYamlToolToApiTool_MCPNoOptions(t *testing.T) {
 	t.Parallel()
 	yamlTool := McpTool{
-		Tool:       Tool{Name: "mcp", Kind: ToolKindMcp},
+		Name: "mcp", Kind: ToolKindMcp,
 		ServerName: "srv",
 	}
 
@@ -548,7 +544,7 @@ func TestConvertYamlToolToApiTool_OpenApi(t *testing.T) {
 		Auth: agent_api.OpenApiAuthDetails{Type: agent_api.OpenApiAuthTypeAnonymous},
 	}
 	yamlTool := OpenApiTool{
-		Tool: Tool{Name: "petstore", Kind: ToolKindOpenApi},
+		Name: "petstore", Kind: ToolKindOpenApi,
 		Options: map[string]any{
 			"openapi": openApiDef,
 		},
@@ -573,7 +569,7 @@ func TestConvertYamlToolToApiTool_OpenApi(t *testing.T) {
 func TestConvertYamlToolToApiTool_OpenApiNoOptions(t *testing.T) {
 	t.Parallel()
 	yamlTool := OpenApiTool{
-		Tool: Tool{Name: "api", Kind: ToolKindOpenApi},
+		Name: "api", Kind: ToolKindOpenApi,
 	}
 
 	result, err := convertYamlToolToApiTool(yamlTool)
@@ -589,7 +585,7 @@ func TestConvertYamlToolToApiTool_OpenApiNoOptions(t *testing.T) {
 func TestConvertYamlToolToApiTool_CodeInterpreter(t *testing.T) {
 	t.Parallel()
 	yamlTool := CodeInterpreterTool{
-		Tool: Tool{Name: "ci", Kind: ToolKindCodeInterpreter},
+		Name: "ci", Kind: ToolKindCodeInterpreter,
 		Options: map[string]any{
 			"container": "auto",
 		},
@@ -614,7 +610,7 @@ func TestConvertYamlToolToApiTool_CodeInterpreter(t *testing.T) {
 func TestConvertYamlToolToApiTool_CodeInterpreterNoOptions(t *testing.T) {
 	t.Parallel()
 	yamlTool := CodeInterpreterTool{
-		Tool: Tool{Name: "ci", Kind: ToolKindCodeInterpreter},
+		Name: "ci", Kind: ToolKindCodeInterpreter,
 	}
 
 	result, err := convertYamlToolToApiTool(yamlTool)
@@ -634,9 +630,9 @@ func TestConvertYamlToolToApiTool_CodeInterpreterNoOptions(t *testing.T) {
 func TestConvertYamlToolsToApiTools_MixedTools(t *testing.T) {
 	t.Parallel()
 	yamlTools := []any{
-		FunctionTool{Tool: Tool{Name: "fn1", Kind: ToolKindFunction}, Parameters: PropertySchema{}},
-		WebSearchTool{Tool: Tool{Name: "ws", Kind: ToolKindWebSearch}},
-		CodeInterpreterTool{Tool: Tool{Name: "ci", Kind: ToolKindCodeInterpreter}},
+		FunctionTool{Name: "fn1", Kind: ToolKindFunction, Parameters: PropertySchema{}},
+		WebSearchTool{Name: "ws", Kind: ToolKindWebSearch},
+		CodeInterpreterTool{Name: "ci", Kind: ToolKindCodeInterpreter},
 	}
 
 	result := convertYamlToolsToApiTools(yamlTools)
@@ -658,9 +654,9 @@ func TestConvertYamlToolsToApiTools_MixedTools(t *testing.T) {
 func TestConvertYamlToolsToApiTools_SkipsUnsupported(t *testing.T) {
 	t.Parallel()
 	yamlTools := []any{
-		FunctionTool{Tool: Tool{Name: "fn1", Kind: ToolKindFunction}, Parameters: PropertySchema{}},
+		FunctionTool{Name: "fn1", Kind: ToolKindFunction, Parameters: PropertySchema{}},
 		"unsupported-string-tool",
-		WebSearchTool{Tool: Tool{Name: "ws", Kind: ToolKindWebSearch}},
+		WebSearchTool{Name: "ws", Kind: ToolKindWebSearch},
 	}
 
 	result := convertYamlToolsToApiTools(yamlTools)
@@ -812,11 +808,9 @@ func TestCreateHostedAgentAPIRequest_FullConfig(t *testing.T) {
 	t.Parallel()
 	desc := "hosted agent"
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind:        AgentKindHosted,
-			Name:        "my-hosted-agent",
-			Description: &desc,
-		},
+		Kind:        AgentKindHosted,
+		Name:        "my-hosted-agent",
+		Description: &desc,
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "2.0.0"},
 			{Protocol: "invocations", Version: "1.0.0"},
@@ -881,10 +875,8 @@ func TestCreateHostedAgentAPIRequest_FullConfig(t *testing.T) {
 func TestCreateHostedAgentAPIRequest_DefaultProtocols(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "default-protocols",
-		},
+		Kind: AgentKindHosted,
+		Name: "default-protocols",
 	}
 	buildConfig := &AgentBuildConfig{ImageURL: "img:latest"}
 
@@ -908,10 +900,8 @@ func TestCreateHostedAgentAPIRequest_DefaultProtocols(t *testing.T) {
 func TestCreateHostedAgentAPIRequest_DefaultCPUAndMemory(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "defaults",
-		},
+		Kind: AgentKindHosted,
+		Name: "defaults",
 	}
 	buildConfig := &AgentBuildConfig{ImageURL: "img:latest"}
 
@@ -932,10 +922,8 @@ func TestCreateHostedAgentAPIRequest_DefaultCPUAndMemory(t *testing.T) {
 func TestCreateHostedAgentAPIRequest_UsesAgentImage(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "agent-image",
-		},
+		Kind:  AgentKindHosted,
+		Name:  "agent-image",
 		Image: "myregistry.azurecr.io/agent-image:v1",
 	}
 
@@ -960,8 +948,8 @@ func TestCreateHostedAgentAPIRequest_ImagesWithoutRegistryConnectionRemainUnchan
 		t.Run(image, func(t *testing.T) {
 			t.Parallel()
 			agent := ContainerAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindHosted, Name: "agent"},
-				Image:           image,
+				Kind: AgentKindHosted, Name: "agent",
+				Image: image,
 			}
 			req, err := CreateHostedAgentAPIRequest(agent, nil)
 			if err != nil {
@@ -985,10 +973,8 @@ func TestCreateHostedAgentAPIRequest_ImagesWithoutRegistryConnectionRemainUnchan
 func TestCreateHostedAgentAPIRequest_BuildConfigImageOverridesAgentImage(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "agent-image",
-		},
+		Kind:  AgentKindHosted,
+		Name:  "agent-image",
 		Image: "myregistry.azurecr.io/prebuilt:v1",
 	}
 
@@ -1009,10 +995,8 @@ func TestCreateHostedAgentAPIRequest_BuildConfigImageOverridesAgentImage(t *test
 func TestCreateHostedAgentAPIRequest_MissingImageURL(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "no-image",
-		},
+		Kind: AgentKindHosted,
+		Name: "no-image",
 	}
 
 	_, err := CreateHostedAgentAPIRequest(agent, &AgentBuildConfig{})
@@ -1028,7 +1012,7 @@ func TestCreateHostedAgentAPIRequest_WhitespaceRegistryConnectionRejected(t *tes
 	t.Parallel()
 
 	agent := ContainerAgent{
-		AgentDefinition:      AgentDefinition{Kind: AgentKindHosted, Name: "agent"},
+		Kind: AgentKindHosted, Name: "agent",
 		Image:                "registry.example.com/agent:v1",
 		RegistryConnectionID: "   ",
 	}
@@ -1042,10 +1026,8 @@ func TestCreateHostedAgentAPIRequest_WhitespaceRegistryConnectionRejected(t *tes
 func TestCreateHostedAgentAPIRequest_NilBuildConfig(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "nil-config",
-		},
+		Kind: AgentKindHosted,
+		Name: "nil-config",
 	}
 
 	_, err := CreateHostedAgentAPIRequest(agent, nil)
@@ -1061,10 +1043,8 @@ func TestCreateHostedAgentAPIRequest_NilBuildConfig(t *testing.T) {
 func TestCreateAgentAPIRequestFromDefinition_HostedAgent(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "hosted-routed",
-		},
+		Kind: AgentKindHosted,
+		Name: "hosted-routed",
 	}
 
 	req, err := CreateAgentAPIRequestFromDefinition(agent, WithImageURL("img:latest"))
@@ -1100,10 +1080,8 @@ func TestCreateAgentAPIRequestFromDefinition_UnsupportedKind(t *testing.T) {
 func TestCreateAgentAPIRequestFromDefinition_HostedWithBuildOptions(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "hosted-opts",
-		},
+		Kind: AgentKindHosted,
+		Name: "hosted-opts",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1138,10 +1116,8 @@ func TestCreateHostedAgentAPIRequest_WithAgentEndpointAndCard(t *testing.T) {
 	t.Parallel()
 
 	hostedAgent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "a2a-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "a2a-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 			{Protocol: "a2a", Version: "1.0.0"},
@@ -1218,10 +1194,8 @@ func TestCreateHostedAgentAPIRequest_NoEndpointOrCard(t *testing.T) {
 	t.Parallel()
 
 	hostedAgent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "basic-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "basic-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1245,10 +1219,8 @@ func TestCreateHostedAgentAPIRequest_EmptyProtocolRejected(t *testing.T) {
 	t.Parallel()
 
 	hostedAgent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "bad-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "bad-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1275,10 +1247,8 @@ func TestCreateHostedAgentAPIRequest_EmptyCardDescriptionRejected(
 	t.Parallel()
 
 	hostedAgent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "bad-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "bad-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1308,10 +1278,8 @@ func TestCreateHostedAgentAPIRequest_EmptySkillIDRejected(
 	t.Parallel()
 
 	hostedAgent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "bad-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "bad-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1341,10 +1309,8 @@ func TestCreateHostedAgentAPIRequest_NoSkillsRejected(
 	t.Parallel()
 
 	hostedAgent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "bad-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "bad-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1369,10 +1335,8 @@ func TestCreateHostedAgentAPIRequest_NoSkillsRejected(
 func TestCreateAgentAPIRequest_CodeDeploy_DotnetRuntime(t *testing.T) {
 	depRes := "remote_build"
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Name: "dotnet-agent",
-			Kind: AgentKindHosted,
-		},
+		Name: "dotnet-agent",
+		Kind: AgentKindHosted,
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1436,8 +1400,8 @@ func TestCreateAgentAPIRequest_CodeDeploy_DefaultsDependencyResolution(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := ContainerAgent{
-				AgentDefinition: AgentDefinition{Name: "code-agent", Kind: AgentKindHosted},
-				Protocols:       []ProtocolVersionRecord{{Protocol: "responses", Version: "1.0.0"}},
+				Name: "code-agent", Kind: AgentKindHosted,
+				Protocols: []ProtocolVersionRecord{{Protocol: "responses", Version: "1.0.0"}},
 				CodeConfiguration: &CodeConfiguration{
 					Runtime:              "python_3_13",
 					EntryPoint:           "main.py",
@@ -1466,10 +1430,8 @@ func TestCreateAgentAPIRequest_CodeDeploy_DefaultsDependencyResolution(t *testin
 func TestCreateAgentAPIRequest_CodeDeploy_PythonRuntime(t *testing.T) {
 	depRes := "bundled"
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Name: "python-agent",
-			Kind: AgentKindHosted,
-		},
+		Name: "python-agent",
+		Kind: AgentKindHosted,
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "invocations", Version: "1.0.0"},
 		},
@@ -1508,10 +1470,8 @@ func TestCreateHostedAgentAPIRequest_WithVersionSelectorAndAuthSchemes(t *testin
 
 	trafficPct := int32(80)
 	hostedAgent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "selector-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "selector-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1606,10 +1566,8 @@ func TestCreateHostedAgentAPIRequest_WithRaiConfig(t *testing.T) {
 	const raiPolicyID = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/" +
 		"my-rg/providers/Microsoft.CognitiveServices/accounts/my-account/raiPolicies/Microsoft.DefaultV2"
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "rai-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "rai-agent",
 		Policies: []Policy{
 			{Type: PolicyTypeRai, RaiPolicyName: raiPolicyID},
 		},
@@ -1633,10 +1591,8 @@ func TestCreateHostedAgentAPIRequest_WithRaiConfig(t *testing.T) {
 func TestCreateAgentAPIRequest_CodeDeploy_InvocationsWsUsesProtocolVersions(t *testing.T) {
 	depRes := "remote_build"
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Name: "voice-agent",
-			Kind: AgentKindHosted,
-		},
+		Name: "voice-agent",
+		Kind: AgentKindHosted,
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "invocations_ws", Version: "2.0.0"},
 		},
@@ -1684,10 +1640,8 @@ func TestCreateAgentAPIRequest_CodeDeploy_WithRaiConfig(t *testing.T) {
 	const raiPolicyID = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/" +
 		"my-rg/providers/Microsoft.CognitiveServices/accounts/my-account/raiPolicies/Microsoft.DefaultV2"
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "rai-code-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "rai-code-agent",
 		Protocols: []ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},
@@ -1717,10 +1671,8 @@ func TestCreateAgentAPIRequest_CodeDeploy_WithRaiConfig(t *testing.T) {
 func TestCreateHostedAgentAPIRequest_NoRaiConfig(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "no-rai-agent",
-		},
+		Kind: AgentKindHosted,
+		Name: "no-rai-agent",
 	}
 	buildConfig := &AgentBuildConfig{ImageURL: "img:latest"}
 
@@ -1874,10 +1826,8 @@ func TestCreateHostedAgentAPIRequest_WithInvocationsModeration(t *testing.T) {
 	t.Parallel()
 
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindHosted,
-			Name: "rai-agent",
-		},
+		Kind:      AgentKindHosted,
+		Name:      "rai-agent",
 		Protocols: []ProtocolVersionRecord{{Protocol: InvocationsProtocol, Version: "1.0.0"}},
 		Policies: []Policy{{
 			Type:          PolicyTypeRai,
@@ -1937,7 +1887,7 @@ func TestCreateHostedAgentAPIRequest_MemorySnapshot(t *testing.T) {
 			t.Run(mode+"/"+setting.name, func(t *testing.T) {
 				t.Parallel()
 				agent := ContainerAgent{
-					AgentDefinition:      AgentDefinition{Kind: AgentKindHosted, Name: "snapshot-agent"},
+					Kind: AgentKindHosted, Name: "snapshot-agent",
 					EnableMemorySnapshot: setting.value,
 				}
 				if mode == "code" {
@@ -1988,7 +1938,7 @@ func TestCreateHostedAgentAPIRequest_MemorySnapshot(t *testing.T) {
 func TestCreateHostedAgentAPIRequest_ContainerSessionConfiguration(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition:      AgentDefinition{Kind: AgentKindHosted, Name: "session-container"},
+		Kind: AgentKindHosted, Name: "session-container",
 		SessionConfiguration: &SessionConfiguration{IdleTimeoutSeconds: new(600)},
 	}
 
@@ -2019,7 +1969,7 @@ func TestCreateHostedAgentAPIRequest_ContainerSessionConfiguration(t *testing.T)
 func TestCreateAgentAPIRequest_CodeDeploySessionConfiguration(t *testing.T) {
 	t.Parallel()
 	agent := ContainerAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindHosted, Name: "session-code"},
+		Kind: AgentKindHosted, Name: "session-code",
 		CodeConfiguration: &CodeConfiguration{
 			Runtime:    "python_3_12",
 			EntryPoint: "main.py",
@@ -2053,7 +2003,7 @@ func TestCreateHostedAgentAPIRequest_SessionConfigurationOmitted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			agent := ContainerAgent{
-				AgentDefinition:      AgentDefinition{Kind: AgentKindHosted, Name: "no-session"},
+				Kind: AgentKindHosted, Name: "no-session",
 				SessionConfiguration: sc,
 			}
 
@@ -2099,7 +2049,7 @@ func TestCreateHostedAgentAPIRequest_SessionIdleTimeoutBoundaries(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			agent := ContainerAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindHosted, Name: "boundary"},
+				Kind: AgentKindHosted, Name: "boundary",
 				SessionConfiguration: &SessionConfiguration{
 					IdleTimeoutSeconds: new(test.seconds),
 				},

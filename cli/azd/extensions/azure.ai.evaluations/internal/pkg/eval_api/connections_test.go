@@ -15,9 +15,9 @@ import (
 
 func TestListConnectionsReadsEveryPage(t *testing.T) {
 	const apiVersion = "2025-11-15-preview"
-	var hits int32
+	var hits atomic.Int32
 	client, _ := clientAndServer(t, func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		assert.Equal(t, "/connections", r.URL.Path)
 		assert.Equal(t, apiVersion, r.URL.Query().Get("api-version"))
 		if r.URL.Query().Get("page") == "2" {
@@ -38,7 +38,7 @@ func TestListConnectionsReadsEveryPage(t *testing.T) {
 		{Name: "second", Type: "AzureOpenAI"},
 	}, got.Value)
 	assert.Empty(t, got.NextLink)
-	assert.Equal(t, int32(2), atomic.LoadInt32(&hits))
+	assert.Equal(t, int32(2), hits.Load())
 }
 
 func TestListConnectionsDoesNotReturnAPartialCatalog(t *testing.T) {

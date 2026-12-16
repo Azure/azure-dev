@@ -58,10 +58,8 @@ func TestNewOptimizeApplyCommand_CandidateIsRequired(t *testing.T) {
 func TestPersistInlineAgentEnvironmentRejectsNestedConfig(t *testing.T) {
 	props, err := projectpkg.AgentDefinitionToServiceProperties(
 		agent_yaml.ContainerAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindHosted,
-				Name: "basic-agent",
-			},
+			Kind: agent_yaml.AgentKindHosted,
+			Name: "basic-agent",
 			Protocols: []agent_yaml.ProtocolVersionRecord{
 				{Protocol: "responses", Version: "2.0.0"},
 			},
@@ -109,10 +107,8 @@ func TestPersistInlineAgentEnvironmentRejectsNestedConfig(t *testing.T) {
 func TestPersistInlineAgentEnvironmentPreservesTopLevelEnv(t *testing.T) {
 	props, err := projectpkg.AgentDefinitionToServiceProperties(
 		agent_yaml.ContainerAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindHosted,
-				Name: "basic-agent",
-			},
+			Kind: agent_yaml.AgentKindHosted,
+			Name: "basic-agent",
 			Protocols: []agent_yaml.ProtocolVersionRecord{
 				{Protocol: "responses", Version: "2.0.0"},
 			},
@@ -168,10 +164,8 @@ func TestPersistInlineAgentEnvironmentPreservesTopLevelEnv(t *testing.T) {
 func TestPersistInlineAgentEnvironmentEscapesLegacyFoundrySpan(t *testing.T) {
 	props, err := projectpkg.AgentDefinitionToServiceProperties(
 		agent_yaml.ContainerAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindHosted,
-				Name: "basic-agent",
-			},
+			Kind: agent_yaml.AgentKindHosted,
+			Name: "basic-agent",
 			Protocols: []agent_yaml.ProtocolVersionRecord{
 				{Protocol: "responses", Version: "2.0.0"},
 			},
@@ -218,10 +212,8 @@ func TestPersistInlineAgentEnvironmentEscapesLegacyFoundrySpan(t *testing.T) {
 func TestPersistInlineAgentEnvironmentNormalizesScalars(t *testing.T) {
 	props, err := projectpkg.AgentDefinitionToServiceProperties(
 		agent_yaml.ContainerAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindHosted,
-				Name: "basic-agent",
-			},
+			Kind: agent_yaml.AgentKindHosted,
+			Name: "basic-agent",
 			Protocols: []agent_yaml.ProtocolVersionRecord{
 				{Protocol: "responses", Version: "2.0.0"},
 			},
@@ -272,10 +264,8 @@ func TestPersistInlineAgentEnvironmentKeepsLegacyOnEnvFailure(
 ) {
 	props, err := projectpkg.AgentDefinitionToServiceProperties(
 		agent_yaml.ContainerAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindHosted,
-				Name: "basic-agent",
-			},
+			Kind: agent_yaml.AgentKindHosted,
+			Name: "basic-agent",
 			Protocols: []agent_yaml.ProtocolVersionRecord{
 				{Protocol: "responses", Version: "2.0.0"},
 			},
@@ -445,10 +435,8 @@ func newPromptCandidateTestService(t *testing.T, legacy bool) *azdext.ServiceCon
 	t.Helper()
 	props, err := projectpkg.PromptAgentDefinitionToServiceProperties(
 		agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindPrompt,
-				Name: "prompt-agent",
-			},
+			Kind:         agent_yaml.AgentKindPrompt,
+			Name:         "prompt-agent",
 			Model:        "gpt-4.1-mini",
 			Instructions: "Original instructions.",
 			Tools:        []any{map[string]any{"type": "code_interpreter"}},
@@ -532,10 +520,8 @@ func TestPersistPromptAgentCandidateConfigSkipsVoiceAgent(t *testing.T) {
 
 	props, err := projectpkg.VoiceAgentDefinitionToServiceProperties(
 		agent_yaml.VoiceAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindPromptVoice,
-				Name: "voice-agent",
-			},
+			Kind:  agent_yaml.AgentKindPromptVoice,
+			Name:  "voice-agent",
 			Model: &agent_yaml.Model{Id: "gpt-realtime"},
 		},
 		nil,
@@ -574,6 +560,7 @@ func TestOptimizeApply_PersistsCandidateByAgentKind(t *testing.T) {
 		{name: "hosted", kind: "hosted"},
 		{name: "voice", kind: "prompt-voice"},
 		{name: "hosted with baseline tools", kind: "hosted", inheritTools: true},
+		{name: "hosted with credential settings ref", kind: "hosted"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -592,6 +579,14 @@ func TestOptimizeApply_PersistsCandidateByAgentKind(t *testing.T) {
 			}
 			svc.Environment = map[string]string{"CUSTOM_SETTING": "keep"}
 			root := t.TempDir()
+			var settings []byte
+			if tt.name == "hosted with credential settings ref" {
+				settings = []byte("egressPolicy:\n  credentialRules:\n" +
+					"    - name: storage\n      type: entra\n      identity: agent\n" +
+					"      mode: real\n      resource: https://storage.azure.com\n")
+				require.NoError(t, os.WriteFile(filepath.Join(root, "settings.yaml"), settings, 0o600))
+				svc.AdditionalProperties.Fields["$ref"] = structpb.NewStringValue("./settings.yaml")
+			}
 			projectServer, path := newPromptCandidateTestServer(t, svc, false)
 			projectServer.rawEnv = map[string]map[string]any{svc.Name: {"CUSTOM_SETTING": "${CUSTOM_SETTING}"}}
 			expected := projectServer.rawSections[svc.Name][path].AsMap()
@@ -652,7 +647,7 @@ func TestOptimizeApply_PersistsCandidateByAgentKind(t *testing.T) {
 			t.Cleanup(api.Close)
 			action := &OptimizeApplyAction{
 				flags: &optimizeApplyFlags{
-					candidate: "candidate-1", optimizeConnectionFlags: optimizeConnectionFlags{projectEndpoint: api.URL},
+					candidate: "candidate-1", projectEndpoint: api.URL,
 				},
 				envName: "dev",
 				client:  newTestOptimizeClient(api.URL),
@@ -674,6 +669,12 @@ func TestOptimizeApply_PersistsCandidateByAgentKind(t *testing.T) {
 			require.JSONEq(t, string(expectedTools), string(toolsData))
 			require.Equal(t, "candidate-1", envServer.values["dev"]["AGENT_PROMPT_AGENT_OPTIMIZATION_CANDIDATE_ID"])
 			require.Contains(t, out.String(), "applied to")
+			if settings != nil {
+				actual, err := os.ReadFile(filepath.Join(root, "settings.yaml"))
+				require.NoError(t, err)
+				require.Equal(t, settings, actual)
+				require.Equal(t, "./settings.yaml", svc.AdditionalProperties.Fields["$ref"].GetStringValue())
+			}
 			require.Equal(t, map[string]string{"CUSTOM_SETTING": "keep"}, svc.Environment)
 			projectServer.mu.Lock()
 			defer projectServer.mu.Unlock()
@@ -827,7 +828,7 @@ func TestOptimizeApply_InvalidPromptCandidateDoesNotWrite(t *testing.T) {
 			t.Cleanup(api.Close)
 			action := &OptimizeApplyAction{
 				flags: &optimizeApplyFlags{
-					candidate: "candidate-1", optimizeConnectionFlags: optimizeConnectionFlags{projectEndpoint: api.URL},
+					candidate: "candidate-1", projectEndpoint: api.URL,
 				},
 				envName: "dev",
 				client:  newTestOptimizeClient(api.URL),
@@ -921,7 +922,7 @@ func TestOptimizeApply_PromptPersistenceFailureDoesNotTrack(t *testing.T) {
 				t.Cleanup(api.Close)
 				action := &OptimizeApplyAction{
 					flags: &optimizeApplyFlags{
-						candidate: "candidate-1", optimizeConnectionFlags: optimizeConnectionFlags{projectEndpoint: api.URL},
+						candidate: "candidate-1", projectEndpoint: api.URL,
 					},
 					envName: "dev",
 					client:  newTestOptimizeClient(api.URL),
@@ -991,7 +992,7 @@ func TestOptimizeApply_RejectsUnsupportedPromptDefinition(t *testing.T) {
 				t.Cleanup(api.Close)
 				action := &OptimizeApplyAction{
 					flags: &optimizeApplyFlags{
-						candidate: "candidate-1", optimizeConnectionFlags: optimizeConnectionFlags{projectEndpoint: api.URL},
+						candidate: "candidate-1", projectEndpoint: api.URL,
 					},
 					envName: "dev",
 					client:  newTestOptimizeClient(api.URL),
@@ -1055,7 +1056,7 @@ func TestOptimizeApply_ReferencedDefinitionGuidance(t *testing.T) {
 			t.Cleanup(api.Close)
 			action := &OptimizeApplyAction{
 				flags: &optimizeApplyFlags{
-					candidate: "candidate-1", optimizeConnectionFlags: optimizeConnectionFlags{projectEndpoint: api.URL},
+					candidate: "candidate-1", projectEndpoint: api.URL,
 				},
 				client: newTestOptimizeClient(api.URL),
 			}

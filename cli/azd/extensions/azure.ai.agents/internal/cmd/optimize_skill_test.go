@@ -479,7 +479,7 @@ func TestSkillOptimizeResolvedAgentIdentity(t *testing.T) {
 				flags: &optimizeFlags{
 					configFile: writeTestFile(t, root, "skill.json", skillOptimizeTestConfig),
 					agent:      tc.agent, noWait: true,
-					optimizeConnectionFlags: optimizeConnectionFlags{endpoint: server.URL},
+					endpoint: server.URL,
 				},
 				envName: "dev", noPrompt: true, client: newTestOptimizeClient(server.URL),
 			}
@@ -575,7 +575,7 @@ func TestSkillOptimizeLocalLifecycle(t *testing.T) {
 	configPath := writeTestFile(t, t.TempDir(), "skill.json", skillOptimizeTestConfig)
 	action := &OptimizeAction{
 		flags: &optimizeFlags{configFile: configPath, pollInterval: 1,
-			optimizeConnectionFlags: optimizeConnectionFlags{endpoint: server.URL}},
+			endpoint: server.URL},
 		noPrompt: true, client: newTestOptimizeClient(server.URL),
 	}
 	cmd := &cobra.Command{}

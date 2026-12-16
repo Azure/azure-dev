@@ -56,9 +56,9 @@ func TestRunLocalConnectionAddUpdatesDefinition(t *testing.T) {
 	err := runLocalConnectionAdd(
 		"search",
 		localConnectionAddFlags{
-			localAddFlags: localAddFlags{file: path},
-			index:         "tickets",
-			instanceName:  "docs-config",
+			file:         path,
+			index:        "tickets",
+			instanceName: "docs-config",
 		},
 		toolboxFlags{output: "json"},
 	)
@@ -97,7 +97,7 @@ func TestRunLocalAddRejectsDuplicates(t *testing.T) {
 
 	err = runLocalConnectionAdd(
 		"search",
-		localConnectionAddFlags{localAddFlags: localAddFlags{file: path}},
+		localConnectionAddFlags{file: path},
 		toolboxFlags{output: "json"},
 	)
 	requireLocalError(t, err, exterrors.CodeDuplicateConnection)

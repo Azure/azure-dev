@@ -48,10 +48,8 @@ func TestArrayProperty_BasicSerialization(t *testing.T) {
 // TestAzureAISearchToolSerialization tests JSON round-trip for AzureAISearchTool
 func TestAzureAISearchToolSerialization(t *testing.T) {
 	tool := AzureAISearchTool{
-		Tool: Tool{
-			Name: "search-tool",
-			Kind: ToolKindAzureAiSearch,
-		},
+		Name: "search-tool",
+		Kind: ToolKindAzureAiSearch,
 		Indexes: []AzureAISearchIndex{
 			{
 				ProjectConnectionId: "my-conn",
@@ -86,10 +84,8 @@ func TestAzureAISearchToolSerialization(t *testing.T) {
 func TestA2APreviewToolSerialization(t *testing.T) {
 	agentCardPath := "/.well-known/agent-card.json"
 	tool := A2APreviewTool{
-		Tool: Tool{
-			Name: "a2a-tool",
-			Kind: ToolKindA2APreview,
-		},
+		Name:                "a2a-tool",
+		Kind:                ToolKindA2APreview,
 		BaseUrl:             "https://agent.example.com",
 		AgentCardPath:       &agentCardPath,
 		ProjectConnectionId: "my-conn",

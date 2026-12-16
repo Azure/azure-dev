@@ -66,7 +66,7 @@ not edit the flat configuration shown above. See the
 |---|---|---|
 | `project` | string | Relative path to the service source directory |
 | `language` | string | Service language (`dotnet`, `csharp`, `fsharp`, `py`, `js`, `ts`, `java`, `docker`, `custom`) |
-| `host` | string | **Required.** Hosting target (`appservice`, `containerapp`, `function`, `staticwebapp`, `aks`, etc.) |
+| `host` | string | **Required.** Hosting target (`appservice`, `containerapp`, `function`, `staticwebapp`, `storage`, `aks`, etc.) |
 | `module` | string | Bicep module path for the service's infrastructure |
 | `hooks` | map | Service-level lifecycle hooks |
 | `docker` | object | Docker build configuration |
@@ -202,6 +202,68 @@ services:
     host: function
     docker:
       path: ./Dockerfile
+```
+
+### Storage static website (`host: storage`)
+
+Deploys static content (HTML, CSS, JavaScript, images) to the
+[static website](https://learn.microsoft.com/azure/storage/blobs/storage-blob-static-website) of an Azure Storage account.
+azd locates the storage account through the `azd-service-name` tag (or `resourceName`), like other hosts. For this host,
+only resources of type `Microsoft.Storage/storageAccounts` are considered, and storage accounts are not treated as hosts
+for any other service.
+
+During `azd deploy`, azd:
+
+1. Uses the framework build output, or `dist` when set, as the content folder. For build languages such as `js`, `ts`,
+   `python`, or `dotnet`, `dist` is required so that sources, dependencies, server binaries, and configuration files
+   are not published (for example, `dist: build` for JavaScript or `dist: wwwroot` for .NET). For these languages,
+   `dist` must be a relative subfolder of the build output: a `dist` that selects the whole build output (such as
+   `dist: .`), leaves it (such as `dist: ..`), or selects a folder containing the service sources is rejected. The
+   same source-folder check applies to `azd deploy --from-package`. The project root, or any folder that contains it,
+   is rejected so that `azure.yaml` and `.azure` are never published. Symbolic links inside the content folder are
+   rejected, both when packaging and when deploying.
+2. Uploads every file to the `$web` container with a `Content-Type` derived from the file extension, then deletes
+   blobs in `$web` that are no longer part of the content, including their snapshots. On accounts with a hierarchical
+   namespace, stale entries that would block an upload (a file whose path is now a folder, or a folder whose path is
+   now a file) are deleted before the upload.
+3. Enables static website hosting when it is off, using `index.html` as the index document and `404.html` as the error
+   document when that file exists. This happens after the upload succeeds, so existing `$web` content is not exposed
+   by a failed deployment. An existing static website configuration is left unchanged.
+
+Supported `language` values are `js`, `ts`, `python`, `dotnet` (including `csharp` and `fsharp`), or none. Go, Java,
+and Docker packages contain server binaries or archives, so those languages are rejected; instead, omit `language`,
+build the static output with a `prepackage` hook, and set `dist` to the folder that the hook produces. Without `dist`,
+a service with no `language` publishes its whole service folder.
+
+`azd package <service> --output-path <path>` copies the content folder to `<path>/<service>`. azd never deletes files
+for this export: `<path>/<service>` must not exist or must be an empty folder, otherwise the command fails. Remove an
+earlier export before packaging again. Deploy the folder later with
+`azd deploy <service> --from-package <path>/<service>`.
+
+If the first deployment is denied with `AuthorizationPermissionMismatch` (for example, right after provisioning a
+`Storage Blob Data Contributor` role assignment), azd retries for about two minutes while the role takes effect.
+
+Infrastructure requirements:
+
+- The account `kind` must be `StorageV2` or `BlockBlobStorage`.
+- The deploying identity needs two kinds of access on the account:
+  - Management: `Microsoft.Storage/storageAccounts/blobServices/read` to read the static website setting, and
+    `.../blobServices/write` when azd must enable it. `Contributor`, `Owner`, or `Storage Account Contributor` include
+    both.
+  - Data: `Storage Blob Data Contributor` (or `Storage Blob Data Owner`) to create `$web`, upload, and delete blobs.
+    `Owner` and `Contributor` do not grant blob data access.
+- Blob public network access must allow the machine running azd. Shared key access and anonymous blob access are not
+  required.
+
+Example:
+
+```yaml
+services:
+  web:
+    project: ./src/web
+    language: js
+    host: storage
+    dist: dist
 ```
 
 ## See Also

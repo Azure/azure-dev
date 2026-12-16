@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4"
@@ -26,10 +25,8 @@ func TestOverrideUserAgent(t *testing.T) {
 	})
 
 	client, err := armresources.NewClient("SUBSCRIPTION_ID", &mocks.MockCredentials{}, &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			PerCallPolicies: []policy.Policy{NewUserAgentPolicy(expectedUserAgent)},
-			Transport:       mockContext.HttpClient,
-		},
+		PerCallPolicies: []policy.Policy{NewUserAgentPolicy(expectedUserAgent)},
+		Transport:       mockContext.HttpClient,
 	})
 	require.NoError(t, err)
 

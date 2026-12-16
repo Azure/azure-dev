@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -596,8 +597,8 @@ func extractA2AText(result map[string]any) string {
 
 	// Task result: last agent message in history[].
 	if history, ok := result["history"].([]any); ok {
-		for i := len(history) - 1; i >= 0; i-- {
-			m, ok := history[i].(map[string]any)
+		for _, h := range slices.Backward(history) {
+			m, ok := h.(map[string]any)
 			if !ok {
 				continue
 			}

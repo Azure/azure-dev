@@ -349,7 +349,9 @@ services:
 
 `agentHosting` does not require a `network` block or additional subnets. Omit `network` for public networking, or supply it to use the standard account network injection and private-endpoint resources. Both ordinary Foundry and existing AKS hosting reject automatic ACR creation with private account networking. Use prebuilt images, code/ZIP deployments, or select an external registry for source builds. Selecting an external registry does not change or verify its network connectivity.
 
-Use an existing AKS cluster configured for Foundry agent hosting. Before deployment, the provider reads the cluster and its AgentPool children to check the Foundry hosting prerequisites. When effective hosting is enabled, it always reads and validates the selected cluster's actual kubelet principal object ID, regardless of `includeAcr` or an explicit kubelet binding. It resolves the built-in federation role when that deployment binding is needed. These checks do not create or reconfigure AKS, inspect Kubernetes node Ready conditions, or test runtime connectivity.
+Use an existing AKS cluster configured for Foundry agent hosting. When the provider can resolve the effective Foundry account, its hosting configuration, and the selected AKS cluster's resource ID, it reads the cluster and its AgentPool children to check the Foundry hosting prerequisites. It verifies the actual kubelet principal object ID even when `includeAcr` is false or the user supplied a kubelet binding. The provider resolves the built-in federation role when that deployment binding is needed. These checks do not create or reconfigure AKS, inspect Kubernetes node Ready conditions, or test runtime connectivity.
+
+Checks that depend on unresolved template values are recorded as `SKIPPED`. Provision and preview can continue if no required binding depends on those values and the other mandatory checks pass. To run the cluster checks, make the effective Foundry account, its hosting configuration, and the selected cluster's complete AKS resource ID resolvable before deployment. A successful ARM what-if does not mean the skipped checks passed.
 
 The default resource graph creates:
 

@@ -1942,23 +1942,24 @@ func (p *FoundryProvisioningProvider) Preview(
 	if err := p.prepareBYOWithLocal(ctx, src, byoLocal, progress); err != nil {
 		return nil, err
 	}
-	if p.greenfieldAcrMode == "reuse-connect" {
-		if err := p.recoverDeployedACRBinding(ctx); err != nil {
+	fallbackBYO := p.byoHostingEnabled && !byoLocal.standardHosting
+	reuseACR := p.greenfieldAcrMode == "reuse-connect"
+	if fallbackBYO || reuseACR {
+		purpose := acrRecoveryProvision
+		if fallbackBYO {
+			purpose = acrRecoveryFallbackPreview
+		}
+		if err := p.recoverACRBinding(ctx, purpose); err != nil {
 			return nil, err
 		}
-		if p.byoHostingEnabled && !byoLocal.standardHosting {
-			if err := p.rejectFallbackBYORegistry(src); err != nil {
-				return nil, err
-			}
-		}
-		if err := p.validateACRTemplate(src); err != nil {
-			return nil, err
-		}
-	} else if p.byoHostingEnabled && !byoLocal.standardHosting {
-		if err := p.recoverDeployedACRBinding(ctx); err != nil {
-			return nil, err
-		}
+	}
+	if fallbackBYO {
 		if err := p.rejectFallbackBYORegistry(src); err != nil {
+			return nil, err
+		}
+	}
+	if reuseACR {
+		if err := p.validateACRTemplate(src); err != nil {
 			return nil, err
 		}
 	}
@@ -2206,7 +2207,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 		existingProjectMissing = true
 		progress("Existing Foundry project or account was not found; leaving project connections untouched")
 	}
-	if err := p.recoverACRBinding(ctx, false); err != nil {
+	if err := p.recoverACRBinding(ctx, acrRecoveryDestroy); err != nil {
 		return nil, err
 	}
 	if err := p.cleanupACRAccess(ctx); err != nil {

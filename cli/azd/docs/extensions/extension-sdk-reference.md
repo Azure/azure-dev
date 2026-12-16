@@ -1,4 +1,4 @@
-# Extension SDK Reference
+# Extension SDK reference
 
 This document is the API reference for the `azdext` SDK helpers introduced in [PR #6856](https://github.com/Azure/azure-dev/pull/6856). These helpers eliminate boilerplate that every azd extension must otherwise implement manually, covering command scaffolding, MCP server construction, typed argument parsing, security policy, and service-target base implementations.
 
@@ -6,7 +6,7 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
 
 ---
 
-## Table of Contents
+## Table of contents
 
 - [Entry Point & Lifecycle](#entry-point--lifecycle)
   - [Run](#run)
@@ -65,7 +65,7 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
 
 ---
 
-## Entry Point & Lifecycle
+## Entry point & lifecycle
 
 ### Run
 
@@ -142,7 +142,7 @@ the stable API by replacing `BetaServiceEventResponse` with
 `ServiceEventResponse`, `[]azdext.BetaServiceEventMessage` with
 `[]*azdext.ServiceEventMessage`, and the beta kinds with the
 `ServiceEventMessageKind_SERVICE_EVENT_MESSAGE_KIND_*` constants.
-See the [extension framework guide](extension-framework.md#event-service)
+See the [gRPC services reference](extension-grpc-services.md#event-service)
 for the host behavior and the demo implementation.
 
 ### RunOption / WithPreExecute
@@ -175,7 +175,7 @@ func main() {
 
 ---
 
-## Command Scaffolding
+## Command scaffolding
 
 ### NewExtensionRootCommand
 
@@ -380,7 +380,7 @@ string so JSON output is supported when `--output json` is used.
 
 ---
 
-## MCP Server Builder
+## MCP server builder
 
 ### NewMCPServerBuilder
 
@@ -392,7 +392,7 @@ Creates a new builder for an MCP (Model Context Protocol) server. The builder
 provides a fluent API to configure tools, resources, rate limiting, security
 policies, and instructions.
 
-### MCPServerBuilder Methods
+### MCPServerBuilder methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -459,7 +459,7 @@ type MCPToolOptions struct {
 
 ---
 
-## Typed Argument Parsing
+## Typed argument parsing
 
 ### ToolArgs
 
@@ -505,7 +505,7 @@ func listHandler(ctx context.Context, args azdext.ToolArgs) (*mcp.CallToolResult
 
 ---
 
-## MCP Result Helpers
+## MCP result helpers
 
 ### MCPTextResult
 
@@ -534,7 +534,7 @@ Creates an error `CallToolResult` with `IsError` set to `true`.
 
 ---
 
-## MCP Security Policy
+## MCP security policy
 
 The `MCPSecurityPolicy` validates URLs and file paths used by MCP tool calls to
 help mitigate SSRF, directory traversal, and data exfiltration. Handlers must
@@ -563,7 +563,7 @@ Returns a policy with recommended defaults:
 - Common sensitive header names marked for callers to block or redact
   (`Authorization`, `Cookie`, `X-Api-Key`, etc.); the policy does not modify requests.
 
-### MCPSecurityPolicy Methods
+### MCPSecurityPolicy methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -631,9 +631,9 @@ transport boundary described above, including on every redirect.
 
 ---
 
-## Service Target Providers
+## Service target providers
 
-### ServiceTargetProvider Interface
+### ServiceTargetProvider interface
 
 ```go
 type ServiceTargetProvider interface {
@@ -676,7 +676,7 @@ func (p *MyProvider) Package(ctx context.Context, sc *azdext.ServiceConfig,
 
 ---
 
-## Extension Host
+## Extension host
 
 ### NewExtensionHost
 
@@ -688,7 +688,7 @@ Creates an `ExtensionHost` that manages service targets, framework services,
 and event handlers. The host starts a gRPC listener and blocks until azd shuts
 down the connection.
 
-### ExtensionHost Methods
+### ExtensionHost methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -803,7 +803,7 @@ does not receive an acknowledgment within the cancellation grace period, it
 stops invoking that provider's Add items. The stream closes through normal RPC
 teardown.
 
-## Client & Utilities
+## Client & utilities
 
 ### AzdClient
 
@@ -840,6 +840,20 @@ gRPC client connecting to the azd framework. Auto-discovers the socket via
 | `Telemetry()` | `TelemetryServiceClient` (stable since azd 1.36.0) |
 
 Always call `defer client.Close()` after creation.
+
+`ProjectBeta().Get()` can return a `google.rpc.ErrorInfo` status detail in the
+`azd.project` domain. Extract it from the returned error with
+`azdext.ProjectErrorReason(status.Convert(err))`:
+
+- `PROJECT_NOT_FOUND`: project discovery found no project.
+- `PROJECT_READ_FAILED`: project loading or conversion failed. Use the existing
+  status message to diagnose the underlying failure.
+
+The beta route is the opt-in; no request metadata is required. Stable
+`Project().Get()` behavior is unchanged. The beta detail preserves the RPC
+status code, message, and existing details. Older hosts may omit the detail.
+A missing or unrecognized reason
+is inconclusive; do not treat it as `PROJECT_NOT_FOUND`.
 
 #### Service configuration persistence
 
@@ -900,7 +914,7 @@ for deprecated route retention and direct beta client construction.
 
 `Account().GetCurrentPrincipal(ctx, &azdext.GetCurrentPrincipalRequest{SubscriptionId: subscriptionID})` returns the current identity's `ObjectId` in the subscription's resource tenant and its `PrincipalType` enum. Use stable types from `azdext` or `contracts/v1`. Use both values for role assignments instead of decoding access tokens in the extension. The subscription ID is required, and no active environment is needed. Require azd 1.36.0 or later; the equivalent beta method and `AccountBeta()` accessor are deprecated.
 
-See [GetCurrentPrincipal](extension-framework.md#getcurrentprincipal) for the enum mapping, guest-user behavior, and host compatibility requirements.
+See [GetCurrentPrincipal](extension-grpc-services.md#getcurrentprincipal) for the enum mapping, guest-user behavior, and host compatibility requirements.
 
 #### TelemetryService
 
@@ -1078,11 +1092,11 @@ Format-aware output (text or JSON):
 | `JSON(data)` | Marshal and print JSON. |
 | `Table(headers, rows)` | Print a formatted table. |
 
-### Runtime Utilities
+### Runtime utilities
 
 These helpers are intended to remove common extension boilerplate for shell execution, tool checks, TTY detection, and safe file writes.
 
-#### Shell Helpers
+#### Shell helpers
 
 | API | Description |
 |-----|-------------|
@@ -1091,7 +1105,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `ShellCommandWith(ctx, info, script)` | Same as `ShellCommand` but uses explicit `ShellInfo` for deterministic behavior/testing. |
 | `IsInteractiveTerminal(f)` / `IsStdinTerminal()` / `IsStdoutTerminal()` | Terminal detection helpers. |
 
-#### Tool Discovery Helpers
+#### Tool discovery helpers
 
 | API | Description |
 |-----|-------------|
@@ -1100,7 +1114,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `RequireTools(names...)` | Returns a typed error when required tools are missing. |
 | `PrependPATH` / `AppendPATH` / `PATHContains` | Cross-platform `PATH` mutation and detection helpers. |
 
-#### Interactive/TUI Helpers
+#### Interactive/TUI helpers
 
 | API | Description |
 |-----|-------------|
@@ -1108,7 +1122,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `InteractiveInfo.CanPrompt()` | Safe prompt gate (`stdin/stdout tty`, not no-prompt, not CI). Agent detection is informational and does not disable prompts in an interactive terminal. |
 | `InteractiveInfo.CanColorize()` | Color output gate honoring `FORCE_COLOR` and `NO_COLOR`. |
 
-#### Atomic File Helpers
+#### Atomic file helpers
 
 | API | Description |
 |-----|-------------|
@@ -1119,7 +1133,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 
 ---
 
-## Error Handling
+## Error handling
 
 ### LocalError
 
@@ -1217,10 +1231,11 @@ guidance. Use `WrapError(err)` to convert a `LocalError`, `ServiceError`, or
 
 ---
 
-## See Also
+## See also
 
-- [Extension Framework](./extension-framework.md) — Getting started, managing extensions, developing extensions.
+- [Extension Framework](./extension-framework.md) — Landing page for focused extension guides.
+- [gRPC Services Reference](./extension-grpc-services.md) — Host service operations, messages, and examples.
 - [Extension Migration Guide](./extension-migration-guide.md) — Migrate from pre-#6856 patterns to new SDK helpers.
 - [Extension End-to-End Walkthrough](./extension-e2e-walkthrough.md) — Build a complete extension from scratch.
-- [Extension Framework Services](./extension-framework-services.md) — gRPC service reference for custom language frameworks.
+- [Custom Language Frameworks](./custom-language-frameworks.md) — Implement custom language framework providers.
 - [Extension Style Guide](./extensions-style-guide.md) — Design guidelines and best practices.

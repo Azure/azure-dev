@@ -80,11 +80,9 @@ func newFileShareTestServer(t *testing.T) *httptest.Server {
 // the httptest server (trusting its self-signed cert) and disable retries.
 func armOptionsForServer(srv *httptest.Server) *arm.ClientOptions {
 	return &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: srv.Client(),
-			Retry: policy.RetryOptions{
-				MaxRetries: -1,
-			},
+		Transport: srv.Client(),
+		Retry: policy.RetryOptions{
+			MaxRetries: -1,
 		},
 	}
 }

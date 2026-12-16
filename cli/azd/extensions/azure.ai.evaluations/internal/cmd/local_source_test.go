@@ -327,9 +327,8 @@ func TestExplicitLocalInvalidInputsNeverSubmitOrWriteState(t *testing.T) {
 			initial := maps.Clone(ec.state)
 			rawState, err := json.Marshal(initial)
 			require.NoError(t, err)
-			env := &localSourceEnv{testEnvServer: testEnvServer{
-				config: map[string][]byte{privateStatePath: rawState},
-			}}
+			env := &localSourceEnv{
+				config: map[string][]byte{privateStatePath: rawState}}
 			ec.azdClient = newTestAzdClient(t, env)
 			ec.envName, ec.root, ec.rootKnown = "test", dir, true
 			output, err := startLocalSource(t, ec, dir, "local-quality", tc.flag)

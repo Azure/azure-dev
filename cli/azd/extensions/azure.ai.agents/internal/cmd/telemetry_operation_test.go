@@ -90,8 +90,8 @@ func TestInitOperationRefinesIntentWithoutChangingContext(t *testing.T) {
 	t.Parallel()
 	ctx := withInitOperationContext(t.Context(), "hosted", false)
 	recordInitDefinition(ctx, agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindVoice, Name: "private-name"},
-		ModelType:       agent_yaml.VoiceModelTypeSelfDeployed,
+		Kind: agent_yaml.AgentKindVoice, Name: "private-name",
+		ModelType: agent_yaml.VoiceModelTypeSelfDeployed,
 	})
 	state, ok := ctx.Value(initOperationContextKey{}).(*initOperationContext)
 	require.True(t, ok)

@@ -1252,11 +1252,19 @@ func (p *FoundryProvisioningProvider) clearACRLifecycle(ctx context.Context) err
 	return nil
 }
 
+type acrRecoveryPurpose uint8
+
+const (
+	acrRecoveryProvision acrRecoveryPurpose = iota
+	acrRecoveryDestroy
+	acrRecoveryFallbackPreview
+)
+
 func (p *FoundryProvisioningProvider) recoverDeployedACRBinding(ctx context.Context) error {
-	return p.recoverACRBinding(ctx, true)
+	return p.recoverACRBinding(ctx, acrRecoveryProvision)
 }
 
-func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, recoverProjectIdentity bool) error {
+func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, purpose acrRecoveryPurpose) error {
 	if err := p.requireACRReuse(); err != nil {
 		return err
 	}
@@ -1329,11 +1337,16 @@ func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, rec
 		}
 	}
 	if registry == nil || registry.Value == "" {
-		if !recoverProjectIdentity && state == "Succeeded" && p.acrPending == nil && selectedRegistry == "" {
+		completedWithoutRegistry := state == "Succeeded" && p.acrPending == nil && selectedRegistry == ""
+		if purpose == acrRecoveryDestroy && completedWithoutRegistry {
 			return nil
 		}
 		project := outputs["AZURE_AI_PROJECT_ID"]
 		if project != nil && project.Value != "" {
+			// Skip only the identity read; missing Project outputs still require partial recovery.
+			if purpose == acrRecoveryFallbackPreview && completedWithoutRegistry {
+				return nil
+			}
 			var actual acrResource
 			if err := p.acrARM(ctx, http.MethodGet, project.Value, "2025-10-01-preview", &actual); err != nil {
 				return fmt.Errorf("read existing project identity before registry setup: %w", err)
@@ -1341,7 +1354,7 @@ func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, rec
 			p.acrExistingProjectID = project.Value
 			p.acrExistingPrincipalID = actual.Identity.PrincipalID
 			p.acrExistingProjectSalt = salt
-			if state == "Succeeded" && p.acrPending == nil && selectedRegistry == "" {
+			if completedWithoutRegistry {
 				return nil
 			}
 		}

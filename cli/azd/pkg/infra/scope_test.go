@@ -31,35 +31,31 @@ func TestScopeGetDeployment(t *testing.T) {
 
 	// mocked response for get deployment from subscription
 	deploymentWithOptions := &armdeployments.DeploymentsClientGetAtSubscriptionScopeResponse{
-		DeploymentExtended: armdeployments.DeploymentExtended{
-			ID: new(
-				"/subscriptions/SUBSCRIPTION_ID/providers/Microsoft.Resources/deployments/DEPLOYMENT_NAME",
-			),
-			Location: new("eastus2"),
-			Type:     new("Microsoft.Resources/deployments"),
-			Tags:     map[string]*string{},
-			Name:     new("DEPLOYMENT_NAME"),
-			Properties: &armdeployments.DeploymentPropertiesExtended{
-				ProvisioningState: to.Ptr(armdeployments.ProvisioningStateCreated),
-				Outputs:           outputs,
-				Timestamp:         new(time.Now().UTC()),
-			},
+		ID: new(
+			"/subscriptions/SUBSCRIPTION_ID/providers/Microsoft.Resources/deployments/DEPLOYMENT_NAME",
+		),
+		Location: new("eastus2"),
+		Type:     new("Microsoft.Resources/deployments"),
+		Tags:     map[string]*string{},
+		Name:     new("DEPLOYMENT_NAME"),
+		Properties: &armdeployments.DeploymentPropertiesExtended{
+			ProvisioningState: to.Ptr(armdeployments.ProvisioningStateCreated),
+			Outputs:           outputs,
+			Timestamp:         new(time.Now().UTC()),
 		},
 	}
 	deploymentResourceGroupWithOptions := &armdeployments.DeploymentsClientGetResponse{
-		DeploymentExtended: armdeployments.DeploymentExtended{
-			ID: new(
-				"/subscriptions/SUBSCRIPTION_ID/providers/Microsoft.Resources/deployments/DEPLOYMENT_NAME",
-			),
-			Location: new("eastus2"),
-			Type:     new("Microsoft.Resources/deployments"),
-			Tags:     map[string]*string{},
-			Name:     new("DEPLOYMENT_NAME"),
-			Properties: &armdeployments.DeploymentPropertiesExtended{
-				ProvisioningState: to.Ptr(armdeployments.ProvisioningStateCreated),
-				Outputs:           outputs,
-				Timestamp:         new(time.Now().UTC()),
-			},
+		ID: new(
+			"/subscriptions/SUBSCRIPTION_ID/providers/Microsoft.Resources/deployments/DEPLOYMENT_NAME",
+		),
+		Location: new("eastus2"),
+		Type:     new("Microsoft.Resources/deployments"),
+		Tags:     map[string]*string{},
+		Name:     new("DEPLOYMENT_NAME"),
+		Properties: &armdeployments.DeploymentPropertiesExtended{
+			ProvisioningState: to.Ptr(armdeployments.ProvisioningStateCreated),
+			Outputs:           outputs,
+			Timestamp:         new(time.Now().UTC()),
 		},
 	}
 

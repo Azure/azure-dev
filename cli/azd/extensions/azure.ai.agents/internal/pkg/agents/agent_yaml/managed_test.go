@@ -18,10 +18,8 @@ import (
 // writing and reading direct prompt-agent definitions in azure.yaml.
 func TestPromptAgent_YAMLRoundTrip(t *testing.T) {
 	original := PromptAgent{
-		AgentDefinition: AgentDefinition{
-			Name: "my-prompt",
-			Kind: AgentKindPrompt,
-		},
+		Name:         "my-prompt",
+		Kind:         AgentKindPrompt,
 		Model:        "gpt-4.1-mini",
 		Instructions: "Be helpful.",
 	}
@@ -152,10 +150,8 @@ func TestCreatePromptAgentAPIRequest_Harness(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			promptDef := PromptAgent{
-				AgentDefinition: AgentDefinition{
-					Kind: AgentKindPrompt,
-					Name: "my-agent",
-				},
+				Kind:         AgentKindPrompt,
+				Name:         "my-agent",
 				Model:        "gpt-4.1-mini",
 				Harness:      NewPromptHarness(tc.harness),
 				Instructions: "Be helpful.",
@@ -195,10 +191,10 @@ func TestCreatePromptAgentAPIRequest_CopilotToolset(t *testing.T) {
 		for _, toolType := range []string{"microsoft_copilot_toolset_preview", "github_copilot_toolset_preview"} {
 			t.Run(harness+"/"+toolType, func(t *testing.T) {
 				promptDef := PromptAgent{
-					AgentDefinition: AgentDefinition{Kind: AgentKindPrompt, Name: "my-agent"},
-					Model:           "gpt-5-mini",
-					Instructions:    "Use web research when requested.",
-					Harness:         NewPromptHarness(harness),
+					Kind: AgentKindPrompt, Name: "my-agent",
+					Model:        "gpt-5-mini",
+					Instructions: "Use web research when requested.",
+					Harness:      NewPromptHarness(harness),
 					Tools: []any{map[string]any{
 						"type":          toolType,
 						"defaultConfig": map[string]any{"enabled": false},
@@ -237,11 +233,11 @@ func TestCreatePromptAgentAPIRequest_CopilotToolset(t *testing.T) {
 // are versioned references at the prompt definition's top level.
 func TestCreatePromptAgentAPIRequest_HarnessSkills(t *testing.T) {
 	promptDef := PromptAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPrompt, Name: "my-agent"},
-		Model:           "gpt-4.1-mini",
-		Instructions:    "Be helpful.",
-		Harness:         NewPromptHarness(agent_api.ManagedAgentHarnessMicrosoftCopilot),
-		Skills:          []HarnessSkillRef{{Name: "duplicate-check"}},
+		Kind: AgentKindPrompt, Name: "my-agent",
+		Model:        "gpt-4.1-mini",
+		Instructions: "Be helpful.",
+		Harness:      NewPromptHarness(agent_api.ManagedAgentHarnessMicrosoftCopilot),
+		Skills:       []HarnessSkillRef{{Name: "duplicate-check"}},
 		ResolvedSkills: []HarnessSkillRef{
 			{Name: "duplicate-check", Version: "3"},
 			{Name: "severity-triage", Version: "1"},
@@ -321,10 +317,10 @@ func TestPromptAgentSkillReferences_LinksSanitizedServiceName(t *testing.T) {
 
 func TestCreatePromptAgentAPIRequest_AuthoredVersionedSkill(t *testing.T) {
 	promptDef := PromptAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPrompt, Name: "my-agent"},
-		Model:           "gpt-4.1-mini",
-		Instructions:    "Be helpful.",
-		Harness:         NewPromptHarness(agent_api.ManagedAgentHarnessMicrosoftCopilot),
+		Kind: AgentKindPrompt, Name: "my-agent",
+		Model:        "gpt-4.1-mini",
+		Instructions: "Be helpful.",
+		Harness:      NewPromptHarness(agent_api.ManagedAgentHarnessMicrosoftCopilot),
 		Skills: []HarnessSkillRef{
 			{Name: "microsoft-foundry", Version: "1"},
 		},
@@ -390,11 +386,11 @@ func TestCreatePromptAgentAPIRequest_DuplicateAuthoredSkills(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			request, err := CreatePromptAgentAPIRequest(PromptAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindPrompt, Name: "my-agent"},
-				Model:           "gpt-4.1-mini",
-				Instructions:    "Be helpful.",
-				Skills:          tt.skills,
-				ResolvedSkills:  []HarnessSkillRef{{Name: "foo", Version: "3"}},
+				Kind: AgentKindPrompt, Name: "my-agent",
+				Model:          "gpt-4.1-mini",
+				Instructions:   "Be helpful.",
+				Skills:         tt.skills,
+				ResolvedSkills: []HarnessSkillRef{{Name: "foo", Version: "3"}},
 			}, nil)
 			if tt.wantErr {
 				if err == nil || !strings.Contains(err.Error(), `conflicting authored versions "1" and "2"`) {
@@ -447,10 +443,10 @@ func TestPromptAgentRejectsMalformedSkillYAML(t *testing.T) {
 // that was not resolved to a published version.
 func TestCreatePromptAgentAPIRequest_HarnessLessSkills(t *testing.T) {
 	promptDef := PromptAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPrompt, Name: "my-agent"},
-		Model:           "gpt-4.1-mini",
-		Instructions:    "Be helpful.",
-		Skills:          []HarnessSkillRef{{Name: "severity-triage"}},
+		Kind: AgentKindPrompt, Name: "my-agent",
+		Model:        "gpt-4.1-mini",
+		Instructions: "Be helpful.",
+		Skills:       []HarnessSkillRef{{Name: "severity-triage"}},
 	}
 
 	_, err := CreatePromptAgentAPIRequest(promptDef, nil)

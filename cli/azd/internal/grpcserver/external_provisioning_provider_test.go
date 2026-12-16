@@ -559,10 +559,8 @@ func TestPromptService_PromptSubscriptionResource_Success(t *testing.T) {
 			ctx context.Context, ac *prompt.AzureContext, opts prompt.ResourceOptions,
 		) (*azapi.ResourceExtended, error) {
 			return &azapi.ResourceExtended{
-				Resource: azapi.Resource{
-					Id: "/sub/res-1", Name: "res-1",
-					Type: "Microsoft.Web/sites", Location: "eastus",
-				},
+				Id: "/sub/res-1", Name: "res-1",
+				Type: "Microsoft.Web/sites", Location: "eastus",
 				Kind: "app",
 			}, nil
 		},
@@ -594,10 +592,8 @@ func TestPromptService_PromptResourceGroupResource_Success(t *testing.T) {
 			ctx context.Context, ac *prompt.AzureContext, opts prompt.ResourceOptions,
 		) (*azapi.ResourceExtended, error) {
 			return &azapi.ResourceExtended{
-				Resource: azapi.Resource{
-					Id: "/sub/rg/res-2", Name: "res-2",
-					Type: "Microsoft.Storage/storageAccounts", Location: "westus",
-				},
+				Id: "/sub/rg/res-2", Name: "res-2",
+				Type: "Microsoft.Storage/storageAccounts", Location: "westus",
 				Kind: "StorageV2",
 			}, nil
 		},

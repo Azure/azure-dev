@@ -9,7 +9,6 @@ import (
 
 	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -111,7 +110,7 @@ func TestCommandResultServiceSetFollowUp(t *testing.T) {
 	invocationID := manager.Begin("test.extension", "postdeploy")
 
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "test.extension"},
+		Subject: "test.extension",
 	})
 	_, err := service.SetFollowUp(ctx, &v1beta.SetFollowUpRequest{
 		InvocationId: invocationID,
@@ -138,7 +137,7 @@ func TestCommandResultServiceSetFollowUpRejectsInvalidRequests(t *testing.T) {
 
 	invocationID := manager.Begin("test.extension", "postdeploy")
 	otherCtx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "other.extension"},
+		Subject: "other.extension",
 	})
 	_, err = service.SetFollowUp(otherCtx, &v1beta.SetFollowUpRequest{
 		InvocationId: invocationID,
@@ -148,7 +147,7 @@ func TestCommandResultServiceSetFollowUpRejectsInvalidRequests(t *testing.T) {
 
 	nonPostID := manager.Begin("test.extension", "predeploy")
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "test.extension"},
+		Subject: "test.extension",
 	})
 	_, err = service.SetFollowUp(ctx, &v1beta.SetFollowUpRequest{
 		InvocationId: nonPostID,
@@ -167,7 +166,7 @@ func TestCommandResultServiceSetFollowUpRejectsClosedInvocation(t *testing.T) {
 	manager.Discard(invocationID)
 
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "test.extension"},
+		Subject: "test.extension",
 	})
 	_, err := service.SetFollowUp(ctx, &v1beta.SetFollowUpRequest{
 		InvocationId: invocationID,

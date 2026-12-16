@@ -778,10 +778,9 @@ func executeWithAutoInstallCommand(
 		requiredHost := unsupportedErr.Host
 		availableExtensionsForHost, err := extensionManager.FindInstallableExtensions(
 			ctx,
-			&extensions.InstallResolutionOptions{FilterOptions: extensions.FilterOptions{
+			&extensions.InstallResolutionOptions{
 				Capability: extensions.ServiceTargetProviderCapability,
-				Provider:   requiredHost,
-			}},
+				Provider:   requiredHost},
 		)
 		if err != nil {
 			if _, ok := errors.AsType[*extensions.ExtensionAzdVersionIncompatibleError](err); ok {

@@ -77,11 +77,10 @@ func TestInitDebuggerAbortDoesNotReportParentProject(t *testing.T) {
 			require.NoError(t, os.Mkdir(child, 0o700))
 			t.Chdir(child)
 
-			project := &initTelemetryProjectServer{helpersProjectServer: helpersProjectServer{
+			project := &initTelemetryProjectServer{
 				project: &azdext.ProjectConfig{Path: parent, Services: map[string]*azdext.ServiceConfig{
 					"agent": inlineAgentService(t, "agent", "parent"),
-				}},
-			}}
+				}}}
 			prompts := &initDebuggerPromptServer{err: test.err}
 			capture := &operationTelemetryServer{}
 			server := grpc.NewServer()
@@ -132,11 +131,10 @@ func TestProjectTelemetryRespectsOperationScope(t *testing.T) {
 	child := filepath.Join(parent, "child")
 	require.NoError(t, os.Mkdir(child, 0o700))
 	t.Chdir(child)
-	project := &initTelemetryProjectServer{helpersProjectServer: helpersProjectServer{
+	project := &initTelemetryProjectServer{
 		project: &azdext.ProjectConfig{Path: parent, Services: map[string]*azdext.ServiceConfig{
 			"agent": inlineAgentService(t, "agent", "parent"),
-		}},
-	}}
+		}}}
 	capture := &operationTelemetryServer{}
 	server := grpc.NewServer()
 	azdext.RegisterProjectServiceServer(server, project)

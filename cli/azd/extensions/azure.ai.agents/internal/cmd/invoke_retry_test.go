@@ -36,9 +36,9 @@ func TestIsConnectionRefused(t *testing.T) {
 
 func TestDoLocalRequestWithRetry_SucceedsImmediately(t *testing.T) {
 	t.Parallel()
-	var calls int32
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&calls, 1)
+		calls.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
@@ -54,7 +54,7 @@ func TestDoLocalRequestWithRetry_SucceedsImmediately(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
-	if n := atomic.LoadInt32(&calls); n != 1 {
+	if n := calls.Load(); n != 1 {
 		t.Fatalf("expected exactly 1 request, got %d", n)
 	}
 }
@@ -64,9 +64,9 @@ func TestDoLocalRequestWithRetry_SucceedsImmediately(t *testing.T) {
 // non-2xx status is returned immediately (one call), not retried.
 func TestDoLocalRequestWithRetry_ReturnsHTTPErrorsWithoutRetry(t *testing.T) {
 	t.Parallel()
-	var calls int32
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&calls, 1)
+		calls.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(srv.Close)
@@ -82,7 +82,7 @@ func TestDoLocalRequestWithRetry_ReturnsHTTPErrorsWithoutRetry(t *testing.T) {
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
-	if n := atomic.LoadInt32(&calls); n != 1 {
+	if n := calls.Load(); n != 1 {
 		t.Fatalf("expected exactly 1 request (no retry on HTTP errors), got %d", n)
 	}
 }

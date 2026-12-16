@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/stretchr/testify/require"
@@ -98,11 +97,9 @@ func newBlobTestServer(t *testing.T, containerName, downloadBody string) *httpte
 func newBlobClientForServer(t *testing.T, srv *httptest.Server, containerName string) BlobClient {
 	t.Helper()
 	client, err := azblob.NewClient(srv.URL, fakeTokenCredential{}, &azblob.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: srv.Client(),
-			Retry: policy.RetryOptions{
-				MaxRetries: -1,
-			},
+		Transport: srv.Client(),
+		Retry: policy.RetryOptions{
+			MaxRetries: -1,
 		},
 	})
 	require.NoError(t, err)

@@ -108,30 +108,26 @@ func registerPollingMocks(mockContext *mocks.MockContext) {
 		return request.Method == http.MethodGet && strings.Contains(request.URL.Path, "/deployments/latest")
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		acceptedStatus := DeployStatusResponse{
-			DeployStatus: DeployStatus{
-				Id:         "ID",
-				Status:     http.StatusAccepted,
-				StatusText: "Accepted",
-				Message:    "Doing deploy things",
-				Progress:   new("Running ORYX build"),
-				Complete:   false,
-				Active:     false,
-				SiteName:   "APP_NAME",
-			},
+			Id:         "ID",
+			Status:     http.StatusAccepted,
+			StatusText: "Accepted",
+			Message:    "Doing deploy things",
+			Progress:   new("Running ORYX build"),
+			Complete:   false,
+			Active:     false,
+			SiteName:   "APP_NAME",
 		}
 
 		completeStatus := DeployStatusResponse{
-			DeployStatus: DeployStatus{
-				Id:         "ID",
-				Status:     http.StatusOK,
-				StatusText: "OK",
-				Message:    "Deployment Complete",
-				Progress:   nil,
-				Complete:   true,
-				Active:     true,
-				SiteName:   "APP_NAME",
-				LogUrl:     "https://log.url",
-			},
+			Id:         "ID",
+			Status:     http.StatusOK,
+			StatusText: "OK",
+			Message:    "Deployment Complete",
+			Progress:   nil,
+			Complete:   true,
+			Active:     true,
+			SiteName:   "APP_NAME",
+			LogUrl:     "https://log.url",
 		}
 
 		var statusCode int
@@ -156,16 +152,14 @@ func registerPollingErrorMocks(mockContext *mocks.MockContext) {
 		return request.Method == http.MethodGet && strings.Contains(request.URL.Path, "/deployments/latest")
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		errorStatus := DeployStatusResponse{
-			DeployStatus: DeployStatus{
-				Id:         "ID",
-				Status:     http.StatusBadRequest,
-				StatusText: "Error",
-				Message:    "Bad deploy package",
-				Progress:   nil,
-				Complete:   true,
-				Active:     false,
-				SiteName:   "APP_NAME",
-			},
+			Id:         "ID",
+			Status:     http.StatusBadRequest,
+			StatusText: "Error",
+			Message:    "Bad deploy package",
+			Progress:   nil,
+			Complete:   true,
+			Active:     false,
+			SiteName:   "APP_NAME",
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusBadRequest, errorStatus)
@@ -359,13 +353,11 @@ func TestLogWebAppDeploymentStatus(t *testing.T) {
 
 	t.Run("RuntimeStartingWithZeroInstances", func(t *testing.T) {
 		res := armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-			CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-				Properties: &armappservice.CsmDeploymentStatusProperties{
-					Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeStarting),
-					NumberOfInstancesInProgress: new(int32),
-					NumberOfInstancesSuccessful: new(int32),
-					NumberOfInstancesFailed:     new(int32),
-				},
+			Properties: &armappservice.CsmDeploymentStatusProperties{
+				Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeStarting),
+				NumberOfInstancesInProgress: new(int32),
+				NumberOfInstancesSuccessful: new(int32),
+				NumberOfInstancesFailed:     new(int32),
 			},
 		}
 
@@ -375,13 +367,11 @@ func TestLogWebAppDeploymentStatus(t *testing.T) {
 
 	t.Run("RuntimeStartingWithInstances", func(t *testing.T) {
 		res := armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-			CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-				Properties: &armappservice.CsmDeploymentStatusProperties{
-					Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeStarting),
-					NumberOfInstancesInProgress: new(int32(1)),
-					NumberOfInstancesSuccessful: new(int32),
-					NumberOfInstancesFailed:     new(int32),
-				},
+			Properties: &armappservice.CsmDeploymentStatusProperties{
+				Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeStarting),
+				NumberOfInstancesInProgress: new(int32(1)),
+				NumberOfInstancesSuccessful: new(int32),
+				NumberOfInstancesFailed:     new(int32),
 			},
 		}
 
@@ -391,13 +381,11 @@ func TestLogWebAppDeploymentStatus(t *testing.T) {
 
 	t.Run("RuntimeSuccessful", func(t *testing.T) {
 		res := armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-			CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-				Properties: &armappservice.CsmDeploymentStatusProperties{
-					Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeSuccessful),
-					NumberOfInstancesInProgress: new(int32),
-					NumberOfInstancesSuccessful: new(int32(1)),
-					NumberOfInstancesFailed:     new(int32),
-				},
+			Properties: &armappservice.CsmDeploymentStatusProperties{
+				Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeSuccessful),
+				NumberOfInstancesInProgress: new(int32),
+				NumberOfInstancesSuccessful: new(int32(1)),
+				NumberOfInstancesFailed:     new(int32),
 			},
 		}
 
@@ -407,13 +395,11 @@ func TestLogWebAppDeploymentStatus(t *testing.T) {
 
 	t.Run("RuntimeFailed", func(t *testing.T) {
 		res := armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-			CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-				Properties: &armappservice.CsmDeploymentStatusProperties{
-					Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeFailed),
-					NumberOfInstancesInProgress: new(int32),
-					NumberOfInstancesSuccessful: new(int32),
-					NumberOfInstancesFailed:     new(int32(1)),
-				},
+			Properties: &armappservice.CsmDeploymentStatusProperties{
+				Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeFailed),
+				NumberOfInstancesInProgress: new(int32),
+				NumberOfInstancesSuccessful: new(int32),
+				NumberOfInstancesFailed:     new(int32(1)),
 			},
 		}
 
@@ -431,10 +417,8 @@ func TestLogWebAppDeploymentStatus(t *testing.T) {
 
 	t.Run("NilStatus", func(t *testing.T) {
 		res := armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-			CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-				Properties: &armappservice.CsmDeploymentStatusProperties{
-					Status: nil,
-				},
+			Properties: &armappservice.CsmDeploymentStatusProperties{
+				Status: nil,
 			},
 		}
 
@@ -446,13 +430,11 @@ func TestLogWebAppDeploymentStatus(t *testing.T) {
 	t.Run("NilInstanceCounters", func(t *testing.T) {
 		// When instance counters are nil, should not panic
 		res := armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-			CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-				Properties: &armappservice.CsmDeploymentStatusProperties{
-					Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeStarting),
-					NumberOfInstancesInProgress: nil,
-					NumberOfInstancesSuccessful: nil,
-					NumberOfInstancesFailed:     nil,
-				},
+			Properties: &armappservice.CsmDeploymentStatusProperties{
+				Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeStarting),
+				NumberOfInstancesInProgress: nil,
+				NumberOfInstancesSuccessful: nil,
+				NumberOfInstancesFailed:     nil,
 			},
 		}
 

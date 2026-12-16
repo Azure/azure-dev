@@ -131,10 +131,8 @@ func newTestAccessClient(t *testing.T, transport transportFunc) *Client {
 		testSubscription,
 		credentialStub{},
 		&arm.ClientOptions{
-			ClientOptions: policy.ClientOptions{
-				Transport: transport,
-				Retry:     policy.RetryOptions{MaxRetries: -1},
-			},
+			Transport: transport,
+			Retry:     policy.RetryOptions{MaxRetries: -1},
 		},
 	)
 	require.NoError(t, err)
@@ -751,10 +749,8 @@ func TestHasAnyRoleAssignmentAndAssignRole(t *testing.T) {
 		}
 	})
 	opts := &arm.ClientOptions{
-		ClientOptions: policy.ClientOptions{
-			Transport: transport,
-			Retry:     policy.RetryOptions{MaxRetries: -1},
-		},
+		Transport: transport,
+		Retry:     policy.RetryOptions{MaxRetries: -1},
 	}
 
 	hasRole, err := HasAnyRoleAssignment(
@@ -769,16 +765,14 @@ func TestHasAnyRoleAssignmentAndAssignRole(t *testing.T) {
 	assert.True(t, hasRole)
 
 	childOnlyOpts := &arm.ClientOptions{
-		ClientOptions: policy.ClientOptions{
-			Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
-				return httpResponse(request, 200, map[string]any{
-					"value": []*armauthorization.RoleAssignment{
-						testRoleAssignment(testScope+"/connections/child", FoundryUserRoleID),
-					},
-				}), nil
-			}),
-			Retry: policy.RetryOptions{MaxRetries: -1},
-		},
+		Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
+			return httpResponse(request, 200, map[string]any{
+				"value": []*armauthorization.RoleAssignment{
+					testRoleAssignment(testScope+"/connections/child", FoundryUserRoleID),
+				},
+			}), nil
+		}),
+		Retry: policy.RetryOptions{MaxRetries: -1},
 	}
 	hasChildRole, err := HasAnyRoleAssignment(
 		t.Context(),
@@ -792,17 +786,15 @@ func TestHasAnyRoleAssignmentAndAssignRole(t *testing.T) {
 	assert.False(t, hasChildRole, "descendant-scope assignments must not satisfy parent scope checks")
 
 	otherConflictOpts := &arm.ClientOptions{
-		ClientOptions: policy.ClientOptions{
-			Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
-				if request.Method == http.MethodGet {
-					return httpResponse(request, 200, map[string]any{"value": []any{}}), nil
-				}
-				return httpResponse(request, 409, map[string]any{
-					"error": map[string]string{"code": "RoleAssignmentLimitExceeded"},
-				}), nil
-			}),
-			Retry: policy.RetryOptions{MaxRetries: -1},
-		},
+		Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
+			if request.Method == http.MethodGet {
+				return httpResponse(request, 200, map[string]any{"value": []any{}}), nil
+			}
+			return httpResponse(request, 409, map[string]any{
+				"error": map[string]string{"code": "RoleAssignmentLimitExceeded"},
+			}), nil
+		}),
+		Retry: policy.RetryOptions{MaxRetries: -1},
 	}
 	_, err = AssignRole(
 		t.Context(),

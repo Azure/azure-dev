@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -45,10 +47,42 @@ func initProjectRoot() (string, error) {
 	if dir == "" {
 		dir = "."
 	}
-	if !projectManifestExists(dir) {
-		return "", azdext.ErrProjectNotFound
+	for _, name := range []string{"azure.yaml", "azure.yml"} {
+		path := filepath.Join(dir, name)
+		info, err := fs.Stat(os.DirFS(dir), name)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			return "", fmt.Errorf("inspect project manifest: %w", err)
+		case info.Mode().IsRegular():
+			return filepath.Abs(dir)
+		case !info.IsDir():
+			return "", fmt.Errorf("project manifest %q is not a regular file", path)
+		}
 	}
-	return filepath.Abs(dir)
+	return "", azdext.ErrProjectNotFound
+}
+
+// validateInitScaffoldTarget checks the directory the workflow will write to,
+// which can differ from the directory selected for project discovery.
+func validateInitScaffoldTarget(dir string) error {
+	for _, name := range []string{"azure.yaml", "azure.yml"} {
+		_, err := fs.Lstat(os.DirFS(dir), name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect scaffold target: %w", err)
+		}
+		path := filepath.Join(dir, name)
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			fmt.Sprintf("cannot scaffold over existing project manifest %q", path),
+			"fix the existing manifest and run init from its project directory, or choose a different target",
+		)
+	}
+	return nil
 }
 
 func getInitProject(ctx context.Context, client *azdext.AzdClient) (*azdext.GetProjectResponse, error) {

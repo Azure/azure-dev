@@ -393,7 +393,7 @@ func betaServiceStatusMessage(
 				ServiceName: serviceName,
 				Status:      statusValue,
 				Message:     statusMessage,
-				Messages:    messages,
+				Messages:    messages, //nolint:staticcheck // Exercise the retained beta wire field.
 			},
 		},
 	}

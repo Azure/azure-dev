@@ -1,5 +1,5 @@
 parameters:
-  GoVersion: 1.26.4
+  GoVersion: 1.27.5
   Condition: succeeded()
 
 steps:

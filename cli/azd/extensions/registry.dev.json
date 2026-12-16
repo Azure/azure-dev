@@ -418,6 +418,81 @@
         "ai",
         "rle"
       ]
+    },
+    {
+      "id": "azure.springboot",
+      "displayName": "Azure Spring Boot",
+      "description": "Prepares Spring Boot services for deployment to Azure Container Apps.",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "requiredAzdVersion": ">=1.37.2",
+          "capabilities": [
+            "lifecycle-events",
+            "service-target-provider",
+            "metadata"
+          ],
+          "providers": [
+            {
+              "name": "springbootapp",
+              "type": "service-target",
+              "description": "Packages and deploys Spring Boot applications to Azure Container Apps."
+            }
+          ],
+          "usage": "Use host: springbootapp in azure.yaml.",
+          "examples": null,
+          "artifacts": {
+            "darwin/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "1d880080719fc9f4336569df89033c6d1fffe0bb6b0cded4c8e51e37015893ec"
+              },
+              "entryPoint": "azure-springboot-darwin-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-springboot_0.1.0/azure-springboot-darwin-amd64.zip"
+            },
+            "darwin/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "24146c41f4615267a95b1cd95750142d702747a7ca699e4f9a227d4ef2cd1e64"
+              },
+              "entryPoint": "azure-springboot-darwin-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-springboot_0.1.0/azure-springboot-darwin-arm64.zip"
+            },
+            "linux/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "9487fcce8ec918b6f9f0a96c8109086b605edbf881fe38e41c64131a093c1da3"
+              },
+              "entryPoint": "azure-springboot-linux-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-springboot_0.1.0/azure-springboot-linux-amd64.tar.gz"
+            },
+            "linux/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "96335b2cd079d2f506ae2a47b25be196ac8419e7bd8f99bdedc3e4679fd2b7e4"
+              },
+              "entryPoint": "azure-springboot-linux-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-springboot_0.1.0/azure-springboot-linux-arm64.tar.gz"
+            },
+            "windows/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "7ab55e3fc1ddf42c88971c9481ae010b1a58792cc8184e8f78ebaa53cef83cc3"
+              },
+              "entryPoint": "azure-springboot-windows-amd64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-springboot_0.1.0/azure-springboot-windows-amd64.zip"
+            },
+            "windows/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "daa42ee8afc97efc112afe9c4581895b489bda1801bb62497e8579e5f166ec87"
+              },
+              "entryPoint": "azure-springboot-windows-arm64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-springboot_0.1.0/azure-springboot-windows-arm64.zip"
+            }
+          }
+        }
+      ]
     }
   ]
 }

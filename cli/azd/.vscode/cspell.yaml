@@ -178,6 +178,15 @@ dictionaryDefinitions:
 dictionaries:
   - azdProjectDictionary
 overrides:
+  - filename: pkg/azsdk/storage/static_website_client.go
+    words:
+      - bloberror
+      - isfolder
+  - filename: pkg/project/service_target_storage.go
+    words:
+      - bloberror
+      - webp
+      - wwwroot
   - filename: pkg/output/colors.go
     words:
       - termenv
@@ -225,6 +234,7 @@ overrides:
       - Incompat
   - filename: pkg/tools/dotnet/dotnet.go
     words:
+      - FEFF
       - MSBUILDDISABLENODEREUSE
   - filename: pkg/output/pretty_table.go
     words:
@@ -331,7 +341,7 @@ overrides:
       - Moby
       - postflight
       - upsert
-  - filename: docs/proxy-configuration.md
+  - filename: docs/auth-and-networking/proxy-configuration.md
     words:
       - Telerik
   - filename: test/recording/recording.go
@@ -364,7 +374,7 @@ overrides:
   - filename: pkg/apphost/generate.go
     words:
       - alue
-  - filename: docs/extensions/extension-framework.md
+  - filename: "docs/extensions/{extension-framework,extension-development,extension-capabilities,extension-developer-workflow,extension-manifest,extension-grpc-services}.md"
     words:
       - getenv
       - errorf
@@ -423,13 +433,13 @@ overrides:
   - filename: pkg/extensions/manager.go
     words:
       - myext
-  - filename: docs/recording-functional-tests-guide.md
+  - filename: docs/testing/recording-functional-tests-guide.md
     words:
       - httptest
       - Logf
       - Getenv
       - httptest
-  - filename: docs/extensions/extension-framework.md
+  - filename: docs/extensions/extension-capabilities.md
     words:
       - invopop
   - filename: docs/style-guidelines/azd-style-guide.md
@@ -498,7 +508,7 @@ overrides:
   - filename: "extensions/azure.ai.agents/internal/{cmd/optimize*.go,pkg/agents/optconfig/*.go}"
     words:
       - optconfig
-  - filename: docs/code-coverage-guide.md
+  - filename: docs/testing/code-coverage-guide.md
     words:
       - covdata
       - GOWORK

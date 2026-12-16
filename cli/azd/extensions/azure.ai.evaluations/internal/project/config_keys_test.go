@@ -35,7 +35,7 @@ func yamlKeys(t *testing.T, v any) []string {
 		if tag == "" || tag == "-" {
 			continue
 		}
-		name := strings.Split(tag, ",")[0]
+		name, _, _ := strings.Cut(tag, ",")
 		if name == "" {
 			continue
 		}
@@ -143,7 +143,7 @@ func TestJSONKeysStayAsFingerprinted(t *testing.T) {
 		typ := reflect.TypeOf(v)
 		var keys []string
 		for field := range typ.Fields() {
-			if name := strings.Split(field.Tag.Get("json"), ",")[0]; name != "" && name != "-" {
+			if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != "" && name != "-" {
 				keys = append(keys, name)
 			}
 		}

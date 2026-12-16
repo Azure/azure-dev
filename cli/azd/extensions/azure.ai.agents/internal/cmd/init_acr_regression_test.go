@@ -75,11 +75,10 @@ func TestInitACRConflictUsesAuthoritativeBinding(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	require.NoError(t, os.WriteFile("azure.yaml", []byte("name: test\n"), 0o600))
-	environments := &initACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+	environments := &initACREnvironmentServer{
 		values: map[string]map[string]string{"test": {
 			"AZURE_SUBSCRIPTION_ID": "sub", "AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
-		}},
-	}}
+		}}}
 	binding, err := json.Marshal(synthesis.ACRBinding{
 		Version: 1, Mode: "reuse-connect", RegistryResourceID: testInitACRID,
 		ProjectResourceID: "/subscriptions/sub/resourceGroups/foundry-rg/providers/" +
@@ -221,11 +220,10 @@ func TestInitACROrphanedSourceEnvironmentBeforeWrites(t *testing.T) {
 			if boundary == "binding" || boundary == "saved binding" {
 				binding = writeInitACRRegressionBinding(t, configPath, testInitACRID)
 			}
-			environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			environments := &reuseInitACREnvironmentServer{
 				current:      &azdext.Environment{Name: "unrelated"},
 				environments: map[string]*azdext.Environment{"unrelated": {Name: "unrelated"}},
-				values:       map[string]map[string]string{"unrelated": {"AZURE_SUBSCRIPTION_ID": "unrelated"}},
-			}}
+				values:       map[string]map[string]string{"unrelated": {"AZURE_SUBSCRIPTION_ID": "unrelated"}}}
 			before := maps.Clone(environments.values["unrelated"])
 			workflow := &recordingProjectWorkflowServer{}
 			projects := &recordingProjectServer{getProjectErr: status.Error(codes.NotFound, "no project")}
@@ -345,9 +343,8 @@ func TestInitACRImagePassthroughOnlyRejectedBeforeWrites(t *testing.T) {
 			if saved {
 				values["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = testInitACRID
 			}
-			environments := &initACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
-				values: map[string]map[string]string{"test": values},
-			}}
+			environments := &initACREnvironmentServer{
+				values: map[string]map[string]string{"test": values}}
 			workflow := &recordingProjectWorkflowServer{}
 			client := newTestAzdClient(t, environments, workflow)
 			flags := &initFlags{acrResourceIDSet: !saved, acrResourceID: testInitACRID}
@@ -412,11 +409,10 @@ func TestInitACRInteractiveVoiceSavedSelectorBeforeWrites(t *testing.T) {
 			t.Chdir(root)
 			content := []byte("name: test\nservices:\n  foundry:\n    host: azure.ai.project\n")
 			require.NoError(t, os.WriteFile("azure.yaml", content, 0o600))
-			environments := &initACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			environments := &initACREnvironmentServer{
 				values: map[string]map[string]string{"test": {
 					"AZURE_SUBSCRIPTION_ID": "sub", "AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
-				}},
-			}}
+				}}}
 			if binding {
 				data, err := json.Marshal(synthesis.ACRBinding{
 					Version: 1, Mode: "reuse-connect", RegistryResourceID: testInitACRID,
@@ -462,7 +458,9 @@ func TestInitACRProjectsCapabilityBeforeWrites(t *testing.T) {
 			} else if boundary == "check error" {
 				workflow.probeErr = status.Error(codes.Unavailable, "host unavailable")
 			}
-			projects := &recordingProjectServer{getProjectErr: status.Error(codes.NotFound, "no project")}
+			projects := &recordingProjectServer{
+				getProjectErr: initTestProjectError(t, codes.Unknown, "no project", "PROJECT_NOT_FOUND"),
+			}
 			client := newProjectWorkflowClient(t, projects, workflow)
 			flags := &initFlags{noPrompt: true, src: ".", env: "test", protocols: []string{"responses"}}
 			flags.projectsAddHelp = testProjectsACRHelp(workflow)
@@ -555,12 +553,11 @@ func TestInitACRProjectsCapabilityRejectsTemplateAndReuseBeforeWrites(t *testing
 					values["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = testInitACRID
 				}
 				before := maps.Clone(values)
-				environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+				environments := &reuseInitACREnvironmentServer{
 					current:      &azdext.Environment{Name: "test"},
 					environments: map[string]*azdext.Environment{"test": {Name: "test"}},
 					values:       map[string]map[string]string{"test": values},
-					config:       map[string][]byte{},
-				}}
+					config:       map[string][]byte{}}
 				if selector == "binding" {
 					binding, err := json.Marshal(synthesis.ACRBinding{
 						Version: 1, Mode: "reuse-connect", RegistryResourceID: testInitACRID,
@@ -724,6 +721,7 @@ func newInstalledProjectsCapabilityClient(
 	server := grpc.NewServer()
 	azdext.RegisterUserConfigServiceServer(server, config)
 	azdext.RegisterProjectServiceServer(server, projects)
+	registerInitBetaProject(server, projects)
 	azdext.RegisterWorkflowServiceServer(server, workflow)
 	azdext.RegisterEnvironmentServiceServer(server, &testEnvironmentServiceServer{})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

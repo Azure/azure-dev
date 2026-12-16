@@ -37,10 +37,10 @@ Task-oriented how-tos for common contributor workflows.
 
 Schemas, flags, environment variables, and configuration details.
 
-- [Environment Variables](reference/environment-variables.md) — All environment variables that configure azd behavior
+- [Environment Variables](reference/environment-variables.md) — Curated summary of common variables, with a link to the canonical reference
 - [azure.yaml Schema](reference/azure-yaml-schema.md) — Project configuration file reference
 - [Feature Status](reference/feature-status.md) — Current maturity status of all features
-- [Telemetry Data Reference](reference/telemetry-data.md) — Complete schema of all telemetry events and fields
+- [Telemetry Data Reference](reference/telemetry-data.md) — Consumer guide to emitted telemetry, feature mappings, and analysis nuances
 - [Network Endpoints](reference/network-endpoints.md) — External hosts `azd` contacts at runtime (for firewall allowlisting)
 
 ## Architecture

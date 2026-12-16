@@ -89,6 +89,9 @@ A rejected connection surfaces as a `WebSocketException` from `ConnectAsync`. Wi
 - Treat `authToken` as a credential. Keep it in memory only. Don't log it, write it to
   disk, put it in telemetry, or pass it on a command line or in environment variables of
   child processes.
+- The functional test passes the token to its child `dotnet test` process through
+  `AUTH_TOKEN` as test-only plumbing. Do not copy this hand-off in a client; keep the token
+  in memory and follow the .NET example above.
 - The token is valid only for the lifetime of the process that issued it. Each
   `azd vs-server` start issues a new token, so read it again after every restart.
 - Read the startup line from the redirected stdout pipe that your process owns. Other
@@ -119,5 +122,5 @@ A rejected connection surfaces as a `WebSocketException` from `ConnectAsync`. Wi
    `ServerService.InitializeAsync`, and confirm a session is returned.
 
 The functional tests in `cli/azd/test/functional/vs_server_test.go` and the .NET test client
-in `cli/azd/test/functional/testdata/vs-server/tests/TestBase.cs` show a complete
-working example.
+in `cli/azd/test/functional/testdata/vs-server/tests/TestBase.cs` are test-only examples.
+For client implementations, use the in-memory token-handling pattern shown above.

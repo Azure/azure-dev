@@ -367,7 +367,7 @@ func newWebSocketStream(c *websocket.Conn) *wsStream {
 	return &wsStream{c: c}
 }
 
-var authTokenPattern = regexp.MustCompile(`("authToken"\s*:\s*")[^"]*"`)
+var authTokenPattern = regexp.MustCompile(`("authToken"\s*:\s*")[^"]*("|$)`)
 
 // redactAuthToken hides the vs-server auth token so it isn't written to test logs.
 func redactAuthToken(s string) string {
@@ -380,4 +380,11 @@ func Test_RedactAuthToken(t *testing.T) {
 	require.NotContains(t, redacted, "SECRETVALUE")
 	require.Contains(t, redacted, `"authToken":"<redacted>"`)
 	require.Contains(t, redacted, `"port":1234`)
+}
+
+func Test_RedactAuthToken_Truncated(t *testing.T) {
+	line := `{"port":1234,"authToken":"SECRETVALUE`
+	redacted := redactAuthToken(line)
+	require.NotContains(t, redacted, "SECRETVALUE")
+	require.Contains(t, redacted, `"authToken":"<redacted>"`)
 }

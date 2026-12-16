@@ -251,3 +251,36 @@ func TestTokenProtectionSchemaCombinations(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenProtectionSchemaFileReferences(t *testing.T) {
+	schemas := tokenProtectionSchemas(t)
+	for _, test := range []struct {
+		policy string
+		valid  bool
+	}{
+		{`{"$ref":"./policy.yaml"}`, true},
+		{`{"credentialRules":[{"$ref":"./rule.yaml"}]}`, true},
+		{`{"credentialRules":[{"name":"r","type":"entra","identity":"agent","mode":"real",
+		"resource":"https://storage.azure.com","destinations":[{"$ref":"./destination.yaml"}]}]}`, true},
+		{`{"credentialRules":[{"name":"r","type":"entra","identity":"agent","mode":"mask",
+		"resource":"https://storage.azure.com","destinations":[{"match":[{"$ref":"./match.yaml"}],
+		"headers":[{"$ref":"./header.yaml"}]}]}]}`, true},
+		{`{"$ref":""}`, false},
+		{`{"$ref":"   "}`, false},
+		{`{"$REF":"./policy.yaml"}`, false},
+		{`{"$ref":"./policy.yaml","unknown":true}`, false},
+		{`{"credentialRules":[{"$ref":""}]}`, false},
+	} {
+		var policy any
+		require.NoError(t, json.Unmarshal([]byte(test.policy), &policy))
+		for name, schema := range schemas {
+			value := map[string]any{"kind": "hosted", "name": "test-agent", "egressPolicy": policy}
+			err := schema.Validate(value)
+			if test.valid {
+				require.NoError(t, err, "%s: %s", name, test.policy)
+			} else {
+				require.Error(t, err, "%s: %s", name, test.policy)
+			}
+		}
+	}
+}

@@ -660,6 +660,13 @@
   ],
   "definitions": {
     "HostedEgressPolicy": {
+      "oneOf": [{ "$ref": "#/definitions/HostedEgressPolicyInline" }, { "$ref": "#/definitions/CredentialFileRef" }]
+    },
+    "CredentialFileRef": {
+      "type": "object", "additionalProperties": false, "required": ["$ref"],
+      "properties": { "$ref": { "type": "string", "minLength": 1, "pattern": "\\S" } }
+    },
+    "HostedEgressPolicyInline": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -671,6 +678,9 @@
       }
     },
     "CredentialRule": {
+      "oneOf": [{ "$ref": "#/definitions/CredentialRuleInline" }, { "$ref": "#/definitions/CredentialFileRef" }]
+    },
+    "CredentialRuleInline": {
       "type": "object", "additionalProperties": false,
       "required": ["name", "type", "identity", "mode"],
       "properties": {
@@ -697,7 +707,8 @@
         {
           "if": { "properties": { "mode": { "const": "real" } } },
           "then": { "properties": { "destinations": { "items": {
-            "required": ["inject"], "properties": { "inject": { "const": true } }
+            "if": { "not": { "required": ["$ref"] } },
+            "then": { "required": ["inject"], "properties": { "inject": { "const": true } } }
           } } } }
         },
         {
@@ -712,6 +723,9 @@
       ]
     },
     "CredentialDestination": {
+      "oneOf": [{ "$ref": "#/definitions/CredentialDestinationInline" }, { "$ref": "#/definitions/CredentialFileRef" }]
+    },
+    "CredentialDestinationInline": {
       "type": "object", "additionalProperties": false, "required": ["match"],
       "properties": {
         "inject": { "type": "boolean" },
@@ -722,6 +736,12 @@
         "headers": {
           "type": "array", "minItems": 1, "maxItems": 1,
           "items": {
+            "oneOf": [{ "$ref": "#/definitions/CredentialHeaderInline" }, { "$ref": "#/definitions/CredentialFileRef" }]
+          }
+        }
+      }
+    },
+    "CredentialHeaderInline": {
             "type": "object", "additionalProperties": false,
             "properties": {
               "name": { "type": "string", "minLength": 1 },
@@ -738,11 +758,11 @@
               ] },
               "then": { "not": { "required": ["format"] } }
             }]
-          }
-        }
-      }
     },
     "CredentialMatch": {
+      "oneOf": [{ "$ref": "#/definitions/CredentialMatchInline" }, { "$ref": "#/definitions/CredentialFileRef" }]
+    },
+    "CredentialMatchInline": {
       "type": "object", "additionalProperties": false, "required": ["host"],
       "properties": {
         "host": { "type": "string", "minLength": 1, "pattern": "\\S" },

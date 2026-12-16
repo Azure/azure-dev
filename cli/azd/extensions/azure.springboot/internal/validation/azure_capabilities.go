@@ -293,10 +293,14 @@ func mergePostgresCapabilitiesPage(
 					caps.ZoneRedundantHASupported = true
 					caps.SupportedHAModes["zoneredundant"] = "ZoneRedundant"
 				}
+			} else {
+				caps.ZoneRedundantHAFlagIncomplete = true
 			}
 
 			if len(item.SupportedHAMode) > 0 {
 				caps.HasSupportedHAModes = true
+			} else {
+				caps.SupportedHAModesIncomplete = true
 			}
 			for _, mode := range item.SupportedHAMode {
 				if mode == nil {
@@ -310,6 +314,8 @@ func mergePostgresCapabilitiesPage(
 
 			if len(item.SupportedFlexibleServerEditions) > 0 {
 				caps.HasEditions = true
+			} else {
+				caps.EditionsIncomplete = true
 			}
 		}
 
@@ -336,6 +342,8 @@ func mergePostgresCapabilitiesPage(
 				edCap.Available = true
 				if len(edition.SupportedServerVersions) > 0 {
 					edCap.HasVersions = true
+				} else {
+					edCap.VersionsIncomplete = true
 				}
 			}
 
@@ -362,6 +370,8 @@ func mergePostgresCapabilitiesPage(
 					verCap.Available = true
 					if len(version.SupportedVcores) > 0 {
 						verCap.HasSKUs = true
+					} else {
+						verCap.SKUsIncomplete = true
 					}
 				}
 

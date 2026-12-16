@@ -1043,4 +1043,41 @@ func TestValidate_MissingCapabilitySectionsWarnAndRegionSuggestionMentionsAzureL
 		require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, res.GetSeverity())
 		require.Equal(t, DiagnosticLookupIncomplete, res.GetDiagnosticId())
 	})
+
+	t.Run("incomplete cross-entry editions warns on unmatched tier instead of blocking", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{
+			providerLocations: standardProviderLocations(),
+			postgresCaps: map[string]*PostgresLocationCapabilities{
+				"westus2": {
+					Location:           "westus2",
+					LocationAvailable:  true,
+					HasEditions:        true,
+					EditionsIncomplete: true,
+					Editions: map[string]*PostgresEditionCapability{
+						"burstable": {Name: "Burstable", Available: true, HasVersions: true},
+					},
+				},
+			},
+		}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-1"}},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{
+				Type:     ResourceTypePostgresFlexibleServer,
+				Name:     "pg-gp-incomplete",
+				Location: "westus2",
+				SKU:      json.RawMessage(`{"name":"Standard_D2s_v3","tier":"GeneralPurpose"}`),
+			},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Len(t, resp.GetResults(), 1)
+		res := resp.GetResults()[0]
+		require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, res.GetSeverity())
+		require.Equal(t, DiagnosticLookupIncomplete, res.GetDiagnosticId())
+	})
 }

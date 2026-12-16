@@ -326,4 +326,49 @@ func TestAzureCapabilityClient_EmptyPostgresCapabilitiesAndDisabledHAExclusion(t
 		require.Error(t, err)
 		require.Zero(t, registerCalls.Load())
 	})
+
+	t.Run("tracks incomplete editions across multiple available entries", func(t *testing.T) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"value": [
+					{
+						"status": "Available",
+						"supportedFlexibleServerEditions": [
+							{
+								"name": "Burstable",
+								"status": "Available",
+								"supportedServerVersions": [
+									{
+										"name": "16",
+										"status": "Available",
+										"supportedVcores": [
+											{"name": "Standard_B1ms", "status": "Available"}
+										]
+									}
+								]
+							}
+						]
+					},
+					{
+						"status": "Available"
+					}
+				]
+			}`))
+		}))
+		defer server.Close()
+
+		client := newAzureCapabilityClientWithOptions(
+			func(context.Context, string) (azcore.TokenCredential, error) {
+				return staticTokenCredential{}, nil
+			},
+			newTestARMOptions(server),
+		)
+
+		caps, err := client.PostgresCapabilities(context.Background(), "sub-1", "westus2")
+		require.NoError(t, err)
+		require.True(t, caps.HasEditions)
+		require.True(t, caps.EditionsIncomplete)
+		require.True(t, caps.SupportedHAModesIncomplete)
+	})
 }

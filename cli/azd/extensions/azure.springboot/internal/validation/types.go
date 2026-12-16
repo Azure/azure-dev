@@ -69,30 +69,35 @@ type TargetResource struct {
 
 // PostgresLocationCapabilities captures PostgreSQL Flexible Server capabilities for a single region.
 type PostgresLocationCapabilities struct {
-	Location                 string
-	LocationAvailable        bool
-	HasEditions              bool
-	HasSupportedHAModes      bool
-	HasZoneRedundantHAFlag   bool
-	ZoneRedundantHASupported bool
-	SupportedHAModes         map[string]string
-	Editions                 map[string]*PostgresEditionCapability
+	Location                      string
+	LocationAvailable             bool
+	HasEditions                   bool
+	EditionsIncomplete            bool
+	HasSupportedHAModes           bool
+	SupportedHAModesIncomplete    bool
+	HasZoneRedundantHAFlag        bool
+	ZoneRedundantHAFlagIncomplete bool
+	ZoneRedundantHASupported      bool
+	SupportedHAModes              map[string]string
+	Editions                      map[string]*PostgresEditionCapability
 }
 
 // PostgresEditionCapability describes a server edition (tier) in a region.
 type PostgresEditionCapability struct {
-	Name        string
-	Available   bool
-	HasVersions bool
-	Versions    map[string]*PostgresVersionCapability
+	Name               string
+	Available          bool
+	HasVersions        bool
+	VersionsIncomplete bool
+	Versions           map[string]*PostgresVersionCapability
 }
 
 // PostgresVersionCapability describes a PostgreSQL major version under an edition in a region.
 type PostgresVersionCapability struct {
-	Name      string
-	Available bool
-	HasSKUs   bool
-	SKUs      map[string]*PostgresSKUCapability
+	Name           string
+	Available      bool
+	HasSKUs        bool
+	SKUsIncomplete bool
+	SKUs           map[string]*PostgresSKUCapability
 }
 
 // PostgresSKUCapability describes a compute SKU under an edition and version in a region.

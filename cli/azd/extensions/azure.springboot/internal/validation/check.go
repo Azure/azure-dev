@@ -482,26 +482,39 @@ func (c *ResourceCompatibilityChecker) validatePostgresCapabilities(
 			ed, ok := caps.Editions[strings.ToLower(target.SKUTier)]
 			if !ok || !ed.Available {
 				tierCheckedAndFailed = true
-				availableTiers := availableEditionNames(caps)
-				suggestion := "Choose a supported tier or a different Azure region."
-				if len(availableTiers) > 0 {
-					suggestion = fmt.Sprintf(
-						"Use an available tier in %s (%s) or choose another Azure region.",
-						target.Location,
-						strings.Join(availableTiers, ", "),
-					)
+				if caps.EditionsIncomplete {
+					results = append(results, warningResult(
+						DiagnosticLookupIncomplete,
+						fmt.Sprintf(
+							"Azure capability response for %q had incomplete PostgreSQL tier metadata "+
+								"for %q (verification incomplete).",
+							target.Location,
+							displayResourceName(target.Name),
+						),
+						"Verify the requested PostgreSQL tier in Azure or rerun provisioning.",
+					))
+				} else {
+					availableTiers := availableEditionNames(caps)
+					suggestion := "Choose a supported tier or a different Azure region."
+					if len(availableTiers) > 0 {
+						suggestion = fmt.Sprintf(
+							"Use an available tier in %s (%s) or choose another Azure region.",
+							target.Location,
+							strings.Join(availableTiers, ", "),
+						)
+					}
+					results = append(results, errorResult(
+						DiagnosticPostgresTierUnsupported,
+						fmt.Sprintf(
+							"PostgreSQL Flexible Server %q requests tier %q, which is not available in %q "+
+								"for this subscription.",
+							displayResourceName(target.Name),
+							target.SKUTier,
+							target.Location,
+						),
+						suggestion,
+					))
 				}
-				results = append(results, errorResult(
-					DiagnosticPostgresTierUnsupported,
-					fmt.Sprintf(
-						"PostgreSQL Flexible Server %q requests tier %q, which is not available in %q "+
-							"for this subscription.",
-						displayResourceName(target.Name),
-						target.SKUTier,
-						target.Location,
-					),
-					suggestion,
-				))
 			} else {
 				matchedEdition = ed
 			}
@@ -900,10 +913,11 @@ func supportedHAModeNames(caps *PostgresLocationCapabilities) []string {
 }
 
 func hasHAModeEvidence(caps *PostgresLocationCapabilities, mode string) bool {
-	if caps.HasSupportedHAModes {
+	if caps.HasSupportedHAModes && !caps.SupportedHAModesIncomplete {
 		return true
 	}
-	return strings.EqualFold(strings.TrimSpace(mode), "ZoneRedundant") && caps.HasZoneRedundantHAFlag
+	return strings.EqualFold(strings.TrimSpace(mode), "ZoneRedundant") &&
+		caps.HasZoneRedundantHAFlag && !caps.ZoneRedundantHAFlagIncomplete
 }
 
 func hasCompleteVersionData(
@@ -911,7 +925,10 @@ func hasCompleteVersionData(
 	edition *PostgresEditionCapability,
 ) bool {
 	if edition != nil {
-		return edition.HasVersions
+		return edition.HasVersions && !edition.VersionsIncomplete
+	}
+	if caps.EditionsIncomplete {
+		return false
 	}
 	found := false
 	for _, ed := range caps.Editions {
@@ -919,7 +936,7 @@ func hasCompleteVersionData(
 			continue
 		}
 		found = true
-		if !ed.HasVersions {
+		if !ed.HasVersions || ed.VersionsIncomplete {
 			return false
 		}
 	}
@@ -933,7 +950,7 @@ func hasCompleteSKUData(
 ) bool {
 	verKey := strings.ToLower(version)
 	editionComplete := func(ed *PostgresEditionCapability) bool {
-		if !ed.HasVersions {
+		if !ed.HasVersions || ed.VersionsIncomplete {
 			return false
 		}
 		if verKey != "" {
@@ -941,7 +958,7 @@ func hasCompleteSKUData(
 			if !ok || !ver.Available {
 				return true
 			}
-			return ver.HasSKUs
+			return ver.HasSKUs && !ver.SKUsIncomplete
 		}
 		foundVer := false
 		for _, ver := range ed.Versions {
@@ -949,7 +966,7 @@ func hasCompleteSKUData(
 				continue
 			}
 			foundVer = true
-			if !ver.HasSKUs {
+			if !ver.HasSKUs || ver.SKUsIncomplete {
 				return false
 			}
 		}
@@ -958,6 +975,9 @@ func hasCompleteSKUData(
 
 	if edition != nil {
 		return edition.Available && editionComplete(edition)
+	}
+	if caps.EditionsIncomplete {
+		return false
 	}
 	foundEdition := false
 	for _, ed := range caps.Editions {

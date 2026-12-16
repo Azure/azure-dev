@@ -470,11 +470,9 @@ func CreateHostedAgentAPIRequest(hostedAgent ContainerAgent, buildConfig *AgentB
 		}
 
 		codeDef := agent_api.HostedAgentDefinition{
-			EgressPolicy: egressPolicy,
-			AgentDefinition: agent_api.AgentDefinition{
-				Kind:      agent_api.AgentKindHosted,
-				RaiConfig: mapRaiConfig(hostedAgent.Policies),
-			},
+			EgressPolicy:         egressPolicy,
+			Kind:                 agent_api.AgentKindHosted,
+			RaiConfig:            mapRaiConfig(hostedAgent.Policies),
 			ProtocolVersions:     protocolVersions,
 			CPU:                  cpu,
 			Memory:               memory,
@@ -502,11 +500,9 @@ func CreateHostedAgentAPIRequest(hostedAgent ContainerAgent, buildConfig *AgentB
 	}
 
 	imageDef := agent_api.HostedAgentDefinition{
-		EgressPolicy: egressPolicy,
-		AgentDefinition: agent_api.AgentDefinition{
-			Kind:      agent_api.AgentKindHosted,
-			RaiConfig: mapRaiConfig(hostedAgent.Policies),
-		},
+		EgressPolicy:         egressPolicy,
+		Kind:                 agent_api.AgentKindHosted,
+		RaiConfig:            mapRaiConfig(hostedAgent.Policies),
 		ProtocolVersions:     protocolVersions,
 		CPU:                  cpu,
 		Memory:               memory,

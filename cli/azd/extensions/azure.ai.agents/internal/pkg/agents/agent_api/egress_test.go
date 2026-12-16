@@ -22,7 +22,7 @@ func TestTokenProtectionRequests(t *testing.T) {
 			t.Run(operation+map[bool]string{false: "/legacy", true: "/protected"}[enabled], func(t *testing.T) {
 				transport := &capturingTransport{statusCode: http.StatusOK, respBody: `{"name":"agent","version":"1"}`}
 				client := newTestClient("https://example.com/api/projects/test", transport)
-				definition := HostedAgentDefinition{AgentDefinition: AgentDefinition{Kind: AgentKindHosted}}
+				definition := HostedAgentDefinition{Kind: AgentKindHosted}
 				if enabled {
 					definition.EgressPolicy = &HostedEgressPolicy{Mode: "audit", CredentialRules: []CredentialRule{
 						{Name: "storage", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://storage.azure.com"},
@@ -95,11 +95,11 @@ func TestTokenProtectionPreviewHeaderDeduplicates(t *testing.T) {
 	client, transport := newCaptureClient(http.StatusOK, `{"name":"agent"}`)
 	_, err := client.CreateAgentWithHeaders(t.Context(), &CreateAgentRequest{
 		Name: "agent",
-		CreateAgentVersionRequest: CreateAgentVersionRequest{Definition: map[string]any{
+		Definition: map[string]any{
 			"kind": "hosted", "egress_policy": map[string]any{"credential_rules": []any{
 				map[string]any{"name": "storage", "type": "entra", "identity": "agent", "mode": "real"},
 			}},
-		}},
+		},
 	}, "v1", map[string]string{"Foundry-Features": "Other=V1Preview,EgressCredentialRules=V1Preview"})
 	require.NoError(t, err)
 	require.Equal(t, "Other=V1Preview,EgressCredentialRules=V1Preview",

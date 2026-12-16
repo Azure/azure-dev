@@ -28,8 +28,8 @@ func TestTokenProtectionMapping(t *testing.T) {
 	for _, code := range []bool{false, true} {
 		t.Run(map[bool]string{false: "image", true: "code"}[code], func(t *testing.T) {
 			agent := ContainerAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindHosted, Name: "protected-agent"},
-				Image:           "registry.example/agent:v1", EgressPolicy: testEgressPolicy(t),
+				Kind: AgentKindHosted, Name: "protected-agent",
+				Image: "registry.example/agent:v1", EgressPolicy: testEgressPolicy(t),
 				Protocols: []ProtocolVersionRecord{{Protocol: "responses", Version: "2.0.0"}},
 			}
 			if code {
@@ -64,8 +64,8 @@ func TestTokenProtectionEmptyRulesPreserveBaseline(t *testing.T) {
 			var policy HostedEgressPolicy
 			require.NoError(t, json.Unmarshal([]byte(raw), &policy))
 			agent := ContainerAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindHosted, Name: "baseline"},
-				Image:           "registry.example/agent:v1", EgressPolicy: &policy,
+				Kind: AgentKindHosted, Name: "baseline",
+				Image: "registry.example/agent:v1", EgressPolicy: &policy,
 				Protocols: []ProtocolVersionRecord{{Protocol: "responses", Version: "1.0.0"}},
 			}
 			request, err := CreateHostedAgentAPIRequest(agent, nil)

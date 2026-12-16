@@ -785,6 +785,20 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 	fbFmt := extractResourcesFromARMTemplate(compositeFormatTemplate, nil, "westus2")
 	require.Len(t, fbFmt, 1)
 	require.True(t, fbFmt[0].SKUNameDynamic)
+
+	// Confirmed short-circuited target is retained even if an earlier expanded deployment had the same ID.
+	shortSameID := []TargetResource{
+		{
+			ResourceType:       ResourceTypeManagedEnvironment,
+			Name:               "cae-main",
+			SubscriptionID:     "sub-1",
+			ResourceGroup:      "rg-a",
+			Location:           "unsupported-region",
+			fromShortCircuited: true,
+		},
+	}
+	retained := mergeFallbackTargets(primary, shortSameID, "sub-1")
+	require.Len(t, retained, 2)
 }
 
 func TestExtractResourcesFromARMTemplate_ContainingLanguageVersionScopeDefault(t *testing.T) {

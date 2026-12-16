@@ -1085,6 +1085,11 @@ func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID
 
 	var added []TargetResource
 	for _, fb := range fallback {
+		if fb.fromShortCircuited {
+			added = append(added, fb)
+			continue
+		}
+
 		subKey := effectiveSubKey(fb.SubscriptionID, rootSubscriptionID)
 		rgKey := strings.ToLower(fb.ResourceGroup)
 		if fb.Name != "" && !isARMExpression(fb.Name) {
@@ -1098,7 +1103,7 @@ func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID
 			if _, matched := primaryByInstance[instKey]; matched {
 				continue
 			}
-			if !fb.fromShortCircuited && (fb.ResourceGroup == "" || fb.ResourceGroupDynamic) {
+			if fb.ResourceGroup == "" || fb.ResourceGroupDynamic {
 				if _, matched := primaryByName[targetNameKey{
 					resourceType:   fb.ResourceType,
 					subscriptionID: subKey,
@@ -1111,7 +1116,7 @@ func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID
 			continue
 		}
 
-		if fb.fromShortCircuited || fb.DeploymentNameDynamic {
+		if fb.DeploymentNameDynamic {
 			added = append(added, fb)
 			continue
 		}

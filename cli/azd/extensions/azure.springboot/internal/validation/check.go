@@ -296,11 +296,12 @@ func (c *ResourceCompatibilityChecker) validateTarget(
 				DiagnosticResourceUncertain,
 				fmt.Sprintf(
 					"Could not verify whether %s %q belongs to a short-circuited nested deployment "+
-						"because its parent deployment name is computed at deploy time.",
+						"because its parent deployment name or scope is unresolved before deployment.",
 					target.ResourceType,
 					displayResourceName(target.Name),
 				),
-				"Use a concrete nested deployment name if you want deterministic pre-provision validation.",
+				"Use concrete nested deployment name, subscription, and resource group values "+
+					"for deterministic pre-provision validation.",
 			),
 		}
 	}

@@ -378,16 +378,19 @@ func TestURLIndexEntryLockWaitsAndCancels(t *testing.T) {
 		Path: filepath.Join(dir, source.basename) + resultJSONSuffix, Name: source.basename,
 	}, false)
 	require.NoError(t, err)
-	lock, err := index.lockEntry(ctx, source, dir)
+	key, err := index.entryKey(ctx, false)
+	require.NoError(t, err)
+	require.NotEmpty(t, key)
+	lock, err := index.lockEntry(ctx, key, source, dir)
 	require.NoError(t, err)
 	first := lock
 	t.Cleanup(func() { _ = first.Close() })
 	wait, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
-	_, err = index.lockEntry(wait, source, dir)
+	_, err = index.lockEntry(wait, key, source, dir)
 	require.True(t, errors.Is(err, context.DeadlineExceeded), "got %v", err)
 	require.NoError(t, lock.Close())
-	lock, err = index.lockEntry(ctx, source, dir)
+	lock, err = index.lockEntry(ctx, key, source, dir)
 	require.NoError(t, err)
 	require.NoError(t, lock.Close())
 }
@@ -480,13 +483,17 @@ func TestURLIndexReadersWaitForAtomicUpdates(t *testing.T) {
 		read func() error
 	}{
 		{
-			name: "entry lock",
+			name: "entry key for reuse",
 			read: func() error {
-				lock, err := index.lockEntry(ctx, source, scope)
-				if err != nil {
-					return err
-				}
-				return lock.Close()
+				_, err := index.entryKey(ctx, false)
+				return err
+			},
+		},
+		{
+			name: "entry key for analysis",
+			read: func() error {
+				_, err := index.entryKey(ctx, true)
+				return err
 			},
 		},
 		{

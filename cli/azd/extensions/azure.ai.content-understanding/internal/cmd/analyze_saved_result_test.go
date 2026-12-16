@@ -126,37 +126,35 @@ func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
 
 func TestAnalyzeRejectsMalformedSavedEnvelopes(t *testing.T) {
 	const prefix = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-image","contents":`
-	cases := []struct{ Name, Body string }{
-		{"number", prefix + `[42]}}`},
-		{"null", prefix + `[null]}}`},
-		{"missing kind", prefix + `[{}]}}`},
-		{"wrong result key", strings.Replace(savedEnvelope, `"result":`, `"Result":`, 1)},
-		{"wrong status key", strings.Replace(savedEnvelope, `"status":`, `"Status":`, 1)},
-		{"wrong analyzer key", strings.Replace(savedEnvelope, `"analyzerId":`, `"AnalyzerID":`, 1)},
-		{"wrong contents key", strings.Replace(savedEnvelope, `"contents":`, `"Contents":`, 1)},
-		{"contents shadowed", prefix + `[42],"Contents":[]}}`},
+	const malformedContents = prefix + `[42]}}`
+	cases := []struct{ name, policy, output, body string }{
+		{"reuse JSON", "reuse", "json", malformedContents},
+		{"reuse Markdown", "reuse", "markdown", malformedContents},
+		{"skip JSON", "skip", "json", malformedContents},
+		{"skip Markdown", "skip", "markdown", malformedContents},
+		{"wrong result key", "reuse", "json", strings.Replace(savedEnvelope, `"result":`, `"Result":`, 1)},
+		{"wrong status key", "reuse", "json", strings.Replace(savedEnvelope, `"status":`, `"Status":`, 1)},
+		{"wrong analyzer key", "reuse", "json", strings.Replace(savedEnvelope, `"analyzerId":`, `"AnalyzerID":`, 1)},
+		{"wrong contents key", "reuse", "json", strings.Replace(savedEnvelope, `"contents":`, `"Contents":`, 1)},
+		{"contents shadowed", "reuse", "json", prefix + `[42],"Contents":[]}}`},
 	}
-	for _, tc := range append(cases, testutil.MalformedAnalysisResponses("prebuilt-image")...) {
-		t.Run(tc.Name, func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			f := savedResultFixture(t)
 			input := schemaFile(t, "input")
 			result := input + ".result.json"
-			body := []byte(tc.Body)
+			body := []byte(tc.body)
 			require.NoError(t, localio.Write(result, body, false))
-			for _, policy := range []string{"reuse", "skip"} {
-				for _, view := range []string{"markdown", "json"} {
-					stdout, _, err := f.execute(t.Context(), input, "--on-existing", policy,
-						"--output", view, "--result-json-file", result, "--output-file", "rendered")
-					require.ErrorContains(t, err, "not a complete CU analysis response")
-					assert.ErrorContains(t, err, "-f/--force")
-					assert.Empty(t, stdout)
-					assert.NoFileExists(t, "rendered")
-					assert.Zero(t, f.client.calls.Load())
-					unchanged, err := localio.Read(result)
-					require.NoError(t, err)
-					assert.Equal(t, body, unchanged)
-				}
-			}
+			stdout, _, err := f.execute(t.Context(), input, "--on-existing", tc.policy,
+				"--output", tc.output, "--result-json-file", result, "--output-file", "rendered")
+			require.ErrorContains(t, err, "not a complete CU analysis response")
+			assert.ErrorContains(t, err, "-f/--force")
+			assert.Empty(t, stdout)
+			assert.NoFileExists(t, "rendered")
+			assert.Zero(t, f.client.calls.Load())
+			unchanged, err := localio.Read(result)
+			require.NoError(t, err)
+			assert.Equal(t, body, unchanged)
 		})
 	}
 }

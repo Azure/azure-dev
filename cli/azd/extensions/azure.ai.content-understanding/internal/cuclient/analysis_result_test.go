@@ -1,16 +1,14 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
-package testutil
+package cuclient
 
 import (
 	"fmt"
 	"strconv"
 )
 
-// MalformedAnalysisResponses supplies the same bad typed values to fresh,
-// local reuse/skip, and pending URL recovery tests.
-func MalformedAnalysisResponses(analyzer string) []struct{ Name, Body string } {
+func malformedAnalysisResponses(analyzer string) []struct{ Name, Body string } {
 	const content = `[{"kind":"document","markdown":"Example"}]`
 	envelope := func(result, extra string) string {
 		return `{"status":"Succeeded","result":` + result + extra + `}`

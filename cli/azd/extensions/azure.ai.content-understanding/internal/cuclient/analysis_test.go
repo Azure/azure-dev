@@ -18,8 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"azure.ai.content-understanding/internal/testutil"
-
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/stretchr/testify/assert"
@@ -354,7 +352,7 @@ func TestAnalysisInlineRejectsPendingAndWrongHTTPStatus(t *testing.T) {
 }
 
 func TestAnalysisTypedFieldsInSuccessfulResponse(t *testing.T) {
-	for _, malformed := range testutil.MalformedAnalysisResponses("prebuilt-layout") {
+	for _, malformed := range malformedAnalysisResponses("prebuilt-layout") {
 		t.Run(malformed.Name, func(t *testing.T) {
 			request, step, _ := analysisSubmission(AnalysisModeInline, false)
 			step.response = malformed.Body

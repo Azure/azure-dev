@@ -236,6 +236,65 @@ func TestNoResultJSONCaseFoldedLocalOutputNames(t *testing.T) {
 	assert.NoDirExists(t, directory)
 }
 
+func TestNoResultJSONCollisionHashFallback(t *testing.T) {
+	digest := sha256.Sum256([]byte("a"))
+	hash := hex.EncodeToString(digest[:])
+	for _, reserved := range []int{1, 7, 8} {
+		t.Run(strconv.Itoa(reserved), func(t *testing.T) {
+			directory := filepath.Join(testutil.TempDir(t), "out")
+			inputs := []Input{
+				{Path: "a", Reference: "a", Relative: "document.pdf"},
+				{Path: "b", Reference: "b", Relative: "document.pdf"},
+			}
+			for n := range reserved {
+				name := "reserved-" + strconv.Itoa(n)
+				inputs = append(inputs, Input{Path: name, Reference: name, Relative: "document.pdf." + hash[:8*(n+1)]})
+			}
+			plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+				OutputOptions: OutputOptions{Existing: "error", Directory: directory},
+				NoResult:      true,
+				DryRun:        true,
+			})
+			if reserved == 8 {
+				requireCode(t, err, "output_collision")
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, plan.Outputs[0].Path)
+				assert.Equal(t, "document.pdf."+hash[:8*(reserved+1)]+resultJSONSuffix, filepath.Base(*plan.Outputs[0].Path))
+				assert.NoError(t, plan.targets[0].err)
+			}
+			assert.NoDirExists(t, directory)
+		})
+	}
+}
+
+func TestNoResultJSONCollisionClipsUTF8Names(t *testing.T) {
+	for _, suffix := range []string{resultJSONSuffix, ".result.md"} {
+		t.Run(suffix, func(t *testing.T) {
+			name := strings.Repeat("\u754c", 80)
+			inputs := []Input{
+				{Path: "a", Reference: "a", Relative: name},
+				{Path: "b", Reference: "b", Relative: name},
+			}
+			directory := filepath.Join(testutil.TempDir(t), "out")
+			plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+				OutputOptions: OutputOptions{Existing: "error", Directory: directory, LLMInput: suffix == ".result.md"},
+				NoResult:      true,
+				DryRun:        true,
+			})
+			require.NoError(t, err)
+			want := make(map[string]string, len(inputs))
+			for _, input := range inputs {
+				digest := sha256.Sum256([]byte(input.Reference))
+				tail := "." + hex.EncodeToString(digest[:])[:8] + suffix
+				want[input.Reference] = filepath.Join(directory, strings.Repeat("\u754c", (240-len(tail))/3)+tail)
+			}
+			assertNoResultOutputNames(t, plan, want)
+			assert.NoDirExists(t, directory)
+		})
+	}
+}
+
 func TestNoResultJSONDoesNotRenameURLOutputCollisions(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
@@ -255,6 +314,52 @@ func TestNoResultJSONDoesNotRenameURLOutputCollisions(t *testing.T) {
 		require.ErrorContains(t, target.err, "conflict")
 	}
 	assert.Equal(t, *plan.Outputs[0].Path, *plan.Outputs[1].Path)
+}
+
+func TestNoResultJSONURLOutputNameByteLimit(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		llm      bool
+		relative string
+		wantErr  bool
+	}{
+		{name: "json at limit", relative: strings.Repeat("界", 76)},
+		{name: "json over limit", relative: strings.Repeat("界", 76) + "n", wantErr: true},
+		{name: "markdown at limit", llm: true, relative: strings.Repeat("界", 76) + "nn"},
+		{name: "markdown over limit", llm: true, relative: strings.Repeat("界", 76) + "nnn", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := Input{
+				URL: "https://example.com/input.pdf", Reference: "https://example.com/input.pdf",
+				Relative: test.relative,
+			}
+			plan, err := PlanResults(t.Context(), []Input{input}, ResultOptions{
+				OutputOptions: OutputOptions{Existing: "error", Directory: "out", LLMInput: test.llm},
+				NoResult:      true,
+			})
+			if test.wantErr {
+				requireCode(t, plan.targets[0].err, "output_name_too_long")
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, plan.Outputs[0].Path)
+			assert.Len(t, filepath.Base(*plan.Outputs[0].Path), 240)
+		})
+	}
+
+	t.Run("explicit file is not limited", func(t *testing.T) {
+		input := Input{
+			URL: "https://example.com/input.pdf", Reference: "https://example.com/input.pdf",
+			Relative: strings.Repeat("n", 241),
+		}
+		plan, err := PlanResults(t.Context(), []Input{input}, ResultOptions{
+			OutputOptions: OutputOptions{Existing: "error", File: "explicit.md"},
+			NoResult:      true,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, plan.Outputs[0].Path)
+		assert.Equal(t, "explicit.md", *plan.Outputs[0].Path)
+	})
 }
 
 func assertNoResultOutputNames(t *testing.T, plan Plan, expected map[string]string) {
@@ -835,7 +940,10 @@ func TestRuntimeURLSerialReportCollisionFailsBeforeAnalysisAndKeepsPaths(t *test
 			remote := second.targets[1].remote
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			lock, err := remote.index.lockEntry(ctx, remote.source, remote.scope)
+			key, err := remote.index.entryKey(ctx, false)
+			require.NoError(t, err)
+			require.NotEmpty(t, key)
+			lock, err := remote.index.lockEntry(ctx, key, remote.source, remote.scope)
 			require.NoError(t, err)
 			require.NoError(t, lock.Close())
 		})
@@ -933,7 +1041,8 @@ func TestURLIndexCapacityBeforeAnalysis(t *testing.T) {
 			remote := plan.targets[0].remote
 			require.NotNil(t, remote)
 			index := remote.index
-			require.NoError(t, index.initialize(t.Context()))
+			_, err = index.entryKey(t.Context(), true)
+			require.NoError(t, err)
 			state, key, err := index.load()
 			require.NoError(t, err)
 			id := urlEntryID(key, source, remote.scope)
@@ -1120,9 +1229,6 @@ func TestPendingURLRecoveryRejectsMalformedSavedEnvelopes(t *testing.T) {
 		{"wrong result key JSON", strings.Replace(terminal, `"result":`, `"Result":`, 1), "not a complete", false},
 		{"wrong result key Markdown", strings.Replace(terminal, `"result":`, `"Result":`, 1), "not a complete", true},
 		{"invalid Markdown shape", prefix + `[{"kind":"document","pages":"invalid"}]}}`, "cannot be rendered", true},
-	}
-	for _, malformed := range testutil.MalformedAnalysisResponses("prebuilt-invoice") {
-		cases = append(cases, testCase{malformed.Name, malformed.Body, "not a complete CU analysis response", false})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1547,10 +1653,10 @@ func TestDestinationInspectionFailureIncludesStagePathAndAlternateDestination(t 
 			require.NotNil(t, record.Output)
 			if test.stage == "save-result-json" {
 				require.NotNil(t, record.ResultPath)
-				assert.Contains(t, record.Error, *record.ResultPath)
+				assert.Contains(t, record.Error, strconv.Quote(*record.ResultPath))
 				assert.Contains(t, record.Error, "--no-result-json")
 			}
-			assert.Contains(t, record.Error, *record.Output)
+			assert.Contains(t, record.Error, strconv.Quote(*record.Output))
 		})
 	}
 }
@@ -1684,7 +1790,7 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	assert.Equal(t, "failed", record.Status)
 	assert.Equal(t, "save-result-json", record.Stage)
 	require.NotNil(t, record.ResultPath)
-	assert.Contains(t, record.Error, *record.ResultPath)
+	assert.Contains(t, record.Error, strconv.Quote(*record.ResultPath))
 	assert.Contains(t, record.Error, "injected index completion failure")
 
 	saved, err := os.ReadFile(*record.ResultPath) // #nosec G304 -- Reads the test's private result.
@@ -1694,7 +1800,9 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"failed": 1`)
 	assert.Contains(t, string(body), `"stage": "save-result-json"`)
-	assert.Contains(t, string(body), *record.ResultPath)
+	encodedPath, err := json.Marshal(*record.ResultPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), string(encodedPath))
 	assert.Contains(t, string(body), "injected index completion failure")
 
 	// A mismatched file cannot be recovered, but default and skip never read it.

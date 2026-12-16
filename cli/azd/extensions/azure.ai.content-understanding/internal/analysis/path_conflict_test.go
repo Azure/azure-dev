@@ -68,13 +68,17 @@ func TestParentIdentityConflictDetectsAliasedParents(t *testing.T) {
 		return localio.NameSemantics{CaseDistinct: true, NormalizationDistinct: true}
 	}
 
-	assert.True(t, parentIdentityConflict(longPath, shortPath, false, semantics, stat),
-		"the same absent leaf under an aliased parent conflicts")
-	assert.False(t, parentIdentityConflict(longPath, filepath.Join(root, "LONGDI~1", "other.json"),
-		false, semantics, stat), "different leaves in a case-sensitive directory remain distinct")
+	conflict, err := parentIdentityConflict(longPath, shortPath, false, semantics, stat)
+	require.NoError(t, err)
+	assert.True(t, conflict, "the same absent leaf under an aliased parent conflicts")
+	conflict, err = parentIdentityConflict(
+		longPath, filepath.Join(root, "LONGDI~1", "other.json"), false, semantics, stat,
+	)
+	require.NoError(t, err)
+	assert.False(t, conflict, "different leaves in a case-sensitive directory remain distinct")
 }
 
-func TestParentIdentityConflictFailsClosedOnResolutionError(t *testing.T) {
+func TestParentIdentityConflictReturnsResolutionError(t *testing.T) {
 	root := testutil.TempDir(t)
 	longParent := filepath.Join(root, "LongDirectory")
 	require.NoError(t, os.Mkdir(longParent, 0o700))
@@ -87,8 +91,8 @@ func TestParentIdentityConflictFailsClosedOnResolutionError(t *testing.T) {
 		return os.Stat(path)
 	}
 
-	assert.True(t, parentIdentityConflict(longPath, shortPath, false, localio.DirectoryNameSemantics, stat),
-		"inaccessible parent identity is an unsafe preflight condition")
+	_, err := parentIdentityConflict(longPath, shortPath, false, localio.DirectoryNameSemantics, stat)
+	require.ErrorIs(t, err, fs.ErrPermission)
 }
 
 func TestAbsentNormalizedLocalDestinations(t *testing.T) {
@@ -129,9 +133,12 @@ func TestAbsentNormalizedLocalDestinations(t *testing.T) {
 			require.NoError(t, err)
 			if tc.simulated {
 				validateResultPaths(&plan, func(a string, ar bool, b string, br bool) bool {
-					return pathsConflictWithSemantics(a, ar, b, br, func(string) localio.NameSemantics {
-						return localio.NameSemantics{CaseDistinct: true}
-					})
+					conflict, err := pathsConflictWithSemantics(a, ar, b, br,
+						func(string) localio.NameSemantics {
+							return localio.NameSemantics{CaseDistinct: true}
+						}, os.Stat,
+					)
+					return conflict || err != nil
 				})
 			}
 			assert.False(t, sharedResult(plan.Outputs[0], plan.targets[0], &plan),

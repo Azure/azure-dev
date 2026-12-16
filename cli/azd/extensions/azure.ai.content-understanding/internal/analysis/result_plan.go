@@ -127,6 +127,11 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			continue
 		}
 		if options.NoResult {
+			if input.URL != "" && options.Directory != "" &&
+				len(filepath.Base(*out.Path)) > 240 {
+				target.err = invalid("output_name_too_long",
+					"Remote result names must fit in 240 UTF-8 bytes; use --output-file.")
+			}
 			continue
 		}
 		var exact, dir string

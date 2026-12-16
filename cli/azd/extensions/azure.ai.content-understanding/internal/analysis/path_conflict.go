@@ -25,20 +25,13 @@ func foldedName(name string) string {
 
 // pathsConflict compares resolved paths without changing the selected spelling.
 func pathsConflict(first string, firstRemote bool, second string, secondRemote bool) bool {
-	return pathsConflictWithSemantics(first, firstRemote, second, secondRemote, localio.DirectoryNameSemantics)
-}
-
-func pathsConflictWithSemantics(
-	first string, firstRemote bool, second string, secondRemote bool,
-	semantics func(string) localio.NameSemantics,
-) bool {
-	conflict, err := pathsConflictWithSemanticsChecked(
-		first, firstRemote, second, secondRemote, semantics, os.Stat,
+	conflict, err := pathsConflictWithSemantics(
+		first, firstRemote, second, secondRemote, localio.DirectoryNameSemantics, os.Stat,
 	)
 	return conflict || err != nil
 }
 
-func pathsConflictWithSemanticsChecked(
+func pathsConflictWithSemantics(
 	first string, firstRemote bool, second string, secondRemote bool,
 	semantics func(string) localio.NameSemantics, stat func(string) (os.FileInfo, error),
 ) (bool, error) {
@@ -46,46 +39,30 @@ func pathsConflictWithSemanticsChecked(
 	if pathComponentsOverlap(first, second, false, foldURLCase, semantics) {
 		return true, nil
 	}
-	sameFile, err := sameExistingFileChecked(first, second, stat)
+	sameFile, err := sameExistingFile(first, second, stat)
 	if err != nil {
 		return false, err
 	}
 	if sameFile {
 		return true, nil
 	}
-	return parentIdentityConflictChecked(first, second, foldURLCase, semantics, stat)
+	return parentIdentityConflict(first, second, foldURLCase, semantics, stat)
 }
 
 // parentIdentityConflict catches aliases in existing directory components,
 // such as an NTFS 8.3 name, even when both destination leaves are absent.
-// Any path-resolution error is treated as a conflict so preflight fails closed.
 func parentIdentityConflict(
 	first, second string, foldURLCase bool,
 	semantics func(string) localio.NameSemantics,
 	stat func(string) (os.FileInfo, error),
-) bool {
-	conflict, err := parentIdentityConflictChecked(first, second, foldURLCase, semantics, stat)
-	return conflict || err != nil
-}
-
-func parentIdentityConflictChecked(
-	first, second string, foldURLCase bool,
-	semantics func(string) localio.NameSemantics,
-	stat func(string) (os.FileInfo, error),
 ) (bool, error) {
-	firstParent, firstInfo, ok, err := existingParent(first, stat)
+	firstParent, firstInfo, err := existingParent(first, stat)
 	if err != nil {
 		return false, err
 	}
-	if !ok {
-		return false, &pathResolutionError{path: first, err: errors.New("no existing parent directory")}
-	}
-	secondParent, secondInfo, ok, err := existingParent(second, stat)
+	secondParent, secondInfo, err := existingParent(second, stat)
 	if err != nil {
 		return false, err
-	}
-	if !ok {
-		return false, &pathResolutionError{path: second, err: errors.New("no existing parent directory")}
 	}
 	if !os.SameFile(firstInfo, secondInfo) {
 		return false, nil
@@ -118,20 +95,20 @@ func parentIdentityConflictChecked(
 
 func existingParent(
 	path string, stat func(string) (os.FileInfo, error),
-) (string, os.FileInfo, bool, error) {
+) (string, os.FileInfo, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return "", nil, false, &pathResolutionError{path: path, err: err}
+		return "", nil, &pathResolutionError{path: path, err: err}
 	}
 	parent := filepath.Dir(absolute)
 	for {
 		info, err := stat(parent)
 		switch {
 		case err == nil && info != nil && info.IsDir():
-			return parent, info, true, nil
+			return parent, info, nil
 		case err == nil:
 			if info == nil {
-				return "", nil, false, &pathResolutionError{
+				return "", nil, &pathResolutionError{
 					path: parent, err: errors.New("filesystem returned no information"),
 				}
 			}
@@ -142,11 +119,11 @@ func existingParent(
 			// ENOTDIR means the path cannot name an existing parent; guarded
 			// destination inspection will reject it before any analyze call.
 		default:
-			return "", nil, false, &pathResolutionError{path: parent, err: err}
+			return "", nil, &pathResolutionError{path: parent, err: err}
 		}
 		next := filepath.Dir(parent)
 		if next == parent {
-			return "", nil, false, &pathResolutionError{
+			return "", nil, &pathResolutionError{
 				path: parent, err: errors.New("no existing parent directory"),
 			}
 		}
@@ -217,7 +194,7 @@ func pathComponentsOverlap(
 	return true
 }
 
-func sameExistingFileChecked(
+func sameExistingFile(
 	a, b string, stat func(string) (os.FileInfo, error),
 ) (bool, error) {
 	first, err := stat(a)

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -459,11 +460,11 @@ func TestExecutionPublicationFailurePreservesTargetAndContinues(t *testing.T) {
 	assert.Equal(t, "failed", result.Records[0].Status)
 	assert.Equal(t, "failed", result.Records[1].Status)
 	assert.Equal(t, "write-output", result.Records[0].Stage)
-	assert.Contains(t, result.Records[0].Error, *plan.Outputs[0].Path)
+	assert.Contains(t, result.Records[0].Error, strconv.Quote(*plan.Outputs[0].Path))
 	assert.Contains(t, result.Records[0].Error, "file already exists")
 	assert.Contains(t, result.Records[0].Error, "--output-dir")
 	assert.Equal(t, "write-output", result.Records[1].Stage)
-	assert.Contains(t, result.Records[1].Error, *plan.Outputs[1].Path)
+	assert.Contains(t, result.Records[1].Error, strconv.Quote(*plan.Outputs[1].Path))
 	assert.Equal(t, "analyzed", result.Records[2].Status)
 	// #nosec G304 -- The result path was planned inside this test's temporary directory.
 	body, err := os.ReadFile(*plan.Outputs[0].Path)

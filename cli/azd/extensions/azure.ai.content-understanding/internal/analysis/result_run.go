@@ -166,22 +166,14 @@ func lockResult(ctx context.Context, plan *Plan, n int) *preparedResult {
 	}
 	remote := target.remote
 	target.err = func() error {
-		if plan.Existing == "reuse" {
-			_, key, err := remote.index.loadConsistent(ctx)
-			if err != nil {
-				return err
-			}
-			if key == nil {
-				return fmt.Errorf(
-					"no indexed URL result at %q; use -f/--force to analyze again if needed", *target.resultPath)
-			}
-		} else {
-			if err := remote.index.initialize(ctx); err != nil {
-				return err
-			}
+		key, err := remote.index.entryKey(ctx, plan.Existing != "reuse")
+		if err != nil {
+			return err
 		}
-		var err error
-		p.lock, err = remote.index.lockEntry(ctx, remote.source, remote.scope)
+		if key == nil {
+			return fmt.Errorf("no indexed URL result at %q; use -f/--force to analyze again if needed", *target.resultPath)
+		}
+		p.lock, err = remote.index.lockEntry(ctx, key, remote.source, remote.scope)
 		return err
 	}()
 	return p

@@ -220,29 +220,33 @@ func (i urlIndex) loadConsistent(ctx context.Context) (state urlIndexState, key 
 	return i.load()
 }
 
-func (i urlIndex) initialize(ctx context.Context) error {
+// entryKey returns the validated key and only initializes missing state if requested.
+func (i urlIndex) entryKey(ctx context.Context, create bool) (_ []byte, err error) {
 	lock, err := localio.Lock(ctx, i.path+".lock")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = lock.Close() }()
+	defer func() { err = errors.Join(err, lock.Close()) }()
 	state, key, err := i.load()
-	if err != nil || key != nil {
-		return err
+	if err != nil || key != nil || !create {
+		return key, err
 	}
 	key = make([]byte, sha256.Size)
 	if _, err := rand.Read(key); err != nil {
-		return err
+		return nil, err
 	}
 	state.KeyID = resultDigest(key)
 	body, err := json.Marshal(state)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := localio.Write(i.keyPath, []byte(hex.EncodeToString(key)), false); err != nil {
-		return err
+		return nil, err
 	}
-	return localio.Write(i.path, body, false)
+	if err := localio.Write(i.path, body, false); err != nil {
+		return nil, err
+	}
+	return key, nil
 }
 
 func readPrivateIndexFile(path string) ([]byte, error) {
@@ -322,13 +326,8 @@ func urlEntryID(key []byte, source urlSource, scope string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (i urlIndex) lockEntry(ctx context.Context, source urlSource, scope string) (*os.File, error) {
-	// This lock name does not depend on the source, which can include credentials,
-	// until the private key is available. Initialization uses the index lock.
-	_, key, err := i.loadConsistent(ctx)
-	if err != nil || key == nil {
-		return nil, errors.Join(err, errors.New("URL index is not initialized"))
-	}
+func (i urlIndex) lockEntry(ctx context.Context, key []byte, source urlSource, scope string) (*os.File, error) {
+	// Derive the lock name from the private key; never put the raw URL in a filename.
 	id := urlEntryID(key, source, scope)
 	return localio.Lock(ctx, filepath.Join(filepath.Dir(i.path), ".cu-url-locks", id))
 }
@@ -396,7 +395,7 @@ func chooseURLEntryWithStat(
 				if err := ctx.Err(); err != nil {
 					return false, err
 				}
-				conflict, err := pathsConflictWithSemanticsChecked(
+				conflict, err := pathsConflictWithSemantics(
 					path, true, other, true, localio.DirectoryNameSemantics, stat,
 				)
 				if err != nil {
@@ -464,7 +463,7 @@ func entryForDestination(source urlSource, directory, exact string, stored urlEn
 			"choose a different result destination")
 	}
 	if selected.Path != stored.Path {
-		sameFile, err := sameExistingFileChecked(selected.Path, stored.Path, os.Stat)
+		sameFile, err := sameExistingFile(selected.Path, stored.Path, os.Stat)
 		if err != nil {
 			return urlEntry{}, pathDestinationCheckError(err)
 		}
@@ -532,7 +531,7 @@ func urlReservationConflictsWithStat(
 		if key == id {
 			continue
 		}
-		conflict, err := pathsConflictWithSemanticsChecked(
+		conflict, err := pathsConflictWithSemantics(
 			filepath.Clean(path), true, filepath.Clean(other.Path), true,
 			localio.DirectoryNameSemantics, stat,
 		)
@@ -547,8 +546,7 @@ func urlReservationConflictsWithStat(
 }
 
 func pathDestinationCheckError(err error) error {
-	var pathErr *pathResolutionError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*pathResolutionError](err); ok {
 		return &destinationCheckError{path: pathErr.path, stage: "save-result-json", err: pathErr.err}
 	}
 	return err

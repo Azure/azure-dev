@@ -343,8 +343,9 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   `-u` and pass the old output directory as `--result-json-dir`.
 - `--no-result-json` also bypasses saved-result lookup and the URL index.
   It cannot be combined with `reuse`, `--result-json-file`, or
-  `--result-json-dir`. A requested `--output json --output-file` is still
-  written.
+  `--result-json-dir`. For URL inputs, a generated filename under
+  `--output-dir` must fit in 240 UTF-8 bytes; use `--output-file` for one input
+  if it does not. A requested `--output json --output-file` is still written.
 - With the default policy, an existing result JSON alone skips the input with
   a warning; a conflicting requested output fails it. With
   `--on-existing skip`, an existing output skips the input. If only a local

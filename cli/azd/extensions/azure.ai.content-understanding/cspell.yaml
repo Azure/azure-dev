@@ -16,10 +16,12 @@ overrides:
     words:
       - exterrors
       - cuclient
+      - restclient
       - analyzercopy
       - armclient
       - armcognitiveservices
       - contentunderstanding
+      - caser
       - fnmatch
       - localio
       - renderable
@@ -53,6 +55,15 @@ overrides:
       - Btrfs
       - tmpfs
       - overlayfs
+  - filename: "internal/localio/path_case_linux.go"
+    words:
+      - CASEFOLD
+      - GETFLAGS
+      - TMPFS
+      - BTRFS
+  - filename: "internal/localio/path_case_darwin.go"
+    words:
+      - unistd
   - filename: "internal/localio/guard_darwin.go"
     words:
       - Fstypename

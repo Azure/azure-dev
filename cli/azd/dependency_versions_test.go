@@ -8,6 +8,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"go/parser"
+	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,9 +170,30 @@ replace example.com/shared => ../../../shared
 	}
 }
 
+func TestRenderGoScaffold(t *testing.T) {
+	src := filepath.Join("extensions", "microsoft.azd.extensions", "internal", "resources", "languages", "go")
+	dir := t.TempDir()
+	if err := renderGoScaffold(os.DirFS(src), dir); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(mod, []byte("module "+scaffoldModule+"\n")) {
+		t.Fatal("rendered module does not match the scaffold extension ID")
+	}
+	for _, path := range []string{"main.go", filepath.Join("internal", "cmd", "root.go")} {
+		file := filepath.Join(dir, path)
+		if _, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestGoScaffoldDependencyRefresh(t *testing.T) {
-	src, dir := t.TempDir(), t.TempDir()
-	writeTestFile(t, filepath.Join(src, "go.mod.tmpl"), `module {{.Metadata.Id}}
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "go.mod"), `module contoso.scaffold
 
 go 1.26.0
 
@@ -179,20 +203,13 @@ require (
 	example.com/other v1.0.0
 )
 `)
-	writeTestFile(t, filepath.Join(src, "internal", "cmd", "root.go.tmpl"),
-		`package cmd; const description = {{strconvQuote .Metadata.Description}}`)
-	if err := renderGoScaffold(os.DirFS(src), dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "internal", "cmd", "root.go")); err != nil {
-		t.Fatal(err)
-	}
 	core := &goModFile{Go: "1.27.0", Require: []goModRequirement{
 		{Path: testSharedDependency, Version: "v1.2.0"},
 		{Path: "example.com/other", Version: "v1.3.0", Indirect: true},
 	}}
-	if err := pinGoScaffoldDependencies(dir, core, "v1.41.0"); err != nil {
-		t.Fatal(err)
+	var output bytes.Buffer
+	if err := pinGoScaffoldDependencies(dir, core, "v1.41.0", &output); err != nil {
+		t.Fatalf("pin scaffold dependencies: %v\n%s", err, output.String())
 	}
 	if err := checkGoScaffoldDependencies(dir, core, "v1.41.0"); err != nil {
 		t.Fatal(err)
@@ -208,7 +225,7 @@ require (
 }
 
 func TestGoScaffoldRejectsPrereleaseSDK(t *testing.T) {
-	err := pinGoScaffoldDependencies(t.TempDir(), &goModFile{}, "v1.42.0-beta.1")
+	err := pinGoScaffoldDependencies(t.TempDir(), &goModFile{}, "v1.42.0-beta.1", io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "stable azd SDK") {
 		t.Fatalf("expected an unstable SDK error, got %v", err)
 	}

@@ -9,8 +9,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -52,13 +54,16 @@ func UpdateGoScaffold() error {
 		return fmt.Errorf("rendering Go scaffold: %w", err)
 	}
 
-	output, err := runCapture(dir, "go", "list", "-m", "-f", "{{.Version}}", azdSDKModule+"@latest")
+	cmd := exec.Command("go", "list", "-m", "-f", "{{.Version}}", azdSDKModule+"@latest")
+	cmd.Dir = dir
+	cmd.Stderr = os.Stderr
+	output, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("resolving the latest azd SDK: %w: %s", err, output)
+		return fmt.Errorf("resolving the latest azd SDK: %w", err)
 	}
-	version := strings.TrimSpace(output)
+	version := strings.TrimSpace(string(output))
 	fmt.Printf("Refreshing the Go scaffold with azd SDK %s\n", version)
-	if err := pinGoScaffoldDependencies(dir, core, version); err != nil {
+	if err := pinGoScaffoldDependencies(dir, core, version, os.Stdout); err != nil {
 		return err
 	}
 	if err := runDependencyGoCommand(dir, os.Stdout, "mod", "tidy"); err != nil {
@@ -90,7 +95,7 @@ func UpdateGoScaffold() error {
 	return src.WriteFile("go.sum", sum, 0o600)
 }
 
-func pinGoScaffoldDependencies(dir string, core *goModFile, version string) error {
+func pinGoScaffoldDependencies(dir string, core *goModFile, version string, w io.Writer) error {
 	if !regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(version) {
 		return fmt.Errorf("expected a stable azd SDK release, got %q", version)
 	}
@@ -109,7 +114,7 @@ func pinGoScaffoldDependencies(dir string, core *goModFile, version string) erro
 			args = append(args, "-require="+dep.Path+"@"+target)
 		}
 	}
-	return runDependencyGoCommand(dir, os.Stdout, args...)
+	return runDependencyGoCommand(dir, w, args...)
 }
 
 // Minimal version selection can raise a shared dependency above the version requested by core.

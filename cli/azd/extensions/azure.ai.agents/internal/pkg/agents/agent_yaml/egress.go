@@ -126,6 +126,9 @@ func validateCredentialKeys(value any, field, path string) error {
 // unsupported policy. Destination reachability, matching, and RBAC are service-owned.
 func ValidateEgressProperties(values map[string]any) error {
 	for key := range values {
+		if strings.EqualFold(key, "credentialRules") || strings.EqualFold(key, "credential_rules") {
+			return fmt.Errorf("%s must be declared under egressPolicy.credentialRules, not at the agent service root", key)
+		}
 		if (strings.EqualFold(key, "egressPolicy") || strings.EqualFold(key, "egress_policy")) && key != "egressPolicy" {
 			return fmt.Errorf("use egressPolicy, not %s, in the agent definition", key)
 		}

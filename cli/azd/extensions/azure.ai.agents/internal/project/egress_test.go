@@ -103,6 +103,27 @@ func TestTokenProtectionUnsupportedKinds(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionRejectsMisplacedRules(t *testing.T) {
+	schemas := tokenProtectionSchemas(t)
+	for _, key := range []string{"credentialRules", "credential_rules", "CredentialRules", "CREDENTIAL_RULES"} {
+		for _, kind := range []string{"hosted", "prompt", "voice"} {
+			t.Run(kind+"/"+key, func(t *testing.T) {
+				svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+					map[string]any{"kind": kind, "name": "test-agent", key: []any{}})}
+				_, err := ValidateAgentServiceDefinition(svc, t.TempDir())
+				require.ErrorContains(t, err, "egressPolicy.credentialRules")
+				if kind == "hosted" && (key == "credentialRules" || key == "credential_rules") {
+					for name, schema := range schemas {
+						require.Error(t, schema.Validate(svc.AdditionalProperties.AsMap()), name)
+					}
+				}
+				_, _, _, _, err = AgentDefinitionFromService(svc)
+				require.ErrorContains(t, err, "egressPolicy.credentialRules")
+			})
+		}
+	}
+}
+
 func TestTokenProtectionRejectsNoncanonicalPolicyKeys(t *testing.T) {
 	for _, kind := range []string{"hosted", "prompt", "voice"} {
 		for _, key := range []string{"EgressPolicy", "egresspolicy", "EGRESS_POLICY"} {

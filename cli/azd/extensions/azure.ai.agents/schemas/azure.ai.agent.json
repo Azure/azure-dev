@@ -4,6 +4,14 @@
   "description": "Custom configuration for the Azure AI Agent Service target",
   "type": "object",
   "properties": {
+    "credentialRules": {
+      "description": "Declare credential rules under egressPolicy.credentialRules, not at the service root.",
+      "not": {}
+    },
+    "credential_rules": {
+      "description": "Use egressPolicy.credentialRules for azd authoring.",
+      "not": {}
+    },
     "container": {
       "$ref": "#/definitions/ContainerSettings"
     },

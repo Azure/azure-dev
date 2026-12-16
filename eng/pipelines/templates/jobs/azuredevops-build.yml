@@ -40,9 +40,9 @@ jobs:
 
       - template: /eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml
 
-      - task: NodeTool@0
+      - task: NodeTool@1
         inputs:
-          versionSpec: $(NodeVersion)
+          version: $(NodeVersion)
 
       - pwsh: |
           npm i -g npm tfx-cli

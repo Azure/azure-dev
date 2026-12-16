@@ -150,7 +150,6 @@ from that saved result with `-u` and write it to a new file with `--output-file`
 ```bash
 azd ai cu analyze \
   --file invoice.pdf \
-  --analyzer prebuilt-layout \
   -u \
   --output markdown \
   --output-file invoice.result.md
@@ -280,7 +279,7 @@ azd ai cu analyze \
 ```
 
 Analyze a batch while preserving source-relative paths. Start with an unused
-`./results` directory and `./report.json` path:
+`./results` directory:
 
 ```bash
 azd ai cu analyze \
@@ -289,7 +288,6 @@ azd ai cu analyze \
   --recursive \
   --output-dir ./results \
   --result-json-dir ./results \
-  --report-file ./report.json \
   --analyzer prebuilt-layout \
   --yes
 ```
@@ -301,9 +299,10 @@ azd ai cu analyze \
 | `--recursive` | Include nested directories, excluding hidden directories. |
 | `--output-dir ./results` | Save results here, preserving source-relative paths. The default suffix is `.result.md`; use `--output json` for `.result.json`. |
 | `--result-json-dir ./results` | Save complete JSON responses under the same directory, preserving source-relative paths. |
-| `--report-file ./report.json` | Write a new JSON report of per-input outcomes, separate from extracted results. |
 | `--analyzer prebuilt-layout` | Explicitly select the analyzer instead of a configured default. |
 | `--yes` | Confirm the cost of batches larger than 50 inputs without prompting. |
+
+This batch also writes a [report](#batch-reports) under `./results`.
 
 An invocation with multiple inputs that includes a URL requires `--output-dir`,
 even with `--result-json-dir` or `--no-result-json`. For directory input, keep
@@ -359,8 +358,9 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   another analysis. It does not read saved URL results.
 - Use `-u` / `--reuse` or `--on-existing reuse` to render from a matching saved result.
   The saved result must contain an `analyzerId` that matches the selected analyzer.
-  A miss, outdated local result, invalid JSON, or missing or mismatched analyzer ID
-  fails without sending an analysis request. Use `-f` / `--force` (equivalent to
+  For local inputs, reuse rejects results older than the source file; the default
+  skip on an existing result does not check timestamps. A missing or invalid
+  result fails without sending an analysis request. Use `-f` / `--force` (equivalent to
   `--on-existing reanalyze`) to analyze again and replace the saved result
   after success. This may incur charges; it does not control service-side
   caching. Use only one policy selector.
@@ -430,6 +430,10 @@ Reports use `cu-cli/analyze-report/v2`. To migrate a script from v1, handle both
 success count, use `counts.analyzed + counts.reused`. The `failed` and
 `skipped` statuses and counts remain. Each entry includes `result_json_path`
 and `output`, which can be `null` when the path does not apply.
+
+If your script reads per-input statuses from the JSON execution summary on stdout
+instead of the report file, update it to accept `analyzed` and `reused` in place of
+`succeeded` there too.
 
 An input with an unusable result or output path can fail without blocking the
 other inputs. The report identifies the affected path and, for filesystem

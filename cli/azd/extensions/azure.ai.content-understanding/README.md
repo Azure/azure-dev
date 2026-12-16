@@ -196,12 +196,8 @@ and simple HTML tables as tables or labeled cards. The automatic JSON save does
 not affect a single result's terminal preview. See
 [pretty-print behavior and limitations](docs/usage.md#pretty-print-results-in-the-terminal).
 
-To display the saved JSON response, including service warnings and usage when
-present, use `--output json`:
-
-```bash
-azd ai cu analyze invoice.pdf -u --output json
-```
+See [complete JSON response](docs/usage.md#complete-json-response) for how to
+display or copy a saved response.
 
 `-u` requires a matching saved result and never starts analysis on a miss.
 Use `-f` / `--force` to analyze again; that sends a new request and may incur charges.

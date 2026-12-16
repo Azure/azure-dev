@@ -184,10 +184,11 @@ Use `--analyzer` (or `-a`) to select a different analyzer.
 Analysis displays YAML front matter and Markdown in the console by default.
 `--output default` and `--output markdown` select this format. The first run
 also saves `invoice.pdf.result.json`. To render Markdown from that result
-into a new file without another analysis, use `-u`:
+into a new file without another analysis, use `--reuse` (or `-u`), equivalent
+to `--on-existing reuse`:
 
 ```bash
-azd ai cu analyze invoice.pdf -u --output-file invoice.result.md
+azd ai cu analyze invoice.pdf --reuse --output-file invoice.result.md
 ```
 
 Pretty is enabled by default, including when redirected. Use `--pretty=false`
@@ -199,7 +200,7 @@ not affect a single result's terminal preview. See
 See [complete JSON response](docs/usage.md#complete-json-response) for how to
 display or copy a saved response.
 
-`-u` requires a matching saved result and never starts analysis on a miss.
+`--reuse` requires a matching saved result and never starts analysis on a miss.
 Use `-f` / `--force` to analyze again; that sends a new request and may incur charges.
 
 Content Understanding also provides

@@ -144,13 +144,14 @@ When no analyzer is specified or configured, analysis defaults to
 By default, a single analysis displays YAML front matter and Markdown in the
 console with pretty presentation. `--output default` and `--output markdown`
 select this same content format.
-The first run also saves `invoice.pdf.result.json`. Render original Markdown
-from that saved result with `-u` and write it to a new file with `--output-file`:
+The first run also saves `invoice.pdf.result.json`. Use `--reuse` (or `-u`),
+equivalent to `--on-existing reuse`, to render original Markdown from that
+saved result. Use `--output-file` to write it to a new file:
 
 ```bash
 azd ai cu analyze \
   --file invoice.pdf \
-  -u \
+  --reuse \
   --output markdown \
   --output-file invoice.result.md
 ```

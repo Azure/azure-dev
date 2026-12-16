@@ -147,7 +147,7 @@ func loginToAzureRegistry(t *testing.T, ctx context.Context, cli *docker.Cli, re
 	t.Helper()
 
 	// Extract registry name from server (e.g., "myregistry.azurecr.io" -> "myregistry")
-	registryName := strings.Split(registryServer, ".")[0]
+	registryName, _, _ := strings.Cut(registryServer, ".")
 
 	// Get access token using managed identity
 	/* #nosec G204 - Subprocess launched with a potential tainted input or cmd arguments */

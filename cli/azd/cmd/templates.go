@@ -143,28 +143,24 @@ func (tl *templateListAction) Run(ctx context.Context) (*actions.ActionResult, e
 		prettyFormatter := &output.PrettyTableFormatter{}
 		columns := []output.PrettyColumn{
 			{
-				Column: output.Column{
-					Heading:       "NAME",
-					ValueTemplate: `{{if ne .Title ""}}{{.Title}}{{else}}{{.Name}}{{end}}`,
-				},
-				CardTitle: true,
+				Heading:       "NAME",
+				ValueTemplate: `{{if ne .Title ""}}{{.Title}}{{else}}{{.Name}}{{end}}`,
+				CardTitle:     true,
 			},
 			{
-				Column: output.Column{
-					Heading: "REPOSITORY",
-					ValueTemplate: `{{if ne .RepositoryPath ""}}` +
-						`{{.RepositoryPath}}{{else}}{{.RepoSource}}{{end}}`,
-					Transformer: templates.Hyperlink,
-				},
+				Heading: "REPOSITORY",
+				ValueTemplate: `{{if ne .RepositoryPath ""}}` +
+					`{{.RepositoryPath}}{{else}}{{.RepoSource}}{{end}}`,
+				Transformer: templates.Hyperlink,
 			},
 			{
-				Column: output.Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"},
+				Heading: "SOURCE", ValueTemplate: "{{.Source}}",
 			},
 			{
-				Column: output.Column{Heading: "TAGS", ValueTemplate: "{{.DisplayTags}}"},
+				Heading: "TAGS", ValueTemplate: "{{.DisplayTags}}",
 			},
 			{
-				Column: output.Column{Heading: "DESCRIPTION", ValueTemplate: "{{.Description}}"},
+				Heading: "DESCRIPTION", ValueTemplate: "{{.Description}}",
 			},
 		}
 
@@ -370,27 +366,25 @@ func (a *templateSourceListAction) Run(ctx context.Context) (*actions.ActionResu
 		prettyFormatter := &output.PrettyTableFormatter{}
 		columns := []output.PrettyColumn{
 			{
-				Column:   output.Column{Heading: "KEY", ValueTemplate: "{{.Key}}"},
+				Heading: "KEY", ValueTemplate: "{{.Key}}",
 				Priority: 1,
 			},
 			{
-				Column:   output.Column{Heading: "TYPE", ValueTemplate: "{{.Type}}"},
+				Heading: "TYPE", ValueTemplate: "{{.Type}}",
 				Priority: 1,
 			},
 			{
-				Column:   output.Column{Heading: "NAME", ValueTemplate: "{{.Name}}"},
+				Heading: "NAME", ValueTemplate: "{{.Name}}",
 				Priority: 2,
 			},
 			{
-				Column: output.Column{
-					Heading:       "LOCATION",
-					ValueTemplate: "{{.Location}}",
-					Transformer: func(s string) string {
-						if s == "" {
-							return s
-						}
-						return output.WithLinkFormat("%s", s)
-					},
+				Heading:       "LOCATION",
+				ValueTemplate: "{{.Location}}",
+				Transformer: func(s string) string {
+					if s == "" {
+						return s
+					}
+					return output.WithLinkFormat("%s", s)
 				},
 				Priority: 3,
 			},

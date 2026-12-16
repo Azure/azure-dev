@@ -1318,9 +1318,9 @@ func TestUpdateVoiceAgent_PostsToNamedAgentWithPreviewHeader(t *testing.T) {
 func TestVoiceAgentCreateUpdateBodiesHaveDefinitionParity(t *testing.T) {
 	t.Parallel()
 	definition := VoiceAgentDefinition{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice},
-		ModelType:       VoiceModelTypeManaged,
-		Model:           "gpt-realtime",
+		Kind:      AgentKindVoice,
+		ModelType: VoiceModelTypeManaged,
+		Model:     "gpt-realtime",
 		Audio: &VoiceAudioConfig{
 			Input: &VoiceInputConfig{Format: &VoiceAudioFormat{Type: "audio/pcm", Rate: new(24000)}},
 			Output: &VoiceOutputConfig{
@@ -1331,7 +1331,7 @@ func TestVoiceAgentCreateUpdateBodiesHaveDefinitionParity(t *testing.T) {
 	client, transport := newCaptureClient(http.StatusOK,
 		`{"object":"agent","id":"va-1","name":"voice","versions":{"latest":{}}}`)
 	_, err := client.CreateVoiceAgent(t.Context(), &CreateAgentRequest{
-		Name: "voice", CreateAgentVersionRequest: CreateAgentVersionRequest{Definition: definition},
+		Name: "voice", Definition: definition,
 	}, AgentEndpointAPIVersion, "")
 	require.NoError(t, err)
 	_, err = client.UpdateVoiceAgent(t.Context(), "voice", &UpdateAgentRequest{
@@ -1366,7 +1366,7 @@ func TestVoiceAgentCreateUpdateBodiesPreserveOverlayDefinitionParity(t *testing.
 	client, transport := newCaptureClient(http.StatusOK,
 		`{"object":"agent","id":"va-1","name":"voice","versions":{"latest":{}}}`)
 	_, err := client.CreateVoiceAgent(t.Context(), &CreateAgentRequest{
-		Name: "voice", CreateAgentVersionRequest: CreateAgentVersionRequest{Definition: definition},
+		Name: "voice", Definition: definition,
 	}, AgentEndpointAPIVersion, "")
 	require.NoError(t, err)
 	_, err = client.UpdateVoiceAgent(t.Context(), "voice", &UpdateAgentRequest{

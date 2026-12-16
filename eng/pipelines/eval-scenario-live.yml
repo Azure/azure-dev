@@ -12,7 +12,7 @@ parameters:
   - name: serviceConnection
     displayName: Approved Azure test service connection
     type: string
-    default: azure-sdk-tests
+    default: azure-sdk-tests-public
 
 extends:
   template: /eng/pipelines/templates/stages/1es-redirect.yml

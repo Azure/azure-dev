@@ -474,7 +474,7 @@ func TestAzureARMDeploymentExecutorUsesIncrementalModeAndReturnsOutputs(t *testi
 			return staticTokenCredential{}, nil
 		},
 		options: &arm.ClientOptions{
-			ClientOptions: policy.ClientOptions{Transport: transport},
+			Transport: transport,
 		},
 	}
 
@@ -520,7 +520,7 @@ func TestAzureARMDeploymentExecutorPropagatesFailedDeployment(t *testing.T) {
 			return staticTokenCredential{}, nil
 		},
 		options: &arm.ClientOptions{
-			ClientOptions: policy.ClientOptions{Transport: transport},
+			Transport: transport,
 		},
 	}
 

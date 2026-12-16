@@ -10,7 +10,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions/v2"
@@ -26,7 +25,7 @@ import (
 
 func armClientOptions(httpTransport *mockhttp.MockHttpClient) *arm.ClientOptions {
 	return &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{Transport: httpTransport},
+		Transport: httpTransport,
 	}
 }
 

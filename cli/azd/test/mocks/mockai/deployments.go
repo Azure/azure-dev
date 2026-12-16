@@ -35,11 +35,9 @@ func RegisterGetOnlineDeployment(
 		*mockRequest = *request
 
 		response := armmachinelearning.OnlineDeploymentsClientGetResponse{
-			OnlineDeployment: armmachinelearning.OnlineDeployment{
-				Name: &deploymentName,
-				Properties: &armmachinelearning.OnlineDeploymentProperties{
-					ProvisioningState: &provisioningState,
-				},
+			Name: &deploymentName,
+			Properties: &armmachinelearning.OnlineDeploymentProperties{
+				ProvisioningState: &provisioningState,
 			},
 		}
 
@@ -105,10 +103,7 @@ func RegisterListOnlineDeployment(
 		}
 
 		response := armmachinelearning.OnlineDeploymentsClientListResponse{
-			OnlineDeploymentTrackedResourceArmPaginatedResult: armmachinelearning.
-				OnlineDeploymentTrackedResourceArmPaginatedResult{
-				Value: deployments,
-			},
+			Value: deployments,
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)

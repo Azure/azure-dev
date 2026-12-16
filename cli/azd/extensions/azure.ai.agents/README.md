@@ -150,11 +150,7 @@ capabilities, so templates are checked after staging and before adoption.
 Explicit remote `--template` inputs are staged and checked before Azure
 authentication, including `$ref` definitions. Adoption reuses that directory.
 
-BYO AKS checks cover inline and referenced project configuration during init/adoption.
-The Projects provider also requires the BYO AKS switch for `azd provision` and
-`azd provision --preview` when effective `agentHosting.enabled=true`.
-Foundry provider initialization, lifecycle hooks, and Bicep eject do not check
-the BYO AKS switch. Ordinary Foundry provisioning without AKS hosting is unchanged.
+BYO AKS checks cover inline and referenced project configuration during init/adoption. The Projects provider also requires the BYO AKS switch for `azd provision` and `azd provision --preview` when effective AKS hosting is enabled through `agentHosting` or locally resolved `agentHostingConfigurations` on an active Foundry account. Foundry provider initialization, validation checks, lifecycle hooks, and Bicep eject do not check the BYO AKS switch. Ordinary Foundry provisioning without AKS hosting is unchanged.
 
 The RBAC warnings switch controls retention only, not whether checks run.
 With it off, `predeploy` uses the stable event API and prints warnings and
@@ -405,11 +401,11 @@ structured-message API to retain RBAC warnings; `postdeploy` and project
 listeners remain stable.
 
 Extension code reports best-effort usage events through the shared
-`pkg/foundry/telemetry` reporter. Extension-owned event builders remain in
-`internal/telemetry`:
+`cli/shared/foundry/telemetry` reporter. The azd transport adapter and
+extension-owned event builders live in `internal/telemetry`:
 
 ```go
-reporter := foundryTelemetry.NewReporter(azdClient.Telemetry(), nil)
+reporter := extensionTelemetry.NewReporter(azdClient.Telemetry())
 reporter.Report(ctx, extensionTelemetry.LocalClientRouteSelected(route))
 ```
 
@@ -2055,6 +2051,11 @@ published.
 When the sample project is already present with its `azure.yaml`, run
 `azd ai agent init` from the project directory to reuse the existing azd
 configuration before provisioning and deployment.
+
+Run init from a project root containing `azure.yaml` or `azure.yml`, or from a
+directory outside any existing project. Init refuses to run in a subdirectory
+of a parent project. Without a local project, `--no-prompt` requires an explicit
+template, source directory, or agent-defining input.
 
 The sample `azure.yaml` contains both services and references the target by its
 service name:

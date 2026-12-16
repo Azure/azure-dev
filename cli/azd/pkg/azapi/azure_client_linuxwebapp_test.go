@@ -197,10 +197,8 @@ func Test_DeployTrackLinuxWebAppStatus(t *testing.T) {
 func Test_isAppStopped(t *testing.T) {
 	t.Run("Stopped", func(t *testing.T) {
 		app := &armappservice.WebAppsClientGetResponse{
-			Site: armappservice.Site{
-				Properties: &armappservice.SiteProperties{
-					State: new("Stopped"),
-				},
+			Properties: &armappservice.SiteProperties{
+				State: new("Stopped"),
 			},
 		}
 		require.True(t, isAppStopped(app))
@@ -208,10 +206,8 @@ func Test_isAppStopped(t *testing.T) {
 
 	t.Run("Running", func(t *testing.T) {
 		app := &armappservice.WebAppsClientGetResponse{
-			Site: armappservice.Site{
-				Properties: &armappservice.SiteProperties{
-					State: new("Running"),
-				},
+			Properties: &armappservice.SiteProperties{
+				State: new("Running"),
 			},
 		}
 		require.False(t, isAppStopped(app))
@@ -219,10 +215,8 @@ func Test_isAppStopped(t *testing.T) {
 
 	t.Run("NilState", func(t *testing.T) {
 		app := &armappservice.WebAppsClientGetResponse{
-			Site: armappservice.Site{
-				Properties: &armappservice.SiteProperties{
-					State: nil,
-				},
+			Properties: &armappservice.SiteProperties{
+				State: nil,
 			},
 		}
 		require.False(t, isAppStopped(app))
@@ -230,9 +224,7 @@ func Test_isAppStopped(t *testing.T) {
 
 	t.Run("NilProperties", func(t *testing.T) {
 		app := &armappservice.WebAppsClientGetResponse{
-			Site: armappservice.Site{
-				Properties: nil,
-			},
+			Properties: nil,
 		}
 		require.False(t, isAppStopped(app))
 	})
@@ -259,15 +251,13 @@ func registerLinuxWebAppBasicZipDeployMocks(mockContext *mocks.MockContext, ran 
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		*ran = true
 		completeStatus := azsdk.DeployStatusResponse{
-			DeployStatus: azsdk.DeployStatus{
-				Id:         "ID",
-				Status:     http.StatusOK,
-				StatusText: "OK",
-				Message:    "Deployment Complete",
-				Complete:   true,
-				Active:     true,
-				SiteName:   "LINUX_WEB_APP_NAME",
-			},
+			Id:         "ID",
+			Status:     http.StatusOK,
+			StatusText: "OK",
+			Message:    "Deployment Complete",
+			Complete:   true,
+			Active:     true,
+			SiteName:   "LINUX_WEB_APP_NAME",
 		}
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, completeStatus)
 	})
@@ -284,20 +274,18 @@ func registerIsLinuxWebAppMocks(mockContext *mocks.MockContext, ran *bool) {
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		*ran = true
 		response := armappservice.WebAppsClientGetResponse{
-			Site: armappservice.Site{
-				Location: new("eastus2"),
-				Kind:     new("app,linux"),
-				Name:     new("LINUX_WEB_APP_NAME"),
-				Properties: &armappservice.SiteProperties{
-					DefaultHostName: new("LINUX_WEB_APP_NAME.azurewebsites.net"),
-					SiteConfig: &armappservice.SiteConfig{
-						LinuxFxVersion: new("Python"),
-					},
-					HostNameSSLStates: []*armappservice.HostNameSSLState{
-						{
-							HostType: to.Ptr(armappservice.HostTypeRepository),
-							Name:     new("LINUX_WEB_APP_NAME_SCM_HOST"),
-						},
+			Location: new("eastus2"),
+			Kind:     new("app,linux"),
+			Name:     new("LINUX_WEB_APP_NAME"),
+			Properties: &armappservice.SiteProperties{
+				DefaultHostName: new("LINUX_WEB_APP_NAME.azurewebsites.net"),
+				SiteConfig: &armappservice.SiteConfig{
+					LinuxFxVersion: new("Python"),
+				},
+				HostNameSSLStates: []*armappservice.HostNameSSLState{
+					{
+						HostType: to.Ptr(armappservice.HostTypeRepository),
+						Name:     new("LINUX_WEB_APP_NAME_SCM_HOST"),
 					},
 				},
 			},
@@ -318,21 +306,19 @@ func registerIsStoppedLinuxWebAppMocks(mockContext *mocks.MockContext, ran *bool
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		*ran = true
 		response := armappservice.WebAppsClientGetResponse{
-			Site: armappservice.Site{
-				Location: new("eastus2"),
-				Kind:     new("app,linux"),
-				Name:     new("LINUX_WEB_APP_NAME"),
-				Properties: &armappservice.SiteProperties{
-					DefaultHostName: new("LINUX_WEB_APP_NAME.azurewebsites.net"),
-					State:           new("Stopped"),
-					SiteConfig: &armappservice.SiteConfig{
-						LinuxFxVersion: new("Python"),
-					},
-					HostNameSSLStates: []*armappservice.HostNameSSLState{
-						{
-							HostType: to.Ptr(armappservice.HostTypeRepository),
-							Name:     new("LINUX_WEB_APP_NAME_SCM_HOST"),
-						},
+			Location: new("eastus2"),
+			Kind:     new("app,linux"),
+			Name:     new("LINUX_WEB_APP_NAME"),
+			Properties: &armappservice.SiteProperties{
+				DefaultHostName: new("LINUX_WEB_APP_NAME.azurewebsites.net"),
+				State:           new("Stopped"),
+				SiteConfig: &armappservice.SiteConfig{
+					LinuxFxVersion: new("Python"),
+				},
+				HostNameSSLStates: []*armappservice.HostNameSSLState{
+					{
+						HostType: to.Ptr(armappservice.HostTypeRepository),
+						Name:     new("LINUX_WEB_APP_NAME_SCM_HOST"),
 					},
 				},
 			},
@@ -353,20 +339,18 @@ func registerLogicAppMocks(mockContext *mocks.MockContext, ran *bool) {
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		*ran = true
 		response := armappservice.WebAppsClientGetResponse{
-			Site: armappservice.Site{
-				Location: new("eastus2"),
-				Kind:     new("functionapp"),
-				Name:     new("WINDOWS_LOGIC_APP_NAME"),
-				Properties: &armappservice.SiteProperties{
-					DefaultHostName: new("WINDOWS_LOGIC_APP_NAME.azurewebsites.net"),
-					SiteConfig: &armappservice.SiteConfig{
-						LinuxFxVersion: new(""),
-					},
-					HostNameSSLStates: []*armappservice.HostNameSSLState{
-						{
-							HostType: to.Ptr(armappservice.HostTypeRepository),
-							Name:     new("WINDOWS_LOGIC_APP_SCM_HOST"),
-						},
+			Location: new("eastus2"),
+			Kind:     new("functionapp"),
+			Name:     new("WINDOWS_LOGIC_APP_NAME"),
+			Properties: &armappservice.SiteProperties{
+				DefaultHostName: new("WINDOWS_LOGIC_APP_NAME.azurewebsites.net"),
+				SiteConfig: &armappservice.SiteConfig{
+					LinuxFxVersion: new(""),
+				},
+				HostNameSSLStates: []*armappservice.HostNameSSLState{
+					{
+						HostType: to.Ptr(armappservice.HostTypeRepository),
+						Name:     new("WINDOWS_LOGIC_APP_SCM_HOST"),
 					},
 				},
 			},
@@ -383,17 +367,15 @@ func registerLogicAppPollingMocks(mockContext *mocks.MockContext, ran *bool) {
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		*ran = true
 		completeStatus := azsdk.DeployStatusResponse{
-			DeployStatus: azsdk.DeployStatus{
-				Id:         "ID",
-				Status:     http.StatusOK,
-				StatusText: "OK",
-				Message:    "Deployment Complete",
-				Progress:   nil,
-				Complete:   true,
-				Active:     true,
-				SiteName:   "WINDOWS_LOGIC_APP_NAME",
-				LogUrl:     "https://log.url",
-			},
+			Id:         "ID",
+			Status:     http.StatusOK,
+			StatusText: "OK",
+			Message:    "Deployment Complete",
+			Progress:   nil,
+			Complete:   true,
+			Active:     true,
+			SiteName:   "WINDOWS_LOGIC_APP_NAME",
+			LogUrl:     "https://log.url",
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, completeStatus)
@@ -414,13 +396,11 @@ func registerLinuxWebAppDeployRuntimeSuccessfulMocks(mockContext *mocks.MockCont
 			request,
 			http.StatusOK,
 			armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-				CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-					Properties: &armappservice.CsmDeploymentStatusProperties{
-						Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeSuccessful),
-						NumberOfInstancesSuccessful: new(int32(1)),
-						NumberOfInstancesFailed:     new(int32(0)),
-						NumberOfInstancesInProgress: new(int32(0)),
-					},
+				Properties: &armappservice.CsmDeploymentStatusProperties{
+					Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeSuccessful),
+					NumberOfInstancesSuccessful: new(int32(1)),
+					NumberOfInstancesFailed:     new(int32(0)),
+					NumberOfInstancesInProgress: new(int32(0)),
 				},
 			},
 		)
@@ -443,13 +423,11 @@ func registerLinuxWebAppDeployRuntimeFailedMocks(mockContext *mocks.MockContext,
 			request,
 			http.StatusOK,
 			armappservice.WebAppsClientGetProductionSiteDeploymentStatusResponse{
-				CsmDeploymentStatus: armappservice.CsmDeploymentStatus{
-					Properties: &armappservice.CsmDeploymentStatusProperties{
-						Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeFailed),
-						NumberOfInstancesSuccessful: new(int32(0)),
-						NumberOfInstancesFailed:     new(int32(1)),
-						NumberOfInstancesInProgress: new(int32(0)),
-					},
+				Properties: &armappservice.CsmDeploymentStatusProperties{
+					Status:                      to.Ptr(armappservice.DeploymentBuildStatusRuntimeFailed),
+					NumberOfInstancesSuccessful: new(int32(0)),
+					NumberOfInstancesFailed:     new(int32(1)),
+					NumberOfInstancesInProgress: new(int32(0)),
 				},
 			},
 		)
@@ -505,17 +483,15 @@ func registerLinuxWebAppDeploy500SuccessfulMocks(mockContext *mocks.MockContext,
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		*ran = true
 		completeStatus := azsdk.DeployStatusResponse{
-			DeployStatus: azsdk.DeployStatus{
-				Id:         "ID",
-				Status:     http.StatusOK,
-				StatusText: "OK",
-				Message:    "Deployment Complete",
-				Progress:   nil,
-				Complete:   true,
-				Active:     true,
-				SiteName:   "LINUX_WEB_APP_NAME",
-				LogUrl:     "https://log.url",
-			},
+			Id:         "ID",
+			Status:     http.StatusOK,
+			StatusText: "OK",
+			Message:    "Deployment Complete",
+			Progress:   nil,
+			Complete:   true,
+			Active:     true,
+			SiteName:   "LINUX_WEB_APP_NAME",
+			LogUrl:     "https://log.url",
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, completeStatus)

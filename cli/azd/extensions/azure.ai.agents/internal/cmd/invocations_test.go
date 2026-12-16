@@ -160,7 +160,7 @@ func TestResponsesHTTP(t *testing.T) {
 			require.NoError(t, store.Save(t.Context(), "agent-key", savedResponse{ResponseID: "resp_current"}))
 			action := &InvokeAction{
 				flags: &invokeFlags{
-					protocol: "responses", userIdentityFlags: userIdentityFlags{userIdentity: "test-user"},
+					protocol: "responses", userIdentity: "test-user",
 				},
 				credential: responseTestCredential{},
 			}

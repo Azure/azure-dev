@@ -8,11 +8,11 @@ azd extension.
 Requires azd 1.37.0 or later and uses the stable v1 telemetry API.
 
 Extension code reports best-effort usage events through the shared
-`pkg/foundry/telemetry` reporter. Extension-owned event builders remain in
-`internal/telemetry`:
+`cli/shared/foundry/telemetry` reporter. The azd transport adapter and
+extension-owned event builders live in `internal/telemetry`:
 
 ```go
-reporter := foundryTelemetry.NewReporter(azdClient.Telemetry(), nil)
+reporter := extensionTelemetry.NewReporter(azdClient.Telemetry())
 reporter.Report(ctx, extensionTelemetry.InspectorUIReady())
 ```
 

@@ -105,13 +105,11 @@ func Test_Port_UnmarshalJSON_InvalidJSON(t *testing.T) {
 
 func Test_Deployment_JsonRoundTrip(t *testing.T) {
 	dep := Deployment{
-		Resource: Resource{
-			ApiVersion: "apps/v1",
-			Kind:       "Deployment",
-			Metadata: ResourceMetadata{
-				Name:      "web",
-				Namespace: "prod",
-			},
+		ApiVersion: "apps/v1",
+		Kind:       "Deployment",
+		Metadata: ResourceMetadata{
+			Name:      "web",
+			Namespace: "prod",
 		},
 		Spec: DeploymentSpec{Replicas: 3},
 		Status: DeploymentStatus{
@@ -134,13 +132,11 @@ func Test_Deployment_JsonRoundTrip(t *testing.T) {
 
 func Test_Service_JsonRoundTrip(t *testing.T) {
 	svc := Service{
-		Resource: Resource{
-			ApiVersion: "v1",
-			Kind:       "Service",
-			Metadata: ResourceMetadata{
-				Name:      "api",
-				Namespace: "staging",
-			},
+		ApiVersion: "v1",
+		Kind:       "Service",
+		Metadata: ResourceMetadata{
+			Name:      "api",
+			Namespace: "staging",
 		},
 		Spec: ServiceSpec{
 			Type:       ServiceTypeLoadBalancer,
@@ -172,22 +168,16 @@ func Test_Service_JsonRoundTrip(t *testing.T) {
 
 func Test_List_JsonRoundTrip(t *testing.T) {
 	list := List[Deployment]{
-		Resource: Resource{
-			ApiVersion: "v1",
-			Kind:       "DeploymentList",
-		},
+		ApiVersion: "v1",
+		Kind:       "DeploymentList",
 		Items: []Deployment{
 			{
-				Resource: Resource{
-					Metadata: ResourceMetadata{Name: "a"},
-				},
-				Spec: DeploymentSpec{Replicas: 1},
+				Metadata: ResourceMetadata{Name: "a"},
+				Spec:     DeploymentSpec{Replicas: 1},
 			},
 			{
-				Resource: Resource{
-					Metadata: ResourceMetadata{Name: "b"},
-				},
-				Spec: DeploymentSpec{Replicas: 2},
+				Metadata: ResourceMetadata{Name: "b"},
+				Spec:     DeploymentSpec{Replicas: 2},
 			},
 		},
 	}
@@ -252,12 +242,10 @@ func Test_ResourceMetadata_Annotations(t *testing.T) {
 func Test_Ingress_JsonRoundTrip(t *testing.T) {
 	host := "example.com"
 	ing := Ingress{
-		Resource: Resource{
-			ApiVersion: "networking.k8s.io/v1",
-			Kind:       "Ingress",
-			Metadata: ResourceMetadata{
-				Name: "my-ingress",
-			},
+		ApiVersion: "networking.k8s.io/v1",
+		Kind:       "Ingress",
+		Metadata: ResourceMetadata{
+			Name: "my-ingress",
 		},
 		Spec: IngressSpec{
 			IngressClassName: "nginx",

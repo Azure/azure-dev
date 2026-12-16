@@ -11,14 +11,13 @@ import (
 	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
 	"github.com/azure/azure-dev/cli/azd/pkg/errorhandler"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 )
 
 func TestBetaEventMessageEnvelope_GetRequestId(t *testing.T) {
 	envelope := newBetaEventMessageEnvelope()
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "test-ext"},
+		Subject: "test-ext",
 	})
 
 	tests := []struct {

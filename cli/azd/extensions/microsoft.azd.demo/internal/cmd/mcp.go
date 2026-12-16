@@ -203,20 +203,18 @@ func newSamplingTool() server.ServerTool {
 
 			// Create sampling request
 			samplingRequest := mcp.CreateMessageRequest{
-				CreateMessageParams: mcp.CreateMessageParams{
-					Messages: []mcp.SamplingMessage{
-						{
-							Role: mcp.RoleUser,
-							Content: mcp.TextContent{
-								Type: "text",
-								Text: question,
-							},
+				Messages: []mcp.SamplingMessage{
+					{
+						Role: mcp.RoleUser,
+						Content: mcp.TextContent{
+							Type: "text",
+							Text: question,
 						},
 					},
-					SystemPrompt: "You are a helpful assistant. Keep your response brief and clear.",
-					MaxTokens:    500,
-					Temperature:  0.7,
 				},
+				SystemPrompt: "You are a helpful assistant. Keep your response brief and clear.",
+				MaxTokens:    500,
+				Temperature:  0.7,
 			}
 
 			// Request sampling from the AI

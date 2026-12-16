@@ -1908,7 +1908,7 @@ func TestNextAvailableName(t *testing.T) {
 			}
 
 			action := &InitAction{projectConfig: projectCfg}
-			candidate, dir, svc, err := action.nextAvailableName(tt.agentId)
+			candidate, dir, svc, err := action.nextAvailableNameInDir(tt.agentId, "src", true)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got nil")
@@ -2100,18 +2100,18 @@ func TestFastPathProjectTargetUsesHostDiscovery(t *testing.T) {
 	projectRoot := t.TempDir()
 	t.Chdir(projectRoot)
 	target, folder := fastPathProjectTarget(
-		&azdext.ProjectConfig{Path: projectRoot}, nil, "agent",
+		&azdext.ProjectConfig{Path: projectRoot}, "agent",
 	)
 	require.Equal(t, ".", target)
 	require.Empty(t, folder)
 
-	target, folder = fastPathProjectTarget(nil, errors.New("project not found"), "New Agent")
+	target, folder = fastPathProjectTarget(nil, "New Agent")
 	require.Equal(t, "new-agent", target)
 	require.Equal(t, "new-agent", folder)
 
 	t.Run("existing target directory still requires navigation", func(t *testing.T) {
 		require.NoError(t, os.Mkdir("new-agent", 0o700))
-		target, folder := fastPathProjectTarget(nil, errors.New("project not found"), "New Agent")
+		target, folder := fastPathProjectTarget(nil, "New Agent")
 		require.Equal(t, "new-agent", target)
 		require.Equal(t, "new-agent", folder)
 	})
@@ -2287,157 +2287,6 @@ func TestParseAuthStatusJSON(t *testing.T) {
 // ---------------------------------------------------------------------------
 // createdFolder path computation after Chdir
 // (covers navigation hints and message accuracy)
-// ---------------------------------------------------------------------------
-
-// TestCreatedFolderPath_AfterChdir verifies that formatCreatedFolderMessage
-// produces the correct relative display path even after the process has
-// chdir'd into the new project directory.
-func TestCreatedFolderPath_AfterChdir(t *testing.T) {
-	tests := []struct {
-		name     string
-		folder   string
-		wantPath string
-	}{
-		{
-			name:     "simple folder name",
-			folder:   "my-agent",
-			wantPath: "my-agent",
-		},
-		{
-			name:     "sanitized folder name",
-			folder:   folderNameStrippingParenSuffix("Hello World (Python)"),
-			wantPath: "hello-world",
-		},
-		{
-			name:     "folder with numbers",
-			folder:   "agent-v2",
-			wantPath: "agent-v2",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			originalCwd := t.TempDir()
-
-			// Create the subdirectory (simulates azd init creating it)
-			folderPath := filepath.Join(originalCwd, tt.folder)
-			//nolint:gosec // test fixture directory permissions are intentional
-			if err := os.MkdirAll(folderPath, 0o755); err != nil {
-				t.Fatalf("MkdirAll: %v", err)
-			}
-
-			// Simulate the chdir that happens after azd init
-			t.Chdir(folderPath)
-
-			msg := formatCreatedFolderMessage(originalCwd, folderPath, "")
-			wantSuffix := "cd " + tt.wantPath + "\n"
-			if !strings.Contains(msg, tt.wantPath) {
-				t.Errorf("message missing display path %q:\n%s", tt.wantPath, msg)
-			}
-			if !strings.HasSuffix(msg, wantSuffix) {
-				t.Errorf("message should end with %q, got:\n%s", wantSuffix, msg)
-			}
-		})
-	}
-}
-
-// TestCreatedFolderPath_SetWhenDirectoryExists verifies that a pre-existing
-// subdirectory still needs a navigation hint when no project exists in cwd.
-func TestCreatedFolderPath_SetWhenDirectoryExists(t *testing.T) {
-	originalCwd := t.TempDir()
-	t.Chdir(originalCwd)
-
-	folderName := "existing-project"
-
-	// Pre-create the target without a project in the parent directory.
-	existingDir := filepath.Join(originalCwd, folderName)
-	//nolint:gosec // test fixture directory permissions are intentional
-	if err := os.MkdirAll(existingDir, 0o755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-
-	target, folderDisplay := fastPathProjectTarget(nil, errors.New("project not found"), folderName)
-	require.Equal(t, folderName, target)
-	require.Equal(t, folderName, folderDisplay)
-	msg := formatCreatedFolderMessage(originalCwd, filepath.Join(originalCwd, target), "")
-	require.Contains(t, msg, "cd "+folderDisplay+"\n")
-}
-
-// TestCreatedFolderPath_SetWhenDirectoryDoesNotExist verifies that the
-// navigation hint is set for a missing target directory.
-func TestCreatedFolderPath_SetWhenDirectoryDoesNotExist(t *testing.T) {
-	originalCwd := t.TempDir()
-	t.Chdir(originalCwd)
-
-	folderName := "new-agent-project"
-
-	target, folderDisplay := fastPathProjectTarget(nil, errors.New("project not found"), folderName)
-	require.Equal(t, folderName, target)
-	require.Equal(t, folderName, folderDisplay)
-
-	// Verify formatCreatedFolderMessage produces valid output
-	createdFolder := filepath.Join(originalCwd, target)
-	msg := formatCreatedFolderMessage(originalCwd, createdFolder, "")
-	require.Contains(t, msg, "cd "+folderDisplay+"\n")
-}
-
-// TestCreatedFolderPath_AzdTemplateCase verifies the full flow for the
-// TemplateTypeAzd case: folderNameFromTitle derives the name, and the message
-// includes a template-title notice when the name changed.
-func TestCreatedFolderPath_AzdTemplateCase(t *testing.T) {
-	originalCwd := t.TempDir()
-
-	templateTitle := "Basic Agent (Python)"
-	folderName := folderNameStrippingParenSuffix(templateTitle)
-
-	// folderNameFromTitle should strip parenthetical suffix
-	if strings.Contains(folderName, "python") {
-		t.Errorf("folderName should not contain parenthetical suffix, got %q", folderName)
-	}
-
-	createdFolder := filepath.Join(originalCwd, folderName)
-	msg := formatCreatedFolderMessage(originalCwd, createdFolder, templateTitle)
-
-	// Should contain the template notice since name differs from title
-	if !strings.Contains(msg, templateTitle) {
-		t.Errorf("message should reference original title %q:\n%s", templateTitle, msg)
-	}
-	// Should contain the cd hint
-	if !strings.Contains(msg, "cd "+folderName) {
-		t.Errorf("message should contain cd hint:\n%s", msg)
-	}
-}
-
-// TestCreatedFolderPath_ManifestTemplateExistingProject verifies that a project
-// in a subdirectory still needs a navigation hint when no project exists in cwd.
-func TestCreatedFolderPath_ManifestTemplateExistingProject(t *testing.T) {
-	originalCwd := t.TempDir()
-	t.Chdir(originalCwd)
-
-	folderName := "my-agent"
-
-	// Pre-create directory and azure.yaml to simulate existing project
-	projectDir := filepath.Join(originalCwd, folderName)
-	//nolint:gosec // test fixture directory permissions are intentional
-	if err := os.MkdirAll(projectDir, 0o755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	//nolint:gosec // test fixture file permissions are intentional
-	if err := os.WriteFile(
-		filepath.Join(projectDir, "azure.yaml"),
-		[]byte("name: my-agent\n"),
-		0o644,
-	); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	target, folderDisplay := fastPathProjectTarget(nil, errors.New("project not found"), folderName)
-	require.Equal(t, folderName, target)
-	require.Equal(t, folderName, folderDisplay)
-	msg := formatCreatedFolderMessage(originalCwd, filepath.Join(originalCwd, target), "")
-	require.Contains(t, msg, "cd "+folderDisplay+"\n")
-}
-
 func TestFolderNameFromTitle(t *testing.T) {
 	t.Parallel()
 
@@ -2463,125 +2312,6 @@ func TestFolderNameFromTitle(t *testing.T) {
 				t.Errorf("folderNameFromTitle(%q) = %q, want %q", tt.title, got, tt.want)
 			}
 		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// absolutizeRelativeTemplatePaths: ensures the template path survives
-// ensureProject chdir into the newly created project directory. flags.src
-// is intentionally NOT absolutized (see godoc on the helper for why).
-// ---------------------------------------------------------------------------
-
-func TestAbsolutizeRelativeTemplatePaths_RelativeLocalManifest(t *testing.T) {
-	tmp := t.TempDir()
-	t.Chdir(tmp)
-
-	flags := &initFlags{
-		templatePointer: "agent.yaml",
-		src:             "src",
-	}
-	if err := absolutizeRelativeTemplatePaths(flags); err != nil {
-		t.Fatalf("absolutizeRelativeTemplatePaths: %v", err)
-	}
-	if !filepath.IsAbs(flags.templatePointer) {
-		t.Errorf("templatePointer should be absolute, got %q", flags.templatePointer)
-	}
-	// Regression guard: --src is an output target (where the agent
-	// definition is downloaded to, relative to the project root).
-	// Resolve it to an absolute path before ensureProject changes into the new project
-	// folder would cause InitAction.Run's filepath.Rel rewrite to produce
-	// "..\src", writing the agent definition outside the new project.
-	if flags.src != "src" {
-		t.Errorf("src should remain relative %q, got %q", "src", flags.src)
-	}
-}
-
-func TestAbsolutizeRelativeTemplatePaths_AbsoluteLocalUnchanged(t *testing.T) {
-	t.Parallel()
-	absManifest := filepath.Join(t.TempDir(), "agent.yaml")
-
-	flags := &initFlags{
-		templatePointer: absManifest,
-		src:             "src",
-	}
-	if err := absolutizeRelativeTemplatePaths(flags); err != nil {
-		t.Fatalf("absolutizeRelativeTemplatePaths: %v", err)
-	}
-	if flags.templatePointer != absManifest {
-		t.Errorf("absolute templatePointer should be unchanged, got %q", flags.templatePointer)
-	}
-	if flags.src != "src" {
-		t.Errorf("src should be unchanged, got %q", flags.src)
-	}
-}
-
-func TestAbsolutizeRelativeTemplatePaths_URLPointerUnchanged(t *testing.T) {
-	t.Parallel()
-	const ghURL = "https://github.com/owner/repo/blob/main/agent.yaml"
-	flags := &initFlags{
-		templatePointer: ghURL,
-		src:             "",
-	}
-	if err := absolutizeRelativeTemplatePaths(flags); err != nil {
-		t.Fatalf("absolutizeRelativeTemplatePaths: %v", err)
-	}
-	if flags.templatePointer != ghURL {
-		t.Errorf("URL templatePointer should be unchanged, got %q", flags.templatePointer)
-	}
-}
-
-func TestAbsolutizeRelativeTemplatePaths_EmptyFields(t *testing.T) {
-	t.Parallel()
-	flags := &initFlags{}
-	if err := absolutizeRelativeTemplatePaths(flags); err != nil {
-		t.Fatalf("absolutizeRelativeTemplatePaths: %v", err)
-	}
-	if flags.templatePointer != "" {
-		t.Errorf("empty templatePointer should remain empty, got %q", flags.templatePointer)
-	}
-	if flags.src != "" {
-		t.Errorf("empty src should remain empty, got %q", flags.src)
-	}
-}
-
-// TestAbsolutizeRelativeTemplatePaths_SrcEscapeRegression specifically guards
-// against the bug where absolutizing --src before chdir + relativization in
-// InitAction.Run would produce "..\src" and write agent files outside the
-// newly created project directory.
-func TestAbsolutizeRelativeTemplatePaths_SrcEscapeRegression(t *testing.T) {
-	originalCwd := t.TempDir()
-	t.Chdir(originalCwd)
-
-	flags := &initFlags{
-		templatePointer: "agent.yaml",
-		src:             "src",
-	}
-	if err := absolutizeRelativeTemplatePaths(flags); err != nil {
-		t.Fatalf("absolutizeRelativeTemplatePaths: %v", err)
-	}
-
-	// Simulate ensureProject creating + chdir'ing into the project folder.
-	projectDir := filepath.Join(originalCwd, "my-agent")
-	//nolint:gosec // test fixture directory permissions are intentional
-	if err := os.MkdirAll(projectDir, 0o755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	t.Chdir(projectDir)
-
-	// Mirror what InitAction.Run does: relativize absolute src against the
-	// project root. This must NOT escape the project.
-	if filepath.IsAbs(flags.src) {
-		rel, err := filepath.Rel(projectDir, flags.src)
-		if err != nil {
-			t.Fatalf("filepath.Rel: %v", err)
-		}
-		if strings.HasPrefix(rel, "..") {
-			t.Fatalf("src rewrite escapes project: %q (was abs %q)", rel, flags.src)
-		}
-	}
-	// Even simpler: src should never have been touched in the first place.
-	if flags.src != "src" {
-		t.Errorf("src must remain relative %q to stay inside project, got %q", "src", flags.src)
 	}
 }
 

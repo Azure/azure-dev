@@ -73,8 +73,7 @@ func Cancelled(message string) error {
 // ServiceFromAzure wraps an azcore.ResponseError into an azdext.ServiceError.
 // If the error is not an azcore.ResponseError, it returns a generic internal error.
 func ServiceFromAzure(err error, operation string) error {
-	var respErr *azcore.ResponseError
-	if errors.As(err, &respErr) {
+	if respErr, ok := errors.AsType[*azcore.ResponseError](err); ok {
 		serviceName := ""
 		if respErr.RawResponse != nil && respErr.RawResponse.Request != nil {
 			serviceName = respErr.RawResponse.Request.Host
@@ -107,12 +106,10 @@ func ServiceFromStatus(statusCode int, operation, message string) error {
 
 // IsNotFound returns true if the error represents an HTTP 404.
 func IsNotFound(err error) bool {
-	var respErr *azcore.ResponseError
-	if errors.As(err, &respErr) {
+	if respErr, ok := errors.AsType[*azcore.ResponseError](err); ok {
 		return respErr.StatusCode == http.StatusNotFound
 	}
-	var svcErr *azdext.ServiceError
-	if errors.As(err, &svcErr) {
+	if svcErr, ok := errors.AsType[*azdext.ServiceError](err); ok {
 		return svcErr.StatusCode == http.StatusNotFound
 	}
 	return false
@@ -120,12 +117,10 @@ func IsNotFound(err error) bool {
 
 // IsConflict returns true if the error represents an HTTP 409.
 func IsConflict(err error) bool {
-	var respErr *azcore.ResponseError
-	if errors.As(err, &respErr) {
+	if respErr, ok := errors.AsType[*azcore.ResponseError](err); ok {
 		return respErr.StatusCode == http.StatusConflict
 	}
-	var svcErr *azdext.ServiceError
-	if errors.As(err, &svcErr) {
+	if svcErr, ok := errors.AsType[*azdext.ServiceError](err); ok {
 		return svcErr.StatusCode == http.StatusConflict
 	}
 	return false

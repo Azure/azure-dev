@@ -73,11 +73,11 @@ func TestReplaceAdoptedTemplateDeploymentPreservesStateOnFailure(t *testing.T) {
 				},
 			}}
 			env := &adoptedReplacementEnvironment{
-				promptEnvironmentServer: promptEnvironmentServer{values: map[string]string{
+				values: map[string]string{
 					"AZURE_AI_MODEL_DEPLOYMENT_NAME":   "old-default",
 					projectDeploymentsEnvKey:           list,
 					synthesis.DeploymentBindingsEnvKey: `{"prior":"prior-selection","Template-Chat":"old-selection"}`,
-				}},
+				},
 				failKey: test.failKey,
 			}
 			before := maps.Clone(env.values)
@@ -442,9 +442,8 @@ func TestAdoptedDeploymentPreflightAndApply(t *testing.T) {
 						AdditionalProperties: mustStruct(t, map[string]any{"deployments": raw})},
 				},
 			}}
-			env := &adoptedReplacementEnvironment{promptEnvironmentServer: promptEnvironmentServer{
-				values: map[string]string{},
-			}}
+			env := &adoptedReplacementEnvironment{
+				values: map[string]string{}}
 			prompt := &helpersPromptServer{selectIndex: 1}
 			client := newHelpersTestAzdClient(t, server, prompt, env)
 			replaced, err := preflightAdoptedDeploymentReplacement(t.Context(), client, root,
@@ -491,9 +490,8 @@ func TestAdoptedDeploymentPreflightExpandsSelectedNameAtApply(t *testing.T) {
 				AdditionalProperties: mustStruct(t, map[string]any{"$ref": "./project.yaml"})},
 		},
 	}}
-	env := &adoptedReplacementEnvironment{promptEnvironmentServer: promptEnvironmentServer{
-		values: map[string]string{},
-	}}
+	env := &adoptedReplacementEnvironment{
+		values: map[string]string{}}
 	prompt := &helpersPromptServer{}
 	client := newHelpersTestAzdClient(t, server, prompt, env)
 	replaced, err := preflightAdoptedDeploymentReplacement(t.Context(), client, root,

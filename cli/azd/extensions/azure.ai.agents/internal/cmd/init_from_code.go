@@ -62,9 +62,8 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 			return err
 		}
 	} else if !a.sourceValidated {
-		if projectResponse, projectErr := a.azdClient.Project().Get(
-			ctx, &azdext.EmptyRequest{},
-		); projectErr == nil && projectResponse.GetProject() != nil {
+		if projectResponse, projectErr := getInitProject(ctx, a.azdClient); projectErr == nil &&
+			projectResponse.GetProject() != nil {
 			if err := validateExistingProjectAgentServices(projectResponse.GetProject()); err != nil {
 				return err
 			}
@@ -76,7 +75,7 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 		srcDir = "."
 	}
 	if a.flags.image == "" {
-		projectResponse, projectErr := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+		projectResponse, projectErr := getInitProject(ctx, a.azdClient)
 		if projectErr != nil || projectResponse.GetProject() == nil {
 			existing, err := findExistingAgentYaml(srcDir)
 			if err != nil {
@@ -134,12 +133,7 @@ func (a *InitFromCodeAction) Run(ctx context.Context) error {
 
 	// If src path is absolute, convert it to relative path compared to the azd project path
 	if a.flags.src != "" && filepath.IsAbs(a.flags.src) {
-		projectResponse, err := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
-		if err != nil {
-			return fmt.Errorf("failed to get project path: %w", err)
-		}
-
-		relPath, err := filepath.Rel(projectResponse.Project.Path, a.flags.src)
+		relPath, err := filepath.Rel(a.projectConfig.Path, a.flags.src)
 		if err != nil {
 			return fmt.Errorf("failed to convert src path to relative path: %w", err)
 		}
@@ -235,28 +229,13 @@ func (a *InitFromCodeAction) ensureProject(ctx context.Context) (*azdext.Project
 	if a.projectTargetDir != "" {
 		return ensureProject(ctx, a.flags, a.azdClient, a.projectTargetDir)
 	}
-	projectResponse, err := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	projectResponse, err := getInitProject(ctx, a.azdClient)
 	if err != nil {
 		defer inittelemetry.Start(ctx, inittelemetry.ProjectScaffolding)()
 
 		fmt.Println("Let's get your project initialized.")
 
-		// Derive an environment name when the user didn't pass --environment.
-		// from-code runs in the user's existing code directory, so the
-		// default uses the cwd basename.
-		envName := a.flags.env
-		if envName == "" {
-			cwd, cwdErr := os.Getwd()
-			base := "agent"
-			if cwdErr == nil {
-				base = filepath.Base(cwd)
-			}
-			base = sanitizeAgentName(base)
-			if len(base) > 59 {
-				base = strings.TrimRight(base[:59], "-")
-			}
-			envName = base + "-dev"
-		}
+		envName := deriveEnvName(a.flags, ".")
 
 		// Scaffold a minimal project locally via azd-core. Runs in cwd
 		// (no -C) since from-code starts inside the user's existing code
@@ -321,7 +300,7 @@ func (a *InitFromCodeAction) validateNoPromptModelDeploymentBeforeSetup(ctx cont
 	if initACRResourceID(a.flags) != "" {
 		return validateModelDeploymentTarget(a.flags, nil)
 	}
-	projectResponse, projectErr := a.azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	projectResponse, projectErr := getInitProject(ctx, a.azdClient)
 	if projectErr != nil || projectResponse.GetProject() == nil {
 		return validateModelDeploymentTarget(a.flags, nil)
 	}
@@ -343,7 +322,7 @@ func (a *InitFromCodeAction) resolveACREnvironment(ctx context.Context) error {
 	if !a.flags.acrResourceIDSet || a.flags.env != "" || a.projectTargetDir != "" {
 		return nil
 	}
-	if _, err := azdext.GetProjectDir(); errors.Is(err, azdext.ErrProjectNotFound) {
+	if _, err := initProjectRoot(); errors.Is(err, azdext.ErrProjectNotFound) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("resolve project before planning the environment: %w", err)
@@ -672,10 +651,8 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 	// add them to the service definition. For local development, `azd ai agent run` translates
 	// azd environment values to FOUNDRY_* env vars.
 	definition := &agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Name: agentName,
-			Kind: agentKind,
-		},
+		Name:                 agentName,
+		Kind:                 agentKind,
 		Protocols:            protocols,
 		CodeConfiguration:    codeConfig,
 		Image:                strings.TrimSpace(a.flags.image),
@@ -821,8 +798,7 @@ func (a *InitFromCodeAction) addToProject(
 	if a.serviceNameOverride != "" {
 		agentServiceName = a.serviceNameOverride
 	}
-	// If targetDir is ".", resolve the actual relative path from the project root to cwd.
-	// This ensures azure.yaml gets the correct "project:" value when init is run from a subdirectory.
+	// Resolve "." relative to an explicitly selected project root if needed.
 	if targetDir == "." {
 		if cwd, err := os.Getwd(); err == nil && a.projectConfig != nil && a.projectConfig.Path != "" {
 			if relPath, err := filepath.Rel(a.projectConfig.Path, cwd); err == nil && relPath != "." {

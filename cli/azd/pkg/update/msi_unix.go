@@ -17,3 +17,7 @@ func (m *Manager) updateViaMSI(context.Context, *VersionInfo, io.Writer) error {
 func (m *Manager) verifyAuthenticode(context.Context, string, io.Writer) error {
 	return newUpdateErrorf(CodeUnsupportedInstallMethod, "Authenticode verification is only supported on Windows")
 }
+
+func (m *Manager) updateViaWinget(context.Context, io.Writer) error {
+	return newUpdateErrorf(CodeUnsupportedInstallMethod, "winget updates are only supported on Windows")
+}

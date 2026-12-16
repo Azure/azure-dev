@@ -429,7 +429,7 @@ func TestACRReuseDisabledInitializeAndDestroyDoNotCompile(t *testing.T) {
 						},
 					}
 					deletedGroup := false
-					p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+					p.armClientOptions = &arm.ClientOptions{
 						Retry: policy.RetryOptions{MaxRetries: -1},
 						Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 							switch {
@@ -444,8 +444,7 @@ func TestACRReuseDisabledInitializeAndDestroyDoNotCompile(t *testing.T) {
 							default:
 								return nil, errors.New("unexpected ARM request")
 							}
-						}),
-					}}
+						})}
 					p.acrRequest = func(_ context.Context, method, path, _ string, _ any) error {
 						deploymentPath := "/subscriptions/sub/providers/Microsoft.Resources/deployments/" +
 							p.deploymentName()
@@ -900,7 +899,7 @@ func TestACRCreateRolloutRecoveredDestroy(t *testing.T) {
 			p, env, _ := acrRolloutProvider(t, "")
 			deletedGroup, deletedRecord := false, false
 			groupID := "/subscriptions/target-sub/resourceGroups/target-rg"
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Retry: policy.RetryOptions{MaxRetries: -1},
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					switch {
@@ -916,8 +915,7 @@ func TestACRCreateRolloutRecoveredDestroy(t *testing.T) {
 						t.Fatalf("unexpected ARM request: %s %s", request.Method, request.URL.Path)
 						return nil, errors.New("unexpected ARM request")
 					}
-				}),
-			}}
+				})}
 			p.acrRequest = func(_ context.Context, method, path, _ string, out any) error {
 				deployment := "/subscriptions/target-sub/providers/Microsoft.Resources/deployments/" +
 					p.deploymentName()

@@ -98,11 +98,11 @@ func TestCreatePromptAgentAPIRequest_FeatureCarriers(t *testing.T) {
 	t.Parallel()
 
 	base := PromptAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPrompt, Name: "a"},
-		Model:           "gpt-4.1-mini",
-		Instructions:    "Be helpful.",
-		Memory:          &PromptMemory{Store: "s", ChatModel: "c", EmbeddingModel: "e"},
-		Policies:        []Policy{{Type: PolicyTypeRai, RaiPolicyName: testRaiPolicyID}},
+		Kind: AgentKindPrompt, Name: "a",
+		Model:        "gpt-4.1-mini",
+		Instructions: "Be helpful.",
+		Memory:       &PromptMemory{Store: "s", ChatModel: "c", EmbeddingModel: "e"},
+		Policies:     []Policy{{Type: PolicyTypeRai, RaiPolicyName: testRaiPolicyID}},
 		Tools: []any{
 			map[string]any{"type": "azure_ai_search", "index_name": "handbook"},
 		},

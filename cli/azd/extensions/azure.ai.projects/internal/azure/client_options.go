@@ -23,16 +23,14 @@ func NewArmClientOptions() *arm.ClientOptions {
 		version.Version,
 	)
 	options := &arm.ClientOptions{
-		ClientOptions: policy.ClientOptions{
-			Logging: policy.LogOptions{
-				AllowedHeaders: []string{
-					azsdk.MsCorrelationIdHeader,
-				},
+		Logging: policy.LogOptions{
+			AllowedHeaders: []string{
+				azsdk.MsCorrelationIdHeader,
 			},
-			PerCallPolicies: []policy.Policy{
-				azsdk.NewMsCorrelationPolicy(),
-				azsdk.NewUserAgentPolicy(userAgent),
-			},
+		},
+		PerCallPolicies: []policy.Policy{
+			azsdk.NewMsCorrelationPolicy(),
+			azsdk.NewUserAgentPolicy(userAgent),
 		},
 	}
 	if recordproxy.Transport != nil {

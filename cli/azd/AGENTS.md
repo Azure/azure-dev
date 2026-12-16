@@ -106,7 +106,7 @@ Additional mage targets:
 - `go tool mage record` — re-record functional test cassettes against a live Azure subscription. Accepts an optional `-filter=TestName` flag to re-record specific tests. Typically only core maintainers need to run this; external contributors can rely on playback mode (the default) which requires no Azure access. Requires `azd auth login` and a configured test subscription (see `docs/recording-functional-tests-guide.md`).
 - `go tool mage generateProtos` — regenerate the checked-in Go, Python, and JavaScript protobuf bindings using the pinned containerized toolchain.
 - `go tool mage coverage:pr` — preview the CI PR coverage gate locally before pushing. Resolves PR-touched `.go` files via `git merge-base origin/main HEAD` for the per-package summary, runs the diff against the latest `main` baseline, and fails (exit 2) on **either** breach type: any PR-touched package drops more than 0.5 pp, or overall coverage falls below 69% (defaults match CI; override via `COVERAGE_MAX_PACKAGE_DECREASE`, `COVERAGE_MIN_OVERALL`). See `docs/code-coverage-guide.md` for details.
-- `go tool mage updateGoVersion <version>` — bump the pinned Go toolchain version everywhere it is referenced (every `cli/azd` `go.mod`, the ADO `setup-go` template, Dockerfiles, and the devcontainer Go feature). `cli/azd/go.mod` is the source of truth enforced by the `validate-go-version` workflow. This is the single source of truth for the sync logic. Example: `go tool mage updateGoVersion 1.26.4`.
+- `go tool mage updateGoVersion <version>` — bump the pinned Go version for azd modules and samples, the shared Foundry module, the `azd x init` Go scaffold, the ADO `setup-go` template, Dockerfiles, and both devcontainers. `cli/azd/go.mod` is the source of truth enforced by the `validate-go-version` workflow. Example: `go tool mage updateGoVersion 1.27.5`.
 
 ```bash
 gofmt -s -w .
@@ -371,16 +371,15 @@ before choosing or approving field names.
 
 ### Modern Go
 
-This project uses Go 1.26. Use modern standard library features:
+Use the Go version declared in [`go.mod`](go.mod) and prefer modern standard library features:
 
 - **`slices`, `maps`, `cmp` packages**: Use for searching, sorting, cloning, and iterating—avoid manual loops
 - **Iterators**: Use `range` over functions/iterators (e.g., `maps.Keys()`, `slices.All()`)
 - **Built-ins**: Use `min()`, `max()`, `clear()` directly
 - **Range over integers**: `for i := range 10 { }`
 
-### Modern Go Patterns (Go 1.26+)
+### Modern Go Patterns
 - Use `new(val)` not `x := val; &x` - returns pointer to any value.  
-    Go 1.26 extends `new()` to accept expressions, not just types.  
     Type is inferred: `new(0) → *int`, `new("s") → *string`, `new(T{}) → *T`.  
     DO NOT use `x := val; &x` pattern — always use `new(val)` directly.  
     DO NOT use redundant casts like `new(int(0))` — just write `new(0)`.  

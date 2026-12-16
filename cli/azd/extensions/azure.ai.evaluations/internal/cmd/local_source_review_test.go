@@ -261,9 +261,8 @@ func localPublicationContext(
 	}))
 	t.Cleanup(server.Close)
 	ec := evalContextFor(server)
-	env := &localSourceEnv{testEnvServer: testEnvServer{
-		config: map[string][]byte{privateStatePath: []byte("{}")},
-	}}
+	env := &localSourceEnv{
+		config: map[string][]byte{privateStatePath: []byte("{}")}}
 	ec.azdClient = newTestAzdClient(t, env)
 	ec.envName, ec.rootKnown = "test", true
 	ec.state = map[string]string{}

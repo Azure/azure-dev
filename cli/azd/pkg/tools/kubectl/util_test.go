@@ -18,13 +18,11 @@ import (
 func Test_GetResource_JsonOutput(t *testing.T) {
 	mockContext := mocks.NewMockContext(t.Context())
 	deployment := Deployment{
-		Resource: Resource{
-			ApiVersion: "apps/v1",
-			Kind:       "Deployment",
-			Metadata: ResourceMetadata{
-				Name:      "my-deploy",
-				Namespace: "default",
-			},
+		ApiVersion: "apps/v1",
+		Kind:       "Deployment",
+		Metadata: ResourceMetadata{
+			Name:      "my-deploy",
+			Namespace: "default",
 		},
 		Spec:   DeploymentSpec{Replicas: 3},
 		Status: DeploymentStatus{ReadyReplicas: 3},

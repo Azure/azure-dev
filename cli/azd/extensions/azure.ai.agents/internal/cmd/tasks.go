@@ -724,15 +724,15 @@ func writeTasksTableWithFormatter(
 	} else {
 		if err := formatter.Format(rows, writer, output.PrettyTableFormatterOptions{
 			Columns: []output.PrettyColumn{
-				{Column: output.Column{Heading: "ID", ValueTemplate: "{{if .ID}}{{.ID}}{{else}}-{{end}}"},
+				{Heading: "ID", ValueTemplate: "{{if .ID}}{{.ID}}{{else}}-{{end}}",
 					CardTitle: true, Truncatable: true},
-				{Column: output.Column{Heading: "STATUS", ValueTemplate: "{{if .Status}}{{.Status}}{{else}}-{{end}}"},
+				{Heading: "STATUS", ValueTemplate: "{{if .Status}}{{.Status}}{{else}}-{{end}}",
 					Priority: 1, Truncatable: true},
-				{Column: output.Column{Heading: "AGENT", ValueTemplate: "{{if .Agent}}{{.Agent}}{{else}}-{{end}}"},
+				{Heading: "AGENT", ValueTemplate: "{{if .Agent}}{{.Agent}}{{else}}-{{end}}",
 					Priority: 2, Truncatable: true},
-				{Column: output.Column{Heading: "SESSION", ValueTemplate: "{{if .Session}}{{.Session}}{{else}}-{{end}}"},
+				{Heading: "SESSION", ValueTemplate: "{{if .Session}}{{.Session}}{{else}}-{{end}}",
 					Priority: 3, Truncatable: true},
-				{Column: output.Column{Heading: "UPDATED", ValueTemplate: "{{if .Updated}}{{.Updated}}{{else}}-{{end}}"},
+				{Heading: "UPDATED", ValueTemplate: "{{if .Updated}}{{.Updated}}{{else}}-{{end}}",
 					Priority: 2, Truncatable: true},
 			}, ResponsiveColumnHint: true, ForceCards: !list,
 		}); err != nil {

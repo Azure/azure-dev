@@ -706,9 +706,7 @@ func mockAppServiceListSettings(
 		)
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		response := armappservice.WebAppsClientListApplicationSettingsResponse{
-			StringDictionary: armappservice.StringDictionary{
-				Properties: settings,
-			},
+			Properties: settings,
 		}
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)
 	})

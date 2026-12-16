@@ -187,9 +187,7 @@ func (c *OptimizeConfig) Validate() error {
 // Dataset, eval model, evaluators, and other values are resolved interactively or via flags.
 func defaultOptimizeConfig(agentName string) *OptimizeConfig {
 	return &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{Name: agentName},
-		},
+		Agent:   optconfig.AgentRef{Name: agentName},
 		Options: &optconfig.Options{},
 	}
 }

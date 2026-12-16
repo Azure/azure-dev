@@ -160,10 +160,8 @@ func findExtensionForProvider(
 	provider string,
 ) ([]*extensions.ExtensionMetadata, error) {
 	matches, err := extensionManager.FindInstallableExtensions(ctx, &extensions.InstallResolutionOptions{
-		FilterOptions: extensions.FilterOptions{
-			Capability: capability,
-			Provider:   provider,
-		},
+		Capability: capability,
+		Provider:   provider,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("finding extension for provider %q: %w", provider, err)
@@ -526,10 +524,9 @@ func missingProjectExtensions(
 
 			matches, err := extensionManager.FindInstallableExtensions(
 				ctx,
-				&extensions.InstallResolutionOptions{FilterOptions: extensions.FilterOptions{
+				&extensions.InstallResolutionOptions{
 					Id:      extensionId,
-					Version: versionPreference,
-				}},
+					Version: versionPreference},
 			)
 			if err != nil {
 				return nil, fmt.Errorf("finding required extension %s: %w", extensionId, err)

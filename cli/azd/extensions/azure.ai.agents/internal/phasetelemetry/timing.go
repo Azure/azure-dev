@@ -13,8 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"azureaiagent/internal/telemetry"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -122,7 +123,7 @@ func Reporter(client *azdext.AzdClient) foundryTelemetry.Reporter {
 	if client == nil {
 		return nil
 	}
-	return foundryTelemetry.NewReporter(client.Telemetry(), nil)
+	return telemetry.NewReporter(client.Telemetry())
 }
 
 // HostReporter creates a telemetry-only client for a command whose action owns

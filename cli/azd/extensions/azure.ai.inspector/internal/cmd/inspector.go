@@ -15,8 +15,9 @@ import (
 
 	"azureaiinspector/internal/inspector"
 
+	"azureaiinspector/internal/telemetry"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"github.com/cli/browser"
 	"github.com/spf13/cobra"
 )
@@ -150,7 +151,7 @@ func newUsageReporter(ctx context.Context) (inspector.ReportUsageFunc, func()) {
 		return nil, func() {}
 	}
 
-	return usageReporter(ctx, foundryTelemetry.NewReporter(azdClient.Telemetry(), nil)), azdClient.Close
+	return usageReporter(ctx, telemetry.NewReporter(azdClient.Telemetry())), azdClient.Close
 }
 
 func usageReporter(ctx context.Context, reporter foundryTelemetry.Reporter) inspector.ReportUsageFunc {

@@ -136,9 +136,7 @@ func TestSubscriptionsManager_ListSubscriptions(t *testing.T) {
 
 				whenTenantRequest.RespondFn(func(request *http.Request) (*http.Response, error) {
 					res := armsubscriptions.ClientListResponse{
-						SubscriptionListResult: armsubscriptions.SubscriptionListResult{
-							Value: subs,
-						},
+						Value: subs,
 					}
 
 					jsonBytes, _ := json.Marshal(res)

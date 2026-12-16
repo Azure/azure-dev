@@ -376,7 +376,7 @@ func TestOpenAPIProbeCancellationAndBudgets(t *testing.T) {
 			parent := &openAPIProbeParentContext{Context: ctx}
 			var configCalled atomic.Bool
 			project := &openAPIProjectServer{
-				helpersProjectServer: helpersProjectServer{project: &azdext.ProjectConfig{Path: root}},
+				project: &azdext.ProjectConfig{Path: root},
 				onGet: func(rpcCtx context.Context) error {
 					configCalled.Store(true)
 					deadline, ok := rpcCtx.Deadline()
@@ -596,7 +596,7 @@ func TestInvocationsRemoteProbeResponseModes(t *testing.T) {
 				action := &InvokeAction{
 					flags: &invokeFlags{
 						message: "{}", newSession: true, outputFmt: format,
-						userIdentityFlags: userIdentityFlags{userIdentity: "user-1"},
+						userIdentity: "user-1",
 					},
 					clientHeaders:        http.Header{"X-Client-Test": []string{"custom"}},
 					credential:           responseTestCredential{},
@@ -665,7 +665,7 @@ func TestInvocationsLocalProbeCompatibility(t *testing.T) {
 		action := &InvokeAction{
 			flags: &invokeFlags{
 				name: "agent", message: "{}", session: "local-session", callID: "call",
-				userIdentityFlags: userIdentityFlags{userIdentity: "local-user"},
+				userIdentity: "local-user",
 			},
 			clientHeaders:        http.Header{"X-Client-Test": []string{"custom"}},
 			invocationsTransport: transport,

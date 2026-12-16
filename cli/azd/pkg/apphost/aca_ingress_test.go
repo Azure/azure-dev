@@ -40,10 +40,8 @@ func TestBuildAcaIngress(t *testing.T) {
 		assert.NoError(t, err)
 
 		expectedIngress := &genContainerAppIngress{
-			genContainerAppIngressPort: genContainerAppIngressPort{
-				External:   false,
-				TargetPort: 8080,
-			},
+			External:               false,
+			TargetPort:             8080,
 			Transport:              acaIngressTransportHttp2,
 			AllowInsecure:          true,
 			AdditionalPortMappings: []genContainerAppIngressAdditionalPortMappings(nil),
@@ -124,10 +122,8 @@ func TestBuildAcaIngress(t *testing.T) {
 		assert.NoError(t, err)
 
 		expectedIngress := &genContainerAppIngress{
-			genContainerAppIngressPort: genContainerAppIngressPort{
-				External:   false,
-				TargetPort: 33,
-			},
+			External:               false,
+			TargetPort:             33,
 			Transport:              acaIngressSchemaTcp,
 			AdditionalPortMappings: []genContainerAppIngressAdditionalPortMappings(nil),
 		}
@@ -174,16 +170,12 @@ func TestBuildAcaIngress(t *testing.T) {
 		assert.NoError(t, err)
 
 		expectedIngress := &genContainerAppIngress{
-			genContainerAppIngressPort: genContainerAppIngressPort{
-				External:   true,
-				TargetPort: 8080,
-			},
-			Transport: acaIngressSchemaHttp,
+			External:   true,
+			TargetPort: 8080,
+			Transport:  acaIngressSchemaHttp,
 			AdditionalPortMappings: []genContainerAppIngressAdditionalPortMappings{
 				{
-					genContainerAppIngressPort: genContainerAppIngressPort{
-						TargetPort: 33,
-					},
+					TargetPort: 33,
 				},
 			},
 			UsingDefaultPort: true,

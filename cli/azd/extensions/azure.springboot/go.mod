@@ -1,6 +1,6 @@
 module azurespringboot
 
-go 1.26.4
+go 1.27.5
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.3
@@ -11,7 +11,7 @@ require (
 	github.com/azure/azure-dev/cli/azd v1.37.2
 	github.com/benbjohnson/clock v1.3.5
 	github.com/gofrs/flock v0.13.1
-	github.com/jackc/pgx/v5 v5.7.6
+	github.com/jackc/pgx/v5 v5.9.2
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.84.0

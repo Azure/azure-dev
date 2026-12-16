@@ -93,8 +93,8 @@ func TestRunGenerationsHasOnePrivateStateOwner(t *testing.T) {
 
 			levelKey := generationLevelKey("data-job")
 			env := &generationStateObserver{
-				testEnvServer: testEnvServer{state: map[string]string{"unrelated": "preserved"}},
-				recorded:      make(chan struct{}), key: levelKey, value: "conversation",
+				state:    map[string]string{"unrelated": "preserved"},
+				recorded: make(chan struct{}), key: levelKey, value: "conversation",
 			}
 			if !tc.noWait && !tc.datasetFails {
 				env.key, env.value = versionKey("dataset", "seeds"), "1"

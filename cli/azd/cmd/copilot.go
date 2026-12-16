@@ -317,28 +317,28 @@ func (a *copilotConsentListAction) Run(ctx context.Context) (*actions.ActionResu
 		prettyFormatter := &output.PrettyTableFormatter{}
 		columns := []output.PrettyColumn{
 			{
-				Column:   output.Column{Heading: "TARGET", ValueTemplate: "{{.Target}}"},
+				Heading: "TARGET", ValueTemplate: "{{.Target}}",
 				Priority: 1,
 			},
 			{
-				Column:    output.Column{Heading: "PERMISSION", ValueTemplate: "{{.Permission}}"},
+				Heading: "PERMISSION", ValueTemplate: "{{.Permission}}",
 				Priority:  1,
 				ColorFunc: consentPermissionColor,
 			},
 			{
-				Column:   output.Column{Heading: "SCOPE", ValueTemplate: "{{.Scope}}"},
+				Heading: "SCOPE", ValueTemplate: "{{.Scope}}",
 				Priority: 2,
 			},
 			{
-				Column:   output.Column{Heading: "CONTEXT", ValueTemplate: "{{.Context}}"},
+				Heading: "CONTEXT", ValueTemplate: "{{.Context}}",
 				Priority: 2,
 			},
 			{
-				Column:   output.Column{Heading: "ACTION", ValueTemplate: "{{.Action}}"},
+				Heading: "ACTION", ValueTemplate: "{{.Action}}",
 				Priority: 3,
 			},
 			{
-				Column:   output.Column{Heading: "GRANTED AT", ValueTemplate: "{{.GrantedAt}}"},
+				Heading: "GRANTED AT", ValueTemplate: "{{.GrantedAt}}",
 				Priority: 3,
 			},
 		}

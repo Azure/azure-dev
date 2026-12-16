@@ -94,7 +94,7 @@ func TestMergeAgentBaseline_RuntimeToolsFile(t *testing.T) {
 			toolsPath := filepath.Join(configDir, "tools.json")
 			require.NoError(t, os.WriteFile(toolsPath, []byte("[]"), 0600))
 			cfg := &OptimizeConfig{
-				Config: optconfig.Config{Agent: optconfig.AgentRef{ConfigFile: tt.configFile}},
+				Agent: optconfig.AgentRef{ConfigFile: tt.configFile},
 			}
 			if tt.toolsOverride {
 				toolsPath = filepath.Join(dir, "custom-tools.json")

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
@@ -384,6 +385,84 @@ func TestExtensionHost_ReceiverFailureClosesOtherManagers(t *testing.T) {
 	require.ErrorIs(t, host.Run(ctx), receiverErr)
 	target.AssertExpectations(t)
 	extension.AssertExpectations(t)
+}
+
+func TestExtensionHost_ReceiverFinishedBeforeHostReadyReturns(t *testing.T) {
+	t.Parallel()
+	receiverErr := errors.New("generator stream failed")
+	for _, tt := range []struct {
+		name string
+		err  error
+	}{
+		{name: "failure", err: receiverErr},
+		{name: "clean shutdown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Hold the only receiver until the host reaches its final readiness RPC.
+				finishReceiver := make(chan struct{})
+				generation := &mockHostGenerationRegistrar{}
+				generation.On("Receive", mock.Anything).
+					Run(func(mock.Arguments) { <-finishReceiver }).Return(tt.err).Once()
+				generation.On("Ready", mock.Anything).Return(nil).Once()
+				generation.On("Register", mock.Anything, "resources", mock.Anything).Return(nil).Once()
+				generation.On("Close").Return(nil).Once()
+				extension := &MockExtensionServiceClient{}
+				extension.On("Ready", mock.Anything, mock.Anything, mock.Anything).
+					Run(func(mock.Arguments) {
+						close(finishReceiver)
+						// Queue the result before Run starts waiting. A clean-completion signal
+						// used to be able to win over an already queued error.
+						synctest.Wait()
+					}).Return(&ReadyResponse{}, nil).Once()
+				host := NewExtensionHost(&AzdClient{extensionClient: extension})
+				host.infraGenerationManager = generation
+				host.WithBetaInfraGenerationProvider("resources", &hostTestGenerator{})
+
+				require.ErrorIs(t, host.Run(t.Context()), tt.err)
+				generation.AssertExpectations(t)
+				extension.AssertExpectations(t)
+			})
+		})
+	}
+}
+
+func TestExtensionHost_CancellationClosesBlockedReceiver(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// Model a receiver blocked in a read that only manager cleanup can unblock.
+		closed := make(chan struct{})
+		generation := &mockHostGenerationRegistrar{}
+		generation.On("Receive", mock.Anything).
+			Run(func(mock.Arguments) { <-closed }).Return(nil).Once()
+		generation.On("Ready", mock.Anything).Return(nil).Once()
+		generation.On("Register", mock.Anything, "resources", mock.Anything).Return(nil).Once()
+		generation.On("Close").
+			Run(func(mock.Arguments) { close(closed) }).Return(nil).Once()
+		extension := &MockExtensionServiceClient{}
+		extension.On("Ready", mock.Anything, mock.Anything, mock.Anything).Return(&ReadyResponse{}, nil).Once()
+		host := NewExtensionHost(&AzdClient{extensionClient: extension})
+		host.infraGenerationManager = generation
+		host.WithBetaInfraGenerationProvider("resources", &hostTestGenerator{})
+
+		done := make(chan error, 1)
+		go func() { done <- host.Run(ctx) }()
+		// Cancel only after Run and its receiver have both settled into their waits.
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("host returned before cancellation: %v", err)
+		default:
+		}
+		cancel()
+
+		require.NoError(t, <-done)
+		generation.AssertExpectations(t)
+		extension.AssertExpectations(t)
+	})
 }
 
 func TestExtensionHost_UnconfiguredManagersRemainInactive(t *testing.T) {

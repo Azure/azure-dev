@@ -255,92 +255,6 @@ func TestSkuPriority(t *testing.T) {
 	}
 }
 
-func TestPersistFirstDeploymentName(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name        string
-		deployments []project.Deployment
-		setEnvErr   error
-		wantCalled  bool
-		wantKey     string
-		wantValue   string
-		wantErr     bool
-	}{
-		{
-			name:        "empty deployments does not call setter",
-			deployments: []project.Deployment{},
-			wantCalled:  false,
-		},
-		{
-			name:        "nil deployments does not call setter",
-			deployments: nil,
-			wantCalled:  false,
-		},
-		{
-			name: "single deployment persists its name",
-			deployments: []project.Deployment{
-				{Name: "gpt-4o"},
-			},
-			wantCalled: true,
-			wantKey:    "AZURE_AI_MODEL_DEPLOYMENT_NAME",
-			wantValue:  "gpt-4o",
-		},
-		{
-			name: "multiple deployments persists first name only",
-			deployments: []project.Deployment{
-				{Name: "gpt-4o"},
-				{Name: "text-embedding-ada-002"},
-			},
-			wantCalled: true,
-			wantKey:    "AZURE_AI_MODEL_DEPLOYMENT_NAME",
-			wantValue:  "gpt-4o",
-		},
-		{
-			name: "setter error is propagated",
-			deployments: []project.Deployment{
-				{Name: "gpt-4o"},
-			},
-			setEnvErr:  errors.New("grpc unavailable"),
-			wantCalled: true,
-			wantKey:    "AZURE_AI_MODEL_DEPLOYMENT_NAME",
-			wantValue:  "gpt-4o",
-			wantErr:    true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			var called bool
-			var gotKey, gotValue string
-
-			setter := func(_ context.Context, key, value string) error {
-				called = true
-				gotKey = key
-				gotValue = value
-				return tt.setEnvErr
-			}
-
-			err := persistFirstDeploymentName(t.Context(), setter, tt.deployments)
-
-			assert.Equal(t, tt.wantCalled, called, "setter call expectation mismatch")
-
-			if tt.wantCalled {
-				assert.Equal(t, tt.wantKey, gotKey)
-				assert.Equal(t, tt.wantValue, gotValue)
-			}
-
-			if tt.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
 func TestUpdateEnvLocation(t *testing.T) {
 	t.Parallel()
 
@@ -556,7 +470,7 @@ func TestPromptAiDeploymentWithFallback(t *testing.T) {
 		client := newCapacityFallbackAzdClient(t, srv)
 		ms := &modelSelector{azdClient: client, azureContext: azureCtx}
 
-		resp, err := ms.promptAiDeploymentWithFallback(t.Context(), "gpt-5.4-mini", "eastus2")
+		resp, err := ms.promptAiDeploymentWithAllowedSkus(t.Context(), "gpt-5.4-mini", "eastus2", nil)
 		require.NoError(t, err)
 		require.Len(t, srv.promptRequests, 1)
 		require.NotNil(t, srv.promptRequests[0].GetOptions().Capacity)
@@ -577,7 +491,7 @@ func TestPromptAiDeploymentWithFallback(t *testing.T) {
 			client := newCapacityFallbackAzdClient(t, srv)
 			ms := &modelSelector{azdClient: client, azureContext: azureCtx}
 
-			resp, err := ms.promptAiDeploymentWithFallback(t.Context(), "gpt-5", "eastus2")
+			resp, err := ms.promptAiDeploymentWithAllowedSkus(t.Context(), "gpt-5", "eastus2", nil)
 			require.NoError(t, err)
 			require.Len(t, srv.promptRequests, 1)
 			require.NotNil(t, srv.promptRequests[0].GetOptions().Capacity)
@@ -624,7 +538,7 @@ func TestPromptAiDeploymentWithFallback(t *testing.T) {
 			client := newCapacityFallbackAzdClient(t, srv)
 			ms := &modelSelector{azdClient: client, azureContext: azureCtx}
 
-			resp, err := ms.promptAiDeploymentWithFallback(t.Context(), "gpt-5", "eastus2")
+			resp, err := ms.promptAiDeploymentWithAllowedSkus(t.Context(), "gpt-5", "eastus2", nil)
 			require.NoError(t, err)
 			require.Len(t, srv.promptRequests, 1)
 			assert.Equal(t, []string{"2025-08-07"}, srv.promptRequests[0].GetOptions().GetVersions())
@@ -684,7 +598,7 @@ func TestPromptAiDeploymentWithFallback(t *testing.T) {
 			client := newCapacityFallbackAzdClient(t, srv)
 			ms := &modelSelector{azdClient: client, azureContext: azureCtx}
 
-			resp, err := ms.promptAiDeploymentWithFallback(t.Context(), "gpt-6-luna", "eastus2")
+			resp, err := ms.promptAiDeploymentWithAllowedSkus(t.Context(), "gpt-6-luna", "eastus2", nil)
 			require.NoError(t, err)
 			require.Len(t, srv.promptRequests, 1)
 			assert.Equal(t, []string{"2026-01-01"}, srv.promptRequests[0].GetOptions().GetVersions())
@@ -702,7 +616,7 @@ func TestPromptAiDeploymentWithFallback(t *testing.T) {
 			client := newCapacityFallbackAzdClient(t, srv)
 			ms := &modelSelector{azdClient: client, azureContext: azureCtx}
 
-			resp, err := ms.promptAiDeploymentWithFallback(t.Context(), "gpt-5", "eastus2")
+			resp, err := ms.promptAiDeploymentWithAllowedSkus(t.Context(), "gpt-5", "eastus2", nil)
 			require.NoError(t, err)
 			require.Len(t, srv.promptRequests, 2)
 			require.NotNil(t, srv.promptRequests[0].GetOptions().Capacity)

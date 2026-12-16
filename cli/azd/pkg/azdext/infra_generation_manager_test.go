@@ -70,6 +70,13 @@ func (h *fakeInfraGenerationHost) Stream(stream v1beta.InfraGenerationService_St
 
 func startFakeInfraGenerationHost(t *testing.T, host *fakeInfraGenerationHost) *infraGenerationManager {
 	t.Helper()
+	return startFakeInfraGenerationHostWithTimeout(t, host, 5*time.Second)
+}
+
+func startFakeInfraGenerationHostWithTimeout(
+	t *testing.T, host *fakeInfraGenerationHost, timeout time.Duration,
+) *infraGenerationManager {
+	t.Helper()
 
 	listener := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer()
@@ -87,7 +94,7 @@ func startFakeInfraGenerationHost(t *testing.T, host *fakeInfraGenerationHost) *
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	manager := newInfraGenerationManager("test.ext", &AzdClient{connection: connection}, nil)
 	// Keep listening in the background so the fake host can ask the manager to generate files.
 	finished := make(chan error, 1)
@@ -108,6 +115,80 @@ func startFakeInfraGenerationHost(t *testing.T, host *fakeInfraGenerationHost) *
 
 	require.NoError(t, manager.Ready(ctx))
 	return manager
+}
+
+func TestTraceProviderRegistration(t *testing.T) {
+	t.Run("InfraGeneration", func(t *testing.T) {
+		// Server (fake azd): accepts the stream and handles registration in its broker.
+		host := newFakeInfraGenerationHost()
+
+		// In extension code, client is an *azdext.AzdClient. The author calls:
+		//
+		//	extension := azdext.NewExtensionHost(client)
+		//	extension.WithBetaInfraGenerationProvider("custom", generator)
+		//	return extension.Run(ctx)
+		//
+		// Run starts the client broker, then registers "custom". The test calls
+		// those steps separately so you can step through each one.
+		manager := startFakeInfraGenerationHostWithTimeout(t, host, 2*time.Minute)
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+
+		t.Log("Infra Gen: broker is running; Register sends and waits for the broker to deliver the reply")
+		err := manager.Register(ctx, "custom", &mockInfraGenerationProvider{})
+
+		require.NoError(t, err)
+		// Check what the server received, not what the client sent.
+		require.Equal(t, "custom", <-host.registrations)
+	})
+
+	t.Run("Add", func(t *testing.T) {
+		// Server (fake azd): uses the original direct handshake to exercise SDK compatibility.
+		host := &addProviderTestHost{brokers: make(chan *grpcbroker.MessageBroker[v1beta.AddProviderMessage], 1)}
+
+		// Client (extension SDK): from the author's side, the calls are:
+		//
+		//	extension := azdext.NewExtensionHost(client)
+		//	extension.WithBetaAddProvider("Resources", items, handleAdd)
+		//	return extension.Run(ctx)
+		//
+		// Run calls Register to send and validate the registration reply directly.
+		// Receive then runs the broker on the same stream.
+		client := &AzdClient{connection: newAddProviderTestConnection(t, host)}
+		manager := &betaAddProviderManager{client: client.AddProviderBeta(), extensionID: "test.ext"}
+
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+
+		registration := &addProviderRegistration{
+			category: "Resources",
+			items:    []*v1beta.AddItem{{Id: "test-item", DisplayName: "Test item"}},
+			handler:  func(context.Context, string) error { return nil },
+		}
+
+		t.Log("Add: Register sends the request and reads the reply directly")
+		require.NoError(t, manager.Register(ctx, registration))
+
+		t.Log("Add: start the broker, then have the fake azd server invoke the item")
+		done := make(chan error, 1)
+		go func() { done <- manager.Receive(ctx) }()
+		t.Cleanup(func() {
+			require.NoError(t, manager.Close())
+			select {
+			case err := <-done:
+				require.True(t, err == nil || errors.Is(err, context.Canceled), "receiver shutdown failed: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Error("add receiver did not stop")
+			}
+		})
+		require.NoError(t, manager.Ready(ctx))
+
+		// Server: sends the Add request back to the client on the same stream.
+		// Initiating this request doesn't make azd the gRPC client.
+		response, err := host.waitForBroker(t, ctx).SendAndWait(ctx, testAddProviderRequest())
+		require.NoError(t, err)
+		require.NotNil(t, response.GetAddResponse())
+	})
 }
 
 func TestInfraGenerationManager_Stream(t *testing.T) {

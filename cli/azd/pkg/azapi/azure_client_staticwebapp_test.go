@@ -26,10 +26,8 @@ func Test_GetStaticWebAppProperties(t *testing.T) {
 			ran = true
 
 			response := armappservice.StaticSitesClientGetStaticSiteResponse{
-				StaticSiteARMResource: armappservice.StaticSiteARMResource{
-					Properties: &armappservice.StaticSite{
-						DefaultHostname: new("https://test.com")},
-				},
+				Properties: &armappservice.StaticSite{
+					DefaultHostname: new("https://test.com")},
 			}
 
 			return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)
@@ -74,11 +72,9 @@ func Test_GetStaticWebAppEnvironmentProperties(t *testing.T) {
 			ran = true
 
 			response := armappservice.StaticSitesClientGetStaticSiteBuildResponse{
-				StaticSiteBuildARMResource: armappservice.StaticSiteBuildARMResource{
-					Properties: &armappservice.StaticSiteBuildARMResourceProperties{
-						Hostname: new("default-environment-name.azurestaticapps.net"),
-						Status:   to.Ptr(armappservice.BuildStatusReady),
-					},
+				Properties: &armappservice.StaticSiteBuildARMResourceProperties{
+					Hostname: new("default-environment-name.azurestaticapps.net"),
+					Status:   to.Ptr(armappservice.BuildStatusReady),
 				},
 			}
 
@@ -136,10 +132,8 @@ func Test_GetStaticWebAppApiKey(t *testing.T) {
 			ran = true
 
 			response := armappservice.StaticSitesClientListStaticSiteSecretsResponse{
-				StringDictionary: armappservice.StringDictionary{
-					Properties: map[string]*string{
-						"apiKey": new("ABC123"),
-					},
+				Properties: map[string]*string{
+					"apiKey": new("ABC123"),
 				},
 			}
 

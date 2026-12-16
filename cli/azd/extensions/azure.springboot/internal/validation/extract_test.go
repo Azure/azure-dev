@@ -620,6 +620,52 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 	}
 	preserved := mergeFallbackTargets(unrelatedPrimary, dynComputedFallback, "sub-1")
 	require.Len(t, preserved, 2)
+
+	// Computed-name module without a literal resourceGroup (or with format('rg-{0}', ...))
+	// deduplicates cleanly against snapshot primary targets without emitting duplicate warnings.
+	noLiteralRGTemplate := []byte(`{
+		"parameters": {"env": {"type": "string", "defaultValue": "a"}},
+		"resources": [
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "[format('hosting-fmt-{0}', uniqueString(resourceGroup().id))]",
+				"resourceGroup": "[format('rg-{0}', parameters('env'))]",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.App/managedEnvironments",
+								"name": "cae-main",
+								"location": "westus2"
+							}
+						]
+					}
+				}
+			},
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "[format('hosting-inherited-{0}', uniqueString(resourceGroup().id))]",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.App/managedEnvironments",
+								"name": "cae-main",
+								"location": "westus2"
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+	fbNoLiteralRG := extractResourcesFromARMTemplateForSnapshot(noLiteralRGTemplate, nil, "westus2", stringDiagSnapshot)
+	require.Len(t, fbNoLiteralRG, 2)
+	dedupedNoLiteral := mergeFallbackTargets(primary, fbNoLiteralRG, "sub-1")
+	require.Len(t, dedupedNoLiteral, 1)
+	require.False(t, dedupedNoLiteral[0].DeploymentNameDynamic)
 }
 
 func TestExtractResourcesFromARMTemplate_ContainingLanguageVersionScopeDefault(t *testing.T) {

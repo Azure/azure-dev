@@ -756,6 +756,28 @@ func (s *armEvalScope) evalExpr(expr string, depth int) (any, bool) {
 		}
 		return strings.TrimSpace(str), true
 
+	case "format":
+		if len(args) < 1 {
+			return nil, false
+		}
+		fmtVal, ok := s.evalExpr(args[0], depth+1)
+		if !ok {
+			return nil, false
+		}
+		result, isStr := fmtVal.(string)
+		if !isStr {
+			return nil, false
+		}
+		for i := 1; i < len(args); i++ {
+			argVal, ok := s.evalExpr(args[i], depth+1)
+			if !ok {
+				return nil, false
+			}
+			placeholder := fmt.Sprintf("{%d}", i-1)
+			result = strings.ReplaceAll(result, placeholder, fmt.Sprint(argVal))
+		}
+		return result, true
+
 	default:
 		return nil, false
 	}
@@ -873,6 +895,12 @@ type targetInstanceKey struct {
 	name           string
 }
 
+type targetNameKey struct {
+	resourceType   string
+	subscriptionID string
+	name           string
+}
+
 type targetScopeKey struct {
 	resourceType   string
 	subscriptionID string
@@ -888,26 +916,33 @@ func effectiveSubKey(subID, rootSubID string) string {
 
 // mergeFallbackTargets adds ARM-template fallback targets for resource instances not
 // already present in Bicep snapshot's predicted resources. Concrete-named instances are
-// matched by (ResourceType, SubscriptionID, ResourceGroup, Name); dynamically-named
-// fallback instances are included whenever no concrete snapshot instance already exists
-// for that exact (ResourceType, SubscriptionID, ResourceGroup) scope (or when the
-// fallback target came from a short-circuited nested deployment).
+// matched by (ResourceType, SubscriptionID, ResourceGroup, Name), or by
+// (ResourceType, SubscriptionID, Name) when the fallback resource has an omitted or
+// unresolved resource group. Dynamically-named fallback instances are preserved when
+// proven short-circuited or from an unmatched computed-name deployment.
 func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID string) []TargetResource {
 	if len(fallback) == 0 {
 		return primary
 	}
 
 	primaryByInstance := make(map[targetInstanceKey]struct{}, len(primary))
+	primaryByName := make(map[targetNameKey]struct{}, len(primary))
 	primaryByScope := make(map[targetScopeKey]struct{}, len(primary))
 	for _, t := range primary {
 		subKey := effectiveSubKey(t.SubscriptionID, rootSubscriptionID)
 		rgKey := strings.ToLower(t.ResourceGroup)
 		if t.Name != "" && !isARMExpression(t.Name) {
+			nameKey := strings.ToLower(t.Name)
 			primaryByInstance[targetInstanceKey{
 				resourceType:   t.ResourceType,
 				subscriptionID: subKey,
 				resourceGroup:  rgKey,
-				name:           strings.ToLower(t.Name),
+				name:           nameKey,
+			}] = struct{}{}
+			primaryByName[targetNameKey{
+				resourceType:   t.ResourceType,
+				subscriptionID: subKey,
+				name:           nameKey,
 			}] = struct{}{}
 		}
 		primaryByScope[targetScopeKey{
@@ -922,14 +957,24 @@ func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID
 		subKey := effectiveSubKey(fb.SubscriptionID, rootSubscriptionID)
 		rgKey := strings.ToLower(fb.ResourceGroup)
 		if fb.Name != "" && !isARMExpression(fb.Name) {
+			nameKey := strings.ToLower(fb.Name)
 			instKey := targetInstanceKey{
 				resourceType:   fb.ResourceType,
 				subscriptionID: subKey,
 				resourceGroup:  rgKey,
-				name:           strings.ToLower(fb.Name),
+				name:           nameKey,
 			}
 			if _, matched := primaryByInstance[instKey]; matched {
 				continue
+			}
+			if fb.ResourceGroup == "" || fb.ResourceGroupDynamic {
+				if _, matched := primaryByName[targetNameKey{
+					resourceType:   fb.ResourceType,
+					subscriptionID: subKey,
+					name:           nameKey,
+				}]; matched {
+					continue
+				}
 			}
 			added = append(added, fb)
 			continue

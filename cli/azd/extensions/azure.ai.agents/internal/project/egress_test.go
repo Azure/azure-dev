@@ -174,6 +174,39 @@ func TestTokenProtectionRejectsNestedReferencesBeforeExpansion(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionReferencePreflightPathParity(t *testing.T) {
+	for _, form := range []string{"padded", "absolute", "parent", "extensionless", "chained"} {
+		t.Run(form, func(t *testing.T) {
+			parent := t.TempDir()
+			root := filepath.Join(parent, "project")
+			require.NoError(t, os.Mkdir(root, 0o750))
+			path := filepath.Join(root, "agent.yaml")
+			ref := " agent.yaml "
+			switch form {
+			case "absolute":
+				ref = path
+			case "parent":
+				path = filepath.Join(parent, "agent.yaml")
+				ref = "../agent.yaml"
+			case "extensionless", "chained":
+				path = filepath.Join(root, "agent")
+				ref = "agent"
+			}
+			require.NoError(t, os.WriteFile(path, []byte("kind: hosted\nname: test-agent\n"+
+				"egressPolicy:\n  $ref: ./policy.yaml\n  credentialRules: []\n"), 0o600))
+			if form == "chained" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "entry.yaml"),
+					[]byte("$ref: ' agent '\n"), 0o600))
+				ref = "entry.yaml"
+			}
+			svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+				map[string]any{"$ref": ref, "egressPolicy": map[string]any{"credentialRules": []any{}}})}
+			_, err := ValidateAgentServiceDefinition(svc, root)
+			require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+		})
+	}
+}
+
 func TestTokenProtectionRejectsNoncanonicalPolicyKeys(t *testing.T) {
 	for _, kind := range []string{"hosted", "prompt", "voice"} {
 		for _, key := range []string{"EgressPolicy", "egresspolicy", "EGRESS_POLICY"} {

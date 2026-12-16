@@ -909,7 +909,7 @@ func validateRootRefCoreFields(
 
 // Inspect raw root documents before recursive expansion can overwrite rules.
 func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
-	directory := "."
+	directory := filepath.Clean(projectRoot)
 	for range 32 {
 		if err := agent_yaml.ValidateEgressReferenceShape(values["egressPolicy"]); err != nil {
 			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
@@ -919,9 +919,15 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 		if !ok || strings.TrimSpace(ref) == "" {
 			return nil // The existing resolver reports malformed directives.
 		}
-		path, relative, err := resolveAgentDefinitionFilePath(projectRoot, filepath.Join(directory, ref))
-		if err != nil {
-			return nil // Preserve existing resolver error codes and diagnostics.
+		// Match the published ResolveFileRefs path rules, not the stricter
+		// agent-add file picker: trusted includes may be absolute, padded,
+		// outside projectRoot, or have no YAML/JSON filename extension.
+		path := strings.TrimSpace(ref)
+		if strings.Contains(path, "://") {
+			return nil // Preserve existing resolver URL diagnostics.
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(directory, path)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -931,7 +937,7 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 		if err != nil {
 			return nil
 		}
-		directory = filepath.Dir(relative)
+		directory = filepath.Dir(path)
 	}
 	return nil // Existing resolver owns cycle and reference-budget errors.
 }

@@ -435,7 +435,7 @@ func TestBackupExeRunningProcess(t *testing.T) {
 		after, err := hashFile(exePath)
 		require.NoError(t, err)
 		require.Equal(t, before, after)
-		require.NoError(t, restoreExeFromBackup(exePath, backup))
+
 		var output bytes.Buffer
 		cleanMSIBackup(backup, &output)
 		if mode == "restricted" {

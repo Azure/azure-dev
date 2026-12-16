@@ -762,6 +762,54 @@ func TestPrepareContainerSettings_PreservesNestedFileRef(t *testing.T) {
 	require.Equal(t, project.DefaultMemory, cfg.Container.Resources.Memory)
 }
 
+func TestPrepareContainerSettings_EgressReferences(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(strconv.FormatBool(nested), func(t *testing.T) {
+			root := t.TempDir()
+			contents := "credentialRules:\n  - name: storage\n    type: entra\n    identity: agent\n" +
+				"    resource: https://storage.azure.com\n    mode: real\n"
+			var policy any = map[string]any{"$ref": "./policy.yaml"}
+			if nested {
+				contents = "name: storage\ntype: entra\nidentity: agent\nresource: https://storage.azure.com\nmode: real\n"
+				policy = map[string]any{"credentialRules": []any{map[string]any{"$ref": "./policy.yaml"}}}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(root, "policy.yaml"), []byte(contents), 0o600))
+			props, err := structpb.NewStruct(map[string]any{
+				"kind": "hosted", "name": "test-agent", "egressPolicy": policy,
+				"protocols": []any{map[string]any{"protocol": "invocations", "version": "2.0.0"}},
+			})
+			require.NoError(t, err)
+			svc := &azdext.ServiceConfig{Name: "test-agent", Host: AiAgentHost, AdditionalProperties: props}
+			_, err = project.ValidateAgentServiceDefinition(svc, root)
+			require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+			require.ErrorContains(t, prepareContainerSettings(svc, root),
+				"file references inside egressPolicy are not supported")
+			actual, err := os.ReadFile(filepath.Join(root, "policy.yaml"))
+			require.NoError(t, err)
+			require.Equal(t, contents, string(actual))
+		})
+	}
+}
+
+func TestPrepareContainerSettings_InvalidEgressReferences(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(strconv.FormatBool(missing), func(t *testing.T) {
+			root := t.TempDir()
+			if !missing {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "policy.yaml"),
+					[]byte("credentialrules: []\n"), 0o600))
+			}
+			props, err := structpb.NewStruct(map[string]any{
+				"kind": "hosted", "name": "test-agent", "egressPolicy": map[string]any{"$ref": "./policy.yaml"},
+			})
+			require.NoError(t, err)
+			svc := &azdext.ServiceConfig{Name: "test-agent", Host: AiAgentHost, AdditionalProperties: props}
+			require.Error(t, prepareContainerSettings(svc, root))
+			require.NotContains(t, svc.AdditionalProperties.AsMap(), "container")
+		})
+	}
+}
+
 func TestPrepareContainerSettings_ToolboxFileRefOwnership(t *testing.T) {
 	t.Parallel()
 	for _, definition := range []bool{false, true} {

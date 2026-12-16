@@ -229,6 +229,7 @@ func (c *AzureCapabilityClient) PostgresCapabilities(
 		Editions:         make(map[string]*PostgresEditionCapability),
 	}
 
+	itemCount := 0
 	pager := pgClient.NewExecutePager(normLoc, nil)
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
@@ -243,7 +244,18 @@ func (c *AzureCapabilityClient) PostgresCapabilities(
 			c.mu.Unlock()
 			return nil, wrapped
 		}
-		mergePostgresCapabilitiesPage(caps, page.Value)
+		itemCount += mergePostgresCapabilitiesPage(caps, page.Value)
+	}
+
+	if itemCount == 0 {
+		wrapped := fmt.Errorf(
+			"Azure returned no PostgreSQL Flexible Server capability entries for region %s",
+			normLoc,
+		)
+		c.mu.Lock()
+		c.postgresCache[key] = postgresCacheEntry{err: wrapped}
+		c.mu.Unlock()
+		return nil, wrapped
 	}
 
 	c.mu.Lock()
@@ -255,29 +267,31 @@ func (c *AzureCapabilityClient) PostgresCapabilities(
 func mergePostgresCapabilitiesPage(
 	caps *PostgresLocationCapabilities,
 	items []*armpostgresqlflexibleservers.CapabilityProperties,
-) {
+) int {
+	count := 0
 	for _, item := range items {
 		if item == nil {
 			continue
 		}
+		count++
 
 		itemAvailable := isCapabilityStatusAvailable(item.Status)
 		if itemAvailable {
 			caps.LocationAvailable = true
-		}
 
-		if item.ZoneRedundantHaSupported != nil && *item.ZoneRedundantHaSupported {
-			caps.ZoneRedundantHASupported = true
-			caps.SupportedHAModes["zoneredundant"] = "ZoneRedundant"
-		}
-
-		for _, mode := range item.SupportedHAMode {
-			if mode == nil {
-				continue
+			if item.ZoneRedundantHaSupported != nil && *item.ZoneRedundantHaSupported {
+				caps.ZoneRedundantHASupported = true
+				caps.SupportedHAModes["zoneredundant"] = "ZoneRedundant"
 			}
-			display := strings.TrimSpace(*mode)
-			if display != "" {
-				caps.SupportedHAModes[strings.ToLower(display)] = display
+
+			for _, mode := range item.SupportedHAMode {
+				if mode == nil {
+					continue
+				}
+				display := strings.TrimSpace(*mode)
+				if display != "" {
+					caps.SupportedHAModes[strings.ToLower(display)] = display
+				}
 			}
 		}
 
@@ -350,6 +364,7 @@ func mergePostgresCapabilitiesPage(
 			}
 		}
 	}
+	return count
 }
 
 func isCapabilityStatusAvailable(status *string) bool {

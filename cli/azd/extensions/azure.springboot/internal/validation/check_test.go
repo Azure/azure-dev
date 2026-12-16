@@ -247,7 +247,7 @@ func TestValidate_CompatibleConfigsPassCleanly(t *testing.T) {
 			SKU:      json.RawMessage(`{"name":"Standard_B1ms","tier":"Burstable"}`),
 			Properties: json.RawMessage(`{
 				"version": "16",
-				"highAvailability": {"mode": "SameZone"}
+				"highAvailability": {"mode": "Disabled"}
 			}`),
 		},
 	})
@@ -554,6 +554,7 @@ func TestValidate_IncompleteLookupsTimeoutMissingSubAndDynamicExpressionsReturnW
 	})
 
 	t.Run("missing subscription returns warning", func(t *testing.T) {
+		t.Setenv(springmodel.AzureSubscriptionIDEnv, "")
 		fakeCaps := &fakeCapabilityClient{providerLocations: standardProviderLocations()}
 		checker := newTestChecker(
 			newSpringProject(),
@@ -751,4 +752,68 @@ func TestValidate_ProcessEnvSubscriptionFallbackAndDotEnvPrecedence(t *testing.T
 		require.Empty(t, resp.GetResults())
 		require.Equal(t, []string{"sub-from-dotenv"}, fakeCaps.seenSubscriptions)
 	})
+}
+
+func TestValidate_BurstableHARejectedAndCrossSubSnapshotIDHonored(t *testing.T) {
+	fakeCaps := &fakeCapabilityClient{
+		providerLocations: standardProviderLocations(),
+		postgresCaps: map[string]*PostgresLocationCapabilities{
+			"westus2": makePGCaps(
+				"westus2",
+				true,
+				[]string{"SameZone", "ZoneRedundant"},
+				map[string]*PostgresEditionCapability{
+					"burstable": {
+						Name:      "Burstable",
+						Available: true,
+						Versions: map[string]*PostgresVersionCapability{
+							"16": {
+								Name:      "16",
+								Available: true,
+								SKUs: map[string]*PostgresSKUCapability{
+									"standard_b1ms": {Name: "Standard_B1ms", Available: true},
+								},
+							},
+						},
+					},
+				},
+			),
+		},
+	}
+
+	serverID := "/subscriptions/sub-target-2/resourceGroups/rg-b/" +
+		"providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-burstable-ha"
+	rawPredicted := []byte(`[
+		{
+			"id": "` + serverID + `",
+			"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+			"name": "pg-burstable-ha",
+			"location": "westus2",
+			"sku": {"name": "Standard_B1ms", "tier": "Burstable"},
+			"properties": {"version": "16", "highAvailability": {"mode": "SameZone"}}
+		}
+	]`)
+	valCtx := &azdext.ValidationContext{
+		ContextID: "ctx-burstable-ha",
+		CheckType: azdext.ValidationCheckTypeArmProvision,
+		Data: map[string][]byte{
+			azdext.ValidationContextPredictedResources: rawPredicted,
+			azdext.ValidationContextEnvLocation:        []byte("westus2"),
+		},
+	}
+
+	checker := newTestChecker(
+		newSpringProject(),
+		&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-root-1"}},
+		fakeCaps,
+	)
+
+	resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+	require.NoError(t, err)
+	require.Len(t, resp.GetResults(), 1)
+	res := resp.GetResults()[0]
+	require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_ERROR, res.GetSeverity())
+	require.Equal(t, DiagnosticPostgresHAUnsupported, res.GetDiagnosticId())
+	require.Contains(t, res.GetMessage(), "Burstable")
+	require.Equal(t, []string{"sub-target-2", "sub-target-2"}, fakeCaps.seenSubscriptions)
 }

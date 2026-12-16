@@ -95,27 +95,36 @@ func (c *ResourceCompatibilityChecker) Validate(
 		}, nil
 	}
 
-	predicted, err := valCtx.ParsePredictedResources()
-	if err != nil {
-		return &azdext.ValidationCheckResponse{
-			Results: []*azdext.ValidationCheckResult{
-				warningResult(
-					DiagnosticPredictedResourcesUnreadable,
-					fmt.Sprintf(
-						"Could not parse predicted ARM resources to verify SKU and location compatibility: %v",
-						exterrors.NonDisclosureError(err),
+	envLocation, _ := valCtx.EnvLocation()
+	var targets []TargetResource
+	if rawPredicted, ok := valCtx.PredictedResources(); ok {
+		parsedTargets, err := extractTargetResourcesFromRawPredicted(rawPredicted, envLocation)
+		if err != nil {
+			return &azdext.ValidationCheckResponse{
+				Results: []*azdext.ValidationCheckResult{
+					warningResult(
+						DiagnosticPredictedResourcesUnreadable,
+						fmt.Sprintf(
+							"Could not parse predicted ARM resources to verify SKU and location compatibility: %v",
+							exterrors.NonDisclosureError(err),
+						),
+						"Verify your Bicep templates compile cleanly before provisioning.",
 					),
-					"Verify your Bicep templates compile cleanly before provisioning.",
-				),
-			},
-		}, nil
+				},
+			}, nil
+		}
+		targets = parsedTargets
 	}
 
-	envLocation, _ := valCtx.EnvLocation()
-	targets := ExtractTargetResources(predicted, envLocation)
 	if armTemplate, ok := valCtx.ARMTemplate(); ok && len(armTemplate) > 0 {
 		armParams, _ := valCtx.ARMParameters()
-		fallback := extractResourcesFromARMTemplate(armTemplate, armParams, envLocation)
+		rawSnapshot, _ := valCtx.ResourcesSnapshot()
+		fallback := extractResourcesFromARMTemplateForSnapshot(
+			armTemplate,
+			armParams,
+			envLocation,
+			rawSnapshot,
+		)
 		targets = mergeFallbackTargets(targets, fallback)
 	}
 	if len(targets) == 0 {
@@ -471,7 +480,20 @@ func (c *ResourceCompatibilityChecker) validatePostgresCapabilities(
 	// Validate High Availability mode if explicitly set and not Disabled.
 	if target.PostgresHAMode != "" && !target.PostgresHAModeDynamic &&
 		!strings.EqualFold(target.PostgresHAMode, "Disabled") {
-		if !isHAModeSupported(caps, target.PostgresHAMode) {
+		if strings.EqualFold(target.SKUTier, "Burstable") ||
+			(matchedEdition != nil && strings.EqualFold(matchedEdition.Name, "Burstable")) {
+			results = append(results, errorResult(
+				DiagnosticPostgresHAUnsupported,
+				fmt.Sprintf(
+					"PostgreSQL Flexible Server %q requests highAvailability.mode %q on the Burstable tier, "+
+						"which does not support High Availability in Azure.",
+					displayResourceName(target.Name),
+					target.PostgresHAMode,
+				),
+				"Set highAvailability.mode to Disabled for the Burstable tier, "+
+					"or switch to a GeneralPurpose or MemoryOptimized tier.",
+			))
+		} else if !isHAModeSupported(caps, target.PostgresHAMode) {
 			supported := supportedHAModeNames(caps)
 			suggestion := fmt.Sprintf(
 				"Set highAvailability.mode to Disabled in %s, or choose a region that supports %s.",

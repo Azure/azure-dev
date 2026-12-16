@@ -15,9 +15,10 @@ import (
 )
 
 type armTemplateDoc struct {
-	Parameters map[string]armParamDef `json:"parameters"`
-	Variables  map[string]any         `json:"variables"`
-	Resources  armResourceList        `json:"resources"`
+	LanguageVersion string                 `json:"languageVersion"`
+	Parameters      map[string]armParamDef `json:"parameters"`
+	Variables       map[string]any         `json:"variables"`
+	Resources       armResourceList        `json:"resources"`
 }
 
 // armResourceList decodes both ARM languageVersion 1.0 (JSON array) and
@@ -67,6 +68,7 @@ type armTemplateResource struct {
 	Location       string          `json:"location"`
 	Scope          string          `json:"scope"`
 	SubscriptionID string          `json:"subscriptionId"`
+	ResourceGroup  string          `json:"resourceGroup"`
 	Existing       bool            `json:"existing"`
 	Condition      json.RawMessage `json:"condition"`
 	Copy           *armCopyBlock   `json:"copy"`
@@ -74,13 +76,19 @@ type armTemplateResource struct {
 	Properties     json.RawMessage `json:"properties"`
 }
 
+type armExpressionEvalOptions struct {
+	Scope string `json:"scope"`
+}
+
 type armNestedDeploymentProps struct {
-	Parameters map[string]armParamValue `json:"parameters"`
-	Template   *armTemplateDoc          `json:"template"`
+	ExpressionEvaluationOptions *armExpressionEvalOptions `json:"expressionEvaluationOptions"`
+	Parameters                  map[string]armParamValue  `json:"parameters"`
+	Template                    *armTemplateDoc           `json:"template"`
 }
 
 type armParamValue struct {
-	Value any `json:"value"`
+	Value     any             `json:"value"`
+	Reference json.RawMessage `json:"reference"`
 }
 
 type armScopeValue struct {
@@ -89,21 +97,82 @@ type armScopeValue struct {
 }
 
 type armExtractedResource struct {
-	predicted           azdext.PredictedResource
-	subscriptionID      string
-	subscriptionDynamic bool
-	eligibilityDynamic  bool
+	predicted            azdext.PredictedResource
+	subscriptionID       string
+	subscriptionDynamic  bool
+	resourceGroup        string
+	resourceGroupDynamic bool
+	eligibilityDynamic   bool
+	fromShortCircuited   bool
+}
+
+type snapshotDiagnosticDoc struct {
+	PredictedResources []json.RawMessage `json:"predictedResources"`
+	Diagnostics        []struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"diagnostics"`
+}
+
+func parseShortCircuitedDeployments(rawSnapshot []byte) (hasSnapshot bool, shortCircuited map[string]struct{}) {
+	trimmed := bytes.TrimSpace(rawSnapshot)
+	if len(trimmed) == 0 {
+		return false, nil
+	}
+	var doc snapshotDiagnosticDoc
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return false, nil
+	}
+	if len(doc.PredictedResources) == 0 && len(doc.Diagnostics) == 0 {
+		return false, nil
+	}
+	shortCircuited = make(map[string]struct{})
+	const marker = "/providers/microsoft.resources/deployments/"
+	for _, diag := range doc.Diagnostics {
+		if !strings.EqualFold(strings.TrimSpace(diag.Code), "NestedDeploymentShortCircuited") {
+			continue
+		}
+		lower := strings.ToLower(diag.Message)
+		idx := strings.Index(lower, marker)
+		if idx < 0 {
+			continue
+		}
+		rest := diag.Message[idx+len(marker):]
+		end := strings.IndexAny(rest, "'\" ,;)")
+		if end >= 0 {
+			rest = rest[:end]
+		}
+		name := strings.ToLower(strings.TrimSpace(rest))
+		if name != "" {
+			shortCircuited[name] = struct{}{}
+		}
+	}
+	return true, shortCircuited
 }
 
 // extractResourcesFromARMTemplate extracts target resources from a compiled ARM template
 // (including nested Microsoft.Resources/deployments) using resolved ARM parameters.
-// It is used as a fallback when Bicep snapshot short-circuits a nested deployment.
 func extractResourcesFromARMTemplate(
 	armTemplateJSON []byte,
 	armParamsJSON []byte,
 	envLocation string,
 ) []TargetResource {
+	return extractResourcesFromARMTemplateForSnapshot(armTemplateJSON, armParamsJSON, envLocation, nil)
+}
+
+func extractResourcesFromARMTemplateForSnapshot(
+	armTemplateJSON []byte,
+	armParamsJSON []byte,
+	envLocation string,
+	rawSnapshot []byte,
+) []TargetResource {
 	if len(bytes.TrimSpace(armTemplateJSON)) == 0 {
+		return nil
+	}
+
+	hasSnapshot, shortCircuited := parseShortCircuitedDeployments(rawSnapshot)
+	if hasSnapshot && len(shortCircuited) == 0 {
+		// Bicep snapshot expanded the full template without short-circuiting any nested deployment.
 		return nil
 	}
 
@@ -114,7 +183,17 @@ func extractResourcesFromARMTemplate(
 
 	resolvedParams := parseARMParameters(armParamsJSON)
 	var extracted []armExtractedResource
-	collectARMResources(&doc, resolvedParams, "", false, false, &extracted, 0)
+	collectARMResources(
+		&doc,
+		resolvedParams,
+		nil,
+		armTraversalContext{
+			filterShortCircuited: hasSnapshot,
+			shortCircuitedNames:  shortCircuited,
+		},
+		&extracted,
+		0,
+	)
 	if len(extracted) == 0 {
 		return nil
 	}
@@ -129,9 +208,15 @@ func extractResourcesFromARMTemplate(
 			} else if target.SubscriptionID == "" && item.subscriptionID != "" {
 				target.SubscriptionID = item.subscriptionID
 			}
+			if item.resourceGroupDynamic {
+				target.ResourceGroupDynamic = true
+			} else if target.ResourceGroup == "" && item.resourceGroup != "" {
+				target.ResourceGroup = item.resourceGroup
+			}
 			if item.eligibilityDynamic {
 				target.EligibilityDynamic = true
 			}
+			target.fromShortCircuited = item.fromShortCircuited
 			if _, exists := seen[target]; exists {
 				continue
 			}
@@ -142,6 +227,16 @@ func extractResourcesFromARMTemplate(
 
 	sortTargets(targets)
 	return targets
+}
+
+func isResolvedParamValue(v armParamValue) bool {
+	if v.Value == nil {
+		return false
+	}
+	if len(bytes.TrimSpace(v.Reference)) > 0 && !bytes.Equal(bytes.TrimSpace(v.Reference), []byte("null")) {
+		return false
+	}
+	return !containsUnresolvedExpr(v.Value)
 }
 
 func parseARMParameters(raw []byte) map[string]armScopeValue {
@@ -156,7 +251,7 @@ func parseARMParameters(raw []byte) map[string]armScopeValue {
 	if json.Unmarshal(trimmed, &wrapper) == nil && len(wrapper.Parameters) > 0 {
 		out := make(map[string]armScopeValue, len(wrapper.Parameters))
 		for k, v := range wrapper.Parameters {
-			out[strings.ToLower(k)] = armScopeValue{val: v.Value, resolved: !containsUnresolvedExpr(v.Value)}
+			out[strings.ToLower(k)] = armScopeValue{val: v.Value, resolved: isResolvedParamValue(v)}
 		}
 		return out
 	}
@@ -165,7 +260,7 @@ func parseARMParameters(raw []byte) map[string]armScopeValue {
 	if json.Unmarshal(trimmed, &flat) == nil && len(flat) > 0 {
 		out := make(map[string]armScopeValue, len(flat))
 		for k, v := range flat {
-			out[strings.ToLower(k)] = armScopeValue{val: v.Value, resolved: !containsUnresolvedExpr(v.Value)}
+			out[strings.ToLower(k)] = armScopeValue{val: v.Value, resolved: isResolvedParamValue(v)}
 		}
 		return out
 	}
@@ -199,12 +294,42 @@ const (
 	eligibilityUnresolved
 )
 
+type armTraversalContext struct {
+	subscriptionID       string
+	subscriptionDynamic  bool
+	resourceGroup        string
+	resourceGroupDynamic bool
+	eligibilityDynamic   bool
+	filterShortCircuited bool
+	shortCircuitedNames  map[string]struct{}
+	insideShortCircuited bool
+}
+
+func usesOuterEvaluationScope(nested *armNestedDeploymentProps) bool {
+	if nested == nil {
+		return false
+	}
+	if nested.ExpressionEvaluationOptions != nil {
+		scope := strings.TrimSpace(nested.ExpressionEvaluationOptions.Scope)
+		if strings.EqualFold(scope, "outer") {
+			return true
+		}
+		if strings.EqualFold(scope, "inner") {
+			return false
+		}
+	}
+	if nested.Template != nil && strings.TrimSpace(nested.Template.LanguageVersion) == "2.0" {
+		return false
+	}
+	// ARM languageVersion 1.0 nested deployments default to outer scope when no child parameters are declared/passed.
+	return len(nested.Parameters) == 0 && (nested.Template == nil || len(nested.Template.Parameters) == 0)
+}
+
 func collectARMResources(
 	doc *armTemplateDoc,
 	providedParams map[string]armScopeValue,
-	parentSubID string,
-	parentSubDynamic bool,
-	parentEligibilityDynamic bool,
+	outerEval *armEvalScope,
+	traverseCtx armTraversalContext,
 	out *[]armExtractedResource,
 	depth int,
 ) {
@@ -212,25 +337,28 @@ func collectARMResources(
 		return
 	}
 
-	scopeParams := make(map[string]armScopeValue, len(doc.Parameters)+len(providedParams))
-	for k, def := range doc.Parameters {
-		if def.DefaultValue != nil {
-			scopeParams[strings.ToLower(k)] = armScopeValue{
-				val:      def.DefaultValue,
-				resolved: !containsUnresolvedExpr(def.DefaultValue),
+	eval := outerEval
+	if eval == nil {
+		scopeParams := make(map[string]armScopeValue, len(doc.Parameters)+len(providedParams))
+		for k, def := range doc.Parameters {
+			if def.DefaultValue != nil {
+				scopeParams[strings.ToLower(k)] = armScopeValue{
+					val:      def.DefaultValue,
+					resolved: !containsUnresolvedExpr(def.DefaultValue),
+				}
 			}
 		}
-	}
-	for k, v := range providedParams {
-		scopeParams[strings.ToLower(k)] = v
-	}
+		for k, v := range providedParams {
+			scopeParams[strings.ToLower(k)] = v
+		}
 
-	scopeVars := make(map[string]any, len(doc.Variables))
-	for k, v := range doc.Variables {
-		scopeVars[strings.ToLower(k)] = v
-	}
+		scopeVars := make(map[string]any, len(doc.Variables))
+		for k, v := range doc.Variables {
+			scopeVars[strings.ToLower(k)] = v
+		}
 
-	eval := &armEvalScope{params: scopeParams, vars: scopeVars}
+		eval = &armEvalScope{params: scopeParams, vars: scopeVars}
+	}
 
 	for _, res := range doc.Resources {
 		if res.Existing {
@@ -241,37 +369,59 @@ func collectARMResources(
 		if eligibility == eligibilityInactive {
 			continue
 		}
-		resEligibilityDynamic := parentEligibilityDynamic || eligibility == eligibilityUnresolved
 
-		resSubID := parentSubID
-		resSubDynamic := parentSubDynamic
+		childCtx := traverseCtx
+		childCtx.eligibilityDynamic = traverseCtx.eligibilityDynamic || eligibility == eligibilityUnresolved
+
 		if strings.TrimSpace(res.SubscriptionID) != "" {
 			if val, ok := eval.evalString(res.SubscriptionID); ok && strings.TrimSpace(val) != "" {
-				resSubID = strings.TrimSpace(val)
-				resSubDynamic = false
+				childCtx.subscriptionID = strings.TrimSpace(val)
+				childCtx.subscriptionDynamic = false
 			} else {
-				resSubDynamic = true
+				childCtx.subscriptionDynamic = true
+			}
+		}
+
+		if strings.TrimSpace(res.ResourceGroup) != "" {
+			if val, ok := eval.evalString(res.ResourceGroup); ok && strings.TrimSpace(val) != "" {
+				childCtx.resourceGroup = strings.TrimSpace(val)
+				childCtx.resourceGroupDynamic = false
+			} else {
+				childCtx.resourceGroupDynamic = true
 			}
 		}
 
 		if strings.EqualFold(strings.TrimSpace(res.Type), "Microsoft.Resources/deployments") {
 			var nested armNestedDeploymentProps
 			if json.Unmarshal(res.Properties, &nested) == nil && nested.Template != nil {
-				childParams := make(map[string]armScopeValue, len(nested.Parameters))
-				for k, pv := range nested.Parameters {
-					val, resolved := eval.evalValue(pv.Value, 0)
-					childParams[strings.ToLower(k)] = armScopeValue{val: val, resolved: resolved}
+				if childCtx.filterShortCircuited && !childCtx.insideShortCircuited {
+					depName, ok := eval.evalString(res.Name)
+					if ok {
+						if _, matched := childCtx.shortCircuitedNames[strings.ToLower(strings.TrimSpace(depName))]; matched {
+							childCtx.insideShortCircuited = true
+						}
+					}
 				}
-				collectARMResources(
-					nested.Template,
-					childParams,
-					resSubID,
-					resSubDynamic,
-					resEligibilityDynamic,
-					out,
-					depth+1,
-				)
+				if usesOuterEvaluationScope(&nested) {
+					collectARMResources(nested.Template, nil, eval, childCtx, out, depth+1)
+				} else {
+					childParams := make(map[string]armScopeValue, len(nested.Parameters))
+					for k, pv := range nested.Parameters {
+						val, resolved := eval.evalValue(pv.Value, 0)
+						if pv.Value == nil ||
+							(len(bytes.TrimSpace(pv.Reference)) > 0 &&
+								!bytes.Equal(bytes.TrimSpace(pv.Reference), []byte("null"))) {
+							resolved = false
+						}
+						childParams[strings.ToLower(k)] = armScopeValue{val: val, resolved: resolved}
+					}
+					collectARMResources(nested.Template, childParams, nil, childCtx, out, depth+1)
+				}
 			}
+			continue
+		}
+
+		if childCtx.filterShortCircuited && !childCtx.insideShortCircuited {
 			continue
 		}
 
@@ -293,10 +443,13 @@ func collectARMResources(
 			Properties: eval.evalRawJSON(res.Properties),
 		}
 		*out = append(*out, armExtractedResource{
-			predicted:           resolved,
-			subscriptionID:      resSubID,
-			subscriptionDynamic: resSubDynamic,
-			eligibilityDynamic:  resEligibilityDynamic,
+			predicted:            resolved,
+			subscriptionID:       childCtx.subscriptionID,
+			subscriptionDynamic:  childCtx.subscriptionDynamic,
+			resourceGroup:        childCtx.resourceGroup,
+			resourceGroupDynamic: childCtx.resourceGroupDynamic,
+			eligibilityDynamic:   childCtx.eligibilityDynamic,
+			fromShortCircuited:   childCtx.insideShortCircuited,
 		})
 	}
 }
@@ -678,78 +831,76 @@ func splitARMArgs(raw string) ([]string, bool) {
 type targetInstanceKey struct {
 	resourceType   string
 	subscriptionID string
+	resourceGroup  string
 	name           string
 }
 
-type targetBucketKey struct {
+type targetScopeKey struct {
 	resourceType   string
 	subscriptionID string
-	location       string
+	resourceGroup  string
 }
 
 // mergeFallbackTargets adds ARM-template fallback targets for resource instances not
 // already present in Bicep snapshot's predicted resources. Concrete-named instances are
-// matched by (ResourceType, SubscriptionID, Name); dynamic-named fallback instances are
-// matched against remaining unmatched snapshot instances in the same (ResourceType,
-// SubscriptionID, Location) bucket so mixed partial snapshots neither drop missing
-// instances nor duplicate already-predicted ones.
+// matched by (ResourceType, SubscriptionID, ResourceGroup, Name); dynamically-named
+// fallback instances are included whenever no concrete snapshot instance already exists
+// for that exact (ResourceType, SubscriptionID, ResourceGroup) scope (or when the
+// fallback target came from a short-circuited nested deployment).
 func mergeFallbackTargets(primary, fallback []TargetResource) []TargetResource {
 	if len(fallback) == 0 {
 		return primary
 	}
 
-	primaryByName := make(map[targetInstanceKey]int, len(primary))
-	primaryBucketRemaining := make(map[targetBucketKey]int, len(primary))
-	for i, t := range primary {
+	primaryByInstance := make(map[targetInstanceKey]struct{}, len(primary))
+	primaryByScope := make(map[targetScopeKey]struct{}, len(primary))
+	for _, t := range primary {
 		subKey := strings.ToLower(t.SubscriptionID)
+		rgKey := strings.ToLower(t.ResourceGroup)
 		if t.Name != "" && !isARMExpression(t.Name) {
-			primaryByName[targetInstanceKey{
+			primaryByInstance[targetInstanceKey{
 				resourceType:   t.ResourceType,
 				subscriptionID: subKey,
+				resourceGroup:  rgKey,
 				name:           strings.ToLower(t.Name),
-			}] = i
+			}] = struct{}{}
 		}
-		primaryBucketRemaining[targetBucketKey{
+		primaryByScope[targetScopeKey{
 			resourceType:   t.ResourceType,
 			subscriptionID: subKey,
-			location:       NormalizeLocation(t.Location),
-		}]++
+			resourceGroup:  rgKey,
+		}] = struct{}{}
 	}
 
 	var added []TargetResource
-	var dynamicFallback []TargetResource
-
 	for _, fb := range fallback {
 		subKey := strings.ToLower(fb.SubscriptionID)
+		rgKey := strings.ToLower(fb.ResourceGroup)
 		if fb.Name != "" && !isARMExpression(fb.Name) {
 			instKey := targetInstanceKey{
 				resourceType:   fb.ResourceType,
 				subscriptionID: subKey,
+				resourceGroup:  rgKey,
 				name:           strings.ToLower(fb.Name),
 			}
-			if idx, matched := primaryByName[instKey]; matched {
-				p := primary[idx]
-				primaryBucketRemaining[targetBucketKey{
-					resourceType:   p.ResourceType,
-					subscriptionID: strings.ToLower(p.SubscriptionID),
-					location:       NormalizeLocation(p.Location),
-				}]--
+			if _, matched := primaryByInstance[instKey]; matched {
 				continue
 			}
 			added = append(added, fb)
 			continue
 		}
-		dynamicFallback = append(dynamicFallback, fb)
-	}
 
-	for _, fb := range dynamicFallback {
-		bucket := targetBucketKey{
-			resourceType:   fb.ResourceType,
-			subscriptionID: strings.ToLower(fb.SubscriptionID),
-			location:       NormalizeLocation(fb.Location),
+		if fb.fromShortCircuited {
+			added = append(added, fb)
+			continue
 		}
-		if primaryBucketRemaining[bucket] > 0 {
-			primaryBucketRemaining[bucket]--
+
+		scopeKey := targetScopeKey{
+			resourceType:   fb.ResourceType,
+			subscriptionID: subKey,
+			resourceGroup:  rgKey,
+		}
+		if _, existsInScope := primaryByScope[scopeKey]; existsInScope {
 			continue
 		}
 		added = append(added, fb)

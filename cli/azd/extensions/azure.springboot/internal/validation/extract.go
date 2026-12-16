@@ -14,9 +14,53 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
+// snapshotPredictedResource mirrors azdext.PredictedResource while preserving the resolved ARM
+// resource ID ("id") emitted by Bicep snapshot so subscription and resource group scope are retained.
+type snapshotPredictedResource struct {
+	ID         string          `json:"id,omitempty"`
+	Type       string          `json:"type"`
+	APIVersion string          `json:"apiVersion"`
+	Name       string          `json:"name"`
+	Location   string          `json:"location,omitempty"`
+	Scope      string          `json:"scope,omitempty"`
+	SKU        json.RawMessage `json:"sku,omitempty"`
+	Properties json.RawMessage `json:"properties,omitempty"`
+}
+
+func extractTargetResourcesFromRawPredicted(raw []byte, envLocation string) ([]TargetResource, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, nil
+	}
+	var resources []snapshotPredictedResource
+	if err := json.Unmarshal(trimmed, &resources); err != nil {
+		return nil, err
+	}
+	return extractSnapshotTargets(resources, envLocation), nil
+}
+
 // ExtractTargetResources filters, normalizes, deduplicates, and deterministically sorts
 // predicted ARM resources relevant to Spring Boot provisioning.
 func ExtractTargetResources(resources []azdext.PredictedResource, envLocation string) []TargetResource {
+	if len(resources) == 0 {
+		return nil
+	}
+	converted := make([]snapshotPredictedResource, 0, len(resources))
+	for _, res := range resources {
+		converted = append(converted, snapshotPredictedResource{
+			Type:       res.Type,
+			APIVersion: res.APIVersion,
+			Name:       res.Name,
+			Location:   res.Location,
+			Scope:      res.Scope,
+			SKU:        res.SKU,
+			Properties: res.Properties,
+		})
+	}
+	return extractSnapshotTargets(converted, envLocation)
+}
+
+func extractSnapshotTargets(resources []snapshotPredictedResource, envLocation string) []TargetResource {
 	if len(resources) == 0 {
 		return nil
 	}
@@ -35,7 +79,7 @@ func ExtractTargetResources(resources []azdext.PredictedResource, envLocation st
 			Name:         strings.TrimSpace(res.Name),
 		}
 
-		resolveSubscriptionScope(&target, res.Scope)
+		resolveResourceScope(&target, res.ID, res.Scope)
 		resolveLocation(&target, res.Location, envLocation)
 		parseSKU(&target, res.SKU)
 		if canonicalType == ResourceTypePostgresFlexibleServer {
@@ -53,27 +97,67 @@ func ExtractTargetResources(resources []azdext.PredictedResource, envLocation st
 	return targets
 }
 
-func resolveSubscriptionScope(target *TargetResource, rawScope string) {
+func resolveResourceScope(target *TargetResource, rawID, rawScope string) {
+	if id := strings.TrimSpace(rawID); id != "" {
+		if subID, ok := extractSubscriptionIDFromScope(id); ok {
+			if isARMExpression(subID) {
+				target.SubscriptionDynamic = true
+			} else {
+				target.SubscriptionID = subID
+			}
+		}
+		if rg, ok := extractResourceGroupFromScope(id); ok {
+			if isARMExpression(rg) {
+				target.ResourceGroupDynamic = true
+			} else {
+				target.ResourceGroup = rg
+			}
+		}
+	}
+
 	scope := strings.TrimSpace(rawScope)
 	if scope == "" {
 		return
 	}
 	if isARMExpression(scope) {
-		target.SubscriptionDynamic = true
+		if target.SubscriptionID == "" {
+			target.SubscriptionDynamic = true
+		}
+		if target.ResourceGroup == "" {
+			target.ResourceGroupDynamic = true
+		}
 		return
 	}
-	if subID, ok := extractSubscriptionIDFromScope(scope); ok {
-		if isARMExpression(subID) {
-			target.SubscriptionDynamic = true
-			return
+	if target.SubscriptionID == "" {
+		if subID, ok := extractSubscriptionIDFromScope(scope); ok {
+			if isARMExpression(subID) {
+				target.SubscriptionDynamic = true
+			} else {
+				target.SubscriptionID = subID
+			}
 		}
-		target.SubscriptionID = subID
+	}
+	if target.ResourceGroup == "" {
+		if rg, ok := extractResourceGroupFromScope(scope); ok {
+			if isARMExpression(rg) {
+				target.ResourceGroupDynamic = true
+			} else {
+				target.ResourceGroup = rg
+			}
+		}
 	}
 }
 
 func extractSubscriptionIDFromScope(scope string) (string, bool) {
+	return extractScopeSegment(scope, "/subscriptions/")
+}
+
+func extractResourceGroupFromScope(scope string) (string, bool) {
+	return extractScopeSegment(scope, "/resourcegroups/")
+}
+
+func extractScopeSegment(scope, prefix string) (string, bool) {
 	lower := strings.ToLower(scope)
-	const prefix = "/subscriptions/"
 	idx := strings.Index(lower, prefix)
 	if idx < 0 {
 		return "", false
@@ -95,6 +179,9 @@ func sortTargets(targets []TargetResource) {
 			return c
 		}
 		if c := cmp.Compare(strings.ToLower(a.SubscriptionID), strings.ToLower(b.SubscriptionID)); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(strings.ToLower(a.ResourceGroup), strings.ToLower(b.ResourceGroup)); c != 0 {
 			return c
 		}
 		if c := cmp.Compare(NormalizeLocation(a.Location), NormalizeLocation(b.Location)); c != 0 {

@@ -357,3 +357,157 @@ func TestMergeFallbackTargets_MixedSnapshotPreservesMissingInstances(t *testing.
 	require.Equal(t, "pg-b", merged[0].Name)
 	require.Equal(t, "pg-a", merged[1].Name)
 }
+
+func TestExtractResourcesFromARMTemplate_KeyVaultNullParamsAndOuterScope(t *testing.T) {
+	armTemplate := []byte(`{
+		"parameters": {
+			"location": {"type": "string"},
+			"kvSecretSize": {"type": "string"},
+			"outerSku": {"type": "string"}
+		},
+		"variables": {
+			"kvBranch": "[if(equals(parameters('kvSecretSize'), 'small'), 'Standard_B1ms', 'Standard_B99ms')]"
+		},
+		"resources": [
+			{
+				"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+				"name": "pg-kv",
+				"location": "[parameters('location')]",
+				"sku": {"name": "[variables('kvBranch')]", "tier": "Burstable"}
+			},
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "outer-mod",
+				"resourceGroup": "rg-outer",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "outer"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-outer",
+								"location": "[parameters('location')]",
+								"sku": {"name": "[parameters('outerSku')]", "tier": "Burstable"}
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+
+	// Production-shaped flat ARM parameters with ordinary values, Key Vault null value, and unresolved expression.
+	flatParams := []byte(`{
+		"location": {"value": "westus2"},
+		"kvSecretSize": {
+			"reference": {"keyVault": {"id": "/subscriptions/sub/vaults/kv"}, "secretName": "size"},
+			"value": null
+		},
+		"outerSku": {"value": "Standard_B2s"}
+	}`)
+
+	targets := extractResourcesFromARMTemplate(armTemplate, flatParams, "westus2")
+	byName := make(map[string]TargetResource, len(targets))
+	for _, tgt := range targets {
+		byName[tgt.Name] = tgt
+	}
+
+	require.True(t, byName["pg-kv"].SKUNameDynamic)
+	require.Equal(t, "Standard_B2s", byName["pg-outer"].SKUName)
+	require.Equal(t, "rg-outer", byName["pg-outer"].ResourceGroup)
+}
+
+func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedProvenance(t *testing.T) {
+	primary := []TargetResource{
+		{
+			ResourceType:   ResourceTypeManagedEnvironment,
+			Name:           "cae-main",
+			SubscriptionID: "sub-1",
+			ResourceGroup:  "rg-a",
+			Location:       "westus2",
+		},
+	}
+	fallback := []TargetResource{
+		{
+			ResourceType:   ResourceTypeManagedEnvironment,
+			Name:           "cae-main",
+			SubscriptionID: "sub-1",
+			ResourceGroup:  "rg-a",
+			Location:       "westus2",
+		},
+		{
+			ResourceType:   ResourceTypeManagedEnvironment,
+			Name:           "cae-main",
+			SubscriptionID: "sub-1",
+			ResourceGroup:  "rg-b",
+			Location:       "unsupported-region",
+		},
+	}
+
+	merged := mergeFallbackTargets(primary, fallback)
+	require.Len(t, merged, 2)
+	require.Equal(t, "rg-a", merged[0].ResourceGroup)
+	require.Equal(t, "rg-b", merged[1].ResourceGroup)
+
+	// Verify NestedDeploymentShortCircuited provenance extracts ONLY the short-circuited deployment.
+	armTemplate := []byte(`{
+		"resources": [
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "expanded-mod",
+				"resourceGroup": "rg-a",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "[format('pg-expanded-{0}', uniqueString(resourceGroup().id))]",
+								"location": "westus2",
+								"sku": {"name": "Standard_B1ms", "tier": "Burstable"}
+							}
+						]
+					}
+				}
+			},
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "database",
+				"resourceGroup": "rg-a",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "[format('pg-short-{0}', uniqueString(resourceGroup().id))]",
+								"location": "westus2",
+								"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+	expandedID := "/subscriptions/sub-1/resourceGroups/rg-a/" +
+		"providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-expanded-abc"
+	shortMsg := "The nested deployment '/subscriptions/sub-1/resourceGroups/rg-a/" +
+		"providers/Microsoft.Resources/deployments/database' could not be expanded"
+	rawSnapshot := []byte(`{
+		"predictedResources": [
+			{"id": "` + expandedID + `"}
+		],
+		"diagnostics": [
+			{
+				"code": "NestedDeploymentShortCircuited",
+				"message": "` + shortMsg + `"
+			}
+		]
+	}`)
+
+	fb := extractResourcesFromARMTemplateForSnapshot(armTemplate, nil, "westus2", rawSnapshot)
+	require.Len(t, fb, 1)
+	require.Equal(t, "Standard_B99ms", fb[0].SKUName)
+	require.True(t, fb[0].fromShortCircuited)
+}

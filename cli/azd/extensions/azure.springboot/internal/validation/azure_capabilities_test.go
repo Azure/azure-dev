@@ -240,3 +240,58 @@ func TestAzureCapabilityClient_EmptyProviderLocationsReturnsError(t *testing.T) 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "did not return any supported locations")
 }
+
+func TestAzureCapabilityClient_EmptyPostgresCapabilitiesAndDisabledHAExclusion(t *testing.T) {
+	t.Run("empty capabilities response returns incomplete lookup error", func(t *testing.T) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"value": []}`))
+		}))
+		defer server.Close()
+
+		client := newAzureCapabilityClientWithOptions(
+			func(context.Context, string) (azcore.TokenCredential, error) {
+				return staticTokenCredential{}, nil
+			},
+			newTestARMOptions(server),
+		)
+
+		_, err := client.PostgresCapabilities(context.Background(), "sub-1", "westus2")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "no PostgreSQL Flexible Server capability entries")
+	})
+
+	t.Run("disabled capability entry does not advertise HA modes", func(t *testing.T) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"value": [
+					{
+						"status": "Available",
+						"zoneRedundantHaSupported": false,
+						"supportedHAMode": ["SameZone"]
+					},
+					{
+						"status": "Disabled",
+						"zoneRedundantHaSupported": true,
+						"supportedHAMode": ["ZoneRedundant"]
+					}
+				]
+			}`))
+		}))
+		defer server.Close()
+
+		client := newAzureCapabilityClientWithOptions(
+			func(context.Context, string) (azcore.TokenCredential, error) {
+				return staticTokenCredential{}, nil
+			},
+			newTestARMOptions(server),
+		)
+
+		caps, err := client.PostgresCapabilities(context.Background(), "sub-1", "westus2")
+		require.NoError(t, err)
+		require.True(t, caps.LocationAvailable)
+		require.True(t, isHAModeSupported(caps, "SameZone"))
+		require.False(t, isHAModeSupported(caps, "ZoneRedundant"))
+	})
+}

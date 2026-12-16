@@ -49,6 +49,8 @@ type TargetResource struct {
 	Name                   string
 	SubscriptionID         string
 	SubscriptionDynamic    bool
+	ResourceGroup          string
+	ResourceGroupDynamic   bool
 	EligibilityDynamic     bool
 	Location               string
 	LocationExplicit       bool
@@ -61,6 +63,7 @@ type TargetResource struct {
 	PostgresVersionDynamic bool
 	PostgresHAMode         string
 	PostgresHAModeDynamic  bool
+	fromShortCircuited     bool
 }
 
 // PostgresLocationCapabilities captures PostgreSQL Flexible Server capabilities for a single region.

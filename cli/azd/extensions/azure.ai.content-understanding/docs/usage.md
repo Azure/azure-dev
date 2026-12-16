@@ -201,12 +201,13 @@ azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty=false > invoice.raw
 ```
 
 Alternatively, use `--output-file` to save original results directly.
-Omit `--pretty` with `--output-file`, `--output-dir`, or when running a batch,
-even if the batch writes beside its inputs. These modes write original Markdown
-and HTML tables or complete JSON, and print an execution summary. Both
-`--pretty` and `--pretty=false` are rejected in these modes. A single terminal
-result can still use pretty presentation when the CLI saves its JSON automatically
-or writes a `--report-file`.
+Omit `--pretty` with `--output-file` or `--output-dir`, or when executing a
+batch, even if the batch writes beside its inputs. These modes write original
+Markdown and HTML tables or complete JSON, and print an execution summary.
+Both `--pretty` and `--pretty=false` are rejected in these modes. A batch
+`--dry-run` without either output path is an exception: it accepts `--pretty`
+to format the preview. A single terminal result can still use pretty
+presentation when the CLI saves its JSON automatically or writes a `--report-file`.
 
 Keep these limitations in mind:
 
@@ -268,10 +269,6 @@ deprecation period. Replace `--llm-input=true` with `--output markdown` and
 for `none`'s stdout suppression. Use `--pretty=false` when consuming original
 stdout content; omit the pretty flag entirely with result-file destinations.
 `--no-prompt` does not disable pretty.
-
-Local batches without an output directory continue to save original results beside
-their inputs, with pretty automatically disabled. Omit the pretty flag when saving
-batch results, whether beside the inputs or under `--output-dir`.
 
 ### Analyze URLs and batches
 
@@ -395,18 +392,17 @@ azd ai cu analyze \
 ```
 
 Standard Azure Blob result paths mirror the account, container, and blob path
-without SAS parameters, and distinguish
-`versionid` and `snapshot`. Other URLs use host/path filenames with numeric
-suffixes when names collide. Their query strings affect the keyed fingerprint,
-not the filename. For derived paths, a separate `--output-dir` uses the same
-relative Blob path or allocated basename as the saved JSON. Exact
+without SAS parameters; `versionid` and `snapshot` distinguish results. Other
+URLs use host/path filenames with numeric suffixes for collisions. Their query
+parameters can distinguish results but do not appear in filenames. Recognized
+Azure Blob SAS authorization parameters and URL fragments do not distinguish
+results. For derived paths, a separate `--output-dir` uses the saved JSON's
+relative Blob path or allocated basename. Exact
 `--result-json-file` and `--output-file` paths are never renumbered; with an
 exact result file, generated output uses the sanitized URL basename.
 The index does not store full URLs, but filenames can reveal host and path
 information. Reuse doesn't check whether the URL's contents have changed.
-URL fragments and recognized Azure Blob SAS authorization parameters do not
-make distinct inputs. The CLI rejects duplicates in the same result destination.
-Generic URL queries and Blob `versionid` and `snapshot` can distinguish inputs.
+The CLI rejects duplicate URL identities in the same result destination.
 URLs with embedded user information are rejected.
 
 - Use the original destination spelling. On Windows, case-only differences can

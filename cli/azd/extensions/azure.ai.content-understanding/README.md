@@ -192,13 +192,9 @@ azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output-file invoice.result
 ```
 
 Pretty is enabled by default, including when redirected. Use `--pretty=false`
-to obtain original content through stdout. Terminal previews format Markdown and simple HTML tables as
-tables or labeled cards. Colors distinguish headings and tables when enabled.
-Analysis previews apply to one input and also support JSON, usage, and dry-run.
-The automatic JSON save does not affect a single result's terminal preview.
-Omit `--pretty` with `--output-file`, `--output-dir`, or when running a batch:
-these outputs retain the original Markdown and HTML tables or the complete JSON
-response. An explicit `--pretty` is rejected in those cases, even as false. See
+to obtain original content through stdout. Terminal previews format Markdown
+and simple HTML tables as tables or labeled cards. The automatic JSON save does
+not affect a single result's terminal preview. See
 [pretty-print behavior and limitations](docs/usage.md#pretty-print-results-in-the-terminal).
 
 To display the saved JSON response, including service warnings and usage when
@@ -221,10 +217,6 @@ described in [model setup](https://github.com/Azure/azure-dev/blob/main/cli/azd/
 # Analyze with a different analyzer and save its result separately.
 azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --on-existing error \
   --result-json-file invoice.prebuilt-invoice.result.json
-
-# Use -a as shorthand for --analyzer and display the saved complete response as JSON.
-azd ai cu analyze invoice.pdf -a prebuilt-invoice -u \
-  --result-json-file invoice.prebuilt-invoice.result.json --output json
 ```
 
 In the saved response, structured fields are in each content entry's `fields`

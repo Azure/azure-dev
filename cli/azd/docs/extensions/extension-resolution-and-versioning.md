@@ -1,10 +1,10 @@
-# Extension Resolution and Versioning
+# Extension resolution and versioning
 
 This document describes how the Azure Developer CLI (`azd`) resolves extensions from configured sources, selects versions using semantic versioning constraints, checks compatibility with the running `azd` version, and installs artifacts for the current platform. It also provides semantic versioning guidance for extension authors and troubleshooting steps for common issues.
 
-## Extension Sources
+## Extension sources
 
-### Source Types
+### Source types
 
 Extension sources are manifests that describe the extensions available for installation. Each source has a name, a type, and a location. `azd` supports two configurable source types:
 
@@ -35,7 +35,7 @@ azd extension source remove my-source
 
 File sources are saved with an absolute location so the registered name works from other directories. When adding a relative file location, `azd` first looks in the current working directory, then in the user configuration directory. Relative paths must stay within a searched directory; use an absolute path for a registry in a parent directory. Absolute file locations and URLs are kept as supplied. Existing relative entries are not automatically migrated because their original working directory is unknown. To repair one, remove and re-add the source from the directory where the relative path works, or use the registry's absolute path.
 
-### Default Source
+### Default source
 
 When no sources are configured, `azd` automatically creates a default source:
 
@@ -51,11 +51,11 @@ If you remove this source, you can re-add it manually:
 azd extension source add -n azd -t url -l "https://aka.ms/azd/extensions/registry"
 ```
 
-### Source Ordering
+### Source ordering
 
 Sources are sorted **alphabetically by name** — not by insertion order. This means a source named `"alpha"` is always consulted before `"beta"`, regardless of when each was added.
 
-### Source Categories
+### Source categories
 
 For telemetry, `azd` classifies sources by type and location rather than by the user-defined name:
 
@@ -71,19 +71,19 @@ For telemetry, `azd` classifies sources by type and location rather than by the 
 
 The category is stored with an installed extension so it remains available if the configured source is later removed or changed. Source names, URLs, paths, and hosts are not emitted.
 
-## Resolution Algorithm
+## Resolution algorithm
 
 When you run a command like `azd extension install <id>`, `azd` resolves the extension through the following steps:
 
-### 1. Load and Sort Sources
+### 1. Load and sort sources
 
 All configured sources are loaded from `~/.azd/config.json` and sorted alphabetically by name. If no sources exist, the default `"azd"` source is created automatically.
 
-### 2. Search Across Sources
+### 2. Search across sources
 
 `azd` searches every source for extensions matching the requested ID. There is **no failover** behavior — if a source is unreachable (network error, missing file), the operation fails immediately with an error. `azd` does not skip unreachable sources and continue to the next one.
 
-### 3. Handle Conflicts
+### 3. Handle conflicts
 
 If the same extension ID exists in **two or more sources**, `azd` handles the conflict differently depending on the mode:
 
@@ -102,9 +102,9 @@ azd extension install <id> --source <source-name>
 
 There is no priority or merge logic between sources — the `--source` flag is the only way to disambiguate programmatically.
 
-## Version Constraints
+## Version constraints
 
-### Constraint Syntax
+### Constraint syntax
 
 Version constraints differ between the CLI and `azure.yaml`:
 
@@ -141,13 +141,13 @@ requiredVersions:
     my.custom.extension: "^2.0.0"
 ```
 
-### Version Selection
+### Version selection
 
 When multiple versions satisfy the constraint, `azd` selects the **highest** matching version. For example, if versions `1.0.0`, `1.1.0`, and `1.2.0` are available and the constraint is `^1.0.0`, version `1.2.0` is installed.
 
-## azd Version Compatibility
+## azd version compatibility
 
-### `requiredAzdVersion` Field
+### `requiredAzdVersion` field
 
 Each extension version can declare a minimum `azd` version via the `requiredAzdVersion` field in its metadata. This field accepts any semver constraint expression (for example, `">= 1.24.0"`).
 
@@ -165,7 +165,7 @@ When `azd` resolves versions, it filters them into compatible and incompatible s
 - Catalogue commands still retain the full published metadata so they can display incompatible releases and explain their requirements.
 - If `requiredAzdVersion` is **empty or cannot be parsed**, the version is treated as compatible (fail-open). This ensures that extensions without the field remain installable.
 
-## Install Flow
+## Install flow
 
 Once a version is resolved, installation proceeds through these steps:
 
@@ -242,7 +242,7 @@ Legacy records are never auto-removed and have no known dependencies. Update bac
 
 Any extension or dependency failure returns a nonzero exit code, including with `--output json`. This includes metadata save failures. Completed updates are kept. The JSON summary counts top-level extensions; dependency outcomes appear in `dependencyUpgrades`. The same failure rule applies when installing over an existing extension.
 
-## Self-Contained Bundles
+## Self-contained bundles
 
 A **self-contained bundle** is a single portable `.zip` that contains a well-known `registry.json` plus the extension artifacts it references. It lets you share a one-off build (for example, a PR build or an internal extension) without hosting a registry — the recipient runs a single command to install everything from the file, or from a single link when the `.zip` is hosted somewhere reachable.
 
@@ -309,7 +309,7 @@ azd extension install <extension-id> --source <source-name>
 
 Bundles run arbitrary extension binaries on your machine. The embedded `sha256` checksums verify that each artifact matches the checksum declared in the `registry.json` received in the same bundle. They can detect accidental corruption or inconsistencies within that bundle, but they do not authenticate the publisher or protect against an attacker replacing both the artifacts and their checksums. Bundles are not signed. Only install bundles obtained from a source you trust. Remote bundle installation requires an `https` input URL. `azd` warns if a redirect downgrades the transfer to HTTP, where the bundle can be modified in transit.
 
-## Declaring Extensions in `azure.yaml`
+## Declaring extensions in `azure.yaml`
 
 Projects can declare required extensions and version constraints in `azure.yaml`. `azd init` reads this configuration and installs each extension automatically, and the project commands listed below re-check it before they run.
 
@@ -370,7 +370,7 @@ An extension only qualifies when the version `azd` would select publishes the pr
 
 ## Caching
 
-### Cache Location
+### Cache location
 
 `azd` caches source manifests locally to avoid fetching them on every operation:
 
@@ -401,11 +401,11 @@ export AZD_EXTENSION_CACHE_TTL=1h
 
 To clear the cache manually, delete the files in `~/.azd/cache/extensions/`.
 
-## Semantic Versioning Guidance
+## Semantic versioning guidance
 
 Extension authors should follow [Semantic Versioning 2.0.0](https://semver.org/) when publishing new versions. Consistent versioning enables consumers to use constraint expressions (caret `^`, tilde `~`, ranges) and trust that updates within a range will not break their workflow.
 
-### Major Version Bump (Breaking Changes)
+### Major version bump (breaking changes)
 
 Increment the **major** version when you make incompatible changes. Examples:
 
@@ -416,7 +416,7 @@ Increment the **major** version when you make incompatible changes. Examples:
 - Drop support for an OS or architecture
 - Remove a declared capability
 
-### Minor Version Bump (New Features)
+### Minor version bump (new features)
 
 Increment the **minor** version when you add functionality in a backward-compatible manner. Examples:
 
@@ -427,7 +427,7 @@ Increment the **minor** version when you add functionality in a backward-compati
 - Add support for a new OS or architecture
 - Add a new capability
 
-### Patch Version Bump (Fixes)
+### Patch version bump (fixes)
 
 Increment the **patch** version for backward-compatible bug fixes. Examples:
 
@@ -436,7 +436,7 @@ Increment the **patch** version for backward-compatible bug fixes. Examples:
 - Update documentation
 - Update dependencies with no user-facing API change
 
-### Pre-release Versions
+### Pre-release versions
 
 Use pre-release suffixes for testing before a stable release:
 
@@ -450,7 +450,7 @@ When `latest` is specified (or the version is omitted), `azd` selects the **high
 
 ## Troubleshooting
 
-### Common Errors
+### Common errors
 
 | Error | Cause | Fix |
 |-------|-------|-----|
@@ -463,7 +463,7 @@ When `latest` is specified (or the version is omitted), `azd` selects the **high
 | *"no version satisfies constraint"* | The applicable sources contain the dependency, but none of its versions match the parent extension's constraint. | Include or publish a compatible dependency version, install one explicitly, or update the parent extension's constraint. |
 | Stale version installed | The source cache has not expired yet, so `azd` is using an older manifest. | Set `AZD_EXTENSION_CACHE_TTL=0s` or delete files in `~/.azd/cache/extensions/`. |
 
-### Diagnostic Steps
+### Diagnostic steps
 
 1. **Check configured sources:**
 
@@ -490,7 +490,7 @@ When `latest` is specified (or the version is omitted), `azd` selects the **high
    azd extension install <extension-id> --source <source-name>
    ```
 
-## Dev/Experimental Extension Registry
+## Dev/experimental extension registry
 
 The dev (experimental) registry is a separate extension source for bleeding-edge, pre-release, and community-contributed extensions that have not yet been promoted to the official `azd` registry. It lives alongside the main registry in the `azure-dev` repository and is served via a dedicated aka.ms link. While `azd` and `dev` are the official source names, custom source names must follow the canonical source-name format.
 
@@ -502,7 +502,7 @@ The dev (experimental) registry is a separate extension source for bleeding-edge
 | Signed binaries | Yes | **No** |
 | Support | Covered by Azure support | **Not covered** |
 
-### Experimental vs. Main Registry Criteria
+### Experimental vs. main registry criteria
 
 The following criteria determine whether an extension belongs in the dev registry or the main registry:
 
@@ -516,7 +516,7 @@ The following criteria determine whether an extension belongs in the dev registr
 
 An extension can exist in **both** registries simultaneously. For example, the main registry may contain version `1.2.0` while the dev registry contains `2.0.0-beta.1`. This allows authors to publish stable releases through the main registry while testing upcoming versions through the dev registry.
 
-### Stability Expectations
+### Stability expectations
 
 > [!CAUTION]
 > Extensions in the dev registry come with **no stability guarantees**.
@@ -531,7 +531,7 @@ When using experimental extensions, expect:
 
 The dev registry is intended for early adopters, extension authors testing pre-release builds, and internal teams validating extensions before official publication.
 
-### Adding the Dev Registry
+### Adding the dev registry
 
 The dev registry is **not** configured by default. To opt in:
 
@@ -554,7 +554,7 @@ To remove the dev registry later:
 azd extension source remove dev
 ```
 
-### Installing Experimental Extensions
+### Installing experimental extensions
 
 Once the dev source is configured, you can browse and install experimental extensions:
 
@@ -571,7 +571,7 @@ azd extension install my.experimental.extension --version 2.0.0-beta.1 --source 
 
 If an extension exists in both the `azd` and `dev` sources and you do not specify `--source`, `azd` will prompt you to choose (in interactive mode) or return an error (in non-interactive mode). See [Handle Conflicts](#3-handle-conflicts) for details.
 
-### Update and Dev→Main Promotion
+### Update and dev→main promotion
 
 When you run `azd extension update`, extensions installed from the dev registry are evaluated for **one-way promotion** to the main registry. Promotion occurs automatically when:
 
@@ -591,7 +591,7 @@ The update priority chain is:
 
 Promotion events are tracked via `ext.promote` telemetry. Update events (regardless of promotion) are tracked via `ext.update`.
 
-#### Example: Dev→Main Promotion in Action
+#### Example: dev→main promotion in action
 
 ```bash
 # Install from dev registry
@@ -603,7 +603,7 @@ azd extension update my.extension
 # Output: my.extension updated from 1.0.0-beta.2 (dev) → 1.0.0 (azd)
 ```
 
-### Submitting an Extension to the Dev Registry
+### Submitting an extension to the dev registry
 
 To publish an extension to the dev registry, submit a pull request to the [azure-dev](https://github.com/Azure/azure-dev) repository that adds your extension entry to `cli/azd/extensions/registry.dev.json`.
 
@@ -621,7 +621,7 @@ Your extension entry must:
 3. **Include checksums for all artifacts** — Each artifact must declare a `checksum` with an `algorithm` (`sha256` or `sha512`) and `value`.
 4. **Provide platform artifacts** — At minimum, include artifacts for `linux/amd64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`.
 
-#### Example Entry
+#### Example entry
 
 ```json
 {
@@ -676,13 +676,13 @@ Your extension entry must:
 }
 ```
 
-#### Review Process
+#### Review process
 
 - A maintainer will review your PR for schema compliance, metadata completeness, and artifact accessibility.
 - There is no formal quality gate for the dev registry — it is intentionally lower-friction than the main registry.
 - Extensions that mature and meet the [main registry criteria](#experimental-vs-main-registry-criteria) can be promoted via a separate PR to `registry.json`.
 
-### Troubleshooting Multi-Registry Scenarios
+### Troubleshooting multi-registry scenarios
 
 #### Extension exists in both registries
 
@@ -732,7 +732,7 @@ If the dev registry URL is unreachable (network issue, DNS failure), operations 
 azd extension source remove dev
 ```
 
-## Nightly Extension Registry
+## Nightly extension registry
 
 The nightly registry contains **automatically built, always-latest** development snapshots of first-party extensions. Each scheduled pipeline run rebuilds an extension from `main`, signs the Windows and macOS binaries, uploads them to an always-latest storage folder, and updates a single entry in the nightly registry. Installing a nightly always gives you the most recent nightly build available at that time.
 
@@ -749,7 +749,7 @@ The nightly registry contains **automatically built, always-latest** development
 > [!CAUTION]
 > Nightly extensions are built from `main` and come with **no stability guarantees**. Only the current nightly version is retained - older nightly versions are not installable.
 
-### Adding the Nightly Registry
+### Adding the nightly registry
 
 The nightly registry must be added, manually. To opt in:
 
@@ -770,7 +770,7 @@ To remove the nightly registry later:
 azd extension source remove nightly
 ```
 
-### Update and Nightly→Main Promotion
+### Update and nightly→main promotion
 
 Nightly versions use semver prerelease labels, so the standard `azd extension update` flow works:
 
@@ -780,11 +780,60 @@ Nightly versions use semver prerelease labels, so the standard `azd extension up
 > [!NOTE]
 > If your nightly was built from a **prerelease** base (for example `1.2.3-preview.nightly.60`), it sorts **above** the matching stable prerelease `1.2.3-preview`. In that case you are not promoted until the stable registry advances to a higher base version. This is expected semver precedence behavior.
 
-## Related Documentation
+## Registry schema versioning
+
+The extension registry format includes a `schemaVersion` field that enables
+forward-compatible evolution of the registry schema.
+
+### Version format
+
+Registry schema versions use `major.minor` format (e.g. `"1.0"`, `"1.1"`, `"2.0"`).
+
+```json
+{
+  "schemaVersion": "1.0",
+  "extensions": [ ... ]
+}
+```
+
+### Compatibility rules
+
+| Scenario | Behavior |
+|----------|----------|
+| Missing `schemaVersion` | Treated as `"1.0"` for backward compatibility |
+| Same major, newer minor (e.g. `"1.1"`) | Accepted silently — minor bumps are backward compatible |
+| Newer major (e.g. `"2.0"`) | Rejected with an error and update guidance |
+| `0.x` (e.g. `"0.1"`) | Accepted — pre-release schema versions are valid |
+| Malformed version string | Rejected with a descriptive parse error |
+
+### Update guidance
+
+When azd encounters a registry with a schema version it cannot support, it will
+display an error with a suggestion to update:
+
+```
+ERROR: registry schema version 2.0 is not supported (max supported: 1.0)
+
+Suggestion: Update azd to the latest version to use this registry
+  https://aka.ms/azd/install
+```
+
+### For registry authors
+
+When publishing a third-party registry:
+
+1. **Include `schemaVersion`**: Add `"schemaVersion": "1.0"` at the top level of your registry JSON.
+   Omitting it works but triggers a validation warning.
+2. **Use the JSON schema**: Reference `extensions/registry.schema.json` for the full format specification.
+3. **Minor version bumps** add optional fields that older azd versions can safely ignore.
+4. **Major version bumps** indicate breaking changes that require a newer azd version.
+
+## Related documentation
 
 | Document | Description |
 |----------|-------------|
-| [Extension Framework](./extension-framework.md) | Architecture overview, source and extension management commands, developing extensions. |
+| [Extension Framework](./extension-framework.md) | Landing page for focused extension guides. |
+| [Extension Management Commands](./extension-management.md) | Source setup and extension management command reference. |
 | [Extension SDK Reference](./extension-sdk-reference.md) | Complete API reference for the `azdext` SDK helpers. |
 | [Extension End-to-End Walkthrough](./extension-e2e-walkthrough.md) | Build a complete extension from scratch. |
 | [Extension Style Guide](./extensions-style-guide.md) | Design guidelines for command integration, flags, and discoverability. |

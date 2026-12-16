@@ -52,7 +52,7 @@ func TestBetaEventServiceRegistersBrokerHandlers(t *testing.T) {
 	}
 	betaService := &betaEventService{service: service}
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "test.extension"},
+		Subject: "test.extension",
 	})
 	stream := &MockBidiStreamingServer[*v1beta.EventMessage, *v1beta.EventMessage]{
 		ctx: ctx,
@@ -180,7 +180,7 @@ func TestBetaEventServiceProjectHandlerCommitsFollowUp(t *testing.T) {
 	service, _ := createTestEventService()
 	extension := createTestExtension()
 	streamCtx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: extension.Id},
+		Subject: extension.Id,
 	})
 	stream := &scriptedBetaEventStream{
 		ctx:    streamCtx,
@@ -680,7 +680,7 @@ func TestBetaEventServiceServiceHandlerUsesBetaMessages(t *testing.T) {
 	require.NoError(t, err)
 	serviceConfig := projectConfig.Services["api"]
 	streamCtx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: extension.Id},
+		Subject: extension.Id,
 	})
 	stream := &scriptedBetaEventStream{
 		ctx:    streamCtx,

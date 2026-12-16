@@ -302,10 +302,9 @@ func (a *ExtensionActivator) SuggestExtensionForProvider(ctx context.Context, pr
 
 	matches, err := a.extensionManager.FindInstallableExtensions(
 		ctx,
-		&extensions.InstallResolutionOptions{FilterOptions: extensions.FilterOptions{
+		&extensions.InstallResolutionOptions{
 			Capability: extensions.ProvisioningProviderCapability,
-			Provider:   providerName,
-		}},
+			Provider:   providerName},
 	)
 	if compatibilityErr, ok := errors.AsType[*extensions.ExtensionAzdVersionIncompatibleError](err); ok {
 		return "", compatibilityErr

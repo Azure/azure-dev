@@ -75,7 +75,7 @@ func (f *hostingDestroyRecoveryFixture) provider(t *testing.T) *FoundryProvision
 	require.NoError(t, p.loadACRLifecycle(t.Context()))
 	p.synthesisEnv = maps.Clone(f.env.get)
 	deploymentID := "/subscriptions/sub/providers/Microsoft.Resources/deployments/" + p.deploymentName()
-	p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+	p.armClientOptions = &arm.ClientOptions{
 		Retry: policy.RetryOptions{MaxRetries: -1},
 		Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 			path := request.URL.Path
@@ -226,8 +226,7 @@ func (f *hostingDestroyRecoveryFixture) provider(t *testing.T) *FoundryProvision
 				t.Fatalf("unexpected ARM request: %s", event)
 				return nil, fmt.Errorf("unexpected ARM request: %s", event)
 			}
-		}),
-	}}
+		})}
 	return p
 }
 
@@ -699,7 +698,7 @@ func newBYOAKSDestroyTestProvider(
 			},
 		}
 	}
-	p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+	p.armClientOptions = &arm.ClientOptions{
 		Retry: policy.RetryOptions{MaxRetries: -1},
 		Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 			path := request.URL.Path
@@ -852,8 +851,7 @@ func newBYOAKSDestroyTestProvider(
 			}
 			t.Fatalf("unexpected ARM request: %s", event)
 			return nil, fmt.Errorf("unexpected ARM request: %s", event)
-		}),
-	}}
+		})}
 	return p, &events
 }
 
@@ -1003,7 +1001,7 @@ func TestDestroyBYOAKSLeavesUnaffectedAccountsOnGroupPath(t *testing.T) {
 			deploymentID := "/subscriptions/sub/providers/Microsoft.Resources/deployments/" + p.deploymentName()
 			var deleted []string
 			hostingRead := false
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					path := request.URL.Path
 					if strings.EqualFold(path, hostingDestroyGroupID) {
@@ -1063,8 +1061,7 @@ func TestDestroyBYOAKSLeavesUnaffectedAccountsOnGroupPath(t *testing.T) {
 						t.Fatalf("unexpected ARM request: %s %s", request.Method, path)
 						return nil, fmt.Errorf("unexpected ARM request: %s", path)
 					}
-				}),
-			}}
+				})}
 			result, err := p.Destroy(t.Context(),
 				&azdext.ProvisioningDestroyOptions{Force: true}, func(string) {})
 			require.NoError(t, err)

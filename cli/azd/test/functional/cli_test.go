@@ -282,10 +282,8 @@ func Test_CLI_InfraCreateAndDelete(t *testing.T) {
 	}
 
 	armClientOptions := &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: client,
-			Cloud:     cloud.AzurePublic().Configuration,
-		},
+		Transport: client,
+		Cloud:     cloud.AzurePublic().Configuration,
 	}
 
 	credentialProvider := mockaccount.SubscriptionCredentialProviderFunc(
@@ -625,10 +623,8 @@ func Test_CLI_InfraCreateAndDeleteUpperCase(t *testing.T) {
 	cred := azdcli.NewTestCredential(cli)
 
 	armClientOptions := &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: client,
-			Cloud:     cloud.AzurePublic().Configuration,
-		},
+		Transport: client,
+		Cloud:     cloud.AzurePublic().Configuration,
 	}
 
 	credentialProvider := mockaccount.SubscriptionCredentialProviderFunc(

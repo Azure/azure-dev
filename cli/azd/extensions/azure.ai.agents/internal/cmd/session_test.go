@@ -75,7 +75,7 @@ func TestSessionCreateThenInvokeUsesRequestedVersion(t *testing.T) {
 		}, nil
 	})
 	action := &SessionCreateAction{
-		flags:      &sessionCreateFlags{sessionFlags: sessionFlags{agentName: "target", noPrompt: true}, version: "7"},
+		flags:      &sessionCreateFlags{agentName: "target", noPrompt: true, version: "7"},
 		credential: responseTestCredential{},
 	}
 	_, err := captureStdout(t, func() error { return action.Run(t.Context()) })
@@ -161,7 +161,7 @@ func TestSessionDeleteClearsRequestedVersionBeforeInvoke(t *testing.T) {
 				}, nil
 			})
 			action := &SessionDeleteAction{
-				flags:     &sessionDeleteFlags{sessionFlags: sessionFlags{agentName: "target", noPrompt: true}},
+				flags:     &sessionDeleteFlags{agentName: "target", noPrompt: true},
 				sessionID: "cached-v7", credential: responseTestCredential{},
 			}
 			_, err := captureStdout(t, func() error { return action.Run(t.Context()) })

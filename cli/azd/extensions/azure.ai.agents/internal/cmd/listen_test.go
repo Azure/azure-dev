@@ -2131,11 +2131,9 @@ func TestEnrichToolboxFromConnections_EmptyTarget(t *testing.T) {
 func inlineAgentService(t *testing.T, serviceName, agentName string) *azdext.ServiceConfig {
 	t.Helper()
 	ca := agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind:        agent_yaml.AgentKindHosted,
-			Name:        agentName,
-			Description: new("test agent"),
-		},
+		Kind:        agent_yaml.AgentKindHosted,
+		Name:        agentName,
+		Description: new("test agent"),
 		Protocols: []agent_yaml.ProtocolVersionRecord{
 			{Protocol: "responses", Version: "1.0.0"},
 		},

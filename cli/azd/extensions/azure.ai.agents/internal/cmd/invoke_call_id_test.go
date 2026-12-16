@@ -62,14 +62,12 @@ func TestLocalInvoke_CallIDHeader(t *testing.T) {
 
 			action := &InvokeAction{
 				flags: &invokeFlags{
-					message:  "hi",
-					port:     testPort(t, srv.URL),
-					local:    true,
-					protocol: tc.protocol,
-					callID:   tc.callID,
-					userIdentityFlags: userIdentityFlags{
-						userIdentity: tc.userIdentity,
-					},
+					message:      "hi",
+					port:         testPort(t, srv.URL),
+					local:        true,
+					protocol:     tc.protocol,
+					callID:       tc.callID,
+					userIdentity: tc.userIdentity,
 				},
 				noPrompt: true,
 			}

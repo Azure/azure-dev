@@ -50,9 +50,9 @@ func TestListEvaluatorVersionsFollowsARelativeNextLink(t *testing.T) {
 // protocol-relative link keeps the scheme and swaps the host, and this client
 // sends an Authorization header.
 func TestListEvaluatorVersionsRefusesALinkResolvingToAnotherHost(t *testing.T) {
-	var elsewhereHits int32
+	var elsewhereHits atomic.Int32
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&elsewhereHits, 1)
+		elsewhereHits.Add(1)
 		fmt.Fprint(w, `{"value":[{"name":"leaked","version":"2"}]}`)
 	}))
 	t.Cleanup(elsewhere.Close)
@@ -65,7 +65,7 @@ func TestListEvaluatorVersionsRefusesALinkResolvingToAnotherHost(t *testing.T) {
 	_, err := c.ListEvaluatorVersions(t.Context(), "e", "v1")
 
 	require.Error(t, err, "a link resolving to another host must be refused")
-	assert.Zero(t, atomic.LoadInt32(&elsewhereHits),
+	assert.Zero(t, elsewhereHits.Load(),
 		"the token must never be sent to the other host")
 }
 
@@ -93,10 +93,10 @@ func TestListEvaluatorVersionsBlamesTheLinkNotTheEndpoint(t *testing.T) {
 // evaluator version is latest, so handing back the pages that did arrive lets a
 // caller bind an older version believing it saw everything.
 func TestListEvaluatorVersionsStopsOnATwoPageCycle(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	var base string
 	c, srv := clientAndServer(t, func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		// a -> b -> a, so no link ever repeats the one immediately before it.
 		if r.URL.Query().Get("page") == "b" {
 			fmt.Fprintf(w, `{"value":[{"name":"b","version":"2"}],"nextLink":%q}`, base+"/evaluators?page=a")
@@ -111,6 +111,6 @@ func TestListEvaluatorVersionsStopsOnATwoPageCycle(t *testing.T) {
 	require.Error(t, err, "an incomplete catalog must not be reported as the catalog")
 	assert.False(t, IsNotFound(err),
 		"a walk that broke is not the evaluator being absent")
-	assert.Equal(t, int32(3), atomic.LoadInt32(&hits),
+	assert.Equal(t, int32(3), hits.Load(),
 		"a two-page cycle must stop quickly, not run to maxPages")
 }

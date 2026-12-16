@@ -214,13 +214,11 @@ func voiceDefinitionForInit(flags *initFlags, agentName string) *agent_yaml.Voic
 	}
 	description := "Declarative (managed) voice speech-to-speech agent"
 	voiceDef := &agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind:        agent_yaml.AgentKindPromptVoice,
-			Name:        agentName,
-			Description: &description,
-		},
-		ModelType: agent_yaml.VoiceModelTypeManaged,
-		Model:     &agent_yaml.Model{Id: model},
+		Kind:        agent_yaml.AgentKindPromptVoice,
+		Name:        agentName,
+		Description: &description,
+		ModelType:   agent_yaml.VoiceModelTypeManaged,
+		Model:       &agent_yaml.Model{Id: model},
 	}
 	if voice := strings.TrimSpace(flags.voice); voice != "" {
 		voiceDef.Voice = &voice

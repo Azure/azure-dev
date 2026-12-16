@@ -651,10 +651,8 @@ func (a *InitFromCodeAction) createDefinitionFromLocalAgent(
 	// add them to the service definition. For local development, `azd ai agent run` translates
 	// azd environment values to FOUNDRY_* env vars.
 	definition := &agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Name: agentName,
-			Kind: agentKind,
-		},
+		Name:                 agentName,
+		Kind:                 agentKind,
 		Protocols:            protocols,
 		CodeConfiguration:    codeConfig,
 		Image:                strings.TrimSpace(a.flags.image),

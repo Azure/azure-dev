@@ -88,13 +88,11 @@ func (rs *ResourceService) GetResource(
 	}
 
 	return ResourceExtended{
-		Resource: Resource{
-			Id:       *res.ID,
-			Name:     *res.Name,
-			Type:     *res.Type,
-			Location: *res.Location,
-		},
-		Kind: convert.ToValueWithDefault(res.Kind, ""),
+		Id:       *res.ID,
+		Name:     *res.Name,
+		Type:     *res.Type,
+		Location: *res.Location,
+		Kind:     convert.ToValueWithDefault(res.Kind, ""),
 	}, nil
 }
 
@@ -164,13 +162,11 @@ func (rs *ResourceService) ListResourceGroupResources(
 
 		for _, resource := range page.ResourceListResult.Value {
 			resources = append(resources, &ResourceExtended{
-				Resource: Resource{
-					Id:       *resource.ID,
-					Name:     *resource.Name,
-					Type:     *resource.Type,
-					Location: *resource.Location,
-				},
-				Kind: convert.ToValueWithDefault(resource.Kind, ""),
+				Id:       *resource.ID,
+				Name:     *resource.Name,
+				Type:     *resource.Type,
+				Location: *resource.Location,
+				Kind:     convert.ToValueWithDefault(resource.Kind, ""),
 			})
 		}
 	}
@@ -254,13 +250,11 @@ func (rs *ResourceService) ListSubscriptionResources(
 
 		for _, resource := range page.ResourceListResult.Value {
 			resources = append(resources, &ResourceExtended{
-				Resource: Resource{
-					Id:       *resource.ID,
-					Name:     *resource.Name,
-					Type:     *resource.Type,
-					Location: *resource.Location,
-				},
-				Kind: convert.ToValueWithDefault(resource.Kind, ""),
+				Id:       *resource.ID,
+				Name:     *resource.Name,
+				Type:     *resource.Type,
+				Location: *resource.Location,
+				Kind:     convert.ToValueWithDefault(resource.Kind, ""),
 			})
 		}
 	}

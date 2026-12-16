@@ -429,13 +429,11 @@ func Test_PromptService_PromptSubscriptionResource(t *testing.T) {
 	globalOptions := &internal.GlobalCommandOptions{NoPrompt: false}
 
 	expectedResource := &azapi.ResourceExtended{
-		Resource: azapi.Resource{
-			Id:       "/subscriptions/sub-123/resourceGroups/rg-test/providers/Microsoft.Storage/storageAccounts/storage1",
-			Name:     "storage1",
-			Type:     "Microsoft.Storage/storageAccounts",
-			Location: "eastus",
-		},
-		Kind: "StorageV2",
+		Id:       "/subscriptions/sub-123/resourceGroups/rg-test/providers/Microsoft.Storage/storageAccounts/storage1",
+		Name:     "storage1",
+		Type:     "Microsoft.Storage/storageAccounts",
+		Location: "eastus",
+		Kind:     "StorageV2",
 	}
 
 	mockPrompter.
@@ -489,12 +487,10 @@ func Test_PromptService_PromptResourceGroupResource(t *testing.T) {
 	globalOptions := &internal.GlobalCommandOptions{NoPrompt: false}
 
 	expectedResource := &azapi.ResourceExtended{
-		Resource: azapi.Resource{
-			Id:       "/subscriptions/sub-123/resourceGroups/rg-test/providers/Microsoft.Web/sites/webapp1",
-			Name:     "webapp1",
-			Type:     "Microsoft.Web/sites",
-			Location: "eastus",
-		},
+		Id:       "/subscriptions/sub-123/resourceGroups/rg-test/providers/Microsoft.Web/sites/webapp1",
+		Name:     "webapp1",
+		Type:     "Microsoft.Web/sites",
+		Location: "eastus",
 	}
 
 	mockPrompter.

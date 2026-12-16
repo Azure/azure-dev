@@ -353,7 +353,7 @@ func TestACROnDiskNetworkingUsesEffectiveInputs(t *testing.T) {
 							p.resourceGroupState = func(context.Context) (map[string]*string, bool, error) {
 								return nil, true, nil
 							}
-							p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+							p.armClientOptions = &arm.ClientOptions{
 								Retry: policy.RetryOptions{MaxRetries: -1},
 								Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 									require.Empty(t, tt.wantError)
@@ -377,8 +377,7 @@ func TestACROnDiskNetworkingUsesEffectiveInputs(t *testing.T) {
 									assert.Equal(t, !tt.public, parameterValue(source, "enableNetworkIsolation"))
 									submitted = true
 									return nil, errors.New("stop at ARM submission")
-								}),
-							}}
+								})}
 							if action == "preview" {
 								_, err = p.Preview(t.Context(), func(string) {})
 							} else {
@@ -596,7 +595,7 @@ func TestACRRemoteBuildRejectsBeforePersistingPromptChoices(t *testing.T) {
 					return nil, true, nil
 				}
 				attempted := false
-				p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+				p.armClientOptions = &arm.ClientOptions{
 					Retry: policy.RetryOptions{MaxRetries: -1},
 					Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 						require.Equal(t, http.MethodPut, request.Method)
@@ -604,8 +603,7 @@ func TestACRRemoteBuildRejectsBeforePersistingPromptChoices(t *testing.T) {
 						assert.Equal(t, "eastus2", env.set[envKeyLocation])
 						attempted = true
 						return nil, errors.New("stop at deployment submission")
-					}),
-				}}
+					})}
 				p.acrRequest = func(_ context.Context, method, path, _ string, out any) error {
 					require.Equal(t, http.MethodGet, method)
 					if path == testACRID {
@@ -762,7 +760,7 @@ func TestACROnDiskLocalBuildValidatesPromptedScopeBeforeWrites(t *testing.T) {
 							}
 							return &azcore.ResponseError{StatusCode: http.StatusNotFound}
 						}
-						p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+						p.armClientOptions = &arm.ClientOptions{
 							Retry: policy.RetryOptions{MaxRetries: -1},
 							Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 								require.Empty(t, tt.wantError, "invalid final scope must not submit infrastructure")
@@ -772,8 +770,7 @@ func TestACROnDiskLocalBuildValidatesPromptedScopeBeforeWrites(t *testing.T) {
 								assert.NotEmpty(t, env.config[acrPendingConfigKey])
 								attempted = true
 								return nil, errors.New("stop at deployment submission")
-							}),
-						}}
+							})}
 						_, err = p.Deploy(t.Context(), func(string) {})
 						if params == "Bicepparam" {
 							assert.Equal(t, []string{paramPath}, compiler.buildParamCalls)

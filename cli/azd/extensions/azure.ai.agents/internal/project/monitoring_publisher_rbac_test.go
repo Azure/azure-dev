@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v2"
@@ -287,7 +286,7 @@ func (f *fakeTagsClient) GetAtScope(
 		return armresources.TagsClientGetAtScopeResponse{}, f.getErr
 	}
 	return armresources.TagsClientGetAtScopeResponse{
-		TagsResource: armresources.TagsResource{Properties: &armresources.Tags{Tags: f.existing}},
+		Properties: &armresources.Tags{Tags: f.existing},
 	}, nil
 }
 
@@ -373,7 +372,7 @@ func TestMonitoringTagUpdateWaitsForCompletion(t *testing.T) {
 				}, nil
 			})
 			client, err := armresources.NewTagsClient("sub-123", storageTestCredential{}, &arm.ClientOptions{
-				ClientOptions: azcore.ClientOptions{Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1}},
+				Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
 			})
 			require.NoError(t, err)
 

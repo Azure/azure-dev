@@ -39,8 +39,7 @@ func TestResourceNotFoundError_is_error_type(t *testing.T) {
 	inner := errors.New("not found")
 	err := ResourceNotFound(inner)
 
-	var rnfErr *ResourceNotFoundError
-	if !errors.As(err, &rnfErr) {
+	if _, ok := errors.AsType[*ResourceNotFoundError](err); !ok {
 		t.Fatal("ResourceNotFound should return *ResourceNotFoundError")
 	}
 }

@@ -182,7 +182,17 @@ type connectHandler struct {
 func (p *connectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	p.Log.Debug("connectHandler: incoming", "method", req.Method, "url", req.URL.String())
 
-	conn, err := p.hijack(w)
+	if req.Method != http.MethodConnect {
+		// Read the body before hijacking. Once it is consumed, the server may read ahead
+		// on the connection, and only bytes read before the hijack are handed back.
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			panic(fmt.Errorf("reading proxied request body: %w", err))
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+
+	conn, reader, err := p.hijack(w)
 	if err != nil {
 		panic(err)
 	}
@@ -192,24 +202,72 @@ func (p *connectHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		p.Log.Debug("connectHandler: CONNECT requested to ", "host", req.Host, "remoteAddr", req.RemoteAddr)
 		p.connectThenServe(conn, req)
 	} else { // Handle direct HTTP
-		p.HttpHandler.ServeConn(conn, req)
+		p.serveDirect(conn, reader, req)
 	}
 }
 
 // hijack "hijacks" the client connection to get a TCP (or TLS) socket we can read
-// and write arbitrary data to/from.
-func (p *connectHandler) hijack(w http.ResponseWriter) (net.Conn, error) {
+// and write arbitrary data to/from. The returned reader holds bytes the server already
+// buffered; it must not be used to read from the connection again.
+func (p *connectHandler) hijack(w http.ResponseWriter) (net.Conn, *bufio.Reader, error) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {
-		return nil, fmt.Errorf("http server doesn't support hijacking connection")
+		return nil, nil, fmt.Errorf("http server doesn't support hijacking connection")
 	}
 
-	clientConn, _, err := hj.Hijack()
+	clientConn, rw, err := hj.Hijack()
 	if err != nil {
-		return nil, fmt.Errorf("http hijacking failed: %w", err)
+		return nil, nil, fmt.Errorf("http hijacking failed: %w", err)
 	}
 
-	return clientConn, nil
+	return clientConn, rw.Reader, nil
+}
+
+// serveDirect serves plain HTTP proxy requests on a hijacked connection until the
+// client closes it. Clients reuse keep-alive proxy connections for later requests,
+// so serving only the first request would leave the next one waiting for a response.
+func (p *connectHandler) serveDirect(conn net.Conn, buffered *bufio.Reader, req *http.Request) {
+	defer conn.Close()
+
+	var reader *bufio.Reader
+	for {
+		p.HttpHandler.ServeConn(conn, req)
+
+		// Consume any unread body so the next request starts at a message boundary.
+		_, _ = io.Copy(io.Discard, req.Body)
+		_ = req.Body.Close()
+		if req.Close {
+			return
+		}
+
+		if reader == nil {
+			// Continue with the bytes the server buffered before the hijack, then the raw connection.
+			pending, _ := buffered.Peek(buffered.Buffered())
+			reader = bufio.NewReader(io.MultiReader(bytes.NewReader(bytes.Clone(pending)), conn))
+		}
+
+		next, err := http.ReadRequest(reader)
+		if isClientClosed(err) {
+			return
+		}
+		if err != nil {
+			p.Log.Error("connectHandler failed to read HTTP request", "error", err.Error())
+			return
+		}
+
+		req = next
+	}
+}
+
+// isClientClosed reports whether err indicates the client closed the connection.
+func isClientClosed(err error) bool {
+	if errors.Is(err, io.EOF) {
+		return true
+	}
+
+	// errno 10054 is the Windows "connection reset by peer" error when the client closes the connection
+	errno, ok := errors.AsType[syscall.Errno](err)
+	return ok && errno == 10054
 }
 
 func (p *connectHandler) connectThenServe(clientConn net.Conn, connectReq *http.Request) {
@@ -232,11 +290,7 @@ func (p *connectHandler) connectThenServe(clientConn net.Conn, connectReq *http.
 		// Read an HTTP request from the client; the request is sent over TLS that
 		// connReader is configured to serve.
 		req, err := http.ReadRequest(connReader)
-
-		var errno syscall.Errno
-		if errors.Is(err, io.EOF) ||
-			// errno 10054: WSAECONNRESET on Windows, client forcibly closes connection
-			errors.As(err, &errno) && errno == 10054 {
+		if isClientClosed(err) {
 			return
 		}
 

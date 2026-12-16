@@ -57,13 +57,11 @@ func TestReadInfraEjectEnvironmentSelection(t *testing.T) {
 				t.Setenv(synthesis.ACRReuseEnvVar, "true")
 			}
 			env := &infraEjectEnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					current: &azdext.Environment{Name: "prod"},
-					environments: map[string]*azdext.Environment{
-						"dev": {Name: "dev"}, "prod": {Name: "prod"},
-					},
-					values: map[string]map[string]string{},
+				current: &azdext.Environment{Name: "prod"},
+				environments: map[string]*azdext.Environment{
+					"dev": {Name: "dev"}, "prod": {Name: "prod"},
 				},
+				values:              map[string]map[string]string{},
 				configByEnvironment: map[string]map[string][]byte{},
 			}
 			before := map[string]map[string]string{}

@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
@@ -744,9 +743,7 @@ func Test_CLI_Up_ResourceGroupScope(t *testing.T) {
 	cred := azdcli.NewTestCredential(cli)
 
 	rgClient, err := armresources.NewResourceGroupsClient(subscriptionId, cred, &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: client,
-		},
+		Transport: client,
 	})
 	require.NoError(t, err)
 

@@ -17,7 +17,6 @@ import (
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
 	azdext "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/extensions"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	tracesdk "go.opentelemetry.io/otel/sdk/trace"
@@ -117,8 +116,8 @@ func callServiceWithContext(
 	t.Helper()
 
 	ctx = extensions.WithClaimsContext(ctx, &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: extension.Id},
-		Capabilities:     extension.Capabilities,
+		Subject:      extension.Id,
+		Capabilities: extension.Capabilities,
 	})
 
 	return service.ReportUsage(ctx, req)
@@ -397,7 +396,7 @@ func Test_TelemetryService_UnadmittedValidationFailuresAreUnattributed(t *testin
 
 			service := newTelemetryService(lookup)
 			ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-				RegisteredClaims: jwt.RegisteredClaims{Subject: testExtensionId},
+				Subject: testExtensionId,
 			})
 
 			_, err := service.ReportUsage(ctx, &azdext.ReportUsageRequest{})
@@ -596,7 +595,7 @@ func Test_TelemetryService_RecordsOperationalDropReasons(t *testing.T) {
 			ctx := t.Context()
 			if !test.withoutClaims {
 				ctx = extensions.WithClaimsContext(ctx, &extensions.ExtensionClaims{
-					RegisteredClaims: jwt.RegisteredClaims{Subject: testExtensionId},
+					Subject: testExtensionId,
 				})
 			}
 
@@ -795,7 +794,7 @@ func Test_TelemetryService_RejectsUninstalledExtension(t *testing.T) {
 
 	service := newTelemetryService(stubExtensionLookup{})
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: testExtensionId},
+		Subject: testExtensionId,
 	})
 
 	_, err := service.ReportUsage(ctx, &azdext.ReportUsageRequest{
@@ -812,7 +811,7 @@ func Test_TelemetryService_ReportsLookupFailure(t *testing.T) {
 		err: errors.New("failed to read installed config"),
 	})
 	ctx := extensions.WithClaimsContext(t.Context(), &extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: testExtensionId},
+		Subject: testExtensionId,
 	})
 
 	_, err := service.ReportUsage(ctx, &azdext.ReportUsageRequest{

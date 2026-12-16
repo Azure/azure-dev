@@ -67,8 +67,8 @@ func TestInitStepTimingSuccessRetryAndCancellation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := &initTimingPromptServer{
-				testPromptServiceServer: testPromptServiceServer{promptResponses: test.answers},
-				err:                     test.err,
+				promptResponses: test.answers,
+				err:             test.err,
 			}
 			client := newTestAzdClient(t, &testEnvironmentServiceServer{}, nil, server)
 			ctx, timing := inittelemetry.NewContext(t.Context())
@@ -462,8 +462,8 @@ func TestInitStepTimingVoiceConfigurationBothEntryPoints(t *testing.T) {
 			}}
 			prompts := &helpersPromptServer{selectIndex: 2, promptValue: "voice-agent"}
 			environment := &helpersFailingEnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{current: &azdext.Environment{Name: "dev"}},
-				getValuesErr:                 status.Error(codes.Internal, "voice setup stopped"),
+				current:      &azdext.Environment{Name: "dev"},
+				getValuesErr: status.Error(codes.Internal, "voice setup stopped"),
 			}
 			var args []string
 			if explicit {

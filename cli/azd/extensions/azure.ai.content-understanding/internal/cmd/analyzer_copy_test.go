@@ -69,8 +69,8 @@ func newCommandCopyFixture(t *testing.T) *commandCopyFixture {
 	t.Helper()
 	_ = newAnalyzerFixture(t)
 	fake := func() *commandCopyFake {
-		return &commandCopyFake{analyzerFake: analyzerFake{analyzer: analyzerWithJSON("destination",
-			`{"analyzerId":"destination","warnings":[{"code":"Notice"}],"unknown":9007199254740993}`)}}
+		return &commandCopyFake{analyzer: analyzerWithJSON("destination",
+			`{"analyzerId":"destination","warnings":[{"code":"Notice"}],"unknown":9007199254740993}`)}
 	}
 	return &commandCopyFixture{
 		source: fake(), destination: fake(),

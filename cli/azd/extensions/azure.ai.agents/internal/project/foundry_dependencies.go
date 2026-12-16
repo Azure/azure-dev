@@ -399,7 +399,7 @@ func foundryProjectIdentity(endpoint string) (string, string) {
 	if index < 0 {
 		return "", ""
 	}
-	project := strings.Split(strings.Trim(u.Path[index+len(segment):], "/"), "/")[0]
+	project, _, _ := strings.Cut(strings.Trim(u.Path[index+len(segment):], "/"), "/")
 	return u.Hostname(), project
 }
 

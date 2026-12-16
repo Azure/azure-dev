@@ -71,9 +71,7 @@ func withChallengeAuth(resource string, inner mockhttp.RespondFn) mockhttp.Respo
 // because it satisfies the interface.
 func newTestService(mockHttp *mockhttp.MockHttpClient) *keyVaultService {
 	armOpts := &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: mockHttp,
-		},
+		Transport: mockHttp,
 	}
 	coreOpts := &azcore.ClientOptions{
 		Transport: mockHttp,

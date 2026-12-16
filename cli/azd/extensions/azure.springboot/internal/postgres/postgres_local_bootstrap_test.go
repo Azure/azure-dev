@@ -390,37 +390,37 @@ func TestLocalPostgresAdministratorDeleteVerifiesOwnershipAndEmptySuccess(t *tes
 			}
 			deletions, removed := 0, false
 			resources, err := armresources.NewClient("sub", postgresPolicyCredential{}, &arm.ClientOptions{
-				ClientOptions: policy.ClientOptions{Retry: policy.RetryOptions{MaxRetries: -1},
-					Transport: postgresPolicyTransport(func(request *http.Request) (*http.Response, error) {
-						require.Equal(t, id, request.URL.Path)
-						status, body := http.StatusOK, ""
-						if request.Method == http.MethodDelete {
-							deletions++
-							removed = true
-							status = http.StatusNoContent
+				Retry: policy.RetryOptions{MaxRetries: -1},
+				Transport: postgresPolicyTransport(func(request *http.Request) (*http.Response, error) {
+					require.Equal(t, id, request.URL.Path)
+					status, body := http.StatusOK, ""
+					if request.Method == http.MethodDelete {
+						deletions++
+						removed = true
+						status = http.StatusNoContent
+					} else {
+						require.Equal(t, http.MethodGet, request.Method)
+						if removed && scenario != "absence-unconfirmed" {
+							status, body = http.StatusNotFound, `{"error":{"code":"ResourceNotFound"}}`
 						} else {
-							require.Equal(t, http.MethodGet, request.Method)
-							if removed && scenario != "absence-unconfirmed" {
-								status, body = http.StatusNotFound, `{"error":{"code":"ResourceNotFound"}}`
-							} else {
-								name := expected.PrincipalName
-								if scenario == "changed" {
-									name = "persistent-user"
-								}
-								data, err := json.Marshal(map[string]any{
-									"id": id, "properties": map[string]string{
-										"objectId": localTestCallerID, "principalName": name,
-										"principalType": "User", "tenantId": localTestTenantID,
-									},
-								})
-								require.NoError(t, err)
-								body = string(data)
+							name := expected.PrincipalName
+							if scenario == "changed" {
+								name = "persistent-user"
 							}
+							data, err := json.Marshal(map[string]any{
+								"id": id, "properties": map[string]string{
+									"objectId": localTestCallerID, "principalName": name,
+									"principalType": "User", "tenantId": localTestTenantID,
+								},
+							})
+							require.NoError(t, err)
+							body = string(data)
 						}
-						return &http.Response{StatusCode: status,
-							Header: http.Header{"Content-Type": {"application/json"}},
-							Body:   io.NopCloser(strings.NewReader(body)), Request: request}, nil
-					})},
+					}
+					return &http.Response{StatusCode: status,
+						Header: http.Header{"Content-Type": {"application/json"}},
+						Body:   io.NopCloser(strings.NewReader(body)), Request: request}, nil
+				}),
 			})
 			require.NoError(t, err)
 			cloud := &azurePostgresLocalCloud{resources: resources}

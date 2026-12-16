@@ -27,11 +27,9 @@ func RegisterGetWorkspaceMock(mockContext *mocks.MockContext, workspaceName stri
 		*mockRequest = *request
 
 		response := armmachinelearning.WorkspacesClientGetResponse{
-			Workspace: armmachinelearning.Workspace{
-				Name:     &workspaceName,
-				ID:       new("ID"),
-				Location: new("eastus2"),
-			},
+			Name:     &workspaceName,
+			ID:       new("ID"),
+			Location: new("eastus2"),
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)

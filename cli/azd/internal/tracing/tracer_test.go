@@ -13,7 +13,7 @@ import (
 
 type typedSubSpanErr struct{}
 
-func (typedSubSpanErr) Error() string {
+func (*typedSubSpanErr) Error() string {
 	return "typed sub-span error"
 }
 

@@ -1,6 +1,6 @@
 module github.com/azure/azure-dev/cli/shared/foundry
 
-go 1.26.4
+go 1.27.5
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.3

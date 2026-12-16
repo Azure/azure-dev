@@ -283,10 +283,8 @@ func Test_AiHelper_DeployToEndpoint(t *testing.T) {
 			Path: "./deployment/model.yaml",
 		},
 		Deployment: &ai.DeploymentConfig{
-			ComponentConfig: ai.ComponentConfig{
-				Name: osutil.NewExpandableString(deploymentName),
-				Path: "./deployment/deployment.yaml",
-			},
+			Name: osutil.NewExpandableString(deploymentName),
+			Path: "./deployment/deployment.yaml",
 			Environment: map[string]osutil.ExpandableString{
 				"MY_VAR": osutil.NewExpandableString("${MY_VAR}"),
 			},

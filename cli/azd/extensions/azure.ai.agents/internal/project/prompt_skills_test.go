@@ -90,9 +90,9 @@ func TestNewPromptGraph_ExplicitSkillsOnly(t *testing.T) {
 		createSymlinkOrSkip(t, targetDir, filepath.Join(dir, "skills", "symlink-skill"))
 
 		managed := &agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-			Model:           "gpt-4.1-mini",
-			Instructions:    "Be helpful.",
+			Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+			Model:        "gpt-4.1-mini",
+			Instructions: "Be helpful.",
 		}
 		g, err := newPromptGraph(dir, managed, nil, map[string]string{}, nil)
 		require.NoError(t, err)
@@ -113,11 +113,11 @@ func TestNewPromptGraph_ExplicitSkillsOnly(t *testing.T) {
 					"codereview": "---\nname: codereview\ndescription: [invalid]\n---\n",
 				})
 				managed := &agent_yaml.PromptAgent{
-					AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-					Model:           "gpt-4.1-mini",
-					Instructions:    "Be helpful.",
-					Harness:         agent_yaml.NewPromptHarness(harness),
-					Skills:          []agent_yaml.HarnessSkillRef{{Name: "code review"}},
+					Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+					Model:        "gpt-4.1-mini",
+					Instructions: "Be helpful.",
+					Harness:      agent_yaml.NewPromptHarness(harness),
+					Skills:       []agent_yaml.HarnessSkillRef{{Name: "code review"}},
 				}
 				env := map[string]string{
 					"FOUNDRY_PROJECT_ENDPOINT":        "https://acct.services.ai.azure.com/api/projects/proj",
@@ -198,10 +198,10 @@ func TestNewPromptGraph_ExplicitSkillsOnly(t *testing.T) {
 			"skill-a": "---\nname: skill-a\n---\n",
 		})
 		managed := &agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-			Model:           "gpt-4.1-mini",
-			Instructions:    "Be helpful.",
-			Skills:          []agent_yaml.HarnessSkillRef{{Name: "skill-a", Version: "2"}},
+			Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+			Model:        "gpt-4.1-mini",
+			Instructions: "Be helpful.",
+			Skills:       []agent_yaml.HarnessSkillRef{{Name: "skill-a", Version: "2"}},
 		}
 		g, err := newPromptGraph(dir, managed, nil, map[string]string{}, nil)
 		require.NoError(t, err)
@@ -230,9 +230,9 @@ func TestPromptGraph_WarnsOnUnreferencedSkillUses(t *testing.T) {
 		t.Parallel()
 
 		managed := &agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-			Model:           "gpt-4.1-mini",
-			Instructions:    "Be helpful.",
+			Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+			Model:        "gpt-4.1-mini",
+			Instructions: "Be helpful.",
 		}
 		g, err := newPromptGraph(t.TempDir(), managed, nil, map[string]string{}, nil)
 		require.NoError(t, err)
@@ -265,9 +265,9 @@ func TestPromptGraph_WarnsOnUnreferencedSkillUses(t *testing.T) {
 		t.Parallel()
 
 		managed := &agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-			Model:           "gpt-4.1-mini",
-			Instructions:    "Be helpful.",
+			Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+			Model:        "gpt-4.1-mini",
+			Instructions: "Be helpful.",
 		}
 		g, err := newPromptGraph(t.TempDir(), managed, nil, map[string]string{}, nil)
 		require.NoError(t, err)
@@ -319,9 +319,9 @@ func TestPromptGraph_WarnsOnUnreferencedSkillUses(t *testing.T) {
 		t.Parallel()
 
 		managed := &agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-			Model:           "gpt-4.1-mini",
-			Instructions:    "Be helpful.",
+			Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+			Model:        "gpt-4.1-mini",
+			Instructions: "Be helpful.",
 			Skills: []agent_yaml.HarnessSkillRef{
 				{Name: "code review"},
 				{Name: "skill-a", Version: "2"},
@@ -394,9 +394,9 @@ func TestPromptGraph_WarnsOnUnreferencedSkillUses(t *testing.T) {
 				t.Parallel()
 
 				managed := &agent_yaml.PromptAgent{
-					AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-					Model:           "gpt-4.1-mini",
-					Instructions:    "Be helpful.",
+					Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+					Model:        "gpt-4.1-mini",
+					Instructions: "Be helpful.",
 				}
 				g, err := newPromptGraph(t.TempDir(), managed, nil, map[string]string{}, nil)
 				require.NoError(t, err)
@@ -432,9 +432,9 @@ func TestPromptGraph_WarnsOnUnreferencedSkillUses(t *testing.T) {
 		t.Parallel()
 
 		managed := &agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "my-agent"},
-			Model:           "gpt-4.1-mini",
-			Instructions:    "Be helpful.",
+			Kind: agent_yaml.AgentKindPrompt, Name: "my-agent",
+			Model:        "gpt-4.1-mini",
+			Instructions: "Be helpful.",
 		}
 		g, err := newPromptGraph(t.TempDir(), managed, nil, map[string]string{}, nil)
 		require.NoError(t, err)

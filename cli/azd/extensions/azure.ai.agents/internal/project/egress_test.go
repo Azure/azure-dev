@@ -124,6 +124,25 @@ func TestTokenProtectionRejectsMisplacedRules(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionRejectsMisspelledPolicyBlock(t *testing.T) {
+	for _, source := range []string{"inline", "root-ref"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			values := map[string]any{"kind": "hosted", "name": "test-agent",
+				"egressPolciy": map[string]any{"credentialRules": []any{}}}
+			if source == "root-ref" {
+				data, err := json.Marshal(values)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(root, "agent.json"), data, 0o600))
+				values = map[string]any{"$ref": "./agent.json"}
+			}
+			svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, values)}
+			_, err := ValidateAgentServiceDefinition(svc, root)
+			require.ErrorContains(t, err, "egressPolicy.credentialRules")
+		})
+	}
+}
+
 func TestTokenProtectionRejectsNestedReferencesBeforeExpansion(t *testing.T) {
 	for _, policy := range []map[string]any{
 		{"$ref": "./policy.yaml"},
@@ -267,6 +286,12 @@ func TestTokenProtectionSchemaCombinations(t *testing.T) {
 		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
 		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
 		"headers":[{"name":"x-token","format":"{0}"}]}]}]}`, true},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"type":"raw","format":"token"}]}]}]}`, false},
+		{`{"credentialRules":[{"name":"test","type":"entra","identity":"agent",
+		"resource":"https://storage.azure.com","mode":"mask","destinations":[{"match":[{"host":"example.com"}],
+		"headers":[{"type":"raw","format":"{0}{0}"}]}]}]}`, false},
 	} {
 		var policy any
 		require.NoError(t, json.Unmarshal([]byte(test.policy), &policy))

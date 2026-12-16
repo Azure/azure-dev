@@ -125,12 +125,21 @@ func validateCredentialKeys(value any, field, path string) error {
 // ValidateEgressProperties runs before kind-specific decoding can discard an
 // unsupported policy. Destination reachability, matching, and RBAC are service-owned.
 func ValidateEgressProperties(values map[string]any) error {
-	for key := range values {
+	for key, value := range values {
 		if strings.EqualFold(key, "credentialRules") || strings.EqualFold(key, "credential_rules") {
 			return fmt.Errorf("%s must be declared under egressPolicy.credentialRules, not at the agent service root", key)
 		}
 		if (strings.EqualFold(key, "egressPolicy") || strings.EqualFold(key, "egress_policy")) && key != "egressPolicy" {
 			return fmt.Errorf("use egressPolicy, not %s, in the agent definition", key)
+		}
+		if key != "egressPolicy" {
+			if object, ok := value.(map[string]any); ok {
+				for child := range object {
+					if strings.EqualFold(child, "credentialRules") || strings.EqualFold(child, "credential_rules") {
+						return fmt.Errorf("%s contains misplaced credential rules; use egressPolicy.credentialRules", key)
+					}
+				}
+			}
 		}
 	}
 	value, exists := values["egressPolicy"]
@@ -273,6 +282,9 @@ func validateEgressPolicy(policy *HostedEgressPolicy, protocols []ProtocolVersio
 				return fmt.Errorf("%s.destinations[%d].inject is incompatible with the rule type or mode", path, j)
 			}
 			for _, match := range destination.Match {
+				if len([]rune(match.Path)) > 2048 {
+					return fmt.Errorf("%s: match path must contain at most 2048 characters", path)
+				}
 				if strings.TrimSpace(match.Host) == "" {
 					return fmt.Errorf("%s.destinations[%d].match requires a host", path, j)
 				}

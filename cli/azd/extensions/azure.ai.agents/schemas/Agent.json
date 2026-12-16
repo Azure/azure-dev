@@ -75,7 +75,7 @@
             "properties": {
               "name": { "type": "string", "minLength": 1 },
               "type": { "enum": ["bearer", "raw"] },
-              "format": { "type": "string", "minLength": 1 }
+              "format": { "type": "string", "minLength": 1, "pattern": "\\{0\\}", "not": { "pattern": "\\{0\\}[\\s\\S]*\\{0\\}" } }
             },
             "allOf": [{
               "if": { "anyOf": [

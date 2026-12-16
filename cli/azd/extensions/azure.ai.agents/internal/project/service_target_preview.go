@@ -323,6 +323,14 @@ func previewDeclaredFields(service *azdext.ServiceConfig, definition agent_yaml.
 	if _, declared := props["protocols"]; declared {
 		fields["definition.protocol_versions"] = true
 	}
+	if definition.EgressPolicy != nil {
+		if definition.EgressPolicy.Mode != "" {
+			fields["definition.egress_policy.mode"] = true
+		}
+		if len(definition.EgressPolicy.CredentialRules) > 0 {
+			fields["definition.egress_policy.credential_rules"] = true
+		}
+	}
 	resources := props["container"].GetStructValue().GetFields()["resources"].GetStructValue().GetFields()
 	for _, name := range []string{"cpu", "memory"} {
 		if _, declared := resources[name]; declared {

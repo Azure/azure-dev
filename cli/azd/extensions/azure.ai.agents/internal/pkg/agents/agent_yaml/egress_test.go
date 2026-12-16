@@ -212,6 +212,16 @@ func TestTokenProtectionRejectsUnknownFields(t *testing.T) {
 }
 
 func TestTokenProtectionMatchLimits(t *testing.T) {
+	for _, length := range []int{2048, 2049} {
+		policy := testEgressPolicy(t)
+		policy.CredentialRules[0].Destinations[0].Match[0].Path = strings.Repeat("x", length)
+		err := validateEgressPolicy(policy, nil)
+		if length == 2048 {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "2048")
+		}
+	}
 	policy := testEgressPolicy(t)
 	rule := policy.CredentialRules[0]
 	destination := rule.Destinations[0]

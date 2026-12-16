@@ -68,9 +68,17 @@ func newAzureCapabilityClientWithOptions(
 	factory credentialFactory,
 	options *arm.ClientOptions,
 ) *AzureCapabilityClient {
+	// Always disable automatic RP registration so read-only validation never mutates subscription state
+	// on 409 MissingSubscriptionRegistration responses.
+	var effectiveOpts arm.ClientOptions
+	if options != nil {
+		effectiveOpts = *options
+	}
+	effectiveOpts.DisableRPRegistration = true
+
 	return &AzureCapabilityClient{
 		newCredential: factory,
-		clientOptions: options,
+		clientOptions: &effectiveOpts,
 		credentials:   make(map[string]azcore.TokenCredential),
 		providerCache: make(map[providerCacheKey]providerCacheEntry),
 		postgresCache: make(map[postgresCacheKey]postgresCacheEntry),
@@ -279,11 +287,17 @@ func mergePostgresCapabilitiesPage(
 		if itemAvailable {
 			caps.LocationAvailable = true
 
-			if item.ZoneRedundantHaSupported != nil && *item.ZoneRedundantHaSupported {
-				caps.ZoneRedundantHASupported = true
-				caps.SupportedHAModes["zoneredundant"] = "ZoneRedundant"
+			if item.ZoneRedundantHaSupported != nil {
+				caps.HasHAModes = true
+				if *item.ZoneRedundantHaSupported {
+					caps.ZoneRedundantHASupported = true
+					caps.SupportedHAModes["zoneredundant"] = "ZoneRedundant"
+				}
 			}
 
+			if len(item.SupportedHAMode) > 0 {
+				caps.HasHAModes = true
+			}
 			for _, mode := range item.SupportedHAMode {
 				if mode == nil {
 					continue
@@ -292,6 +306,10 @@ func mergePostgresCapabilitiesPage(
 				if display != "" {
 					caps.SupportedHAModes[strings.ToLower(display)] = display
 				}
+			}
+
+			if len(item.SupportedFlexibleServerEditions) > 0 {
+				caps.HasEditions = true
 			}
 		}
 
@@ -316,6 +334,9 @@ func mergePostgresCapabilitiesPage(
 			}
 			if editionAvail {
 				edCap.Available = true
+				if len(edition.SupportedServerVersions) > 0 {
+					edCap.HasVersions = true
+				}
 			}
 
 			for _, version := range edition.SupportedServerVersions {
@@ -339,6 +360,9 @@ func mergePostgresCapabilitiesPage(
 				}
 				if verAvail {
 					verCap.Available = true
+					if len(version.SupportedVcores) > 0 {
+						verCap.HasSKUs = true
+					}
 				}
 
 				for _, vcore := range version.SupportedVcores {

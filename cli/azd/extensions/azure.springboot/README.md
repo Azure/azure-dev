@@ -73,7 +73,7 @@ It inspects predicted `Microsoft.DBforPostgreSQL/flexibleServers`, `Microsoft.Ap
 - **Error (blocks provisioning before ARM deployment):** Confirmed unsupported Azure region for PG/ACA/ACR, restricted/disabled PostgreSQL Flexible Server region, unsupported PostgreSQL tier/version/SKU/HA mode (with compatible same-region SKU suggestions when available), or invalid ACR SKU (`Basic`, `Standard`, or `Premium`).
 - **Warning (does not block provisioning):** Incomplete capability lookups (for example, network/auth/timeout errors), missing `AZURE_SUBSCRIPTION_ID`, or dynamic unresolved ARM template expressions (`[...]`).
 
-To disable local provision validation checks in `azd`, run `azd config set validation.provision off` (re-enable with `azd config unset validation.provision`).
+To disable local provision validation checks in `azd`, run `azd config set validation.provision off` (re-enable with `azd config unset validation.provision`). Note: core `azd` currently treats provision validation cancellation as exit status `0` even with `--no-prompt`; check output diagnostics in CI scripts until core updates cancellation exit codes.
 
 ## Operational Notes
 

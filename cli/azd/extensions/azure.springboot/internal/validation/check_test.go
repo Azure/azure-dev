@@ -163,9 +163,24 @@ func makePGCaps(
 	for _, m := range haModes {
 		ha[strings.ToLower(m)] = m
 	}
+	for _, ed := range editions {
+		if ed == nil {
+			continue
+		}
+		if len(ed.Versions) > 0 {
+			ed.HasVersions = true
+		}
+		for _, ver := range ed.Versions {
+			if ver != nil && len(ver.SKUs) > 0 {
+				ver.HasSKUs = true
+			}
+		}
+	}
 	return &PostgresLocationCapabilities{
 		Location:          NormalizeLocation(location),
 		LocationAvailable: available,
+		HasEditions:       len(editions) > 0,
+		HasHAModes:        len(haModes) > 0,
 		SupportedHAModes:  ha,
 		Editions:          editions,
 	}
@@ -816,4 +831,62 @@ func TestValidate_BurstableHARejectedAndCrossSubSnapshotIDHonored(t *testing.T) 
 	require.Equal(t, DiagnosticPostgresHAUnsupported, res.GetDiagnosticId())
 	require.Contains(t, res.GetMessage(), "Burstable")
 	require.Equal(t, []string{"sub-target-2", "sub-target-2"}, fakeCaps.seenSubscriptions)
+}
+
+func TestValidate_MissingCapabilitySectionsWarnAndRegionSuggestionMentionsAzureLocation(t *testing.T) {
+	t.Run("missing editions and HA metadata emit warnings instead of errors", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{
+			providerLocations: standardProviderLocations(),
+			postgresCaps: map[string]*PostgresLocationCapabilities{
+				"westus2": {
+					Location:          "westus2",
+					LocationAvailable: true,
+					HasEditions:       false,
+					HasHAModes:        false,
+					SupportedHAModes:  map[string]string{},
+					Editions:          map[string]*PostgresEditionCapability{},
+				},
+			},
+		}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-1"}},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{
+				Type:       ResourceTypePostgresFlexibleServer,
+				Name:       "pg-missing-meta",
+				Location:   "westus2",
+				SKU:        json.RawMessage(`{"name":"Standard_D2s_v3","tier":"GeneralPurpose"}`),
+				Properties: json.RawMessage(`{"version":"16","highAvailability":{"mode":"ZoneRedundant"}}`),
+			},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Len(t, resp.GetResults(), 2)
+		for _, r := range resp.GetResults() {
+			require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, r.GetSeverity())
+			require.Equal(t, DiagnosticLookupIncomplete, r.GetDiagnosticId())
+		}
+	})
+
+	t.Run("unsupported region suggestion mentions AZURE_LOCATION even when resource has location", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{providerLocations: standardProviderLocations()}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-1"}},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "unsupported-region", []azdext.PredictedResource{
+			{Type: ResourceTypeManagedEnvironment, Name: "cae-1", Location: "unsupported-region"},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Len(t, resp.GetResults(), 1)
+		require.Contains(t, resp.GetResults()[0].GetSuggestion(), "AZURE_LOCATION")
+		require.Contains(t, resp.GetResults()[0].GetSuggestion(), "location property")
+	})
 }

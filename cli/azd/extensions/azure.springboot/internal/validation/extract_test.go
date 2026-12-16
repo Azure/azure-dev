@@ -145,6 +145,7 @@ func TestExtractResourcesFromARMTemplate_ShortCircuitedNestedDeployment(t *testi
 				"type": "Microsoft.Resources/deployments",
 				"name": "database",
 				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
 					"parameters": {
 						"location": {"value": "[parameters('location')]"},
 						"size": {"value": "[parameters('databaseSize')]"}
@@ -510,4 +511,78 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 	require.Len(t, fb, 1)
 	require.Equal(t, "Standard_B99ms", fb[0].SKUName)
 	require.True(t, fb[0].fromShortCircuited)
+
+	// Verify real Bicep v0.49.2 string-format diagnostics work identically.
+	stringDiagSnapshot := []byte(`{
+		"predictedResources": [
+			{"id": "` + expandedID + `"}
+		],
+		"diagnostics": [
+			"Warning NestedDeploymentShortCircuited: ` + shortMsg + `"
+		]
+	}`)
+	fbStr := extractResourcesFromARMTemplateForSnapshot(armTemplate, nil, "westus2", stringDiagSnapshot)
+	require.Len(t, fbStr, 1)
+	require.Equal(t, "Standard_B99ms", fbStr[0].SKUName)
+	require.True(t, fbStr[0].fromShortCircuited)
+}
+
+func TestExtractResourcesFromARMTemplate_ContainingLanguageVersionScopeDefault(t *testing.T) {
+	// ARM 1.0 parent omits expressionEvaluationOptions.scope -> defaults to outer (uses parent's sku = Standard_B1ms).
+	arm10 := []byte(`{
+		"parameters": {"sku": {"type": "string", "defaultValue": "Standard_B1ms"}},
+		"resources": [
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "nested",
+				"properties": {
+					"parameters": {"sku": {"value": "Standard_B99ms"}},
+					"template": {
+						"languageVersion": "2.0",
+						"parameters": {"sku": {"type": "string", "defaultValue": "Standard_B99ms"}},
+						"resources": {
+							"srv": {
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-v1-parent",
+								"location": "westus2",
+								"sku": {"name": "[parameters('sku')]", "tier": "Burstable"}
+							}
+						}
+					}
+				}
+			}
+		]
+	}`)
+	targets10 := extractResourcesFromARMTemplate(arm10, nil, "westus2")
+	require.Len(t, targets10, 1)
+	require.Equal(t, "Standard_B1ms", targets10[0].SKUName)
+
+	// ARM 2.0 parent omits expressionEvaluationOptions.scope -> defaults to inner (uses child param Standard_B2s).
+	arm20 := []byte(`{
+		"languageVersion": "2.0",
+		"parameters": {"sku": {"type": "string", "defaultValue": "Standard_B99ms"}},
+		"resources": {
+			"nested": {
+				"type": "Microsoft.Resources/deployments",
+				"name": "nested",
+				"properties": {
+					"parameters": {"sku": {"value": "Standard_B2s"}},
+					"template": {
+						"parameters": {"sku": {"type": "string"}},
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-v2-parent",
+								"location": "westus2",
+								"sku": {"name": "[parameters('sku')]", "tier": "Burstable"}
+							}
+						]
+					}
+				}
+			}
+		}
+	}`)
+	targets20 := extractResourcesFromARMTemplate(arm20, nil, "westus2")
+	require.Len(t, targets20, 1)
+	require.Equal(t, "Standard_B2s", targets20[0].SKUName)
 }

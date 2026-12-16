@@ -108,10 +108,35 @@ type armExtractedResource struct {
 
 type snapshotDiagnosticDoc struct {
 	PredictedResources []json.RawMessage `json:"predictedResources"`
-	Diagnostics        []struct {
+	Diagnostics        []json.RawMessage `json:"diagnostics"`
+}
+
+func extractShortCircuitedMessage(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "", false
+	}
+
+	// Bicep v0.49.2 emits snapshot diagnostics as plain strings, e.g.:
+	// "Warning NestedDeploymentShortCircuited: The nested deployment '.../deployments/database' ..."
+	var msg string
+	if json.Unmarshal(trimmed, &msg) == nil {
+		if strings.Contains(strings.ToLower(msg), strings.ToLower("NestedDeploymentShortCircuited")) {
+			return msg, true
+		}
+		return "", false
+	}
+
+	var obj struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
-	} `json:"diagnostics"`
+	}
+	if json.Unmarshal(trimmed, &obj) == nil {
+		if strings.EqualFold(strings.TrimSpace(obj.Code), "NestedDeploymentShortCircuited") {
+			return obj.Message, true
+		}
+	}
+	return "", false
 }
 
 func parseShortCircuitedDeployments(rawSnapshot []byte) (hasSnapshot bool, shortCircuited map[string]struct{}) {
@@ -128,16 +153,17 @@ func parseShortCircuitedDeployments(rawSnapshot []byte) (hasSnapshot bool, short
 	}
 	shortCircuited = make(map[string]struct{})
 	const marker = "/providers/microsoft.resources/deployments/"
-	for _, diag := range doc.Diagnostics {
-		if !strings.EqualFold(strings.TrimSpace(diag.Code), "NestedDeploymentShortCircuited") {
+	for _, rawDiag := range doc.Diagnostics {
+		msg, ok := extractShortCircuitedMessage(rawDiag)
+		if !ok {
 			continue
 		}
-		lower := strings.ToLower(diag.Message)
+		lower := strings.ToLower(msg)
 		idx := strings.Index(lower, marker)
 		if idx < 0 {
 			continue
 		}
-		rest := diag.Message[idx+len(marker):]
+		rest := msg[idx+len(marker):]
 		end := strings.IndexAny(rest, "'\" ,;)")
 		if end >= 0 {
 			rest = rest[:end]
@@ -305,7 +331,7 @@ type armTraversalContext struct {
 	insideShortCircuited bool
 }
 
-func usesOuterEvaluationScope(nested *armNestedDeploymentProps) bool {
+func usesOuterEvaluationScope(parentLanguageVersion string, nested *armNestedDeploymentProps) bool {
 	if nested == nil {
 		return false
 	}
@@ -318,11 +344,9 @@ func usesOuterEvaluationScope(nested *armNestedDeploymentProps) bool {
 			return false
 		}
 	}
-	if nested.Template != nil && strings.TrimSpace(nested.Template.LanguageVersion) == "2.0" {
-		return false
-	}
-	// ARM languageVersion 1.0 nested deployments default to outer scope when no child parameters are declared/passed.
-	return len(nested.Parameters) == 0 && (nested.Template == nil || len(nested.Template.Parameters) == 0)
+	// Per ARM specification, omitted expressionEvaluationOptions.scope defaults to "inner"
+	// when the containing template uses languageVersion 2.0, and "outer" for languageVersion 1.0.
+	return strings.TrimSpace(parentLanguageVersion) != "2.0"
 }
 
 func collectARMResources(
@@ -400,9 +424,14 @@ func collectARMResources(
 						if _, matched := childCtx.shortCircuitedNames[strings.ToLower(strings.TrimSpace(depName))]; matched {
 							childCtx.insideShortCircuited = true
 						}
+					} else {
+						// Computed deployment name could not be matched against snapshot diagnostics;
+						// traverse conservatively as non-blocking (warning-only).
+						childCtx.insideShortCircuited = true
+						childCtx.eligibilityDynamic = true
 					}
 				}
-				if usesOuterEvaluationScope(&nested) {
+				if usesOuterEvaluationScope(doc.LanguageVersion, &nested) {
 					collectARMResources(nested.Template, nil, eval, childCtx, out, depth+1)
 				} else {
 					childParams := make(map[string]armScopeValue, len(nested.Parameters))

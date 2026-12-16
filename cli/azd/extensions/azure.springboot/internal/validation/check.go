@@ -381,99 +381,139 @@ func (c *ResourceCompatibilityChecker) validatePostgresCapabilities(
 		))
 	}
 
-	// Validate edition/tier if explicitly set.
+	// Validate edition/tier, version, and compute SKU when edition metadata is present.
 	var matchedEdition *PostgresEditionCapability
 	tierCheckedAndFailed := false
-	if target.SKUTier != "" && !target.SKUTierDynamic {
-		ed, ok := caps.Editions[strings.ToLower(target.SKUTier)]
-		if !ok || !ed.Available {
-			tierCheckedAndFailed = true
-			availableTiers := availableEditionNames(caps)
-			suggestion := "Choose a supported tier or a different Azure region."
-			if len(availableTiers) > 0 {
-				suggestion = fmt.Sprintf(
-					"Use an available tier in %s (%s) or choose another Azure region.",
-					target.Location,
-					strings.Join(availableTiers, ", "),
-				)
-			}
-			results = append(results, errorResult(
-				DiagnosticPostgresTierUnsupported,
-				fmt.Sprintf(
-					"PostgreSQL Flexible Server %q requests tier %q, which is not available in %q "+
-						"for this subscription.",
-					displayResourceName(target.Name),
-					target.SKUTier,
-					target.Location,
-				),
-				suggestion,
-			))
-		} else {
-			matchedEdition = ed
-		}
-	}
-
-	// Validate PostgreSQL major version if explicitly set.
 	versionCheckedAndFailed := false
-	if target.PostgresVersion != "" && !target.PostgresVersionDynamic && !tierCheckedAndFailed {
-		if !isVersionAvailable(caps, matchedEdition, target.PostgresVersion) {
-			versionCheckedAndFailed = true
-			availableVersions := availableVersionNames(caps, matchedEdition)
-			suggestion := "Choose a supported PostgreSQL major version or another Azure region."
-			if len(availableVersions) > 0 {
-				suggestion = fmt.Sprintf(
-					"Use an available PostgreSQL version in %s (%s) or choose another Azure region.",
-					target.Location,
-					strings.Join(availableVersions, ", "),
-				)
-			}
-			results = append(results, errorResult(
-				DiagnosticPostgresVersionUnsupported,
-				fmt.Sprintf(
-					"PostgreSQL Flexible Server %q requests version %q, which is not available in %q%s "+
-						"for this subscription.",
-					displayResourceName(target.Name),
-					target.PostgresVersion,
-					target.Location,
-					formatTierContext(matchedEdition),
-				),
-				suggestion,
-			))
-		}
-	}
 
-	// Validate compute SKU if explicitly set.
-	if target.SKUName != "" && !target.SKUNameDynamic && !tierCheckedAndFailed && !versionCheckedAndFailed {
-		versionFilter := ""
-		if !target.PostgresVersionDynamic {
-			versionFilter = target.PostgresVersion
-		}
-		if !isSKUAvailable(caps, matchedEdition, versionFilter, target.SKUName) {
-			suggestions := suggestSameRegionSKUs(caps, matchedEdition, versionFilter)
-			suggestion := fmt.Sprintf(
-				"Choose a different Azure region where %s is available, or select a supported SKU in %s.",
-				target.SKUName,
+	needsEditionData := (target.SKUTier != "" && !target.SKUTierDynamic) ||
+		(target.PostgresVersion != "" && !target.PostgresVersionDynamic) ||
+		(target.SKUName != "" && !target.SKUNameDynamic)
+	if needsEditionData && !caps.HasEditions {
+		results = append(results, warningResult(
+			DiagnosticLookupIncomplete,
+			fmt.Sprintf(
+				"Azure capability response for %q did not include PostgreSQL tier/SKU metadata for %q "+
+					"(verification incomplete).",
 				target.Location,
-			)
-			if len(suggestions) > 0 {
-				suggestion = fmt.Sprintf(
-					"Use a compatible SKU available in %s (for example: %s), or choose a different Azure region.",
-					target.Location,
-					strings.Join(suggestions, ", "),
-				)
+				displayResourceName(target.Name),
+			),
+			"Verify the requested PostgreSQL tier, version, and SKU in Azure or rerun provisioning.",
+		))
+	} else {
+		if target.SKUTier != "" && !target.SKUTierDynamic {
+			ed, ok := caps.Editions[strings.ToLower(target.SKUTier)]
+			if !ok || !ed.Available {
+				tierCheckedAndFailed = true
+				availableTiers := availableEditionNames(caps)
+				suggestion := "Choose a supported tier or a different Azure region."
+				if len(availableTiers) > 0 {
+					suggestion = fmt.Sprintf(
+						"Use an available tier in %s (%s) or choose another Azure region.",
+						target.Location,
+						strings.Join(availableTiers, ", "),
+					)
+				}
+				results = append(results, errorResult(
+					DiagnosticPostgresTierUnsupported,
+					fmt.Sprintf(
+						"PostgreSQL Flexible Server %q requests tier %q, which is not available in %q "+
+							"for this subscription.",
+						displayResourceName(target.Name),
+						target.SKUTier,
+						target.Location,
+					),
+					suggestion,
+				))
+			} else {
+				matchedEdition = ed
 			}
-			results = append(results, errorResult(
-				DiagnosticPostgresSKUUnsupported,
-				fmt.Sprintf(
-					"PostgreSQL Flexible Server %q requests SKU %q%s, which is not available in %q "+
-						"for this subscription.",
-					displayResourceName(target.Name),
+		}
+
+		// Validate PostgreSQL major version if explicitly set.
+		if target.PostgresVersion != "" && !target.PostgresVersionDynamic && !tierCheckedAndFailed {
+			if !hasVersionData(caps, matchedEdition) {
+				versionCheckedAndFailed = true
+				results = append(results, warningResult(
+					DiagnosticLookupIncomplete,
+					fmt.Sprintf(
+						"Azure capability response for %q did not include PostgreSQL version metadata for %q "+
+							"(verification incomplete).",
+						target.Location,
+						displayResourceName(target.Name),
+					),
+					"Verify the requested PostgreSQL major version in Azure or rerun provisioning.",
+				))
+			} else if !isVersionAvailable(caps, matchedEdition, target.PostgresVersion) {
+				versionCheckedAndFailed = true
+				availableVersions := availableVersionNames(caps, matchedEdition)
+				suggestion := "Choose a supported PostgreSQL major version or another Azure region."
+				if len(availableVersions) > 0 {
+					suggestion = fmt.Sprintf(
+						"Use an available PostgreSQL version in %s (%s) or choose another Azure region.",
+						target.Location,
+						strings.Join(availableVersions, ", "),
+					)
+				}
+				results = append(results, errorResult(
+					DiagnosticPostgresVersionUnsupported,
+					fmt.Sprintf(
+						"PostgreSQL Flexible Server %q requests version %q, which is not available in %q%s "+
+							"for this subscription.",
+						displayResourceName(target.Name),
+						target.PostgresVersion,
+						target.Location,
+						formatTierContext(matchedEdition),
+					),
+					suggestion,
+				))
+			}
+		}
+
+		// Validate compute SKU if explicitly set.
+		if target.SKUName != "" && !target.SKUNameDynamic && !tierCheckedAndFailed && !versionCheckedAndFailed {
+			versionFilter := ""
+			if !target.PostgresVersionDynamic {
+				versionFilter = target.PostgresVersion
+			}
+			if !hasSKUData(caps, matchedEdition, versionFilter) {
+				results = append(results, warningResult(
+					DiagnosticLookupIncomplete,
+					fmt.Sprintf(
+						"Azure capability response for %q did not include PostgreSQL SKU metadata for %q "+
+							"(verification incomplete).",
+						target.Location,
+						displayResourceName(target.Name),
+					),
+					"Verify the requested PostgreSQL SKU in Azure or rerun provisioning.",
+				))
+			} else if !isSKUAvailable(caps, matchedEdition, versionFilter, target.SKUName) {
+				suggestions := suggestSameRegionSKUs(caps, matchedEdition, versionFilter)
+				suggestion := fmt.Sprintf(
+					"Choose a different Azure region where %s is available, or select a supported SKU in %s.",
 					target.SKUName,
-					formatTierAndVersionContext(matchedEdition, versionFilter),
 					target.Location,
-				),
-				suggestion,
-			))
+				)
+				if len(suggestions) > 0 {
+					suggestion = fmt.Sprintf(
+						"Use a compatible SKU available in %s (for example: %s), or choose a different Azure region.",
+						target.Location,
+						strings.Join(suggestions, ", "),
+					)
+				}
+				results = append(results, errorResult(
+					DiagnosticPostgresSKUUnsupported,
+					fmt.Sprintf(
+						"PostgreSQL Flexible Server %q requests SKU %q%s, which is not available in %q "+
+							"for this subscription.",
+						displayResourceName(target.Name),
+						target.SKUName,
+						formatTierAndVersionContext(matchedEdition, versionFilter),
+						target.Location,
+					),
+					suggestion,
+				))
+			}
 		}
 	}
 
@@ -492,6 +532,17 @@ func (c *ResourceCompatibilityChecker) validatePostgresCapabilities(
 				),
 				"Set highAvailability.mode to Disabled for the Burstable tier, "+
 					"or switch to a GeneralPurpose or MemoryOptimized tier.",
+			))
+		} else if !caps.HasHAModes {
+			results = append(results, warningResult(
+				DiagnosticLookupIncomplete,
+				fmt.Sprintf(
+					"Azure capability response for %q did not include PostgreSQL High Availability metadata "+
+						"for %q (verification incomplete).",
+					target.Location,
+					displayResourceName(target.Name),
+				),
+				"Verify High Availability support for this region in Azure or rerun provisioning.",
 			))
 		} else if !isHAModeSupported(caps, target.PostgresHAMode) {
 			supported := supportedHAModeNames(caps)
@@ -765,7 +816,54 @@ func supportedHAModeNames(caps *PostgresLocationCapabilities) []string {
 	return names
 }
 
-func suggestSupportedRegion(explicit bool, locations map[string]string) string {
+func hasVersionData(
+	caps *PostgresLocationCapabilities,
+	edition *PostgresEditionCapability,
+) bool {
+	if edition != nil {
+		return edition.HasVersions
+	}
+	for _, ed := range caps.Editions {
+		if ed != nil && ed.Available && ed.HasVersions {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSKUData(
+	caps *PostgresLocationCapabilities,
+	edition *PostgresEditionCapability,
+	version string,
+) bool {
+	verKey := strings.ToLower(version)
+	checkEdition := func(ed *PostgresEditionCapability) bool {
+		if ed == nil || !ed.Available {
+			return false
+		}
+		if verKey != "" {
+			ver, ok := ed.Versions[verKey]
+			return ok && ver.Available && ver.HasSKUs
+		}
+		for _, ver := range ed.Versions {
+			if ver != nil && ver.Available && ver.HasSKUs {
+				return true
+			}
+		}
+		return false
+	}
+	if edition != nil {
+		return checkEdition(edition)
+	}
+	for _, ed := range caps.Editions {
+		if checkEdition(ed) {
+			return true
+		}
+	}
+	return false
+}
+
+func suggestSupportedRegion(_ bool, locations map[string]string) string {
 	sample := make([]string, 0, len(locations))
 	for norm := range locations {
 		sample = append(sample, norm)
@@ -775,10 +873,7 @@ func suggestSupportedRegion(explicit bool, locations map[string]string) string {
 		sample = sample[:maxSuggestedItems]
 	}
 
-	targetHint := "update AZURE_LOCATION"
-	if explicit {
-		targetHint = "update the resource's location property"
-	}
+	const targetHint = "update AZURE_LOCATION or the resource's location property"
 	if len(sample) == 0 {
 		return fmt.Sprintf("Choose a supported Azure region (%s).", targetHint)
 	}

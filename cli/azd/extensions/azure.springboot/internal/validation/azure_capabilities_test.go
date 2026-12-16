@@ -29,22 +29,20 @@ func (staticTokenCredential) GetToken(context.Context, policy.TokenRequestOption
 }
 
 func newTestARMOptions(server *httptest.Server) *arm.ClientOptions {
-	return &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Cloud: cloud.Configuration{
-				Services: map[cloud.ServiceName]cloud.ServiceConfiguration{
-					cloud.ResourceManager: {
-						Endpoint: server.URL,
-						Audience: "https://management.azure.com",
-					},
-				},
-			},
-			Transport: server.Client(),
-			Retry: policy.RetryOptions{
-				MaxRetries: -1,
+	opts := &arm.ClientOptions{}
+	opts.Cloud = cloud.Configuration{
+		Services: map[cloud.ServiceName]cloud.ServiceConfiguration{
+			cloud.ResourceManager: {
+				Endpoint: server.URL,
+				Audience: "https://management.azure.com",
 			},
 		},
 	}
+	opts.Transport = server.Client()
+	opts.Retry = policy.RetryOptions{
+		MaxRetries: -1,
+	}
+	return opts
 }
 
 func TestAzureCapabilityClient_ProvidersAndPostgresPaginationMemoizationAndIsolation(t *testing.T) {
@@ -293,5 +291,39 @@ func TestAzureCapabilityClient_EmptyPostgresCapabilitiesAndDisabledHAExclusion(t
 		require.True(t, caps.LocationAvailable)
 		require.True(t, isHAModeSupported(caps, "SameZone"))
 		require.False(t, isHAModeSupported(caps, "ZoneRedundant"))
+	})
+
+	t.Run("disables automatic RP registration on 409 MissingSubscriptionRegistration", func(t *testing.T) {
+		var registerCalls atomic.Int32
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost {
+				registerCalls.Add(1)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{
+				"error": {
+					"code": "MissingSubscriptionRegistration",
+					"message": "The subscription is not registered to use namespace 'Microsoft.App'."
+				}
+			}`))
+		}))
+		defer server.Close()
+
+		opts := newTestARMOptions(server)
+		opts.DisableRPRegistration = false
+		client := newAzureCapabilityClientWithOptions(
+			func(context.Context, string) (azcore.TokenCredential, error) {
+				return staticTokenCredential{}, nil
+			},
+			opts,
+		)
+		require.True(t, client.clientOptions.DisableRPRegistration)
+
+		_, err := client.ProviderLocations(context.Background(), "sub-1", "Microsoft.App", "managedEnvironments")
+		require.Error(t, err)
+		require.Zero(t, registerCalls.Load())
 	})
 }

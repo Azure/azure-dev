@@ -70,6 +70,8 @@ type TargetResource struct {
 type PostgresLocationCapabilities struct {
 	Location                 string
 	LocationAvailable        bool
+	HasEditions              bool
+	HasHAModes               bool
 	ZoneRedundantHASupported bool
 	SupportedHAModes         map[string]string
 	Editions                 map[string]*PostgresEditionCapability
@@ -77,15 +79,17 @@ type PostgresLocationCapabilities struct {
 
 // PostgresEditionCapability describes a server edition (tier) in a region.
 type PostgresEditionCapability struct {
-	Name      string
-	Available bool
-	Versions  map[string]*PostgresVersionCapability
+	Name        string
+	Available   bool
+	HasVersions bool
+	Versions    map[string]*PostgresVersionCapability
 }
 
 // PostgresVersionCapability describes a PostgreSQL major version under an edition in a region.
 type PostgresVersionCapability struct {
 	Name      string
 	Available bool
+	HasSKUs   bool
 	SKUs      map[string]*PostgresSKUCapability
 }
 

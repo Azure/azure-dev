@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -875,6 +876,9 @@ func validateRootRefCoreFields(
 	props *structpb.Struct,
 	projectRoot string,
 ) error {
+	if err := validateEgressReferenceChain(props.AsMap(), projectRoot); err != nil {
+		return err
+	}
 	ref := props.GetFields()["$ref"]
 	if ref == nil || ref.GetStringValue() == "" {
 		return nil
@@ -901,6 +905,35 @@ func validateRootRefCoreFields(
 		}
 	}
 	return nil
+}
+
+// Inspect raw root documents before recursive expansion can overwrite rules.
+func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
+	directory := "."
+	for range 32 {
+		if err := agent_yaml.ValidateEgressReferenceShape(values["egressPolicy"]); err != nil {
+			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
+				"declare egressPolicy inline; only service-root references are supported")
+		}
+		ref, ok := values["$ref"].(string)
+		if !ok || strings.TrimSpace(ref) == "" {
+			return nil // The existing resolver reports malformed directives.
+		}
+		path, relative, err := resolveAgentDefinitionFilePath(projectRoot, filepath.Join(directory, ref))
+		if err != nil {
+			return nil // Preserve existing resolver error codes and diagnostics.
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		values, err = decodeAgentDefinitionDocument(data)
+		if err != nil {
+			return nil
+		}
+		directory = filepath.Dir(relative)
+	}
+	return nil // Existing resolver owns cycle and reference-budget errors.
 }
 
 // UpsertAgentEnvVars updates the service-level environment map.

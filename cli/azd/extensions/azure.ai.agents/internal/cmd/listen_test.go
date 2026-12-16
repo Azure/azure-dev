@@ -781,12 +781,9 @@ func TestPrepareContainerSettings_EgressReferences(t *testing.T) {
 			require.NoError(t, err)
 			svc := &azdext.ServiceConfig{Name: "test-agent", Host: AiAgentHost, AdditionalProperties: props}
 			_, err = project.ValidateAgentServiceDefinition(svc, root)
-			require.NoError(t, err)
-			require.NoError(t, prepareContainerSettings(svc, root))
-			definition, hosted, _, _, err := project.AgentDefinitionFromService(svc)
-			require.NoError(t, err)
-			require.True(t, hosted)
-			require.Equal(t, "storage", definition.EgressPolicy.CredentialRules[0].Name)
+			require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+			require.ErrorContains(t, prepareContainerSettings(svc, root),
+				"file references inside egressPolicy are not supported")
 			actual, err := os.ReadFile(filepath.Join(root, "policy.yaml"))
 			require.NoError(t, err)
 			require.Equal(t, contents, string(actual))

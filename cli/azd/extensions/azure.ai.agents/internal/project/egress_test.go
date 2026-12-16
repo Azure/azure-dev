@@ -124,6 +124,37 @@ func TestTokenProtectionRejectsMisplacedRules(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionRejectsNestedReferencesBeforeExpansion(t *testing.T) {
+	for _, policy := range []map[string]any{
+		{"$ref": "./policy.yaml"},
+		{"$ref": "./policy.yaml", "credentialRules": []any{}},
+		{"credentialRules": []any{map[string]any{"$ref": "./rule.yaml"}}},
+	} {
+		for _, source := range []string{"inline", "root", "chain"} {
+			t.Run(source, func(t *testing.T) {
+				root := t.TempDir()
+				props := map[string]any{"kind": "hosted", "name": "test-agent", "egressPolicy": policy}
+				if source != "inline" {
+					data, err := json.Marshal(props)
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(filepath.Join(root, "agent.json"), data, 0o600))
+					props = map[string]any{"$ref": "./agent.json", "egressPolicy": map[string]any{"credentialRules": []any{}}}
+					if source == "chain" {
+						require.NoError(t, os.WriteFile(filepath.Join(root, "settings.yaml"),
+							[]byte("$ref: ./agent.json\n"), 0o600))
+						props["$ref"] = "./settings.yaml"
+					}
+				}
+				svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, props)}
+				_, err := ValidateAgentServiceDefinition(svc, root)
+				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+				_, _, _, err = LoadHostedAgentDefinition(svc, root)
+				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+			})
+		}
+	}
+}
+
 func TestTokenProtectionRejectsNoncanonicalPolicyKeys(t *testing.T) {
 	for _, kind := range []string{"hosted", "prompt", "voice"} {
 		for _, key := range []string{"EgressPolicy", "egresspolicy", "EGRESS_POLICY"} {
@@ -258,13 +289,13 @@ func TestTokenProtectionSchemaFileReferences(t *testing.T) {
 		policy string
 		valid  bool
 	}{
-		{`{"$ref":"./policy.yaml"}`, true},
-		{`{"credentialRules":[{"$ref":"./rule.yaml"}]}`, true},
+		{`{"$ref":"./policy.yaml"}`, false},
+		{`{"credentialRules":[{"$ref":"./rule.yaml"}]}`, false},
 		{`{"credentialRules":[{"name":"r","type":"entra","identity":"agent","mode":"real",
-		"resource":"https://storage.azure.com","destinations":[{"$ref":"./destination.yaml"}]}]}`, true},
+		"resource":"https://storage.azure.com","destinations":[{"$ref":"./destination.yaml"}]}]}`, false},
 		{`{"credentialRules":[{"name":"r","type":"entra","identity":"agent","mode":"mask",
 		"resource":"https://storage.azure.com","destinations":[{"match":[{"$ref":"./match.yaml"}],
-		"headers":[{"$ref":"./header.yaml"}]}]}]}`, true},
+		"headers":[{"$ref":"./header.yaml"}]}]}]}`, false},
 		{`{"$ref":""}`, false},
 		{`{"$ref":"   "}`, false},
 		{`{"$REF":"./policy.yaml"}`, false},

@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1127,7 +1126,6 @@ func prepareContainerSettings(
 	hasFileRef := false
 	for _, props := range []*structpb.Struct{svc.GetAdditionalProperties(), svc.GetConfig()} {
 		hasFileRef = hasFileRef || props.GetFields()["$ref"] != nil
-		hasFileRef = hasFileRef || hasEgressFileRef(props.GetFields()["egressPolicy"])
 		for _, toolbox := range props.GetFields()["toolboxes"].GetListValue().GetValues() {
 			hasFileRef = hasFileRef || toolbox.GetStructValue().GetFields()["$ref"] != nil
 		}
@@ -1185,22 +1183,6 @@ func prepareContainerSettings(
 	}
 
 	return nil
-}
-
-// Egress policies can reference settings at any depth. Resolve them before
-// normalization/typed decoding, just as root and toolbox references above.
-func hasEgressFileRef(value *structpb.Value) bool {
-	if fields := value.GetStructValue().GetFields(); fields != nil {
-		if fields["$ref"] != nil {
-			return true
-		}
-		for _, child := range fields {
-			if hasEgressFileRef(child) {
-				return true
-			}
-		}
-	}
-	return slices.ContainsFunc(value.GetListValue().GetValues(), hasEgressFileRef)
 }
 
 // resolveToolboxEnvVars resolves ${VAR} references in toolbox name, description,

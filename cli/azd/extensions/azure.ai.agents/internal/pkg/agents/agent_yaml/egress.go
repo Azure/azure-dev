@@ -137,6 +137,9 @@ func ValidateEgressProperties(values map[string]any) error {
 	if !exists {
 		return nil
 	}
+	if err := ValidateEgressReferenceShape(value); err != nil {
+		return err
+	}
 	if values["kind"] != string(AgentKindHosted) {
 		return fmt.Errorf("egressPolicy is only supported on hosted agents")
 	}
@@ -152,6 +155,30 @@ func ValidateEgressProperties(values map[string]any) error {
 		return err
 	}
 	return validateEgressPolicy(&policy, nil)
+}
+
+// ValidateEgressReferenceShape rejects unsupported nested reference authoring
+// before the general file resolver can merge away security settings.
+func ValidateEgressReferenceShape(value any) error {
+	switch value := value.(type) {
+	case map[string]any:
+		if _, exists := value["$ref"]; exists {
+			return fmt.Errorf("file references inside egressPolicy are not supported; " +
+				"declare rules inline or reference the agent definition at the service root")
+		}
+		for _, child := range value {
+			if err := ValidateEgressReferenceShape(child); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, child := range value {
+			if err := ValidateEgressReferenceShape(child); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 var credentialRuleName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)

@@ -177,12 +177,12 @@ func makePGCaps(
 		}
 	}
 	return &PostgresLocationCapabilities{
-		Location:          NormalizeLocation(location),
-		LocationAvailable: available,
-		HasEditions:       len(editions) > 0,
-		HasHAModes:        len(haModes) > 0,
-		SupportedHAModes:  ha,
-		Editions:          editions,
+		Location:            NormalizeLocation(location),
+		LocationAvailable:   available,
+		HasEditions:         len(editions) > 0,
+		HasSupportedHAModes: len(haModes) > 0,
+		SupportedHAModes:    ha,
+		Editions:            editions,
 	}
 }
 
@@ -839,12 +839,12 @@ func TestValidate_MissingCapabilitySectionsWarnAndRegionSuggestionMentionsAzureL
 			providerLocations: standardProviderLocations(),
 			postgresCaps: map[string]*PostgresLocationCapabilities{
 				"westus2": {
-					Location:          "westus2",
-					LocationAvailable: true,
-					HasEditions:       false,
-					HasHAModes:        false,
-					SupportedHAModes:  map[string]string{},
-					Editions:          map[string]*PostgresEditionCapability{},
+					Location:            "westus2",
+					LocationAvailable:   true,
+					HasEditions:         false,
+					HasSupportedHAModes: false,
+					SupportedHAModes:    map[string]string{},
+					Editions:            map[string]*PostgresEditionCapability{},
 				},
 			},
 		}
@@ -888,5 +888,117 @@ func TestValidate_MissingCapabilitySectionsWarnAndRegionSuggestionMentionsAzureL
 		require.Len(t, resp.GetResults(), 1)
 		require.Contains(t, resp.GetResults()[0].GetSuggestion(), "AZURE_LOCATION")
 		require.Contains(t, resp.GetResults()[0].GetSuggestion(), "location property")
+	})
+
+	t.Run("boolean-only zoneRedundantHaSupported warns on SameZone instead of blocking", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{
+			providerLocations: standardProviderLocations(),
+			postgresCaps: map[string]*PostgresLocationCapabilities{
+				"westus2": {
+					Location:                 "westus2",
+					LocationAvailable:        true,
+					HasEditions:              true,
+					HasZoneRedundantHAFlag:   true,
+					ZoneRedundantHASupported: true,
+					HasSupportedHAModes:      false,
+					SupportedHAModes:         map[string]string{"zoneredundant": "ZoneRedundant"},
+					Editions: map[string]*PostgresEditionCapability{
+						strings.ToLower("GeneralPurpose"): {
+							Name:        "GeneralPurpose",
+							Available:   true,
+							HasVersions: true,
+							Versions: map[string]*PostgresVersionCapability{
+								"16": {
+									Name:      "16",
+									Available: true,
+									HasSKUs:   true,
+									SKUs: map[string]*PostgresSKUCapability{
+										"standard_d2s_v3": {Name: "Standard_D2s_v3", Available: true},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-1"}},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{
+				Type:       ResourceTypePostgresFlexibleServer,
+				Name:       "pg-gp-ha",
+				Location:   "westus2",
+				SKU:        json.RawMessage(`{"name":"Standard_D2s_v3","tier":"GeneralPurpose"}`),
+				Properties: json.RawMessage(`{"version":"16","highAvailability":{"mode":"SameZone"}}`),
+			},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Len(t, resp.GetResults(), 1)
+		res := resp.GetResults()[0]
+		require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, res.GetSeverity())
+		require.Equal(t, DiagnosticLookupIncomplete, res.GetDiagnosticId())
+	})
+
+	t.Run("unresolved tier with partial edition metadata warns instead of false error", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{
+			providerLocations: standardProviderLocations(),
+			postgresCaps: map[string]*PostgresLocationCapabilities{
+				"westus2": {
+					Location:          "westus2",
+					LocationAvailable: true,
+					HasEditions:       true,
+					Editions: map[string]*PostgresEditionCapability{
+						"burstable": {
+							Name:        "Burstable",
+							Available:   true,
+							HasVersions: true,
+							Versions: map[string]*PostgresVersionCapability{
+								"15": {
+									Name:      "15",
+									Available: true,
+									HasSKUs:   true,
+									SKUs: map[string]*PostgresSKUCapability{
+										"standard_b1ms": {Name: "Standard_B1ms", Available: true},
+									},
+								},
+							},
+						},
+						strings.ToLower("GeneralPurpose"): {
+							Name:        "GeneralPurpose",
+							Available:   true,
+							HasVersions: false,
+							Versions:    map[string]*PostgresVersionCapability{},
+						},
+					},
+				},
+			},
+		}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-1"}},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{
+				Type:       ResourceTypePostgresFlexibleServer,
+				Name:       "pg-partial-editions",
+				Location:   "westus2",
+				SKU:        json.RawMessage(`{"name":"Standard_D2s_v3"}`),
+				Properties: json.RawMessage(`{"version":"16"}`),
+			},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Len(t, resp.GetResults(), 1)
+		res := resp.GetResults()[0]
+		require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, res.GetSeverity())
+		require.Equal(t, DiagnosticLookupIncomplete, res.GetDiagnosticId())
 	})
 }

@@ -353,7 +353,7 @@ func TestMergeFallbackTargets_MixedSnapshotPreservesMissingInstances(t *testing.
 		},
 	}
 
-	merged := mergeFallbackTargets(primary, fallback)
+	merged := mergeFallbackTargets(primary, fallback, "sub-1")
 	require.Len(t, merged, 2)
 	require.Equal(t, "pg-b", merged[0].Name)
 	require.Equal(t, "pg-a", merged[1].Name)
@@ -445,7 +445,7 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 		},
 	}
 
-	merged := mergeFallbackTargets(primary, fallback)
+	merged := mergeFallbackTargets(primary, fallback, "sub-1")
 	require.Len(t, merged, 2)
 	require.Equal(t, "rg-a", merged[0].ResourceGroup)
 	require.Equal(t, "rg-b", merged[1].ResourceGroup)
@@ -525,6 +525,37 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 	require.Len(t, fbStr, 1)
 	require.Equal(t, "Standard_B99ms", fbStr[0].SKUName)
 	require.True(t, fbStr[0].fromShortCircuited)
+
+	// Snapshot-expanded computed-name module must be deduplicated cleanly against primary snapshot resources.
+	computedModTemplate := []byte(`{
+		"resources": [
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "[format('hosting-{0}', uniqueString(resourceGroup().id))]",
+				"resourceGroup": "rg-a",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.App/managedEnvironments",
+								"name": "cae-main",
+								"location": "westus2"
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+	fbComputed := extractResourcesFromARMTemplateForSnapshot(computedModTemplate, nil, "westus2", stringDiagSnapshot)
+	require.Len(t, fbComputed, 1)
+	require.True(t, fbComputed[0].DeploymentNameDynamic)
+	require.False(t, fbComputed[0].EligibilityDynamic)
+	// Merging against primary (which already has rg-a/cae-main) drops the duplicate cleanly.
+	deduped := mergeFallbackTargets(primary, fbComputed, "sub-1")
+	require.Len(t, deduped, 1)
+	require.False(t, deduped[0].DeploymentNameDynamic)
 }
 
 func TestExtractResourcesFromARMTemplate_ContainingLanguageVersionScopeDefault(t *testing.T) {

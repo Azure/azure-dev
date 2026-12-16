@@ -52,6 +52,7 @@ type TargetResource struct {
 	ResourceGroup          string
 	ResourceGroupDynamic   bool
 	EligibilityDynamic     bool
+	DeploymentNameDynamic  bool
 	Location               string
 	LocationExplicit       bool
 	LocationDynamic        bool
@@ -71,7 +72,8 @@ type PostgresLocationCapabilities struct {
 	Location                 string
 	LocationAvailable        bool
 	HasEditions              bool
-	HasHAModes               bool
+	HasSupportedHAModes      bool
+	HasZoneRedundantHAFlag   bool
 	ZoneRedundantHASupported bool
 	SupportedHAModes         map[string]string
 	Editions                 map[string]*PostgresEditionCapability

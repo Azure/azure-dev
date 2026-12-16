@@ -97,13 +97,14 @@ type armScopeValue struct {
 }
 
 type armExtractedResource struct {
-	predicted            azdext.PredictedResource
-	subscriptionID       string
-	subscriptionDynamic  bool
-	resourceGroup        string
-	resourceGroupDynamic bool
-	eligibilityDynamic   bool
-	fromShortCircuited   bool
+	predicted             azdext.PredictedResource
+	subscriptionID        string
+	subscriptionDynamic   bool
+	resourceGroup         string
+	resourceGroupDynamic  bool
+	eligibilityDynamic    bool
+	deploymentNameDynamic bool
+	fromShortCircuited    bool
 }
 
 type snapshotDiagnosticDoc struct {
@@ -242,6 +243,9 @@ func extractResourcesFromARMTemplateForSnapshot(
 			if item.eligibilityDynamic {
 				target.EligibilityDynamic = true
 			}
+			if item.deploymentNameDynamic {
+				target.DeploymentNameDynamic = true
+			}
 			target.fromShortCircuited = item.fromShortCircuited
 			if _, exists := seen[target]; exists {
 				continue
@@ -321,14 +325,16 @@ const (
 )
 
 type armTraversalContext struct {
-	subscriptionID       string
-	subscriptionDynamic  bool
-	resourceGroup        string
-	resourceGroupDynamic bool
-	eligibilityDynamic   bool
-	filterShortCircuited bool
-	shortCircuitedNames  map[string]struct{}
-	insideShortCircuited bool
+	subscriptionID         string
+	subscriptionDynamic    bool
+	resourceGroup          string
+	resourceGroupDynamic   bool
+	eligibilityDynamic     bool
+	deploymentNameDynamic  bool
+	filterShortCircuited   bool
+	shortCircuitedNames    map[string]struct{}
+	insideShortCircuited   bool
+	fromComputedDeployment bool
 }
 
 func usesOuterEvaluationScope(parentLanguageVersion string, nested *armNestedDeploymentProps) bool {
@@ -426,9 +432,9 @@ func collectARMResources(
 						}
 					} else {
 						// Computed deployment name could not be matched against snapshot diagnostics;
-						// traverse conservatively as non-blocking (warning-only).
-						childCtx.insideShortCircuited = true
-						childCtx.eligibilityDynamic = true
+						// collect conservatively without bypassing snapshot deduplication.
+						childCtx.fromComputedDeployment = true
+						childCtx.deploymentNameDynamic = true
 					}
 				}
 				if usesOuterEvaluationScope(doc.LanguageVersion, &nested) {
@@ -450,7 +456,7 @@ func collectARMResources(
 			continue
 		}
 
-		if childCtx.filterShortCircuited && !childCtx.insideShortCircuited {
+		if childCtx.filterShortCircuited && !childCtx.insideShortCircuited && !childCtx.fromComputedDeployment {
 			continue
 		}
 
@@ -472,13 +478,14 @@ func collectARMResources(
 			Properties: eval.evalRawJSON(res.Properties),
 		}
 		*out = append(*out, armExtractedResource{
-			predicted:            resolved,
-			subscriptionID:       childCtx.subscriptionID,
-			subscriptionDynamic:  childCtx.subscriptionDynamic,
-			resourceGroup:        childCtx.resourceGroup,
-			resourceGroupDynamic: childCtx.resourceGroupDynamic,
-			eligibilityDynamic:   childCtx.eligibilityDynamic,
-			fromShortCircuited:   childCtx.insideShortCircuited,
+			predicted:             resolved,
+			subscriptionID:        childCtx.subscriptionID,
+			subscriptionDynamic:   childCtx.subscriptionDynamic,
+			resourceGroup:         childCtx.resourceGroup,
+			resourceGroupDynamic:  childCtx.resourceGroupDynamic,
+			eligibilityDynamic:    childCtx.eligibilityDynamic,
+			deploymentNameDynamic: childCtx.deploymentNameDynamic,
+			fromShortCircuited:    childCtx.insideShortCircuited,
 		})
 	}
 }
@@ -870,13 +877,20 @@ type targetScopeKey struct {
 	resourceGroup  string
 }
 
+func effectiveSubKey(subID, rootSubID string) string {
+	if trimmed := strings.TrimSpace(subID); trimmed != "" {
+		return strings.ToLower(trimmed)
+	}
+	return strings.ToLower(strings.TrimSpace(rootSubID))
+}
+
 // mergeFallbackTargets adds ARM-template fallback targets for resource instances not
 // already present in Bicep snapshot's predicted resources. Concrete-named instances are
 // matched by (ResourceType, SubscriptionID, ResourceGroup, Name); dynamically-named
 // fallback instances are included whenever no concrete snapshot instance already exists
 // for that exact (ResourceType, SubscriptionID, ResourceGroup) scope (or when the
 // fallback target came from a short-circuited nested deployment).
-func mergeFallbackTargets(primary, fallback []TargetResource) []TargetResource {
+func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID string) []TargetResource {
 	if len(fallback) == 0 {
 		return primary
 	}
@@ -884,7 +898,7 @@ func mergeFallbackTargets(primary, fallback []TargetResource) []TargetResource {
 	primaryByInstance := make(map[targetInstanceKey]struct{}, len(primary))
 	primaryByScope := make(map[targetScopeKey]struct{}, len(primary))
 	for _, t := range primary {
-		subKey := strings.ToLower(t.SubscriptionID)
+		subKey := effectiveSubKey(t.SubscriptionID, rootSubscriptionID)
 		rgKey := strings.ToLower(t.ResourceGroup)
 		if t.Name != "" && !isARMExpression(t.Name) {
 			primaryByInstance[targetInstanceKey{
@@ -903,7 +917,7 @@ func mergeFallbackTargets(primary, fallback []TargetResource) []TargetResource {
 
 	var added []TargetResource
 	for _, fb := range fallback {
-		subKey := strings.ToLower(fb.SubscriptionID)
+		subKey := effectiveSubKey(fb.SubscriptionID, rootSubscriptionID)
 		rgKey := strings.ToLower(fb.ResourceGroup)
 		if fb.Name != "" && !isARMExpression(fb.Name) {
 			instKey := targetInstanceKey{

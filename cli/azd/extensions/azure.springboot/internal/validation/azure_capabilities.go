@@ -288,7 +288,7 @@ func mergePostgresCapabilitiesPage(
 			caps.LocationAvailable = true
 
 			if item.ZoneRedundantHaSupported != nil {
-				caps.HasHAModes = true
+				caps.HasZoneRedundantHAFlag = true
 				if *item.ZoneRedundantHaSupported {
 					caps.ZoneRedundantHASupported = true
 					caps.SupportedHAModes["zoneredundant"] = "ZoneRedundant"
@@ -296,7 +296,7 @@ func mergePostgresCapabilitiesPage(
 			}
 
 			if len(item.SupportedHAMode) > 0 {
-				caps.HasHAModes = true
+				caps.HasSupportedHAModes = true
 			}
 			for _, mode := range item.SupportedHAMode {
 				if mode == nil {

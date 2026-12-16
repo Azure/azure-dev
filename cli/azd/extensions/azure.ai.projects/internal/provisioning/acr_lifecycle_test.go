@@ -164,10 +164,10 @@ func TestACRManagedProjectOnlyRepeatRetainsCreationEvidence(t *testing.T) {
 			if !missingEvidence {
 				require.NoError(t, p.retainManagedACREvidence(t.Context(), src, tags))
 			}
-			for _, recoverIdentity := range []bool{false, true} {
+			for _, purpose := range []acrRecoveryPurpose{acrRecoveryDestroy, acrRecoveryProvision} {
 				p.acrBinding = nil
 				p.acrBindingRecovered = false
-				err := p.recoverACRBinding(t.Context(), recoverIdentity)
+				err := p.recoverACRBinding(t.Context(), purpose)
 				if missingEvidence {
 					require.ErrorContains(t, err, "no successful registry creation operation")
 					require.Nil(t, p.acrBinding)

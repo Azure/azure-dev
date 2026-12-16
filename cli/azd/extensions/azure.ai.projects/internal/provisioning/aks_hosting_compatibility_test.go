@@ -616,6 +616,27 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 	}
 }
 
+func TestBYOFallbackPreviewSkipsUnneededProjectIdentity(t *testing.T) {
+	p, fake, _ := customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
+	deploymentID := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/" + p.deploymentName()
+	fake.overrides[strings.ToLower(deploymentID)] = suppliedReply{status: http.StatusOK, body: map[string]any{
+		"properties": map[string]any{
+			"provisioningState": "Succeeded",
+			"outputs":           map[string]any{"AZURE_AI_PROJECT_ID": map[string]any{"value": offlineProjectID}},
+		},
+	}}
+	fake.overrides[strings.ToLower(offlineProjectID)] = suppliedReply{status: http.StatusNotFound, body: map[string]any{
+		"error": map[string]string{"code": "ResourceNotFound"},
+	}}
+
+	_, err := p.Preview(t.Context(), func(string) {})
+	require.NoError(t, err)
+	assert.Contains(t, fake.requests, "GET "+deploymentID)
+	assert.NotContains(t, fake.requests, "GET "+offlineProjectID)
+	assert.Equal(t, 1, fake.base.previews)
+	assert.Zero(t, fake.base.writes)
+}
+
 func TestBYOFallbackRegistryRouting(t *testing.T) {
 	outMode := func(val, cond any) map[string]any {
 		out := map[string]any{"type": "string", "value": val}

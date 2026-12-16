@@ -308,11 +308,12 @@ func TestMavenPropertyInterpolationCycleAndUnresolvedDiagnostics(t *testing.T) {
 				<cycleA>${cycleB}</cycleA>
 				<cycleB>${cycleA}</cycleB>
 				<dep.ver>4.5.6</dep.ver>
+				<empty.suffix></empty.suffix>
 			</properties>
 			<dependencies>
 				<dependency>
 					<groupId>${project.groupId}</groupId>
-					<artifactId>${project.artifactId}-core</artifactId>
+					<artifactId>${project.artifactId}-core${empty.suffix}</artifactId>
 					<version>${project.version}</version>
 				</dependency>
 				<dependency>
@@ -355,10 +356,57 @@ func TestMavenPropertyInterpolationCycleAndUnresolvedDiagnostics(t *testing.T) {
 	for _, diag := range reactor.diagnostics {
 		if diag.Code == "unresolved_pom_property" {
 			require.NotContains(t, diag.Message, "${}", "empty placeholder must not emit unresolved property diagnostic")
+			require.NotContains(t, diag.Message, "${empty.suffix}", "explicitly empty property must resolve without warning")
 			unresolvedCodes++
 		}
 	}
 	require.GreaterOrEqual(t, unresolvedCodes, 2)
+}
+
+func TestMavenWalkModulesDAGDoesNotReportFalseCycle(t *testing.T) {
+	root := writeRepoFiles(t, map[string]string{
+		"pom.xml": `<project>
+			<groupId>com.example</groupId>
+			<artifactId>root</artifactId>
+			<version>1.0.0</version>
+			<packaging>pom</packaging>
+			<modules>
+				<module>agg-a</module>
+				<module>agg-b</module>
+			</modules>
+		</project>`,
+		"agg-a/pom.xml": `<project>
+			<groupId>com.example</groupId>
+			<artifactId>agg-a</artifactId>
+			<version>1.0.0</version>
+			<packaging>pom</packaging>
+			<modules><module>../shared</module></modules>
+		</project>`,
+		"agg-b/pom.xml": `<project>
+			<groupId>com.example</groupId>
+			<artifactId>agg-b</artifactId>
+			<version>1.0.0</version>
+			<packaging>pom</packaging>
+			<modules><module>../shared</module></modules>
+		</project>`,
+		"shared/pom.xml": `<project>
+			<groupId>com.example</groupId>
+			<artifactId>shared</artifactId>
+			<version>1.0.0</version>
+		</project>`,
+	})
+
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	reactor := newMavenReactor(resolvedRoot)
+	rootPOM, err := reactor.loadPOM(filepath.Join(resolvedRoot, "pom.xml"))
+	require.NoError(t, err)
+	mods, err := reactor.walkModules(t.Context(), rootPOM)
+	require.NoError(t, err)
+	require.Len(t, mods, 4)
+	for _, diag := range reactor.diagnostics {
+		require.NotEqual(t, "module_cycle", diag.Code)
+	}
 }
 
 func TestMavenRelativePathEmptyDisablesLocalParentLookup(t *testing.T) {

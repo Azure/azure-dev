@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -547,11 +548,14 @@ func extractActiveProfilesFromRaw(rawProps []rawSpringProperty) []string {
 }
 
 func lookupSpringValue(cfg *Configuration, rawProps []rawSpringProperty, key string) (string, string, bool) {
-	var sourceFile string
+	var sourceFile, lastVal string
+	var found bool
 	targetCompact := compactSpringKey(key)
 	for _, prop := range rawProps {
 		if compactSpringKey(prop.key) == targetCompact {
+			lastVal = prop.value
 			sourceFile = prop.sourceFile
+			found = true
 		}
 	}
 	if cfg != nil {
@@ -560,26 +564,23 @@ func lookupSpringValue(cfg *Configuration, rawProps []rawSpringProperty, key str
 		}
 	}
 	// Fallback to last matching raw property when LoadConfiguration failed partially.
-	var lastVal string
-	var found bool
-	for _, prop := range rawProps {
-		if compactSpringKey(prop.key) == targetCompact {
-			lastVal = resolveSpringPlaceholderDefault(prop.value)
-			sourceFile = prop.sourceFile
-			found = true
-		}
+	if found {
+		return resolveSpringPlaceholderDefault(lastVal), sourceFile, true
 	}
-	return lastVal, sourceFile, found
+	return "", "", false
 }
 
-// resolveSpringPlaceholderDefault resolves `${ENV:default}` patterns to `default` statically.
+// resolveSpringPlaceholderDefault resolves `${ENV:default}` patterns to `default` statically,
+// leaving placeholders without defaults untouched while continuing to resolve later ones.
 func resolveSpringPlaceholderDefault(value string) string {
 	result := value
+	searchFrom := 0
 	for range 16 {
-		start := strings.Index(result, "${")
-		if start < 0 {
+		relStart := strings.Index(result[searchFrom:], "${")
+		if relStart < 0 {
 			return result
 		}
+		start := searchFrom + relStart
 		end := strings.IndexByte(result[start+2:], '}')
 		if end < 0 {
 			return result
@@ -587,7 +588,8 @@ func resolveSpringPlaceholderDefault(value string) string {
 		token := result[start+2 : start+2+end]
 		_, fallback, hasDefault := strings.Cut(token, ":")
 		if !hasDefault {
-			return result
+			searchFrom = start + 2 + end + 1
+			continue
 		}
 		result = result[:start] + fallback + result[start+2+end+1:]
 	}
@@ -1048,14 +1050,14 @@ func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if info.Size() > maxBytes {
+	if int64(len(data)) > maxBytes {
 		return nil, fmt.Errorf("file %s exceeds max size", path)
 	}
-	return os.ReadFile(path) //nolint:gosec // G304: path containment verified by caller
+	return data, nil
 }
 
 // stripJavaCommentsAndStrings removes // line comments, /* */ block comments, and string/char

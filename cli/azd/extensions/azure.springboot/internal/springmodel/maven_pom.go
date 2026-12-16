@@ -297,6 +297,7 @@ func (r *mavenReactor) loadPOM(absPOMPath string) (*loadedPOM, error) {
 // walkModules recursively walks `<modules>` from rootPOM with symlink containment and cycle detection.
 func (r *mavenReactor) walkModules(ctx context.Context, rootPOM *loadedPOM) ([]*loadedPOM, error) {
 	var discovered []*loadedPOM
+	visiting := make(map[string]bool)
 	visited := make(map[string]bool)
 
 	var visit func(pom *loadedPOM) error
@@ -305,7 +306,7 @@ func (r *mavenReactor) walkModules(ctx context.Context, rootPOM *loadedPOM) ([]*
 			return err
 		}
 		key := strings.ToLower(pom.absPath)
-		if visited[key] {
+		if visiting[key] {
 			r.diagnostics = append(r.diagnostics, DetectionDiagnostic{
 				Severity:   DiagnosticSeverityWarning,
 				Code:       "module_cycle",
@@ -313,6 +314,9 @@ func (r *mavenReactor) walkModules(ctx context.Context, rootPOM *loadedPOM) ([]*
 				SourceFile: pom.relPath,
 				Message:    "Maven reactor module hierarchy contains a cycle",
 			})
+			return nil
+		}
+		if visited[key] {
 			return nil
 		}
 		if len(discovered) >= maxMavenReactorMods {
@@ -325,6 +329,8 @@ func (r *mavenReactor) walkModules(ctx context.Context, rootPOM *loadedPOM) ([]*
 			})
 			return nil
 		}
+		visiting[key] = true
+		defer delete(visiting, key)
 		visited[key] = true
 		discovered = append(discovered, pom)
 
@@ -635,13 +641,21 @@ func (r *mavenReactor) buildEffectiveModule(leaf *loadedPOM) *effectiveMavenModu
 	for k, sp := range eff.properties {
 		propValues[k] = sp.value
 	}
-	propValues["project.groupId"] = eff.groupID
-	propValues["pom.groupId"] = eff.groupID
-	propValues["project.artifactId"] = eff.artifactID
-	propValues["pom.artifactId"] = eff.artifactID
-	propValues["project.version"] = eff.version
-	propValues["pom.version"] = eff.version
-	propValues["project.name"] = eff.name
+	if eff.groupID != "" {
+		propValues["project.groupId"] = eff.groupID
+		propValues["pom.groupId"] = eff.groupID
+	}
+	if eff.artifactID != "" {
+		propValues["project.artifactId"] = eff.artifactID
+		propValues["pom.artifactId"] = eff.artifactID
+	}
+	if eff.version != "" {
+		propValues["project.version"] = eff.version
+		propValues["pom.version"] = eff.version
+	}
+	if eff.name != "" {
+		propValues["project.name"] = eff.name
+	}
 	if parentGroup != "" {
 		propValues["project.parent.groupId"] = parentGroup
 	}
@@ -1127,7 +1141,7 @@ func interpolateMavenRecursive(
 			continue
 		}
 		replacement, ok := props[key]
-		if !ok || replacement == "" {
+		if !ok {
 			*unresolved = append(*unresolved, key)
 			out.WriteString("${" + key + "}")
 			continue

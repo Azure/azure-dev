@@ -464,6 +464,24 @@ func TestScanJavaEntryPointsPropagatesContextCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+func TestResolveSpringPlaceholderDefaultSkipsNonDefaulted(t *testing.T) {
+	require.Equal(t, "${ENV} - 8080", resolveSpringPlaceholderDefault("${ENV} - ${PORT:8080}"))
+	require.Equal(t, "8081-${UNSET}-/api", resolveSpringPlaceholderDefault("${A:8081}-${UNSET}-${B:/api}"))
+}
+
+func TestReadBoundedFileEnforcesLimit(t *testing.T) {
+	root := writeRepoFiles(t, map[string]string{
+		"small.txt": "hello",
+		"large.txt": "0123456789abcdef",
+	})
+	data, err := readBoundedFile(filepath.Join(root, "small.txt"), 8)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(data))
+
+	_, err = readBoundedFile(filepath.Join(root, "large.txt"), 8)
+	require.Error(t, err)
+}
+
 func TestDetectMavenProjectStartClassDisambiguatesMultipleEntryPoints(t *testing.T) {
 	root := writeRepoFiles(t, map[string]string{
 		"pom.xml": `<project>

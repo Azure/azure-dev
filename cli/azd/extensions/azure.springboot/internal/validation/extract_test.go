@@ -786,6 +786,10 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 	require.Len(t, fbFmt, 1)
 	require.True(t, fbFmt[0].SKUNameDynamic)
 
+	// Overflowing placeholder index must return unresolved without panicking.
+	_, ok := evalARMFormat("Standard_B{9999999999999999999}ms", []any{1})
+	require.False(t, ok)
+
 	// Confirmed short-circuited target is retained even if an earlier expanded deployment had the same ID.
 	shortSameID := []TargetResource{
 		{

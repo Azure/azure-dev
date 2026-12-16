@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -887,15 +888,14 @@ func evalARMFormat(tmpl string, args []any) (string, bool) {
 			if len(token) == 0 {
 				return "", false
 			}
-			idx := 0
 			for j := 0; j < len(token); j++ {
 				if token[j] < '0' || token[j] > '9' {
 					// Composite format specifier (e.g. ":D1", ",4") or invalid index -> leave unresolved.
 					return "", false
 				}
-				idx = idx*10 + int(token[j]-'0')
 			}
-			if idx >= len(args) {
+			idx, err := strconv.Atoi(token)
+			if err != nil || idx < 0 || idx >= len(args) {
 				return "", false
 			}
 			b.WriteString(fmt.Sprint(args[idx]))

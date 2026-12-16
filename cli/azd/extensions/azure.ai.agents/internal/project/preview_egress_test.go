@@ -14,7 +14,7 @@ import (
 )
 
 func TestTokenProtectionPreviewChanges(t *testing.T) {
-	for _, operation := range []string{"add", "update", "remove", "unchanged"} {
+	for _, operation := range []string{"add", "update", "remove", "clear", "unchanged"} {
 		t.Run(operation, func(t *testing.T) {
 			service := previewService(t)
 			service.AdditionalProperties.Fields["egressPolicy"], _ = structpb.NewValue(map[string]any{
@@ -33,6 +33,13 @@ func TestTokenProtectionPreviewChanges(t *testing.T) {
 				remote.Versions.Latest.Definition = hosted
 			case "remove":
 				delete(service.AdditionalProperties.Fields, "egressPolicy")
+				request, inputs = preparePresencePreview(t, service, t.TempDir())
+			case "clear":
+				hosted.EgressPolicy.Mode = "audit"
+				remote.Versions.Latest.Definition = hosted
+				service.AdditionalProperties.Fields["egressPolicy"], _ = structpb.NewValue(map[string]any{
+					"mode": "audit", "credentialRules": []any{},
+				})
 				request, inputs = preparePresencePreview(t, service, t.TempDir())
 			}
 			result, err := comparePreviewRequest(service.Name, request, remote, inputs)

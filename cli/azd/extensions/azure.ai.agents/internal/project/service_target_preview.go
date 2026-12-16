@@ -327,7 +327,7 @@ func previewDeclaredFields(service *azdext.ServiceConfig, definition agent_yaml.
 		if definition.EgressPolicy.Mode != "" {
 			fields["definition.egress_policy.mode"] = true
 		}
-		if len(definition.EgressPolicy.CredentialRules) > 0 {
+		if definition.EgressPolicy.CredentialRules != nil {
 			fields["definition.egress_policy.credential_rules"] = true
 		}
 	}

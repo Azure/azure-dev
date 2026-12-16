@@ -383,10 +383,11 @@ same existing directory entry. Reuse matches the indexed path by spelling,
 ignoring case only on Windows. Another alias of the same entry, such as a
 Windows 8.3 short name or a case variant on macOS, is not matched for reuse
 and never overwrites the indexed result: an exact result file selected through
-it is rejected as occupied, and a result directory selected through it
-allocates a new numbered result. Use the original spelling to reuse. A
-different hard link to the same file, or a distinct file
-on case-sensitive storage, is never associated with the indexed result. Because
+it is rejected as occupied, and a result directory selected through it is
+treated as a different directory, so `-u` reports no indexed result and
+`--force` allocates a new numbered result. Use the original spelling to reuse.
+A different hard link to the same file, or a distinct file on case-sensitive
+storage, is never associated with the indexed result. Because
 writes replace directory entries, separate hard links are also independent
 destinations. An accepted spelling used with `--output json
 --output-file` remains one shared destination: reuse leaves it untouched and

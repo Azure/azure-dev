@@ -26,6 +26,7 @@ overrides:
       - localio
       - renderable
       - projectless
+      - uninspectable
   - filename: "README.md"
     words:
       - projectless
@@ -73,6 +74,9 @@ overrides:
   - filename: "internal/localio/guard_windows*.go"
     words:
       - OICI
+  - filename: "internal/localio/same_entry_windows.go"
+    words:
+      - finddata
   - filename: "internal/exterrors/redact.go"
     words:
       - accountkey

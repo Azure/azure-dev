@@ -193,8 +193,9 @@ func TestURLReuseRejectsNTFSShortNameOfIndexedResult(t *testing.T) {
 }
 
 // R1-03 guard: a result directory selected through its 8.3 name misses the
-// index and allocates a new numbered result beside the indexed one.
-func TestURLResultDirectoryThroughNTFSShortNameAllocatesNewResult(t *testing.T) {
+// index: -u reports no indexed result, and --force allocates a new numbered
+// result beside the indexed one instead of overwriting it.
+func TestURLResultDirectoryThroughNTFSShortNameMissesIndex(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
 	t.Setenv("APPDATA", filepath.Join(workDir, "config"))
@@ -205,18 +206,32 @@ func TestURLResultDirectoryThroughNTFSShortNameAllocatesNewResult(t *testing.T) 
 	short := ntfsShortPath(t, resultDir)
 	stored := filepath.Join(resultDir, "example_com_invoice.pdf.result.json")
 	var calls atomic.Int32
-	for _, dir := range []string{resultDir, short} {
+	run := func(dir, existing string) error {
+		t.Helper()
 		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-			OutputOptions: OutputOptions{Existing: "reuse"}, ResultDirectory: dir, ExplicitPolicy: true,
+			OutputOptions: OutputOptions{Existing: existing}, ResultDirectory: dir, ExplicitPolicy: true,
 		})
 		require.NoError(t, err)
-		require.NoError(t, plan.targets[0].err)
+		if plan.targets[0].err != nil {
+			return plan.targets[0].err
+		}
 		_, err = Execute(t.Context(), countingClient(&calls), plan, runOptions())
-		require.NoError(t, err)
+		return err
 	}
-	assert.Equal(t, int32(2), calls.Load(), "the short spelling is not matched for reuse")
-	assert.FileExists(t, stored)
+	require.NoError(t, run(resultDir, "error"))
+	before, err := localio.Read(stored)
+	require.NoError(t, err)
+
+	calls.Store(0)
+	require.ErrorContains(t, run(short, "reuse"), "no indexed URL result")
+	assert.Zero(t, calls.Load(), "the short spelling is not matched for reuse")
+
+	require.NoError(t, run(short, "reanalyze"))
+	assert.Equal(t, int32(1), calls.Load())
 	assert.FileExists(t, filepath.Join(resultDir, "example_com_invoice_1.pdf.result.json"))
+	after, err := localio.Read(stored)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the indexed result is untouched")
 }
 
 // R1-03 guard: the 8.3 name of a distinct hard link is not the indexed entry.

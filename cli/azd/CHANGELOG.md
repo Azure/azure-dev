@@ -1,14 +1,23 @@
 # Release History
 
-## 1.41.0-beta.1 (Unreleased)
+## 1.41.0 (2026-12-16)
 
 ### Features Added
 
-### Breaking Changes
+- [[#11004]](https://github.com/Azure/azure-dev/pull/11004) Add `host: storage` service target for deploying static web content to Azure Storage static websites.
+- [[#11094]](https://github.com/Azure/azure-dev/pull/11094) Add a preview extension contract and Go SDK support for registering `azd add` providers.
 
 ### Bugs Fixed
 
+- [[#11039]](https://github.com/Azure/azure-dev/pull/11039) Fix `azd pipeline config` reruns switching an existing client-credentials pipeline to federated credentials, and fix the generated Azure DevOps pipeline failing with client-secret service connections.
+- [[#11151]](https://github.com/Azure/azure-dev/pull/11151) Fix `azd update` on Windows failing with exit code 1 when upgrading through winget.
+- [[#11068]](https://github.com/Azure/azure-dev/pull/11068) Fix detection of single-file Aspire AppHosts that use `#:package Aspire.Hosting.AppHost`. Thanks @yuvasreexgit for the contribution!
+
 ### Other Changes
+
+- [[#11046]](https://github.com/Azure/azure-dev/pull/11046) Improve the preview extension project API to distinguish missing projects from project read failures.
+- [[#11172]](https://github.com/Azure/azure-dev/pull/11172) Update GitHub CLI to v2.107.0.
+- [[#11181]](https://github.com/Azure/azure-dev/pull/11181) Update Go to v1.27.5.
 
 ## 1.40.2 (2026-12-09)
 

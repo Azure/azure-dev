@@ -165,6 +165,11 @@ func TestTokenProtectionValidation(t *testing.T) {
 }
 
 func TestTokenProtectionRejectsUnknownFields(t *testing.T) {
+	for _, key := range []string{"metadata", "env", "environmentVariables"} {
+		require.NoError(t, ValidateEgressProperties(map[string]any{
+			"kind": "hosted", key: map[string]any{"credentialRules": "external-policy", "CREDENTIAL_RULES": "value"},
+		}))
+	}
 	for _, raw := range []string{
 		`{"credential_rules":[]}`,
 		`{"credentialRules":[],"credentialrules":[]}`,

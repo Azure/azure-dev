@@ -132,7 +132,7 @@ func ValidateEgressProperties(values map[string]any) error {
 		if (strings.EqualFold(key, "egressPolicy") || strings.EqualFold(key, "egress_policy")) && key != "egressPolicy" {
 			return fmt.Errorf("use egressPolicy, not %s, in the agent definition", key)
 		}
-		if key != "egressPolicy" {
+		if key != "egressPolicy" && key != "metadata" && key != "env" && key != "environmentVariables" {
 			if object, ok := value.(map[string]any); ok {
 				for child := range object {
 					if strings.EqualFold(child, "credentialRules") || strings.EqualFold(child, "credential_rules") {

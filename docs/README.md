@@ -101,6 +101,7 @@ The style guides stay at their existing paths in `cli/azd/docs/style-guidelines/
 | A how-to for contributors | `docs/guides/` |
 | A configuration reference | `docs/reference/` |
 | A system design or ADR | `docs/architecture/` |
+| A detailed feature specification or audit | `docs/specs/` |
 | Authentication or networking implementation | `cli/azd/docs/auth-and-networking/` |
 | IDE and host integration protocols | `cli/azd/docs/integrations/` |
 | Environment variables and secrets | `cli/azd/docs/environment/` |
@@ -114,6 +115,7 @@ The style guides stay at their existing paths in `cli/azd/docs/style-guidelines/
 | Extension development details | `cli/azd/docs/extensions/` |
 | Core CLI user experience and code standards | `cli/azd/docs/style-guidelines/` |
 
+Link each new page from its folder's `README.md` so readers can reach it from this hub.
 Add implementation pages to the matching topic directory, not the `cli/azd/docs/` root.
 The old root Markdown paths are compatibility pointers; update their topic pages instead.
 
@@ -138,4 +140,3 @@ The script checks linked local paths and HTTP URLs, but does not validate anchor
 pages are reachable from this index. By default, HTTP 400, 404, and selected DNS errors fail the check;
 other HTTP errors and request exceptions may be reported without failing.
 Full-tree checks currently report pre-existing broken links, so this is a manual check, not a CI gate.
-Link every new page from its folder index so readers can reach it from this hub.

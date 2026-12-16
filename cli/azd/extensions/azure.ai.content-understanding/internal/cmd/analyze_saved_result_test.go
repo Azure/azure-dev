@@ -958,22 +958,35 @@ func TestAnalyzeDryRunShowsExistingOutput(t *testing.T) {
 	assert.Zero(t, f.client.calls.Load())
 }
 
-func TestAnalyzeReportPublicationFailureKeepsResult(t *testing.T) {
+func TestAnalyzeReportPublicationFailureKeepsResultAndOutput(t *testing.T) {
 	f := savedResultFixture(t)
 	input := schemaFile(t, "input")
+	result := input + ".result.json"
 	report := filepath.Join(testutil.TempDir(t), "report.json")
+	output := filepath.Join(filepath.Dir(report), "output.json")
+	const occupied = "occupied during analysis"
 	analyze := f.client.call
 	f.client.call = func(ctx context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
-		if err := os.WriteFile(report, []byte("occupied during analysis"), 0o600); err != nil {
+		if err := os.WriteFile(report, []byte(occupied), 0o600); err != nil {
 			return cuclient.AnalyzeResponse{}, err
 		}
 		return analyze(ctx, request)
 	}
-	_, stderr, err := f.execute(t.Context(), input, "--report-file", report, "-o", "json")
+	_, stderr, err := f.execute(t.Context(), input,
+		"--report-file", report, "--output-file", output, "--result-json-file", result, "-o", "json")
 	require.ErrorContains(t, err, "Cannot save the analysis report")
-	assert.Contains(t, stderr, "report.json")
-	saved, err := os.ReadFile(input + ".result.json") // #nosec G304 -- Reads from the test's private directory.
+	assert.Contains(t, err.Error(), "file already exists")
+	assert.Contains(t, stderr, "Report destination: "+strconv.Quote(report))
+	for _, path := range []string{result, output} {
+		saved, err := localio.Read(path)
+		require.NoError(t, err)
+		assert.Equal(t, savedEnvelope, string(saved), path)
+	}
+	body, err := localio.Read(report)
 	require.NoError(t, err)
-	assert.JSONEq(t, savedEnvelope, string(saved))
+	assert.Equal(t, occupied, string(body))
+	entries, err := os.ReadDir(filepath.Dir(report))
+	require.NoError(t, err)
+	assert.Len(t, entries, 2, "no alternate report was written")
 	assert.EqualValues(t, 1, f.client.calls.Load())
 }

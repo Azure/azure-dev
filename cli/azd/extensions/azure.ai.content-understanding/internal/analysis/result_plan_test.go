@@ -1515,6 +1515,13 @@ func TestUnindexedFixedURLConflictsRetainV2ReportPaths(t *testing.T) {
 				opts.ResultDirectory = results
 			}
 			require.NoError(t, localio.Write(resultPath, []byte("untracked"), false))
+			reuse := opts
+			reuse.Existing, reuse.ExplicitPolicy = "reuse", true
+			reusePlan, err := PlanResults(t.Context(), inputs, reuse)
+			require.NoError(t, err)
+			require.ErrorIs(t, reusePlan.targets[0].err, errURLDestinationOccupied)
+			assert.NotContains(t, reusePlan.targets[0].err.Error(), "--force")
+
 			plan, err := PlanResults(t.Context(), inputs, opts)
 			require.NoError(t, err)
 			_, err = Execute(t.Context(), fakeAnalysisClient{analyze: func(

@@ -343,6 +343,11 @@ func (i urlIndex) lockEntry(ctx context.Context, key []byte, source urlSource, s
 
 var errURLDestinationOccupied = errors.New("already occupied")
 
+func occupiedURLDestination(path string) error {
+	return fmt.Errorf("result destination %q is %w; choose a different destination or move the file",
+		path, errURLDestinationOccupied)
+}
+
 func (i urlIndex) planEntry(
 	ctx context.Context, entries map[string]urlEntry, id string, source urlSource,
 	scope, directory, exact string, claimed []string, dryRun bool,
@@ -431,8 +436,7 @@ func chooseURLEntryWithStat(
 			return entry, err
 		}
 		if exists {
-			return entry, fmt.Errorf("result destination %q is %w; choose a different destination or move the file",
-				entry.Path, errURLDestinationOccupied)
+			return entry, occupiedURLDestination(entry.Path)
 		}
 		return entry, nil
 	}

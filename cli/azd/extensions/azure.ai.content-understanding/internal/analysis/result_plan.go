@@ -236,6 +236,15 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		seenURLIdentities[id] = n
 		if options.Existing == "reuse" && state.Entries[id].Path == "" {
 			target.err = fmt.Errorf("no indexed URL result; use -f/--force to analyze again if needed")
+			if path := target.resultPath; path != nil {
+				exists, err := localio.Check(*path)
+				switch {
+				case err != nil:
+					target.err = &destinationCheckError{path: *path, stage: "save-result-json", err: err}
+				case exists:
+					target.err = occupiedURLDestination(*path)
+				}
+			}
 			continue
 		}
 		entry, err := index.planEntry(ctx, state.Entries, id, source, scope, dir, exact, claimed, options.DryRun)

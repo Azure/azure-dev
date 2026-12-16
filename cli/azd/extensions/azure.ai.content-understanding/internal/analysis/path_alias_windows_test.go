@@ -175,17 +175,21 @@ func TestURLReuseRejectsNTFSShortNameOfIndexedResult(t *testing.T) {
 	require.NoError(t, err)
 	before, err := localio.Read(stored)
 	require.NoError(t, err)
+	// Atomic publication can leave the file without a short name. Restore
+	// the same bytes via a direct NTFS creation before looking up its alias.
+	require.NoError(t, os.Remove(stored))
+	require.NoError(t, os.WriteFile(stored, before, 0o600))
 	short := ntfsShortPath(t, stored)
 
 	calls.Store(0)
 	plan, err = PlanResults(t.Context(), inputs, ResultOptions{
 		Existing: "reuse", ResultFile: short, ExplicitPolicy: true,
 	})
-	if err == nil {
-		err = plan.targets[0].err
-		_, _ = Execute(t.Context(), countingClient(&calls), plan, runOptions())
-	}
-	require.ErrorIs(t, err, errURLDestinationOccupied)
+	require.NoError(t, err)
+	require.ErrorIs(t, plan.targets[0].err, errURLDestinationOccupied)
+	_, err = Execute(t.Context(), countingClient(&calls), plan, runOptions())
+	require.ErrorContains(t, err, "choose a different destination or move the file")
+	assert.NotContains(t, err.Error(), "--force")
 	assert.Zero(t, calls.Load())
 	after, err := localio.Read(stored)
 	require.NoError(t, err)

@@ -88,7 +88,7 @@ func TestAnalyzeRejectsNTFSParentAliases(t *testing.T) {
 				}
 				assert.Equal(t, wantOpens, f.opens, "normal execution rejects conflicts before opening a session")
 				assert.Equal(t, []string{"invoice.pdf"}, analyzeArtifactPaths(t))
-				directory, err := os.Open(longParent) // #nosec G304 -- Opens the test-created directory for alias verification.
+				directory, err := os.Open(longParent) // #nosec G304 -- Opens only the test-created directory.
 				require.NoError(t, err)
 				entries, err := directory.Readdirnames(1)
 				assert.Empty(t, entries, "no result, output, or staging artifact was created")
@@ -129,7 +129,9 @@ func getWindowsShortPath(path string) (string, error) {
 	}
 	buffer := make([]uint16, 32768)
 	length, _, callErr := getShortPathNameW.Call(
-		uintptr(unsafe.Pointer(input)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), // #nosec G103 -- Required by the Windows GetShortPathNameW syscall.
+		uintptr(unsafe.Pointer(input)),      // #nosec G103 -- Required by GetShortPathNameW.
+		uintptr(unsafe.Pointer(&buffer[0])), // #nosec G103 -- Required by GetShortPathNameW.
+		uintptr(len(buffer)),
 	)
 	if length == 0 {
 		return "", callErr

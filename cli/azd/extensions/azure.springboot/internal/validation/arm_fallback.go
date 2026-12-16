@@ -429,6 +429,8 @@ func collectARMResources(
 					if ok {
 						if _, matched := childCtx.shortCircuitedNames[strings.ToLower(strings.TrimSpace(depName))]; matched {
 							childCtx.insideShortCircuited = true
+							childCtx.deploymentNameDynamic = false
+							childCtx.fromComputedDeployment = false
 						}
 					} else {
 						// Computed deployment name could not be matched against snapshot diagnostics;
@@ -933,7 +935,7 @@ func mergeFallbackTargets(primary, fallback []TargetResource, rootSubscriptionID
 			continue
 		}
 
-		if fb.fromShortCircuited {
+		if fb.fromShortCircuited || fb.DeploymentNameDynamic {
 			added = append(added, fb)
 			continue
 		}

@@ -556,6 +556,70 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 	deduped := mergeFallbackTargets(primary, fbComputed, "sub-1")
 	require.Len(t, deduped, 1)
 	require.False(t, deduped[0].DeploymentNameDynamic)
+
+	// Computed-name parent containing a literal short-circuited child clears inherited DeploymentNameDynamic.
+	computedParentTemplate := []byte(`{
+		"resources": [
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "[format('wrapper-{0}', uniqueString(resourceGroup().id))]",
+				"resourceGroup": "rg-a",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.Resources/deployments",
+								"name": "database",
+								"resourceGroup": "rg-a",
+								"properties": {
+									"expressionEvaluationOptions": {"scope": "inner"},
+									"template": {
+										"resources": [
+											{
+												"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+												"name": "pg-literal-child",
+												"location": "westus2",
+												"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+											}
+										]
+									}
+								}
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+	fbNested := extractResourcesFromARMTemplateForSnapshot(computedParentTemplate, nil, "westus2", stringDiagSnapshot)
+	require.Len(t, fbNested, 1)
+	require.Equal(t, "pg-literal-child", fbNested[0].Name)
+	require.True(t, fbNested[0].fromShortCircuited)
+	require.False(t, fbNested[0].DeploymentNameDynamic)
+
+	// Dynamically-named target from an unmatched computed-name deployment is preserved even when
+	// an unrelated resource of the same type exists in the same resource group.
+	unrelatedPrimary := []TargetResource{
+		{
+			ResourceType:   ResourceTypePostgresFlexibleServer,
+			Name:           "pg-unrelated",
+			SubscriptionID: "sub-1",
+			ResourceGroup:  "rg-a",
+			Location:       "westus2",
+		},
+	}
+	dynComputedFallback := []TargetResource{
+		{
+			ResourceType:          ResourceTypePostgresFlexibleServer,
+			Name:                  "[format('pg-missing-{0}', uniqueString(resourceGroup().id))]",
+			ResourceGroup:         "rg-a",
+			Location:              "westus2",
+			DeploymentNameDynamic: true,
+		},
+	}
+	preserved := mergeFallbackTargets(unrelatedPrimary, dynComputedFallback, "sub-1")
+	require.Len(t, preserved, 2)
 }
 
 func TestExtractResourcesFromARMTemplate_ContainingLanguageVersionScopeDefault(t *testing.T) {

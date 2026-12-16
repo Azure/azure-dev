@@ -1,5 +1,15 @@
 # Release History
 
+## 1.42.0-beta.1 (Unreleased)
+
+### Features Added
+
+### Breaking Changes
+
+### Bugs Fixed
+
+### Other Changes
+
 ## 1.41.0 (2026-12-16)
 
 ### Features Added

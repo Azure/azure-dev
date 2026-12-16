@@ -76,7 +76,7 @@ At this point, you local git repository has the right remote (named `origin`), a
 
 The sample pipelines included within the `todo` templates provide support for using a service principal with a federated credential (GitHub only) or with client secrets. Depending on `secrets` you set, the pipeline will use one or the other.
 
-#### Federated Credential with GitHub
+#### Federated credential with GitHub
 
 You need to set `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` secret for GitHub to use a federated credential.
 You can use the [github cli](https://cli.github.com) to set secrets for your GitHub repository.
@@ -85,7 +85,7 @@ The `client id` and `tenant id` are the ones from a `Service Principal` which ha
 
 If the workflow's Azure login fails with [AADSTS7002381](https://login.microsoftonline.com/error?code=7002381), the tenant requires the GitHub Actions token to identify an approved GitHub enterprise. Ask your Microsoft Entra administrator which repositories qualify and run the workflow from one of them. Signing in again on your machine does not change the workflow's token.
 
-#### Client Secret with GitHub
+#### Client secret with GitHub
 
 You need to set the secret `AZURE_CREDENTIALS` which is a json file that includes:
 
@@ -99,7 +99,7 @@ You need to set the secret `AZURE_CREDENTIALS` which is a json file that include
 
 You can follow [these steps](https://github.com/marketplace/actions/azure-login#configure-a-service-principal-with-a-secret) to set a secret value for your service principal. Or you might receive this values for an `existing service principal` which you want to use for the pipeline.
 
-#### Client Secret with Azure DevOps
+#### Client secret with Azure DevOps
 
 The Azure DevOps pipelines from the `azd` samples depend on the task `AzureCLI@2` which uses the Azure CLI to provide authentication. This requires the creation of an `azure service connection` within the Azure DevOps project where the pipeline will be also hosted. The name you use for this service connection must be used with the pipeline definition. For example, the `azd` pipeline samples use the name `azconnection` because `azd` automatically creates a service connection using that name.
 

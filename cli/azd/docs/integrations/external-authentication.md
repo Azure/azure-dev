@@ -1,4 +1,4 @@
-# External Authentication
+# External authentication
 
 ## Problem
 
@@ -157,7 +157,7 @@ The `azd` CLI implements the client side of this feature in the [`pkg/auth/remot
 
 The VS Code implementation of the server is in [src/utils/authServer.ts](../../../../ext/vscode/src/utils).
 
-## Open Issues
+## Open issues
 
 - [ ] As of `azcore@1.8.0`, there are now new additional properties on `TokenRequestOptions`: `EnableCAE` and `Claims` which are not yet supported by the external authentication flow. We need to support these properties in the external authentication flow (to do so we should bump the api-version and add the new parameters. They are both optional).
 

@@ -4,7 +4,7 @@ Azure Developer CLI hooks support multiple executor types — Bash, PowerShell,
 Python (and future JavaScript, TypeScript, .NET). Every hook follows the same
 unified lifecycle regardless of its executor: **Prepare → Execute → Cleanup**.
 
-## Supported Executor Types
+## Supported executor types
 
 | Executor   | `kind` value | File extension | Status       |
 |------------|-------------|----------------|--------------|
@@ -267,7 +267,7 @@ hooks:
     dir: ./tools    # .csproj is in ./tools, not ./tools/scripts
 ```
 
-## How It Works
+## How it works
 
 Every hook follows the unified **Prepare → Execute → Cleanup** lifecycle:
 

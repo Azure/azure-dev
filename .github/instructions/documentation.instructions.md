@@ -52,7 +52,8 @@ docs/
 
 Add implementation pages to an existing topic directory rather than the `cli/azd/docs/` root.
 Keep old root paths as descriptive pointers when moving pages, and update repository-wide inbound references
-and each moved page's relative links. The root pointer pages are not the owning documentation.
+and each moved page's relative links. If a known inbound link targets a section, keep that anchor on the
+pointer page and link directly to the new section. The root pointer pages are not the owning documentation.
 
 Style guide remains a top-level concept in the documentation hub, linking directly to the existing
 `cli/azd/docs/style-guidelines/azd-style-guide.md` entry point. Keep the style guide files in place.
@@ -60,6 +61,9 @@ Style guide remains a top-level concept in the documentation hub, linking direct
 ## Documentation standards
 
 - Use clear, concise language
+- Use [Microsoft sentence-style capitalization](https://learn.microsoft.com/en-us/style-guide/capitalization#sentence-style-capitalization-in-titles-and-headings)
+  for titles and headings. Capitalize the first word and the first word after a colon, and preserve the casing of
+  proper nouns, acronyms, and code identifiers.
 - Link to detailed implementation docs in `cli/azd/docs/` rather than duplicating content
 - Keep tables and lists scannable
 - Include code examples where they aid understanding

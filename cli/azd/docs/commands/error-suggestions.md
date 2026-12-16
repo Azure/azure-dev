@@ -1,4 +1,4 @@
-# Error Suggestions
+# Error suggestions
 
 Azure Developer CLI includes an extensible error handling pipeline that transforms cryptic error messages into user-friendly guidance. When users encounter well-known errors (quota limits, authentication failures, deployment conflicts, missing tools, etc.), azd displays:
 
@@ -7,7 +7,7 @@ Azure Developer CLI includes an extensible error handling pipeline that transfor
 3. A **documentation link** for more information
 4. The **original error** (in grey) for technical reference
 
-## How It Works
+## How it works
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -47,7 +47,7 @@ Azure Developer CLI includes an extensible error handling pipeline that transfor
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### Example Output
+### Example output
 
 When a user hits a quota error, instead of seeing a wall of red text, they see:
 
@@ -60,13 +60,13 @@ Learn more: https://learn.microsoft.com/azure/quotas/quickstart-increase-quota-p
 Deployment failed: QuotaExceeded for resource type Microsoft.Compute/virtualMachines in location eastus...
 ```
 
-## Adding New Rules
+## Adding new rules
 
 The error rules are defined in [`resources/error_suggestions.yaml`](../../resources/error_suggestions.yaml). This file is designed to be easily editable by anyone—no Go programming knowledge required for most cases.
 
-### Three Matching Strategies
+### Three matching strategies
 
-#### 1. Text Patterns (simplest)
+#### 1. Text patterns (simplest)
 
 Match against the error message text. Good for tool errors, CLI messages, and any error without a typed Go struct.
 
@@ -79,7 +79,7 @@ Match against the error message text. Good for tool errors, CLI messages, and an
   docUrl: "https://learn.microsoft.com/azure/quotas/..."
 ```
 
-#### 2. Error Type + Properties (typed errors)
+#### 2. Error type + properties (typed errors)
 
 Match against specific Go error types using reflection. This lets you target structured errors and inspect their fields. For ARM deployment errors, use `DeploymentErrorLine` to match error codes at any depth in the error tree.
 
@@ -107,7 +107,7 @@ Match against specific Go error types using reflection. This lets you target str
 - By default, patterns and property values use case-insensitive substring matching
 - Set `regex: true` on the rule to treat all patterns and property values as regular expressions
 
-#### 3. Combined: Error Type + Text Patterns
+#### 3. Combined: Error type + text patterns
 
 When error codes are too broad (like generic "Conflict"), combine type matching with text patterns to narrow the match:
 
@@ -122,7 +122,7 @@ When error codes are too broad (like generic "Conflict"), combine type matching 
   suggestion: "Purge the resource in the Azure portal, then retry."
 ```
 
-### Named Handlers (dynamic suggestions)
+### Named handlers (dynamic suggestions)
 
 For cases that need code to compute a suggestion (e.g., querying Azure for available regions), you can reference a named `ErrorHandler` registered in the IoC container:
 
@@ -187,7 +187,7 @@ container.MustRegisterNamedSingleton("resourceNotAvailableHandler",
 )
 ```
 
-### Fields Reference
+### Fields reference
 
 | Field | Required | Description |
 |-------|----------|-------------|
@@ -200,9 +200,9 @@ container.MustRegisterNamedSingleton("resourceNotAvailableHandler",
 | `docUrl` | No | Link to relevant documentation |
 | `handler` | No | Name of IoC-registered `ErrorHandler` for dynamic suggestions |
 
-### Pattern Types
+### Pattern types
 
-#### Simple Substring (default)
+#### Simple substring (default)
 
 Case-insensitive substring matching:
 
@@ -211,7 +211,7 @@ patterns:
   - "quota exceeded"  # Matches "QuotaExceeded", "QUOTA EXCEEDED", etc.
 ```
 
-#### Regular Expression
+#### Regular expression
 
 Set `regex: true` on the rule to treat all patterns and property values as regular expressions:
 
@@ -231,13 +231,13 @@ patterns:
 
 **Note:** In YAML, backslashes must be escaped as `\\`.
 
-### Rule Evaluation
+### Rule evaluation
 
 - **First match wins**: Rules are evaluated in order from top to bottom
 - **All conditions must pass**: If a rule has both `errorType` and `patterns`, both must match
 - **Order matters**: Place more specific rules before general ones
 
-### Best Practices
+### Best practices
 
 1. **Keep messages simple**: Explain what went wrong in plain language
 
@@ -257,7 +257,7 @@ patterns:
 
 5. **Test your rules**: Run `go test ./pkg/errorhandler/...` after making changes
 
-## File Layout
+## File layout
 
 | File | Purpose |
 |------|---------|
@@ -295,7 +295,7 @@ type ErrorWithSuggestion struct {
 
 A type alias in `internal/` provides backward compatibility for existing code.
 
-### Extension Participation
+### Extension participation
 
 Extensions can participate in error handling by:
 

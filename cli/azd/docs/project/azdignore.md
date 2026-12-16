@@ -1,4 +1,4 @@
-# .azdignore - Template File Exclusion
+# .azdignore - template file exclusion
 
 ## Overview
 
@@ -18,7 +18,7 @@ Place a `.azdignore` file at the root of your template repository to keep contri
 - Lines starting with `#` are comments
 - Blank lines are ignored
 
-## Where to Place It
+## Where to place it
 
 Place `.azdignore` at the **root** of your template repository, alongside `azure.yaml`.
 
@@ -44,7 +44,7 @@ docs/internal/
 *.log
 ```
 
-### Negation Example
+### Negation example
 
 Exclude all markdown files except `README.md`:
 

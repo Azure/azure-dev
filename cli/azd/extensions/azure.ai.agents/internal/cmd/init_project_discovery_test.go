@@ -60,18 +60,24 @@ func initTestProjectError(t *testing.T, code codes.Code, message, reason string)
 
 func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 	for _, tt := range []struct {
-		name     string
-		code     codes.Code
-		reason   string
-		scaffold bool
+		name          string
+		code          codes.Code
+		reason        string
+		message       string
+		scaffold      bool
+		compatibility bool
 	}{
 		{name: "empty directory does not query the host", scaffold: true},
 		{name: "host not found with local manifest", code: codes.Unknown, reason: "PROJECT_NOT_FOUND"},
 		{name: "typed read failure", code: codes.Unknown, reason: "PROJECT_READ_FAILED"},
 		{name: "legacy unknown without reason", code: codes.Unknown},
+		{
+			name: "legacy missing project without reason", code: codes.Unknown,
+			message: initScopeNoProject, compatibility: true,
+		},
 		{name: "not found without project reason", code: codes.NotFound},
 		{name: "unknown project reason", code: codes.Unknown, reason: "PROJECT_FUTURE_REASON"},
-		{name: "unsupported beta discovery", code: codes.Unimplemented},
+		{name: "unsupported beta discovery", code: codes.Unimplemented, compatibility: true},
 		{name: "unavailable", code: codes.Unavailable},
 		{name: "deadline", code: codes.DeadlineExceeded},
 		{name: "canceled", code: codes.Canceled},
@@ -85,8 +91,9 @@ func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 			if !tt.scaffold {
 				require.NoError(t, os.WriteFile(filepath.Join(source, "azure.yml"), []byte("name: ["), 0o600))
 			}
+			message := valueOrDefault(tt.message, "project discovery failed")
 			host := &initScopeHost{project: helpersProjectServer{
-				err: initTestProjectError(t, tt.code, "project discovery failed", tt.reason),
+				err: initTestProjectError(t, tt.code, message, tt.reason),
 			}}
 			host.start(t)
 			client, err := azdext.NewAzdClient()
@@ -97,12 +104,16 @@ func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 				_, err := action.ensureProject(t.Context())
 				if tt.scaffold {
 					require.ErrorContains(t, err, "fixture stopped before init writes")
+				} else if tt.compatibility {
+					local, ok := errors.AsType[*azdext.LocalError](err)
+					require.True(t, ok, "%v", err)
+					require.Equal(t, azdext.LocalErrorCategoryCompatibility, local.Category)
+					require.Equal(t, exterrors.CodeIncompatibleAzdVersion, local.Code)
+					require.Contains(t, local.Message, message)
+					require.Contains(t, local.Suggestion, "https://aka.ms/azd/upgrade")
 				} else {
 					require.Equal(t, tt.code, status.Code(err))
-					require.ErrorContains(t, err, "project discovery failed")
-					if tt.code == codes.Unimplemented {
-						require.ErrorContains(t, err, "update azd")
-					}
+					require.ErrorContains(t, err, message)
 				}
 			}
 			require.Equal(t, tt.scaffold, host.called("/Run"))

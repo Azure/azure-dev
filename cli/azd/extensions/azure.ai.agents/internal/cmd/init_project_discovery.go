@@ -12,6 +12,7 @@ import (
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
+	"github.com/azure/azure-dev/cli/azd/pkg/environment/azdcontext"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -55,16 +56,29 @@ func probeInitProject(ctx context.Context, client *azdext.AzdClient) (*azdext.Pr
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	code := status.Code(err)
+	st := status.Convert(err)
+	code := st.Code()
 	if code == codes.Canceled || code == codes.DeadlineExceeded {
 		return nil, err
 	}
+	details := st.Details()
 	if code == codes.Unimplemented {
-		return nil, fmt.Errorf("load existing azd project: update azd to a version that supports beta project discovery: %w", err)
+		return nil, exterrors.Compatibility(
+			exterrors.CodeIncompatibleAzdVersion,
+			fmt.Sprintf("the azd host does not support beta project discovery: %s", err),
+			"update azd to the latest version (https://aka.ms/azd/upgrade) and retry",
+		)
+	}
+	if code == codes.Unknown && len(details) == 0 && st.Message() == azdcontext.ErrNoProject.Error() {
+		return nil, exterrors.Compatibility(
+			exterrors.CodeIncompatibleAzdVersion,
+			fmt.Sprintf("the azd host could not confirm project discovery for %q: %s", root, err),
+			"check the selected project directory and update azd (https://aka.ms/azd/upgrade) before retrying",
+		)
 	}
 	// The pinned SDK predates ProjectErrorReason. Read the standard detail
 	// directly until the helper is available in a released SDK.
-	for _, detail := range status.Convert(err).Details() {
+	for _, detail := range details {
 		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == "azd.project" {
 			if info.GetReason() == "PROJECT_NOT_FOUND" {
 				// The manifest was present before the RPC. Only scaffold if it is now absent.

@@ -220,6 +220,9 @@ func askOnePrompt(
 		if err != nil && !errors.Is(err, io.EOF) {
 			return fmt.Errorf("reading response: %w", err)
 		}
+		if requireInput && errors.Is(err, io.EOF) && !strings.HasSuffix(result, "\n") && strings.TrimSpace(result) == "" {
+			return io.EOF
+		}
 		result = strings.TrimSpace(result)
 		if result == "" && v.Default != nil {
 			result = v.Default.(string)

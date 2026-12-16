@@ -1531,8 +1531,13 @@ func TestPipelineConfig_GitHubFederatedWorkflowReminder(t *testing.T) {
 				return strings.Contains(cmd, "variable set")
 			}).Respond(exec.NewRunResult(0, "", ""))
 			mc.Console.WhenSelect(func(o input.ConsoleOptions) bool {
-				return strings.Contains(o.Message, "federated identity credential subjects")
-			}).Respond(0)
+				return slices.Contains(o.Options, oidcOptionUseDetected)
+			}).RespondFn(func(o input.ConsoleOptions) (any, error) {
+				require.True(t, o.ShowOptionDetailsBelow)
+				require.Len(t, o.OptionDetails, len(o.Options))
+				require.Contains(t, o.Help, "docs.github.com")
+				return slices.Index(o.Options, oidcOptionUseDetected), nil
+			})
 			if tc.prompt {
 				mc.Console.WhenSelect(func(o input.ConsoleOptions) bool {
 					return slices.Contains(o.Options, "Federated Service Principal (SP + OIDC)")

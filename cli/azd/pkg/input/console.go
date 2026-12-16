@@ -199,6 +199,7 @@ type ConsoleOptions struct {
 	// OptionDetails is an optional field that can be used to provide additional information about the options.
 	OptionDetails []string
 	// ShowOptionDetailsBelow displays each select option's detail on its own line below the label.
+	// In plain text, this lists the option names even when no details are provided.
 	ShowOptionDetailsBelow bool
 	DefaultValue           any
 	// EnableFiltering controls whether select prompts allow filtering. Nil uses the component default.
@@ -207,7 +208,7 @@ type ConsoleOptions struct {
 	// Nil preserves the historical behavior of allowing empty selections.
 	AllowEmptySelection *bool
 
-	// RequireInput prevents non-terminal confirmations from accepting the default on unanswered EOF.
+	// RequireInput prevents non-terminal confirmations and single selects from defaulting on unanswered EOF.
 	// Enter still accepts the default. No-prompt mode is unchanged.
 	RequireInput bool
 
@@ -855,7 +856,7 @@ func (c *AskerConsole) Select(ctx context.Context, options ConsoleOptions) (int,
 	}
 
 	message := options.Message
-	if !c.noPrompt && options.ShowOptionDetailsBelow && len(options.OptionDetails) > 0 {
+	if !c.noPrompt && options.ShowOptionDetailsBelow {
 		var prompt strings.Builder
 		fmt.Fprintln(&prompt, message)
 		for i, option := range options.Options {
@@ -881,6 +882,9 @@ func (c *AskerConsole) Select(ctx context.Context, options ConsoleOptions) (int,
 	var response int
 
 	err := c.doInteraction(func(c *AskerConsole) error {
+		if options.RequireInput && !c.noPrompt {
+			return askOnePrompt(survey, &response, false, c.handles.Stdout, c.handles.Stdin, true)
+		}
 		return c.asker(survey, &response)
 	})
 	if err != nil {

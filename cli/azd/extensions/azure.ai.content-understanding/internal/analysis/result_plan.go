@@ -25,13 +25,18 @@ type ResultOptions struct {
 	ResultFile, ResultDirectory string
 	NoResult, ExplicitPolicy    bool
 	DryRun                      bool
+	// stat lets package tests simulate aliases and inspection failures in URL index checks.
+	stat statFunc
 }
 
 type resultTarget struct {
 	resultPath *string
 	remote     *remoteTarget
 	completed  bool
-	err        error
+	// sharedOutput marks a JSON output that is also the saved result. The
+	// result path may use an indexed spelling of the same directory entry.
+	sharedOutput bool
+	err          error
 }
 
 type remoteTarget struct {
@@ -93,6 +98,7 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 	}
 	privateDir, configErr := os.UserConfigDir()
 	index := newURLIndex(wd, filepath.Join(privateDir, "azd", "content-understanding"))
+	index.stat = options.stat
 	plan.index = index
 	var (
 		state    urlIndexState
@@ -142,8 +148,10 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			dir = options.ResultDirectory
 		case !options.LLMInput && options.File != "":
 			exact = options.File
+			target.sharedOutput = true
 		case !options.LLMInput && options.Directory != "":
 			dir = options.Directory
+			target.sharedOutput = true
 		case input.URL == "":
 			exact = input.Path + resultJSONSuffix
 		default:
@@ -250,7 +258,9 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			return Plan{}, err
 		}
 	}
-	validateResultPaths(&plan, pathsConflict)
+	if err := validateResultPaths(ctx, &plan, newPathComparer()); err != nil {
+		return Plan{}, err
+	}
 	return plan, nil
 }
 
@@ -259,8 +269,11 @@ func resolveNoResultOutputCollisions(plan *Plan) error {
 	reserved := make(map[string][]string)
 	remoteDestinations := make(map[string]bool)
 	resolvedPaths := make([]string, len(plan.Outputs))
+	compare := newPathComparer()
 	aliases := func(a, b string) bool {
-		return pathsConflict(a, false, b, false)
+		// An uninspectable pair is not renamed here; validateResultPaths stages it.
+		conflict, err := compare(a, false, b, false)
+		return conflict && err == nil
 	}
 	for index, output := range plan.Outputs {
 		if output.Path == nil {
@@ -338,11 +351,16 @@ func resolveNoResultOutputCollisions(plan *Plan) error {
 	return nil
 }
 
-func validateResultPaths(plan *Plan, conflicts func(string, bool, string, bool) bool) {
+// validateResultPaths rejects overlapping destinations. A confirmed conflict
+// fails every owner, while an inspection failure stages only the input whose
+// path could not be inspected: it proves neither overlap nor separation, and
+// it must not implicate peers or become a report collision.
+func validateResultPaths(ctx context.Context, plan *Plan, conflicts pathComparer) error {
 	type owner struct {
 		n      int
 		path   string // comparison only; keep path as selected in diagnostics and reports
 		chosen string
+		stage  string
 		remote bool
 	}
 	var paths []owner
@@ -359,86 +377,160 @@ func validateResultPaths(plan *Plan, conflicts func(string, bool, string, bool) 
 		target := &plan.targets[n]
 		remote := out.Input.URL != ""
 		for _, path := range []*string{target.resultPath, out.Path} {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if path == nil || (path == out.Path && sharedResult(out, *target, plan)) {
 				continue
 			}
+			stage := "save-result-json"
+			if path == out.Path {
+				stage = "write-output"
+			}
 			resolved, err := localio.ResolveDestination(*path)
 			if err != nil {
-				stage := "save-result-json"
-				if path == out.Path {
-					stage = "write-output"
-				}
 				fail(n, &destinationCheckError{path: *path, stage: stage, err: err})
 				continue
 			}
-			if aliasesIndex(resolved, plan.index) || aliasesInput(resolved, inputs) {
+			aliased, err := aliasesIndex(resolved, plan.index, conflicts)
+			if err != nil {
+				fail(n, indexInspectionFailure(err, stage, *path))
+				continue
+			}
+			if aliased || aliasesInput(resolved, inputs) {
 				fail(n, fmt.Errorf("destination %q aliases an input or reserved state", *path))
 			}
+			inspected := true
 			for _, other := range paths {
-				if conflicts(resolved, remote, other.path, other.remote) {
+				conflict, err := conflicts(resolved, remote, other.path, other.remote)
+				if err != nil {
+					if inspectionFailedSide(err, 0) {
+						fail(n, inspectionFailure(err, 0, stage, *path))
+						inspected = false
+					}
+					if inspectionFailedSide(err, 1) {
+						fail(other.n, inspectionFailure(err, 1, other.stage, other.chosen))
+					}
+					continue
+				}
+				if conflict {
 					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.chosen)
 					fail(n, conflict)
 					fail(other.n, conflict)
 				}
 			}
-			paths = append(paths, owner{n: n, path: resolved, chosen: *path, remote: remote})
+			if inspected {
+				paths = append(paths, owner{n: n, path: resolved, chosen: *path, stage: stage, remote: remote})
+			}
 		}
 	}
 	if plan.Report == "" {
-		return
+		return nil
 	}
 	report, err := localio.ResolveDestination(plan.Report)
 	if err != nil {
 		plan.reportErr = fmt.Errorf("resolve report destination: %w", err)
-		return
+		return nil
 	}
-	if aliasesInput(report, inputs) || aliasesIndex(report, plan.index) {
+	aliased, err := aliasesIndex(report, plan.index, conflicts)
+	if err != nil {
+		if inspectionFailedSide(err, 0) {
+			plan.reportErr = fmt.Errorf("cannot inspect report destination: %w", fsDiagnostic(err))
+		} else {
+			plan.reportErr = fmt.Errorf("cannot inspect private CLI URL index state to prove the report "+
+				"destination is separate from it: %w", fsDiagnostic(err))
+		}
+		return nil
+	}
+	if aliased || aliasesInput(report, inputs) {
 		plan.reportErr = fmt.Errorf("report path aliases an input or reserved state")
-		return
+		return nil
 	}
 	for n, out := range plan.Outputs {
-		if err := reportDestinationConflict(plan, out.Input.URL != "", plan.targets[n].resultPath, out.Path); err != nil {
-			plan.reportErr = err
-			return
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-	}
-}
-
-func reportDestinationConflict(plan *Plan, remote bool, paths ...*string) error {
-	report, err := localio.ResolveDestination(plan.Report)
-	if err != nil {
-		return fmt.Errorf("resolve report destination: %w", err)
-	}
-	for _, path := range paths {
-		if path == nil {
-			continue
-		}
-		resolved, err := localio.ResolveDestination(*path)
-		if err != nil {
-			return fmt.Errorf("cannot check report for conflicts with %q: %w", *path, fsDiagnostic(err))
-		}
-		if pathsConflict(report, false, resolved, remote) {
-			return fmt.Errorf("report path conflicts with %q", *path)
+		target := &plan.targets[n]
+		for _, path := range []*string{target.resultPath, out.Path} {
+			if path == nil {
+				continue
+			}
+			stage := "save-result-json"
+			if path == out.Path {
+				stage = "write-output"
+			}
+			conflict, err := reportPathConflict(report, out.Input.URL != "", *path, conflicts)
+			switch {
+			case err == nil && conflict:
+				plan.reportErr = fmt.Errorf("report path conflicts with %q", *path)
+				return nil
+			case err == nil:
+			case inspectionFailedSide(err, 0):
+				// The report location itself cannot be inspected.
+				plan.reportErr = fmt.Errorf("cannot inspect report destination for conflicts with %q: %w",
+					*path, fsDiagnostic(err))
+				return nil
+			default:
+				// Only this input's path is uninspectable: stage it and keep the report.
+				fail(n, inspectionFailure(err, 1, stage, *path))
+			}
 		}
 	}
 	return nil
 }
 
-func aliasesIndex(path string, index urlIndex) bool {
+// reportPathConflict compares the resolved report with one destination. A
+// destination that cannot be resolved is reported as the second side.
+func reportPathConflict(report string, remote bool, path string, conflicts pathComparer) (bool, error) {
+	resolved, err := localio.ResolveDestination(path)
+	if err != nil {
+		return false, inspectionError(1, path, err)
+	}
+	return conflicts(report, false, resolved, remote)
+}
+
+// indexInspectionFailure stages an aliasesIndex inspection failure for the
+// destination's owner. When only the private state failed, the destination is
+// named and the detail says the uninspectable path is private index state.
+func indexInspectionFailure(err error, stage, path string) error {
+	if inspectionFailedSide(err, 0) {
+		return inspectionFailure(err, 0, stage, path)
+	}
+	return &destinationCheckError{
+		path: path, stage: stage, err: err,
+		detail: "the uninspectable path is private CLI URL index state, so this destination " +
+			"could not be proven separate from it",
+	}
+}
+
+// aliasesIndex reports whether path overlaps private URL index state. In a
+// returned inspection error, path is side 0 and the private state is side 1.
+func aliasesIndex(path string, index urlIndex, conflicts pathComparer) (bool, error) {
 	for _, state := range []string{
 		index.path, index.keyPath, index.path + ".lock", filepath.Join(filepath.Dir(index.path), ".cu-url-locks"),
 	} {
 		resolved, err := localio.ResolveDestination(state)
-		if err != nil || pathsConflict(path, false, resolved, false) {
-			return true
+		if err != nil {
+			return true, nil // Fail closed when private state cannot be located.
+		}
+		conflict, err := conflicts(path, false, resolved, false)
+		if err != nil {
+			return false, err // Neither separation nor overlap is proven; callers fail closed.
+		}
+		if conflict {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
+// sharedResult reports whether the JSON output and saved result are one destination.
 func sharedResult(out Output, target resultTarget, plan *Plan) bool {
 	if plan.LLMInput || out.Path == nil || target.resultPath == nil {
 		return false
+	}
+	if target.sharedOutput {
+		return true
 	}
 	output, outputErr := localio.ResolveDestination(*out.Path)
 	result, resultErr := localio.ResolveDestination(*target.resultPath)
@@ -584,10 +676,13 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 type destinationCheckError struct {
 	path, stage string
 	err         error
+	// detail optionally explains whose path was checked when the path that
+	// failed inspection is not simply this input's destination.
+	detail string
 }
 
 func (e *destinationCheckError) Error() string {
-	return filesystemDestinationError(e.stage, e.path, "inspect", e.err).Error()
+	return filesystemDestinationErrorDetail(e.stage, e.path, "inspect", e.err, e.detail).Error()
 }
 
 func (e *destinationCheckError) Unwrap() error { return e.err }

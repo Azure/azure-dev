@@ -379,8 +379,20 @@ digest recorded before publication. A reservation without an expected digest
 cannot be recovered.
 When a selected destination uses a different spelling from its indexed path,
 the CLI accepts it only when the filesystem confirms both names identify the
-same existing file; otherwise it rejects the mismatch rather than associating
-a result with a different source.
+same existing directory entry. Reuse matches the indexed path by spelling,
+ignoring case only on Windows. Another alias of the same entry, such as a
+Windows 8.3 short name or a case variant on macOS, is not matched for reuse
+and never overwrites the indexed result: an exact result file selected through
+it is rejected as occupied, and a result directory selected through it
+allocates a new numbered result. Use the original spelling to reuse. A
+different hard link to the same file, or a distinct file
+on case-sensitive storage, is never associated with the indexed result. Because
+writes replace directory entries, separate hard links are also independent
+destinations. An accepted spelling used with `--output json
+--output-file` remains one shared destination: reuse leaves it untouched and
+`--force` writes it once. A result directory at or beneath another URL's
+reserved result path, including through an alias of an existing directory such
+as an 8.3 short name, is rejected before allocation.
 Keep the index at `./cu-results/.cu-url-index.json` in the working directory,
 and keep its key in azd's private local user-config directory, separate from
 `azd config` settings.
@@ -415,8 +427,10 @@ nonzero without removing completed results or retrying any analysis.
 - The report includes planned `result_json_path` and `output` values, or
   `null` for a path that does not apply. If a result or output destination
   cannot be checked or written, the report records the affected path, error,
-  and `save-result-json` or `write-output` stage. Path-allocation conflicts
-  do not have a stage. With `--usage`, unavailable usage is omitted; zero
+  and `save-result-json` or `write-output` stage. Such a check failure fails
+  only that input; it is not reported as a path conflict with other inputs or
+  the report, and independent inputs and the report continue. Path-allocation
+  conflicts do not have a stage. With `--usage`, unavailable usage is omitted; zero
   counters are preserved when usage is available.
 
 ```bash

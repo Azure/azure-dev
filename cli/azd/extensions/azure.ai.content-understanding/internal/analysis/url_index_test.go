@@ -116,7 +116,7 @@ func TestChooseURLEntryKeepsSelectedPathsAndExactOutputName(t *testing.T) {
 	require.ErrorContains(t, err, "does not match the selected destination")
 }
 
-func TestChooseURLEntryAcceptsVerifiedSameFileAlias(t *testing.T) {
+func TestChooseURLEntryRejectsDistinctHardLink(t *testing.T) {
 	dir := testutil.TempDir(t)
 	source, err := describeURL("https://example.com/invoice.pdf")
 	require.NoError(t, err)
@@ -129,9 +129,9 @@ func TestChooseURLEntryAcceptsVerifiedSameFileAlias(t *testing.T) {
 
 	const id = "test entry"
 	stored := urlEntry{Path: storedPath, Name: "stored"}
-	selected, err := chooseURLEntry(t.Context(), map[string]urlEntry{id: stored}, id, source, "", selectedPath, nil)
-	require.NoError(t, err)
-	assert.Equal(t, storedPath, selected.Path, "keep the indexed spelling after confirming the alias")
+	_, err = chooseURLEntry(t.Context(), map[string]urlEntry{id: stored}, id, source, "", selectedPath, nil)
+	require.ErrorContains(t, err, "does not match the selected destination",
+		"a distinct hard link is another directory entry, not a spelling of the indexed one")
 }
 
 func TestChooseURLEntryRejectsDistinctCaseSensitiveFiles(t *testing.T) {

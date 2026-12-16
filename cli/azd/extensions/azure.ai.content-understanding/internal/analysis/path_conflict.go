@@ -23,127 +23,255 @@ func foldedName(name string) string {
 	return norm.NFD.String(foldCase.String(norm.NFD.String(name)))
 }
 
+type statFunc func(string) (os.FileInfo, error)
+
+// pathComparer reports confirmed overlap (true), proven separation (false), or
+// an inspection failure (*pathInspectionError) that proves neither.
+type pathComparer func(first string, firstRemote bool, second string, secondRemote bool) (bool, error)
+
 // pathsConflict compares resolved paths without changing the selected spelling.
-func pathsConflict(first string, firstRemote bool, second string, secondRemote bool) bool {
-	conflict, err := pathsConflictWithSemantics(
+func pathsConflict(first string, firstRemote bool, second string, secondRemote bool) (bool, error) {
+	return pathsConflictWithSemantics(
 		first, firstRemote, second, secondRemote, localio.DirectoryNameSemantics, os.Stat,
 	)
-	return conflict || err != nil
+}
+
+// newPathComparer shares filesystem lookups across one validation pass.
+func newPathComparer() pathComparer {
+	stat := cachedStat(os.Stat)
+	return func(first string, firstRemote bool, second string, secondRemote bool) (bool, error) {
+		return pathsConflictWithSemantics(
+			first, firstRemote, second, secondRemote, localio.DirectoryNameSemantics, stat,
+		)
+	}
+}
+
+func cachedStat(stat statFunc) statFunc {
+	type lookup struct {
+		info os.FileInfo
+		err  error
+	}
+	seen := map[string]lookup{}
+	return func(path string) (os.FileInfo, error) {
+		if found, ok := seen[path]; ok {
+			return found.info, found.err
+		}
+		info, err := stat(path)
+		seen[path] = lookup{info, err}
+		return info, err
+	}
 }
 
 func pathsConflictWithSemantics(
 	first string, firstRemote bool, second string, secondRemote bool,
-	semantics func(string) localio.NameSemantics, stat func(string) (os.FileInfo, error),
+	semantics func(string) localio.NameSemantics, stat statFunc,
 ) (bool, error) {
-	foldURLCase := firstRemote || secondRemote
-	if pathComponentsOverlap(first, second, false, foldURLCase, semantics) {
-		return true, nil
-	}
-	sameFile, err := sameExistingFile(first, second, stat)
-	if err != nil {
-		return false, err
-	}
-	if sameFile {
-		return true, nil
-	}
-	return parentIdentityConflict(first, second, foldURLCase, semantics, stat)
+	return comparePaths(first, second, false, firstRemote || secondRemote, semantics, stat)
 }
 
-// parentIdentityConflict catches aliases in existing directory components,
-// such as an NTFS 8.3 name, even when both destination leaves are absent.
-func parentIdentityConflict(
-	first, second string, foldURLCase bool,
-	semantics func(string) localio.NameSemantics,
-	stat func(string) (os.FileInfo, error),
+// pathCovers reports whether ancestor names path or one of its ancestors.
+func pathCovers(
+	ancestor, path string, semantics func(string) localio.NameSemantics, stat statFunc,
 ) (bool, error) {
-	firstParent, firstInfo, err := existingParent(first, stat)
+	return comparePaths(ancestor, path, true, true, semantics, stat)
+}
+
+// comparePaths walks both absolute paths from the volume root. Equal names
+// beneath one directory identify one entry. Where names differ, compare the
+// identities of existing components, so NTFS 8.3, case, and Unicode aliases
+// of an existing directory or file are detected at any depth; only components
+// absent on both sides fall back to name semantics. Guarded I/O rejects
+// symlinked components, so aliases cannot change the component depth.
+//
+// Paths overlap when they are equal or one is an ancestor of the other. With
+// prefixOnly, only first covering second counts. Components are inspected only
+// where the spellings diverge: a distinct existing sibling proves separation
+// without inspecting either path's deeper components.
+func comparePaths(
+	first, second string, prefixOnly, foldURLCase bool,
+	semantics func(string) localio.NameSemantics, stat statFunc,
+) (bool, error) {
+	a, err := filepath.Abs(first)
 	if err != nil {
-		return false, err
+		return false, inspectionError(0, first, err)
 	}
-	secondParent, secondInfo, err := existingParent(second, stat)
+	b, err := filepath.Abs(second)
 	if err != nil {
-		return false, err
+		return false, inspectionError(1, second, err)
 	}
-	if !os.SameFile(firstInfo, secondInfo) {
+	sep := string(filepath.Separator)
+	volumeA, volumeB := filepath.VolumeName(a), filepath.VolumeName(b)
+	left, right := pathComponents(a[len(volumeA):]), pathComponents(b[len(volumeB):])
+	if prefixOnly && len(left) > len(right) {
 		return false, nil
 	}
-
-	firstAbsolute, err := filepath.Abs(first)
-	if err != nil {
-		return false, &pathResolutionError{path: first, err: err}
+	if a == b {
+		return true, nil
 	}
-	secondAbsolute, err := filepath.Abs(second)
-	if err != nil {
-		return false, &pathResolutionError{path: second, err: err}
-	}
-	firstRelative, err := filepath.Rel(firstParent, firstAbsolute)
-	if err != nil {
-		return false, &pathResolutionError{path: first, err: err}
-	}
-	secondRelative, err := filepath.Rel(secondParent, secondAbsolute)
-	if err != nil {
-		return false, &pathResolutionError{path: second, err: err}
-	}
-
-	// Compare the remaining suffixes under one spelling of the shared parent.
-	// This preserves the normal case/normalization rules without rewriting the
-	// selected destination paths used by reports or guarded I/O.
-	firstSuffix := filepath.Join(firstParent, firstRelative)
-	secondSuffix := filepath.Join(firstParent, secondRelative)
-	return pathComponentsOverlap(firstSuffix, secondSuffix, false, foldURLCase, semantics), nil
-}
-
-func existingParent(
-	path string, stat func(string) (os.FileInfo, error),
-) (string, os.FileInfo, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", nil, &pathResolutionError{path: path, err: err}
-	}
-	parent := filepath.Dir(absolute)
-	for {
-		info, err := stat(parent)
+	prefixA, prefixB := volumeA+sep, volumeB+sep
+	missing := false
+	if volumeA != volumeB {
+		// For example, C: and c:, or a substituted drive naming the same volume.
+		relation, err := compareExisting(prefixA, prefixB, stat)
 		switch {
-		case err == nil && info != nil && info.IsDir():
-			return parent, info, nil
+		case err != nil:
+			return false, err
+		case relation == existingDifferent:
+			return false, nil
+		case relation == existingMissing:
+			if foldedName(volumeA) != foldedName(volumeB) {
+				return false, nil
+			}
+			missing = true
+		}
+	}
+	for n := range min(len(left), len(right)) {
+		x, y := left[n], right[n]
+		parentA, parentB := prefixA, prefixB
+		prefixA, prefixB = filepath.Join(prefixA, x), filepath.Join(prefixB, y)
+		if x == y {
+			continue // One name beneath one (or one name-equivalent) directory.
+		}
+		folded := foldedName(x) == foldedName(y)
+		if !missing {
+			if foldURLCase && folded && componentNamesMayAlias(x, y, parentA, parentB, true, semantics) {
+				// URL collision policy equates case variants even where the
+				// storage keeps them distinct; normalization follows the storage.
+				continue
+			}
+			relation, err := compareExisting(prefixA, prefixB, stat)
+			switch {
+			case err != nil:
+				return false, err
+			case relation == existingSame:
+				continue
+			case relation == existingDifferent:
+				return false, nil
+			}
+			missing = true
+		}
+		// Neither component exists: only the directory's name rules decide.
+		if !folded || !componentNamesMayAlias(x, y, parentA, parentB, foldURLCase, semantics) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func pathComponents(rest string) []string {
+	rest = strings.Trim(rest, string(filepath.Separator))
+	if rest == "" {
+		return nil
+	}
+	return strings.Split(rest, string(filepath.Separator))
+}
+
+type existingRelation int
+
+const (
+	existingSame existingRelation = iota
+	existingDifferent
+	existingMissing // Both are absent beneath the same (or a name-equivalent) parent.
+)
+
+// compareExisting compares two spellings beneath one directory identity.
+func compareExisting(first, second string, stat statFunc) (existingRelation, error) {
+	var (
+		infos    [2]os.FileInfo
+		exists   [2]bool
+		failures pathInspectionError
+		failed   bool
+	)
+	// Inspect both spellings so each uninspectable side can be attributed.
+	for side, path := range [2]string{first, second} {
+		info, err := stat(path)
+		switch {
+		case err == nil && info != nil:
+			infos[side], exists[side] = info, true
 		case err == nil:
-			if info == nil {
-				return "", nil, &pathResolutionError{
-					path: parent, err: errors.New("filesystem returned no information"),
-				}
-			}
-			// A non-directory component cannot be a usable parent, but a
-			// higher existing directory still anchors the unresolved suffix.
-		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-			// Missing parents are expected during destination planning.
-			// ENOTDIR means the path cannot name an existing parent; guarded
-			// destination inspection will reject it before any analyze call.
-		default:
-			return "", nil, &pathResolutionError{path: parent, err: err}
+			err = errors.New("filesystem returned no information")
+			fallthrough
+		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
+			failures.paths[side], failures.errs[side] = path, err
+			failed = true
 		}
-		next := filepath.Dir(parent)
-		if next == parent {
-			return "", nil, &pathResolutionError{
-				path: parent, err: errors.New("no existing parent directory"),
-			}
+	}
+	switch {
+	case failed:
+		return 0, &failures
+	case exists[0] && exists[1]:
+		if !os.SameFile(infos[0], infos[1]) {
+			return existingDifferent, nil
 		}
-		parent = next
+		if !infos[0].Mode().IsRegular() || anySymlink(first, second) {
+			return existingSame, nil
+		}
+		// Guarded writes replace directory entries rather than writing
+		// through an inode, so distinct hard links are independent.
+		same, err := localio.SameDirectoryEntry(first, second)
+		switch {
+		case err != nil:
+			failures.paths, failures.errs = [2]string{first, second}, [2]error{err, err}
+			return 0, &failures
+		case same:
+			return existingSame, nil
+		}
+		return existingDifferent, nil
+	case exists[0] || exists[1]:
+		// Aliases share existence, so an entry present under only one
+		// spelling is a different entry.
+		return existingDifferent, nil
+	default:
+		return existingMissing, nil
 	}
 }
 
-type pathResolutionError struct {
-	path string
-	err  error
+// anySymlink keeps a symlinked leaf conservative: guarded I/O rejects it later.
+func anySymlink(paths ...string) bool {
+	for _, path := range paths {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
 }
 
-func (e *pathResolutionError) Error() string { return e.err.Error() }
+// pathInspectionError records which compared path could not be inspected.
+// Neither overlap nor separation is established.
+type pathInspectionError struct {
+	paths [2]string
+	errs  [2]error
+}
 
-func (e *pathResolutionError) Unwrap() error { return e.err }
+func inspectionError(side int, path string, err error) *pathInspectionError {
+	var failure pathInspectionError
+	failure.paths[side], failure.errs[side] = path, err
+	return &failure
+}
 
-// pathComponentsOverlap detects equal paths and file/directory conflicts. Only
-// potentially equivalent nonidentical components require a parent capability
-// check. Indexed URL names avoid case aliases even on case-sensitive storage,
-// independently of whether that storage distinguishes Unicode spellings.
+func (e *pathInspectionError) Error() string { return errors.Join(e.errs[0], e.errs[1]).Error() }
+
+func (e *pathInspectionError) Unwrap() []error {
+	var errs []error
+	for _, err := range e.errs {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
+// failure returns the checked path and its error; the error is nil when side n was inspected.
+func (e *pathInspectionError) failure(n int) (path string, err error) {
+	return e.paths[n], e.errs[n]
+}
+
+// pathComponentsOverlap detects equal paths and file/directory conflicts
+// lexically, without inspecting the filesystem. Only potentially equivalent
+// nonidentical components require a parent capability check. Indexed URL names
+// avoid case aliases even on case-sensitive storage, independently of whether
+// that storage distinguishes Unicode spellings.
 func pathComponentsOverlap(
 	a, b string, prefixOnly, foldURLCase bool, semantics func(string) localio.NameSemantics,
 ) bool {
@@ -163,53 +291,64 @@ func pathComponentsOverlap(
 		if foldedName(x) != foldedName(y) {
 			return false
 		}
-		var rules localio.NameSemantics
-		if n > 0 { // A volume component has no parent directory.
-			leftParent := strings.Join(left[:n], sep)
-			rightParent := strings.Join(right[:n], sep)
-			if n == 1 {
-				leftParent += sep
-				rightParent += sep
-			}
-			rules = semantics(leftParent)
-			if leftParent != rightParent {
-				// For example, URL collision policy can equate two differently
-				// cased directories even when they are distinct on disk.
-				rightRules := semantics(rightParent)
-				rules.CaseDistinct = rules.CaseDistinct && rightRules.CaseDistinct
-				rules.NormalizationDistinct = rules.NormalizationDistinct && rightRules.NormalizationDistinct
-			}
+		if n == 0 { // A volume component has no parent directory.
+			continue
 		}
-		switch {
-		case rules.CaseDistinct && !foldURLCase:
-			if rules.NormalizationDistinct || norm.NFD.String(x) != norm.NFD.String(y) {
-				return false
-			}
-		case rules.NormalizationDistinct:
-			if foldCase.String(x) != foldCase.String(y) {
-				return false
-			}
+		leftParent := strings.Join(left[:n], sep)
+		rightParent := strings.Join(right[:n], sep)
+		if n == 1 {
+			leftParent += sep
+			rightParent += sep
+		}
+		if !componentNamesMayAlias(x, y, leftParent, rightParent, foldURLCase, semantics) {
+			return false
 		}
 	}
 	return true
 }
 
-func sameExistingFile(
-	a, b string, stat func(string) (os.FileInfo, error),
-) (bool, error) {
-	first, err := stat(a)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-			return false, &pathResolutionError{path: a, err: err}
-		}
-		return false, nil
+// componentNamesMayAlias decides whether two case-folded-equal names may name
+// one entry under the given parent spellings.
+func componentNamesMayAlias(
+	x, y, leftParent, rightParent string, foldURLCase bool, semantics func(string) localio.NameSemantics,
+) bool {
+	rules := semantics(leftParent)
+	if leftParent != rightParent {
+		// For example, URL collision policy can equate two differently
+		// cased directories even when they are distinct on disk.
+		rightRules := semantics(rightParent)
+		rules.CaseDistinct = rules.CaseDistinct && rightRules.CaseDistinct
+		rules.NormalizationDistinct = rules.NormalizationDistinct && rightRules.NormalizationDistinct
 	}
-	second, err := stat(b)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-			return false, &pathResolutionError{path: b, err: err}
+	switch {
+	case rules.CaseDistinct && !foldURLCase:
+		if rules.NormalizationDistinct || norm.NFD.String(x) != norm.NFD.String(y) {
+			return false
 		}
-		return false, nil
+	case rules.NormalizationDistinct:
+		if foldCase.String(x) != foldCase.String(y) {
+			return false
+		}
 	}
-	return os.SameFile(first, second), nil
+	return true
+}
+
+// inspectionFailure stages the failed side of a comparison for its owner.
+func inspectionFailure(err error, n int, stage, selected string) error {
+	if inspection, ok := errors.AsType[*pathInspectionError](err); ok {
+		if path, cause := inspection.failure(n); cause != nil {
+			return &destinationCheckError{path: path, stage: stage, err: cause}
+		}
+	}
+	return &destinationCheckError{path: selected, stage: stage, err: err}
+}
+
+// inspectionFailedSide reports whether side n of a comparison failed inspection.
+func inspectionFailedSide(err error, n int) bool {
+	inspection, ok := errors.AsType[*pathInspectionError](err)
+	if !ok {
+		return true // Unknown errors cannot be attributed; fail closed on both sides.
+	}
+	_, cause := inspection.failure(n)
+	return cause != nil
 }

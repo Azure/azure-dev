@@ -1358,7 +1358,7 @@ func TestRuntimeURLSerialConflictsFailBothInputsBeforeDispatch(t *testing.T) {
 			case "result", "result without report":
 				second.targets[0].resultPath = &actualResult
 			}
-			validateResultPaths(&second, pathsConflict)
+			require.NoError(t, validateResultPaths(t.Context(), &second, pathsConflict))
 			for _, target := range second.targets {
 				require.NoError(t, target.err)
 			}

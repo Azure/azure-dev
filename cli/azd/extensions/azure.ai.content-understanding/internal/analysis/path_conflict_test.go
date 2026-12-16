@@ -47,7 +47,7 @@ func TestNormalizationAndCaseAreIndependent(t *testing.T) {
 	}
 }
 
-func TestParentIdentityConflictDetectsAliasedParents(t *testing.T) {
+func TestComparePathsDetectsAliasedParents(t *testing.T) {
 	root := testutil.TempDir(t)
 	longParent := filepath.Join(root, "LongDirectory")
 	require.NoError(t, os.Mkdir(longParent, 0o700))
@@ -68,17 +68,46 @@ func TestParentIdentityConflictDetectsAliasedParents(t *testing.T) {
 		return localio.NameSemantics{CaseDistinct: true, NormalizationDistinct: true}
 	}
 
-	conflict, err := parentIdentityConflict(longPath, shortPath, false, semantics, stat)
+	conflict, err := comparePaths(longPath, shortPath, false, false, semantics, stat)
 	require.NoError(t, err)
 	assert.True(t, conflict, "the same absent leaf under an aliased parent conflicts")
-	conflict, err = parentIdentityConflict(
-		longPath, filepath.Join(root, "LONGDI~1", "other.json"), false, semantics, stat,
+	conflict, err = comparePaths(
+		longPath, filepath.Join(root, "LONGDI~1", "other.json"), false, false, semantics, stat,
 	)
 	require.NoError(t, err)
 	assert.False(t, conflict, "different leaves in a case-sensitive directory remain distinct")
 }
 
-func TestParentIdentityConflictReturnsResolutionError(t *testing.T) {
+// Guarded writes publish by link or rename and never write through an existing
+// inode, so hard links are independent destinations wherever they live.
+func TestHardLinkedDestinationsAreIndependent(t *testing.T) {
+	for _, tc := range []struct{ name, other string }{
+		{"same directory", "other.json"},
+		{"different directories", filepath.Join("elsewhere", "saved.json")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := testutil.TempDir(t)
+			first := filepath.Join(root, "saved.json")
+			second := filepath.Join(root, tc.other)
+			require.NoError(t, os.MkdirAll(filepath.Dir(second), 0o700))
+			require.NoError(t, os.WriteFile(first, []byte("first"), 0o600))
+			if err := os.Link(first, second); err != nil {
+				t.Skipf("hard links are unavailable: %v", err)
+			}
+
+			conflict, err := pathsConflict(first, false, second, false)
+			require.NoError(t, err)
+			assert.False(t, conflict)
+
+			require.NoError(t, localio.Write(second, []byte("second"), true))
+			body, err := os.ReadFile(first) // #nosec G304 -- Reads the test-created file.
+			require.NoError(t, err)
+			assert.Equal(t, "first", string(body), "replacing one link leaves the other entry intact")
+		})
+	}
+}
+
+func TestComparePathsAttributesInspectionFailure(t *testing.T) {
 	root := testutil.TempDir(t)
 	longParent := filepath.Join(root, "LongDirectory")
 	require.NoError(t, os.Mkdir(longParent, 0o700))
@@ -91,8 +120,15 @@ func TestParentIdentityConflictReturnsResolutionError(t *testing.T) {
 		return os.Stat(path)
 	}
 
-	_, err := parentIdentityConflict(longPath, shortPath, false, localio.DirectoryNameSemantics, stat)
+	_, err := comparePaths(longPath, shortPath, false, false, localio.DirectoryNameSemantics, stat)
 	require.ErrorIs(t, err, fs.ErrPermission)
+	var inspection *pathInspectionError
+	require.ErrorAs(t, err, &inspection)
+	path, cause := inspection.failure(1)
+	assert.Equal(t, filepath.Join(root, "LONGDI~1"), path)
+	assert.ErrorIs(t, cause, fs.ErrPermission)
+	_, cause = inspection.failure(0)
+	assert.NoError(t, cause, "the inspectable side is not implicated")
 }
 
 func TestAbsentNormalizedLocalDestinations(t *testing.T) {
@@ -132,14 +168,14 @@ func TestAbsentNormalizedLocalDestinations(t *testing.T) {
 			plan, err := PlanResults(t.Context(), inputs, opts)
 			require.NoError(t, err)
 			if tc.simulated {
-				validateResultPaths(&plan, func(a string, ar bool, b string, br bool) bool {
-					conflict, err := pathsConflictWithSemantics(a, ar, b, br,
-						func(string) localio.NameSemantics {
-							return localio.NameSemantics{CaseDistinct: true}
-						}, os.Stat,
-					)
-					return conflict || err != nil
-				})
+				require.NoError(t, validateResultPaths(t.Context(), &plan,
+					func(a string, ar bool, b string, br bool) (bool, error) {
+						return pathsConflictWithSemantics(a, ar, b, br,
+							func(string) localio.NameSemantics {
+								return localio.NameSemantics{CaseDistinct: true}
+							}, os.Stat,
+						)
+					}))
 			}
 			assert.False(t, sharedResult(plan.Outputs[0], plan.targets[0], &plan),
 				"canonically equivalent spellings are not an intentional shared JSON target")

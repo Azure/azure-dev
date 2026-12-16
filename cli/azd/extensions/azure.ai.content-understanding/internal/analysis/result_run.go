@@ -124,7 +124,9 @@ func prepareResults(ctx context.Context, plan *Plan, prepared []*preparedResult)
 			plan.Outputs[n], plan.targets[n] = input.out, input.target
 		}
 	}
-	validateResultPaths(plan, pathsConflict)
+	if err := validateResultPaths(ctx, plan, newPathComparer()); err != nil {
+		return err
+	}
 	for n, input := range prepared {
 		if input != nil {
 			input.target = plan.targets[n]
@@ -353,14 +355,33 @@ func applyURLReservation(reservation urlReservation, out *Output, target *result
 	}
 }
 
+// runtimeReportConflict rechecks the report against the destinations actually
+// used. A confirmed overlap or an uninspectable report is fatal. A record path
+// that can no longer be inspected proves nothing either way; the report write
+// never replaces an existing file, so it cannot overwrite that destination.
 func runtimeReportConflict(plan *Plan, records []Record) error {
 	if plan.Report == "" {
 		return nil
 	}
+	report, err := localio.ResolveDestination(plan.Report)
+	if err != nil {
+		return fmt.Errorf("resolve report destination: %w", err)
+	}
+	compare := newPathComparer()
 	for n, record := range records {
 		remote := plan.Outputs[n].Input.URL != ""
-		if err := reportDestinationConflict(plan, remote, record.ResultPath, record.Output); err != nil {
-			return err
+		for _, path := range []*string{record.ResultPath, record.Output} {
+			if path == nil {
+				continue
+			}
+			conflict, err := reportPathConflict(report, remote, *path, compare)
+			switch {
+			case err == nil && conflict:
+				return fmt.Errorf("report path conflicts with %q", *path)
+			case err != nil && inspectionFailedSide(err, 0):
+				return fmt.Errorf("cannot inspect report destination for conflicts with %q: %w",
+					*path, fsDiagnostic(err))
+			}
 		}
 	}
 	return nil
@@ -380,7 +401,7 @@ func (r remoteTarget) lookupEntry(ctx context.Context) (urlReservation, bool, er
 		if _, err := entryForDestination(r.source, r.directory, r.exact, entry); err != nil {
 			return urlReservation{}, false, err
 		}
-		conflict, err := urlReservationConflicts(ctx, state.Entries, id, entry.Path)
+		conflict, err := urlReservationConflictsWithStat(ctx, state.Entries, id, entry.Path, cachedStat(r.index.statFunc()))
 		if err != nil {
 			return urlReservation{}, false, err
 		}
@@ -414,6 +435,12 @@ func inputLabel(input Input) string {
 }
 
 func filesystemDestinationError(stage, path, action string, err error) error {
+	return filesystemDestinationErrorDetail(stage, path, action, err, "")
+}
+
+// filesystemDestinationErrorDetail adds detail, such as which compared path
+// was checked, between the diagnostic and the remediation hint.
+func filesystemDestinationErrorDetail(stage, path, action string, err error, detail string) error {
 	hint := ""
 	switch stage {
 	case "save-result-json":
@@ -423,6 +450,9 @@ func filesystemDestinationError(stage, path, action string, err error) error {
 		hint = "choose another destination with --output-dir, or --output-file for one input"
 	}
 	message := fmt.Sprintf("cannot %s destination %q (stage %s): %v", action, path, stage, fsDiagnostic(err))
+	if detail != "" {
+		message += "; " + detail
+	}
 	if hint != "" {
 		message += "; " + hint
 	}

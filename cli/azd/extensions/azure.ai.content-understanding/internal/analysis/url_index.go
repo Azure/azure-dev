@@ -160,6 +160,15 @@ type urlIndex struct {
 	path, keyPath string
 	// writeFile allows tests to inject persistence failures at specific update stages.
 	writeFile func(string, []byte, bool) error
+	// stat allows tests to simulate filesystem aliases and inspection failures.
+	stat statFunc
+}
+
+func (i urlIndex) statFunc() statFunc {
+	if i.stat != nil {
+		return i.stat
+	}
+	return os.Stat
 }
 
 type urlIndexState struct {
@@ -338,7 +347,9 @@ func (i urlIndex) planEntry(
 	ctx context.Context, entries map[string]urlEntry, id string, source urlSource,
 	scope, directory, exact string, claimed []string, dryRun bool,
 ) (urlEntry, error) {
-	entry, err := chooseURLEntry(ctx, entries, id, source, directory, exact, claimed)
+	entry, err := chooseURLEntryWithStat(
+		ctx, entries, id, source, directory, exact, claimed, cachedStat(i.statFunc()),
+	)
 	if dryRun || !errors.Is(err, errURLDestinationOccupied) {
 		return entry, err
 	}
@@ -350,7 +361,9 @@ func (i urlIndex) planEntry(
 	if key != nil {
 		freshID := urlEntryID(key, source, scope)
 		if _, found := state.Entries[freshID]; found {
-			return chooseURLEntry(ctx, state.Entries, freshID, source, directory, exact, claimed)
+			return chooseURLEntryWithStat(
+				ctx, state.Entries, freshID, source, directory, exact, claimed, cachedStat(i.statFunc()),
+			)
 		}
 	}
 	return entry, err
@@ -365,7 +378,7 @@ func chooseURLEntry(
 
 func chooseURLEntryWithStat(
 	ctx context.Context, entries map[string]urlEntry, id string, source urlSource,
-	directory, exact string, claimed []string, stat func(string) (os.FileInfo, error),
+	directory, exact string, claimed []string, stat statFunc,
 ) (urlEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return urlEntry{}, err
@@ -399,7 +412,7 @@ func chooseURLEntryWithStat(
 					path, true, other, true, localio.DirectoryNameSemantics, stat,
 				)
 				if err != nil {
-					return false, pathDestinationCheckError(err)
+					return false, pathDestinationCheckError(err, 0, path, other, plannedByAnotherInput)
 				}
 				if conflict {
 					return true, nil
@@ -423,12 +436,23 @@ func chooseURLEntryWithStat(
 		}
 		return entry, nil
 	}
-	if err := checkURLResultDirectory(entries, directory); err != nil {
-		return urlEntry{}, err
+	// Reject a reserved ancestor, including an alias of an existing reserved
+	// directory, before the serial loop: it would occupy every candidate.
+	// Failures keep the serial-0 candidate as the planned destination.
+	first := urlEntry{Path: filepath.Join(directory, source.basename) + resultJSONSuffix, Name: source.basename}
+	if err := checkURLResultDirectory(ctx, entries, directory, first.Path, stat); err != nil {
+		return first, err
 	}
 	for _, path := range claimed {
-		if urlResultDirectoryBlocked(path, directory) {
-			return urlEntry{}, blockedURLResultDirectory(path)
+		if err := ctx.Err(); err != nil {
+			return first, err
+		}
+		blocked, err := urlResultDirectoryBlocked(path, directory, stat)
+		if err != nil {
+			return first, pathDestinationCheckError(err, 1, first.Path, path, plannedByAnotherInput)
+		}
+		if blocked {
+			return first, blockedURLResultDirectory(path)
 		}
 	}
 	stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
@@ -441,6 +465,7 @@ func chooseURLEntryWithStat(
 			name = stem + "_" + strconv.Itoa(serial) + filepath.Ext(source.basename)
 		}
 		path := filepath.Join(directory, name) + resultJSONSuffix
+		// Only a confirmed occupant advances the serial; an inspection failure stops.
 		exists, err := used(path, true)
 		if err != nil {
 			return urlEntry{Path: path, Name: name}, err
@@ -463,11 +488,13 @@ func entryForDestination(source urlSource, directory, exact string, stored urlEn
 			"choose a different result destination")
 	}
 	if selected.Path != stored.Path {
-		sameFile, err := sameExistingFile(selected.Path, stored.Path, os.Stat)
+		// Accept another spelling of the indexed directory entry that maps to
+		// the same index ID (a Windows case variant), never a distinct hard link.
+		sameEntry, err := localio.SameDirectoryEntry(selected.Path, stored.Path)
 		if err != nil {
-			return urlEntry{}, pathDestinationCheckError(err)
+			return urlEntry{}, &destinationCheckError{path: selected.Path, stage: "save-result-json", err: err}
 		}
-		if !sameFile {
+		if !sameEntry {
 			return urlEntry{}, errors.New("indexed result path or name does not match the selected destination; " +
 				"choose a different result destination")
 		}
@@ -516,13 +543,8 @@ func (e urlEntry) verifyResult(data []byte) (recoverPending bool, err error) {
 	}
 }
 
-func urlReservationConflicts(ctx context.Context, entries map[string]urlEntry, id, path string) (bool, error) {
-	return urlReservationConflictsWithStat(ctx, entries, id, path, os.Stat)
-}
-
 func urlReservationConflictsWithStat(
-	ctx context.Context, entries map[string]urlEntry, id, path string,
-	stat func(string) (os.FileInfo, error),
+	ctx context.Context, entries map[string]urlEntry, id, path string, stat statFunc,
 ) (bool, error) {
 	for key, other := range entries {
 		if err := ctx.Err(); err != nil {
@@ -536,7 +558,7 @@ func urlReservationConflictsWithStat(
 			localio.DirectoryNameSemantics, stat,
 		)
 		if err != nil {
-			return false, pathDestinationCheckError(err)
+			return false, pathDestinationCheckError(err, 0, path, other.Path, reservedByAnotherURL)
 		}
 		if conflict {
 			return true, nil
@@ -545,9 +567,33 @@ func urlReservationConflictsWithStat(
 	return false, nil
 }
 
-func pathDestinationCheckError(err error) error {
-	if pathErr, ok := errors.AsType[*pathResolutionError](err); ok {
-		return &destinationCheckError{path: pathErr.path, stage: "save-result-json", err: pathErr.err}
+const (
+	reservedByAnotherURL  = "the path reserved by another URL"
+	plannedByAnotherInput = "the result destination planned for another input"
+)
+
+// pathDestinationCheckError reports the path that failed inspection when this
+// input's planned result destination (candidate, or its directory, on side
+// candidateSide) was compared with other. URL allocation cannot prove
+// separation, so it fails closed. The detail says whether the checked path
+// belongs to this input's destination or to the other owner's path.
+func pathDestinationCheckError(err error, candidateSide int, candidate, other, otherOwner string) error {
+	inspection, ok := errors.AsType[*pathInspectionError](err)
+	if !ok {
+		return err
+	}
+	for _, side := range [2]int{candidateSide, 1 - candidateSide} {
+		path, cause := inspection.failure(side)
+		if cause == nil {
+			continue
+		}
+		detail := fmt.Sprintf("the checked path is part of this input's planned result destination %q, "+
+			"compared with %s %q", candidate, otherOwner, other)
+		if side != candidateSide {
+			detail = fmt.Sprintf("the checked path is part of %s %q, not of this input's planned "+
+				"result destination %q", otherOwner, other, candidate)
+		}
+		return &destinationCheckError{path: path, stage: "save-result-json", err: cause, detail: detail}
 	}
 	return err
 }
@@ -556,17 +602,30 @@ func urlReservationConflict(path string) error {
 	return fmt.Errorf("destination %q was reserved by another URL; retry with a different destination", path)
 }
 
-func urlResultDirectoryBlocked(path, directory string) bool {
-	return pathComponentsOverlap(path, directory, true, true, localio.DirectoryNameSemantics)
+// urlResultDirectoryBlocked reports whether a reserved path is the result
+// directory or one of its ancestors, by name or by existing-file identity.
+func urlResultDirectoryBlocked(path, directory string, stat statFunc) (bool, error) {
+	return pathCovers(path, directory, localio.DirectoryNameSemantics, stat)
 }
 
 func blockedURLResultDirectory(path string) error {
 	return fmt.Errorf("indexed destination %q blocks URL result allocation; choose a different result directory", path)
 }
 
-func checkURLResultDirectory(entries map[string]urlEntry, directory string) error {
+// checkURLResultDirectory rejects a reserved path that names directory or one
+// of its ancestors; candidate is the planned destination used in diagnostics.
+func checkURLResultDirectory(
+	ctx context.Context, entries map[string]urlEntry, directory, candidate string, stat statFunc,
+) error {
 	for _, entry := range entries {
-		if urlResultDirectoryBlocked(entry.Path, directory) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		blocked, err := urlResultDirectoryBlocked(entry.Path, directory, stat)
+		if err != nil {
+			return pathDestinationCheckError(err, 1, candidate, entry.Path, reservedByAnotherURL)
+		}
+		if blocked {
 			return blockedURLResultDirectory(entry.Path)
 		}
 	}
@@ -583,6 +642,7 @@ func (i urlIndex) claim(
 	ctx context.Context, source urlSource, scope string, desired urlEntry, serialNames bool,
 ) (urlReservation, error) {
 	reservation := urlReservation{index: i}
+	stat := cachedStat(i.statFunc())
 	err := i.update(ctx, true, func(state *urlIndexState, key []byte) error {
 		id := urlEntryID(key, source, scope)
 		entry, found := state.Entries[id]
@@ -591,7 +651,9 @@ func (i urlIndex) claim(
 		}
 		if !found && serialNames {
 			dir := filepath.Dir(desired.Path)
-			if err := checkURLResultDirectory(state.Entries, dir); err != nil {
+			first := urlEntry{Path: filepath.Join(dir, source.basename) + resultJSONSuffix, Name: source.basename}
+			if err := checkURLResultDirectory(ctx, state.Entries, dir, first.Path, stat); err != nil {
+				reservation.entry = first // The planned serial-0 destination, as in planning.
 				return err
 			}
 			stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
@@ -607,7 +669,7 @@ func (i urlIndex) claim(
 					Path: filepath.Join(dir, name) + resultJSONSuffix,
 					Name: name,
 				}
-				conflict, err := urlReservationConflicts(ctx, state.Entries, id, candidate.Path)
+				conflict, err := urlReservationConflictsWithStat(ctx, state.Entries, id, candidate.Path, stat)
 				if err != nil {
 					reservation.entry = candidate
 					return err
@@ -631,7 +693,7 @@ func (i urlIndex) claim(
 		}
 		if !found {
 			if !serialNames {
-				conflict, err := urlReservationConflicts(ctx, state.Entries, id, desired.Path)
+				conflict, err := urlReservationConflictsWithStat(ctx, state.Entries, id, desired.Path, stat)
 				if err != nil {
 					reservation.entry = desired
 					return err
@@ -654,7 +716,7 @@ func (i urlIndex) claim(
 			entry = desired
 			state.Entries[id] = entry
 		} else {
-			conflict, err := urlReservationConflicts(ctx, state.Entries, id, entry.Path)
+			conflict, err := urlReservationConflictsWithStat(ctx, state.Entries, id, entry.Path, stat)
 			if err != nil {
 				return err
 			}

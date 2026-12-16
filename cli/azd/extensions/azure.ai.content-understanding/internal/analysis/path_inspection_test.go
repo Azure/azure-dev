@@ -209,7 +209,7 @@ func TestUninspectableReservedAncestorKeepsV2PlannedPaths(t *testing.T) {
 					inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/first.pdf"}})
 					require.NoError(t, err)
 					first, err := PlanResults(t.Context(), inputs, ResultOptions{
-						OutputOptions: OutputOptions{Existing: "error"}, ResultFile: reserved,
+						Existing: "error", ResultFile: reserved,
 					})
 					require.NoError(t, err)
 					require.NoError(t, first.targets[0].err)
@@ -223,7 +223,7 @@ func TestUninspectableReservedAncestorKeepsV2PlannedPaths(t *testing.T) {
 				inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/second.pdf"}})
 				require.NoError(t, err)
 				plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-					OutputOptions:   OutputOptions{Existing: "error", Directory: outDir, Report: report},
+					Existing: "error", Directory: outDir, Report: report,
 					ResultDirectory: resultDir,
 					stat:            stat,
 				})
@@ -270,7 +270,7 @@ func TestValidateResultPathsAttributesInspectionFailures(t *testing.T) {
 	t.Chdir(dir)
 	inputs := discoverFiles(t, "a.pdf", "b.pdf")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions:   OutputOptions{Existing: "error", Report: "report.json"},
+		Existing: "error", Report: "report.json",
 		ResultDirectory: "results",
 	})
 	require.NoError(t, err)

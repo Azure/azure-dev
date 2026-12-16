@@ -161,9 +161,7 @@ func TestAbsentNormalizedLocalDestinations(t *testing.T) {
 			inputs := discoverFiles(t, "input.pdf")
 			opts := ResultOptions{
 				ResultFile: filepath.FromSlash(tc.saved),
-				OutputOptions: OutputOptions{
-					Existing: "reanalyze", File: filepath.FromSlash(tc.output), LLMInput: tc.llm,
-				},
+				Existing:   "reanalyze", File: filepath.FromSlash(tc.output), LLMInput: tc.llm,
 			}
 			plan, err := PlanResults(t.Context(), inputs, opts)
 			require.NoError(t, err)

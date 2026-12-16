@@ -239,7 +239,7 @@ func TestExecutionStreamingFileOutputUsageAndReportGolden(t *testing.T) {
 	assert.Contains(t, string(encoded), "9007199254740993")
 	reportPath := filepath.Join(directory, "report.json")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: directory, Report: reportPath},
+		Existing: "error", Directory: directory, Report: reportPath,
 	})
 	require.NoError(t, err)
 	result, err = Execute(t.Context(), successfulClient(), plan, runOptions())
@@ -269,7 +269,7 @@ func TestExecutionRechecksReportDestinationBeforeAnalysis(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf", "b.pdf")
 	report := filepath.Join(testutil.TempDir(t), "report.json")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Report: report},
+		Existing: "error", Report: report,
 	})
 	require.NoError(t, err)
 	require.NoError(t, plan.CheckDestinations())
@@ -570,7 +570,7 @@ func TestFilesystemDiagnosticPreservesWrappedPublicationContext(t *testing.T) {
 func TestExecutionValidationAndPreview(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error"}, NoResult: true, DryRun: true,
+		Existing: "error", NoResult: true, DryRun: true,
 	})
 	require.NoError(t, err)
 	preview, err := plan.PreviewResults("analyzer")

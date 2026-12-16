@@ -95,7 +95,7 @@ func TestSharedJSONOutputAcceptsIndexedCaseAlias(t *testing.T) {
 	}
 
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", File: "invoice.json"},
+		Existing: "error", File: "invoice.json",
 	})
 	require.NoError(t, err)
 	_, err = Execute(t.Context(), countingClient(&calls), plan, runOptions())
@@ -111,7 +111,7 @@ func TestSharedJSONOutputAcceptsIndexedCaseAlias(t *testing.T) {
 
 	t.Run("reuse", func(t *testing.T) {
 		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-			OutputOptions:  OutputOptions{Existing: "reuse", File: "INVOICE.json"},
+			Existing: "reuse", File: "INVOICE.json",
 			ExplicitPolicy: true,
 		})
 		require.NoError(t, err)
@@ -132,7 +132,7 @@ func TestSharedJSONOutputAcceptsIndexedCaseAlias(t *testing.T) {
 	})
 	t.Run("reanalyze", func(t *testing.T) {
 		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-			OutputOptions: OutputOptions{Existing: "reanalyze", File: "INVOICE.json"},
+			Existing: "reanalyze", File: "INVOICE.json",
 		})
 		require.NoError(t, err)
 		require.NoError(t, plan.targets[0].err)
@@ -168,7 +168,7 @@ func TestURLReuseRejectsNTFSShortNameOfIndexedResult(t *testing.T) {
 	stored := filepath.Join(workDir, "SavedInvoiceResult.json")
 	var calls atomic.Int32
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error"}, ResultFile: stored,
+		Existing: "error", ResultFile: stored,
 	})
 	require.NoError(t, err)
 	_, err = Execute(t.Context(), countingClient(&calls), plan, runOptions())
@@ -179,7 +179,7 @@ func TestURLReuseRejectsNTFSShortNameOfIndexedResult(t *testing.T) {
 
 	calls.Store(0)
 	plan, err = PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "reuse"}, ResultFile: short, ExplicitPolicy: true,
+		Existing: "reuse", ResultFile: short, ExplicitPolicy: true,
 	})
 	if err == nil {
 		err = plan.targets[0].err
@@ -209,7 +209,7 @@ func TestURLResultDirectoryThroughNTFSShortNameMissesIndex(t *testing.T) {
 	run := func(dir, existing string) error {
 		t.Helper()
 		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-			OutputOptions: OutputOptions{Existing: existing}, ResultDirectory: dir, ExplicitPolicy: true,
+			Existing: existing, ResultDirectory: dir, ExplicitPolicy: true,
 		})
 		require.NoError(t, err)
 		if plan.targets[0].err != nil {

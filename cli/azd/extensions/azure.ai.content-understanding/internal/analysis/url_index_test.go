@@ -538,8 +538,8 @@ func TestURLDryRunDoesNotCreateIndexLockFiles(t *testing.T) {
 		Relative:  "invoice.pdf",
 	}}
 	_, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", LLMInput: true},
-		DryRun:        true,
+		Existing: "error", LLMInput: true,
+		DryRun: true,
 	})
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(workDir, urlResultDirectory))

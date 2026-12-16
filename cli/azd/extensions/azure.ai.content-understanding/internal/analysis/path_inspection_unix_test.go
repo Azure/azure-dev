@@ -43,8 +43,8 @@ func TestUninspectableExactResultDoesNotBlockReport(t *testing.T) {
 	require.NoError(t, err)
 	resultFile := filepath.Join("blocked", "nested", "selected.json")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Report: "report.json"},
-		ResultFile:    resultFile,
+		Existing: "error", Report: "report.json",
+		ResultFile: resultFile,
 	})
 	require.NoError(t, err)
 	require.NoError(t, plan.reportErr)
@@ -90,7 +90,7 @@ func TestUninspectableURLResultParentFailsOnlyThatInput(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions:   OutputOptions{Existing: "error", Directory: "out", Report: "report.json"},
+		Existing: "error", Directory: "out", Report: "report.json",
 		ResultDirectory: "results",
 	})
 	require.NoError(t, err)

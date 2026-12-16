@@ -35,7 +35,7 @@ func TestPlanResultsUsesRelativePathsAndRejectsConflictingDestinations(t *testin
 	inputs[1].Relative = filepath.Join("two", "a.pdf")
 	directory := filepath.Join(testutil.TempDir(t), "not-created")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: directory},
+		Existing: "error", Directory: directory,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(directory, "one", "a.pdf.result.json"), *plan.Outputs[0].Path)
@@ -45,7 +45,7 @@ func TestPlanResultsUsesRelativePathsAndRejectsConflictingDestinations(t *testin
 
 	inputs[1].Relative = inputs[0].Relative
 	plan, err = PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: directory},
+		Existing: "error", Directory: directory,
 	})
 	require.NoError(t, err)
 	require.ErrorContains(t, plan.targets[0].err, "conflict")
@@ -99,9 +99,9 @@ func TestCaseFoldedAbsentLocalDestinations(t *testing.T) {
 	}
 	input := discoverFiles(t, "input.pdf")
 	opts := ResultOptions{
-		OutputOptions: OutputOptions{Existing: "reanalyze", File: filepath.Join("missing", "RESULT.json"), LLMInput: true},
-		ResultFile:    filepath.Join("missing", "result.json"),
-		DryRun:        true,
+		Existing: "reanalyze", File: filepath.Join("missing", "RESULT.json"), LLMInput: true,
+		ResultFile: filepath.Join("missing", "result.json"),
+		DryRun:     true,
 	}
 	plan, err := PlanResults(t.Context(), input, opts)
 	require.NoError(t, err)
@@ -196,9 +196,7 @@ func TestNoResultJSONPreservesStableLocalOutputCollisionNames(t *testing.T) {
 					"invoice.pdf."+hex.EncodeToString(digest[:])[:8]+test.suffix)
 			}
 			options := ResultOptions{
-				OutputOptions: OutputOptions{
-					Existing: "error", Directory: directory, LLMInput: test.llmInput,
-				},
+				Existing: "error", Directory: directory, LLMInput: test.llmInput,
 				NoResult: true,
 			}
 			plan, err := PlanResults(t.Context(), inputs, options)
@@ -227,9 +225,9 @@ func TestNoResultJSONCaseFoldedLocalOutputNames(t *testing.T) {
 		want[input.Reference] = filepath.Join(directory, name+resultJSONSuffix)
 	}
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: directory},
-		NoResult:      true,
-		DryRun:        true,
+		Existing: "error", Directory: directory,
+		NoResult: true,
+		DryRun:   true,
 	})
 	require.NoError(t, err)
 	assertNoResultOutputNames(t, plan, want)
@@ -251,9 +249,9 @@ func TestNoResultJSONCollisionHashFallback(t *testing.T) {
 				inputs = append(inputs, Input{Path: name, Reference: name, Relative: "document.pdf." + hash[:8*(n+1)]})
 			}
 			plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-				OutputOptions: OutputOptions{Existing: "error", Directory: directory},
-				NoResult:      true,
-				DryRun:        true,
+				Existing: "error", Directory: directory,
+				NoResult: true,
+				DryRun:   true,
 			})
 			if reserved == 8 {
 				requireCode(t, err, "output_collision")
@@ -278,9 +276,9 @@ func TestNoResultJSONCollisionClipsUTF8Names(t *testing.T) {
 			}
 			directory := filepath.Join(testutil.TempDir(t), "out")
 			plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-				OutputOptions: OutputOptions{Existing: "error", Directory: directory, LLMInput: suffix == ".result.md"},
-				NoResult:      true,
-				DryRun:        true,
+				Existing: "error", Directory: directory, LLMInput: suffix == ".result.md",
+				NoResult: true,
+				DryRun:   true,
 			})
 			require.NoError(t, err)
 			want := make(map[string]string, len(inputs))
@@ -304,9 +302,7 @@ func TestNoResultJSONDoesNotRenameURLOutputCollisions(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{
-			Existing: "error", Directory: filepath.Join(workDir, "out"), LLMInput: true,
-		},
+		Existing: "error", Directory: filepath.Join(workDir, "out"), LLMInput: true,
 		NoResult: true,
 	})
 	require.NoError(t, err)
@@ -334,8 +330,8 @@ func TestNoResultJSONURLOutputNameByteLimit(t *testing.T) {
 				Relative: test.relative,
 			}
 			plan, err := PlanResults(t.Context(), []Input{input}, ResultOptions{
-				OutputOptions: OutputOptions{Existing: "error", Directory: "out", LLMInput: test.llm},
-				NoResult:      true,
+				Existing: "error", Directory: "out", LLMInput: test.llm,
+				NoResult: true,
 			})
 			if test.wantErr {
 				requireCode(t, plan.targets[0].err, "output_name_too_long")
@@ -353,8 +349,8 @@ func TestNoResultJSONURLOutputNameByteLimit(t *testing.T) {
 			Relative: strings.Repeat("n", 241),
 		}
 		plan, err := PlanResults(t.Context(), []Input{input}, ResultOptions{
-			OutputOptions: OutputOptions{Existing: "error", File: "explicit.md"},
-			NoResult:      true,
+			Existing: "error", File: "explicit.md",
+			NoResult: true,
 		})
 		require.NoError(t, err)
 		require.NotNil(t, plan.Outputs[0].Path)
@@ -379,7 +375,7 @@ func TestURLReservationFailurePreventsAnalysis(t *testing.T) {
 	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 	require.NoError(t, err)
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+		Existing: "error", Directory: filepath.Join(workDir, "out"),
 	})
 	require.NoError(t, err)
 	plan.targets[0].remote.index.path = workDir
@@ -405,7 +401,7 @@ func TestURLReservationPublicationFailurePreventsAnalysis(t *testing.T) {
 	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 	require.NoError(t, err)
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+		Existing: "error", Directory: filepath.Join(workDir, "out"),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, plan.targets[0].remote)
@@ -439,8 +435,8 @@ func TestURLReservationConflictPreventsAnalysis(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(workDir, "shared.json")
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error"},
-		ResultFile:    path,
+		Existing:   "error",
+		ResultFile: path,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, plan.targets[0].remote)
@@ -494,9 +490,7 @@ func TestDuplicateURLIdentitiesFailBeforeAnalysis(t *testing.T) {
 			inputs, err := Discover(t.Context(), InputOptions{URLs: test.urls})
 			require.NoError(t, err)
 			plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-				OutputOptions: OutputOptions{
-					Existing: "reanalyze", Directory: filepath.Join(workDir, "out"),
-				},
+				Existing: "reanalyze", Directory: filepath.Join(workDir, "out"),
 			})
 			require.NoError(t, err)
 			require.Len(t, plan.targets, 2)
@@ -530,7 +524,7 @@ func TestBlobPathsRejectCaseFoldedBatchCollisions(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "reanalyze", Directory: filepath.Join(workDir, "out")},
+		Existing: "reanalyze", Directory: filepath.Join(workDir, "out"),
 	})
 	require.NoError(t, err)
 	require.Len(t, plan.targets, 2)
@@ -557,7 +551,7 @@ func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
 	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 	require.NoError(t, err)
 	options := ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+		Existing: "error", Directory: filepath.Join(workDir, "out"),
 	}
 	first, err := PlanResults(t.Context(), inputs, options)
 	require.NoError(t, err)
@@ -626,7 +620,7 @@ func TestFixedURLPlanningRechecksIndexWhenResultAppearsAfterSnapshot(t *testing.
 			workDir := testutil.TempDir(t)
 			t.Chdir(workDir)
 			dir := filepath.Join(workDir, urlResultDirectory)
-			options := ResultOptions{OutputOptions: OutputOptions{Existing: "error"}}
+			options := ResultOptions{Existing: "error"}
 			if test.exact {
 				options.ResultFile = filepath.Join(dir, "saved.json")
 			}
@@ -681,7 +675,7 @@ func TestConcurrentGenericURLsAllocateDistinctSerials(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
 	options := ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error", Directory: filepath.Join(workDir, "out")},
+		Existing: "error", Directory: filepath.Join(workDir, "out"),
 	}
 	inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf?id=A"}})
 	require.NoError(t, err)
@@ -751,9 +745,7 @@ func TestStaleGenericURLPlansReserveTheirSerialBeforeExistingPolicy(t *testing.T
 			workDir := testutil.TempDir(t)
 			t.Chdir(workDir)
 			options := ResultOptions{
-				OutputOptions: OutputOptions{
-					Existing: policy, Directory: filepath.Join(workDir, "out"),
-				},
+				Existing: policy, Directory: filepath.Join(workDir, "out"),
 			}
 			inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{
 				"https://example.com/input.pdf?id=A",
@@ -876,7 +868,7 @@ func TestRuntimeURLSerialReportCollisionFailsBeforeAnalysisAndKeepsPaths(t *test
 			dir := testutil.TempDir(t)
 			t.Chdir(dir)
 			opts := ResultOptions{
-				OutputOptions:   OutputOptions{Existing: "error", Directory: "out", LLMInput: true},
+				Existing: "error", Directory: "out", LLMInput: true,
 				ResultDirectory: "results",
 			}
 			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf?id=A"}})
@@ -957,7 +949,7 @@ func TestReportURLPreflightDoesNotHoldIndexLockDuringServiceWork(t *testing.T) {
 		inputs, err := Discover(t.Context(), InputOptions{URLs: urls})
 		require.NoError(t, err)
 		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-			OutputOptions: OutputOptions{Existing: "error", Directory: "out", Report: report},
+			Existing: "error", Directory: "out", Report: report,
 		})
 		require.NoError(t, err)
 		return plan
@@ -1034,7 +1026,7 @@ func TestURLIndexCapacityBeforeAnalysis(t *testing.T) {
 			require.NoError(t, err)
 			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 			require.NoError(t, err)
-			opts := ResultOptions{OutputOptions: OutputOptions{Existing: "reanalyze"},
+			opts := ResultOptions{Existing: "reanalyze",
 				ResultFile: filepath.Join(dir, "exact.json")}
 			plan, err := PlanResults(t.Context(), inputs, opts)
 			require.NoError(t, err)
@@ -1126,7 +1118,7 @@ func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
 	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 	require.NoError(t, err)
 	opts := ResultOptions{
-		OutputOptions:   OutputOptions{Existing: "error", Directory: "out", LLMInput: true},
+		Existing: "error", Directory: "out", LLMInput: true,
 		ResultDirectory: "results",
 	}
 	old := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"prebuilt-invoice",`, 1)
@@ -1236,8 +1228,8 @@ func TestPendingURLRecoveryRejectsMalformedSavedEnvelopes(t *testing.T) {
 			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 			require.NoError(t, err)
 			opts := ResultOptions{
-				OutputOptions: OutputOptions{Existing: "error", File: "rendered", LLMInput: tc.markdown},
-				ResultFile:    "saved.json",
+				Existing: "error", File: "rendered", LLMInput: tc.markdown,
+				ResultFile: "saved.json",
 			}
 			plan, err := PlanResults(t.Context(), inputs, opts)
 			require.NoError(t, err)
@@ -1289,7 +1281,7 @@ func TestRuntimeURLSerialCannotAliasItsGeneratedOutput(t *testing.T) {
 		return inputs
 	}
 	first, err := PlanResults(t.Context(), discoverURL("https://example.com/input.pdf?id=A"), ResultOptions{
-		OutputOptions: OutputOptions{Existing: "error"}, ResultDirectory: results,
+		Existing: "error", ResultDirectory: results,
 	})
 	require.NoError(t, err)
 	// This directory does not conflict with the unsuffixed serial chosen during planning.
@@ -1297,7 +1289,7 @@ func TestRuntimeURLSerialCannotAliasItsGeneratedOutput(t *testing.T) {
 	outputDir := filepath.Join(results, "example_com_input_1.pdf.result.json")
 	report := filepath.Join(dir, "report.json")
 	second, err := PlanResults(t.Context(), discoverURL("https://example.com/input.pdf?id=B"), ResultOptions{
-		OutputOptions:   OutputOptions{Existing: "error", Directory: outputDir, Report: report, LLMInput: true},
+		Existing: "error", Directory: outputDir, Report: report, LLMInput: true,
 		ResultDirectory: results,
 	})
 	require.NoError(t, err)
@@ -1327,7 +1319,7 @@ func TestRuntimeURLSerialConflictsFailBothInputsBeforeDispatch(t *testing.T) {
 			dir := testutil.TempDir(t)
 			t.Chdir(dir)
 			opts := ResultOptions{
-				OutputOptions:   OutputOptions{Existing: "reanalyze", Directory: "out", LLMInput: true},
+				Existing: "reanalyze", Directory: "out", LLMInput: true,
 				ResultDirectory: "results",
 			}
 			const stem = "example_com_input_1.pdf"
@@ -1421,7 +1413,7 @@ func TestURLMappingCannotOverrideFixedDestinations(t *testing.T) {
 				wd := testutil.TempDir(t)
 				t.Chdir(wd)
 				opts := ResultOptions{
-					OutputOptions: OutputOptions{Existing: "reanalyze", Directory: "out", LLMInput: true},
+					Existing: "reanalyze", Directory: "out", LLMInput: true,
 				}
 				source := "https://contosostorage.blob.core.windows.net/invoices/Invoice.pdf"
 				blobName := filepath.Join("contosostorage", "invoices", "Invoice.pdf")
@@ -1511,7 +1503,7 @@ func TestUnindexedFixedURLConflictsRetainV2ReportPaths(t *testing.T) {
 			results, outputDir := filepath.Join(dir, "results"), filepath.Join(dir, "out")
 			report := filepath.Join(dir, "report.json")
 			opts := ResultOptions{
-				OutputOptions: OutputOptions{Existing: "reanalyze", Directory: outputDir, Report: report, LLMInput: true},
+				Existing: "reanalyze", Directory: outputDir, Report: report, LLMInput: true,
 			}
 			resultPath := filepath.Join(results, "contosostorage", "invoices", "input.pdf.result.json")
 			outputPath := filepath.Join(outputDir, "contosostorage", "invoices", "input.pdf.result.md")
@@ -1553,9 +1545,8 @@ func TestUnindexedFixedURLConflictsRetainV2ReportPaths(t *testing.T) {
 func TestFailedURLReportUsesRuntimeAllocatedPaths(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)
-	options := ResultOptions{OutputOptions: OutputOptions{
-		Existing: "error", Directory: filepath.Join(workDir, "out"),
-	}}
+	options := ResultOptions{
+		Existing: "error", Directory: filepath.Join(workDir, "out")}
 	inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{
 		"https://example.com/input.pdf?id=A",
 	}})
@@ -1622,10 +1613,9 @@ func TestDestinationInspectionFailureIncludesStagePathAndAlternateDestination(t 
 			blocker := filepath.Join(workDir, "not-a-directory")
 			require.NoError(t, os.WriteFile(blocker, []byte("block"), 0o600))
 			inputs := discoverFiles(t, "invoice.pdf")
-			options := ResultOptions{OutputOptions: OutputOptions{
+			options := ResultOptions{
 				Existing: "error", Directory: filepath.Join(blocker, "out"), LLMInput: test.llmInput,
-				Report: filepath.Join(workDir, "report.json"),
-			}}
+				Report: filepath.Join(workDir, "report.json")}
 			plan, err := PlanResults(t.Context(), inputs, options)
 			require.NoError(t, err)
 
@@ -1669,7 +1659,7 @@ func TestURLDestinationInspectionFailurePreservesV2ReportPathsAndStage(t *testin
 			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 			require.NoError(t, err)
 			dir, report := filepath.Join(workDir, "out"), filepath.Join(workDir, "report.json")
-			options := ResultOptions{OutputOptions: OutputOptions{Existing: "error", Directory: dir, Report: report}}
+			options := ResultOptions{Existing: "error", Directory: dir, Report: report}
 			wantResult := filepath.Join(dir, "example_com_input.pdf.result.json")
 			if phase == "planning" {
 				options.ResultFile = wantResult
@@ -1752,9 +1742,7 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	require.NoError(t, err)
 	report := filepath.Join(workDir, "report.json")
 	options := ResultOptions{
-		OutputOptions: OutputOptions{
-			Existing: "error", Directory: filepath.Join(workDir, "out"), Report: report,
-		},
+		Existing: "error", Directory: filepath.Join(workDir, "out"), Report: report,
 	}
 	plan, err := PlanResults(t.Context(), inputs, options)
 	require.NoError(t, err)

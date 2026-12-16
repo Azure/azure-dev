@@ -1328,6 +1328,17 @@ needs shell-specific quoting or cannot be displayed safely. When invoking the
 CLI without a shell, pass `manifestUrl` or `repoUrl` as one argument to the
 corresponding init command.
 
+### Initialization failures
+
+Init checks for a project manifest in the selected project directory before
+asking the host to load it. If a manifest exists but the host cannot load it,
+Init reports the error instead of scaffolding. A missing or unknown reason from
+the host does not mean the project is missing. If the host cannot confirm
+project discovery or does not support the beta lookup, follow the upgrade
+guidance, then retry from the intended directory. When scaffolding a new project
+from code or a prebuilt image, Init also checks the actual destination and
+refuses to scaffold over an existing `azure.yaml` or `azure.yml`.
+
 ### Environment reference validation
 
 `azd ai agent init` validates environment references before scaffolding or

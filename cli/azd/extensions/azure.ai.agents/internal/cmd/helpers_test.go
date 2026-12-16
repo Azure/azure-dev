@@ -575,6 +575,7 @@ func newHelpersTestAzdClient(
 
 	grpcServer := grpc.NewServer()
 	azdext.RegisterProjectServiceServer(grpcServer, projectServer)
+	registerInitBetaProject(grpcServer, projectServer)
 	azdext.RegisterPromptServiceServer(grpcServer, promptServer)
 	if len(environmentServers) > 0 {
 		azdext.RegisterEnvironmentServiceServer(grpcServer, environmentServers[0])

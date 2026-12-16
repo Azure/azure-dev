@@ -54,7 +54,7 @@ Four modes are available for measuring coverage locally:
 ./eng/scripts/Get-LocalCoverageReport.ps1 -ShowReport -UnitOnly
 ```
 
-- **Prerequisites**: Go 1.26
+- **Prerequisites**: Go 1.27.5
 - **Speed**: ~5-10 minutes
 - **What it does**: Runs `go test -short -cover` and collects unit coverage.
 - **When to use**: During active development for fast feedback on your changes.
@@ -65,7 +65,7 @@ Four modes are available for measuring coverage locally:
 ./eng/scripts/Get-LocalCoverageReport.ps1 -ShowReport -MergeWithCI
 ```
 
-- **Prerequisites**: Go 1.26, `az login` (Azure CLI authenticated to azure-sdk org)
+- **Prerequisites**: Go 1.27.5, `az login` (Azure CLI authenticated to azure-sdk org)
 - **Speed**: ~6-11 minutes (unit tests + ~1 min download)
 - **What it does**: Runs unit tests locally, downloads the integration coverage
   from the latest successful CI build, and merges both.
@@ -83,7 +83,7 @@ Options:
 ./eng/scripts/Get-LocalCoverageReport.ps1 -ShowReport
 ```
 
-- **Prerequisites**: Go 1.26, Azure subscription, service principal credentials
+- **Prerequisites**: Go 1.27.5, Azure subscription, service principal credentials
   (see Prerequisites section below)
 - **Speed**: ~30-60 minutes
 - **What it does**: Builds azd with `-cover`, runs both unit and integration
@@ -120,12 +120,12 @@ All local modes (`Get-LocalCoverageReport.ps1`) support:
 
 ### Unit Only
 
-- [Go](https://go.dev/dl/) 1.26
+- [Go](https://go.dev/dl/) 1.27.5
 - Set `$env:GOWORK="off"` (required for this monorepo layout)
 
 ### Hybrid (-MergeWithCI) and CI Baseline
 
-- Go 1.26
+- Go 1.27.5
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
   authenticated to the azure-sdk organization:
   ```powershell
@@ -136,7 +136,7 @@ All local modes (`Get-LocalCoverageReport.ps1`) support:
 
 ### Full Local
 
-- Go 1.26
+- Go 1.27.5
 - Azure subscription with a service principal configured for integration tests.
   Set these environment variables:
   ```powershell
@@ -197,15 +197,15 @@ All modes are also available as `mage` targets (from `cli/azd/`):
 
 | Target | Mode | Prerequisites |
 |--------|------|---------------|
-| `mage coverage:unit` | Unit only + report | Go 1.26 |
-| `mage coverage:full` | Full local (unit + integration) + report | Go 1.26, Azure resources |
-| `mage coverage:hybrid` | Hybrid (local unit + CI integration) + report | Go 1.26, `az login` |
+| `mage coverage:unit` | Unit only + report | Go 1.27.5 |
+| `mage coverage:full` | Full local (unit + integration) + report | Go 1.27.5, Azure resources |
+| `mage coverage:hybrid` | Hybrid (local unit + CI integration) + report | Go 1.27.5, `az login` |
 | `mage coverage:ci` | CI baseline report | `az login` |
-| `mage coverage:html` | HTML report (unit only by default) | Go 1.26 |
-| `mage coverage:check` | Enforce the local 50% unit-only threshold; see the separate [CI gate](#ci-gate) for combined coverage | Go 1.26 |
-| `mage coverage:diff` | Compare current branch coverage vs main baseline (advisory; honors `COVERAGE_MAX_PACKAGE_DECREASE` / `COVERAGE_MIN_OVERALL` / `COVERAGE_FAIL_ON_DECREASE`) | Go 1.26 |
-| `mage coverage:pr` | Preview the CI PR coverage gate locally (fail-loud on either: per-package regression > 0.5 pp, or overall < 69%) | Go 1.26 |
-| `mage coverage:report` | Merge raw covdata input directories into a single `cover.out` (used by CI; honors `COVERAGE_REPORT_*` env vars) | Go 1.26 |
+| `mage coverage:html` | HTML report (unit only by default) | Go 1.27.5 |
+| `mage coverage:check` | Enforce the local 50% unit-only threshold; see the separate [CI gate](#ci-gate) for combined coverage | Go 1.27.5 |
+| `mage coverage:diff` | Compare current branch coverage vs main baseline (advisory; honors `COVERAGE_MAX_PACKAGE_DECREASE` / `COVERAGE_MIN_OVERALL` / `COVERAGE_FAIL_ON_DECREASE`) | Go 1.27.5 |
+| `mage coverage:pr` | Preview the CI PR coverage gate locally (fail-loud on either: per-package regression > 0.5 pp, or overall < 69%) | Go 1.27.5 |
+| `mage coverage:report` | Merge raw covdata input directories into a single `cover.out` (used by CI; honors `COVERAGE_REPORT_*` env vars) | Go 1.27.5 |
 
 Environment variables for optional overrides:
 

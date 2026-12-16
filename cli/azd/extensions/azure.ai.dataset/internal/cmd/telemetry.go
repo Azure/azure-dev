@@ -6,8 +6,10 @@ package cmd
 import (
 	"context"
 
+	"azureaidataset/internal/telemetry"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 )
 
 // reportUsage records one usage event and never changes the command result.
@@ -23,5 +25,5 @@ func reportUsage(ctx context.Context, event foundryTelemetry.Event) {
 	}
 	defer azdClient.Close()
 
-	foundryTelemetry.NewReporter(azdClient.Telemetry(), nil).Report(ctx, event)
+	telemetry.NewReporter(azdClient.Telemetry()).Report(ctx, event)
 }

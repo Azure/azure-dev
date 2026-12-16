@@ -37,19 +37,17 @@ func TestCreateAgentRequest_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := CreateAgentRequest{
-		Name: "test-agent",
-		CreateAgentVersionRequest: CreateAgentVersionRequest{
-			Description:       new("A test agent"),
-			Metadata:          map[string]string{"env": "test"},
-			DigitalWorkerType: DigitalWorkerTypeM365,
-			Definition: HostedAgentDefinition{
-				AgentDefinition: AgentDefinition{
-					Kind:      AgentKindHosted,
-					RaiConfig: &RaiConfig{RaiPolicyName: "default"},
-				},
-				CPU:    "1",
-				Memory: "2Gi",
+		Name:              "test-agent",
+		Description:       new("A test agent"),
+		Metadata:          map[string]string{"env": "test"},
+		DigitalWorkerType: DigitalWorkerTypeM365,
+		Definition: HostedAgentDefinition{
+			AgentDefinition: AgentDefinition{
+				Kind:      AgentKindHosted,
+				RaiConfig: &RaiConfig{RaiPolicyName: "default"},
 			},
+			CPU:    "1",
+			Memory: "2Gi",
 		},
 	}
 
@@ -168,7 +166,7 @@ func TestHostedAgentDefinition_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := HostedAgentDefinition{
-		AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
+		Kind: AgentKindHosted,
 		ProtocolVersions: []ProtocolVersionRecord{
 			{Protocol: AgentProtocolResponses, Version: "2024-07-01"},
 		},
@@ -211,7 +209,7 @@ func TestHostedAgentDefinition_ContainerImage_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := HostedAgentDefinition{
-		AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
+		Kind: AgentKindHosted,
 		ProtocolVersions: []ProtocolVersionRecord{
 			{Protocol: AgentProtocolActivityProtocol, Version: "1.0"},
 		},
@@ -279,9 +277,9 @@ func TestHostedAgentDefinition_ContainerImage_OmitsEmptyRegistryConnection(t *te
 	t.Parallel()
 
 	definition := HostedAgentDefinition{
-		AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
-		CPU:             "0.5",
-		Memory:          "1Gi",
+		Kind:   AgentKindHosted,
+		CPU:    "0.5",
+		Memory: "1Gi",
 		ContainerConfiguration: &ContainerConfigurationAPI{
 			Image: "registry.example.com/agent:latest",
 		},
@@ -548,7 +546,7 @@ func TestFunctionTool_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := FunctionTool{
-		Tool:        Tool{Type: ToolTypeFunction},
+		Type:        ToolTypeFunction,
 		Name:        "get_weather",
 		Description: new("Gets weather data"),
 		Parameters:  map[string]any{"type": "object"},
@@ -587,7 +585,7 @@ func TestMCPTool_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := MCPTool{
-		Tool:                Tool{Type: ToolTypeMCP},
+		Type:                ToolTypeMCP,
 		ServerLabel:         "my-server",
 		ServerURL:           "https://mcp.example.com",
 		Headers:             map[string]string{"Authorization": "Bearer tok"},
@@ -626,7 +624,7 @@ func TestFileSearchTool_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := FileSearchTool{
-		Tool:           Tool{Type: ToolTypeFileSearch},
+		Type:           ToolTypeFileSearch,
 		VectorStoreIds: []string{"vs-1", "vs-2"},
 		MaxNumResults:  new(int32(10)),
 		RankingOptions: &RankingOptions{
@@ -670,7 +668,7 @@ func TestWebSearchPreviewTool_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := WebSearchPreviewTool{
-		Tool:              Tool{Type: ToolTypeWebSearchPreview},
+		Type:              ToolTypeWebSearchPreview,
 		SearchContextSize: new("medium"),
 	}
 
@@ -701,7 +699,7 @@ func TestCodeInterpreterTool_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := CodeInterpreterTool{
-		Tool:      Tool{Type: ToolTypeCodeInterpreter},
+		Type:      ToolTypeCodeInterpreter,
 		Container: "container-id-123",
 	}
 
@@ -733,7 +731,7 @@ func TestBingGroundingAgentTool_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := BingGroundingAgentTool{
-		Tool: Tool{Type: ToolTypeBingGrounding},
+		Type: ToolTypeBingGrounding,
 		BingGrounding: BingGroundingSearchToolParameters{
 			ProjectConnections: ToolProjectConnectionList{
 				ProjectConnections: []ToolProjectConnection{{ID: "conn-1"}},
@@ -777,7 +775,7 @@ func TestOpenApiAgentTool_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := OpenApiAgentTool{
-		Tool: Tool{Type: ToolTypeOpenAPI},
+		Type: ToolTypeOpenAPI,
 		OpenAPI: OpenApiFunctionDefinition{
 			Name:        "petstore",
 			Description: new("Pet store API"),
@@ -1004,9 +1002,7 @@ func TestEvalsDestination_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := EvalsDestination{
-		AgentEventHandlerDestination: AgentEventHandlerDestination{
-			Type: AgentEventHandlerDestinationTypeEvals,
-		},
+		Type:          AgentEventHandlerDestinationTypeEvals,
 		EvalID:        "eval-123",
 		MaxHourlyRuns: new(int32(10)),
 	}
@@ -1040,8 +1036,8 @@ func TestWorkflowDefinition_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	original := WorkflowDefinition{
-		AgentDefinition: AgentDefinition{Kind: AgentKindWorkflow},
-		Trigger:         map[string]any{"type": "schedule", "cron": "0 * * * *"},
+		Kind:    AgentKindWorkflow,
+		Trigger: map[string]any{"type": "schedule", "cron": "0 * * * *"},
 	}
 
 	data, err := json.Marshal(original)
@@ -1074,12 +1070,10 @@ func TestCommonListObjectProperties_RoundTrip(t *testing.T) {
 		Data: []AgentObject{
 			{Object: "agent", ID: "a1", Name: "agent-one"},
 		},
-		CommonListObjectProperties: CommonListObjectProperties{
-			Object:  "list",
-			FirstID: "a1",
-			LastID:  "a1",
-			HasMore: false,
-		},
+		Object:  "list",
+		FirstID: "a1",
+		LastID:  "a1",
+		HasMore: false,
 	}
 
 	data, err := json.Marshal(original)
@@ -1250,11 +1244,9 @@ func TestCreateAgentRequest_WithEndpointAndCard(t *testing.T) {
 				{ID: "skill1", Name: "greet", Description: "provides a greeting"},
 			},
 		},
-		CreateAgentVersionRequest: CreateAgentVersionRequest{
-			Description: new("An A2A agent"),
-			Definition: HostedAgentDefinition{
-				AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
-			},
+		Description: new("An A2A agent"),
+		Definition: HostedAgentDefinition{
+			AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
 		},
 	}
 

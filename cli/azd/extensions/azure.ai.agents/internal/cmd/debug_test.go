@@ -367,9 +367,7 @@ func TestSetupDebugLoggingOmitsARMAuthRetryBody(t *testing.T) {
 		cred,
 		runtime.PipelineOptions{},
 		&armClientPolicy.ClientOptions{
-			ClientOptions: policy.ClientOptions{
-				Retry: policy.RetryOptions{MaxRetries: -1},
-			},
+			Retry: policy.RetryOptions{MaxRetries: -1},
 		},
 	)
 	require.NoError(t, err)

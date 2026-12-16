@@ -211,8 +211,8 @@ func TestResolveTemplateEnvironmentDeploymentOverlay(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv(ProjectDeploymentsEnvKey, encoded)
 			env := &scopedProjectDeploymentsEnvServer{
-				resolveEnvStubEnvServer: resolveEnvStubEnvServer{envName: "env-a", get: map[string]string{}},
-				expectedName:            "env-b",
+				envName: "env-a", get: map[string]string{},
+				expectedName: "env-b",
 			}
 			client := newResolveEnvTestClient(t, env, &resolveEnvStubPromptServer{})
 			p := &FoundryProvisioningProvider{

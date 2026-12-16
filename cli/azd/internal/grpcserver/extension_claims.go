@@ -30,13 +30,11 @@ func GenerateExtensionTokenWithContext(
 	propagation.TraceContext{}.Inject(ctx, traceContext)
 
 	claims := extensions.ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "azd",
-			Subject:   extension.Id,
-			Audience:  []string{serverInfo.Address},
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour * 1)),
-		},
+		Issuer:       "azd",
+		Subject:      extension.Id,
+		Audience:     []string{serverInfo.Address},
+		IssuedAt:     jwt.NewNumericDate(time.Now()),
+		ExpiresAt:    jwt.NewNumericDate(time.Now().Add(time.Hour * 1)),
 		Capabilities: extension.Capabilities,
 		Traceparent:  traceContext["traceparent"],
 		Tracestate:   traceContext["tracestate"],

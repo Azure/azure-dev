@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -64,7 +66,9 @@ func (s *initBudgetPromptServer) Confirm(
 func TestRootInitReportsExistingTelemetryBeforeFullTimingBuffer(t *testing.T) {
 	for _, code := range []codes.Code{codes.OK, codes.Internal, codes.Canceled} {
 		t.Run(code.String(), func(t *testing.T) {
-			t.Chdir(t.TempDir())
+			projectRoot := t.TempDir()
+			t.Chdir(projectRoot)
+			require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "azure.yaml"), []byte("name: test\n"), 0o600))
 			setTimedInitAuth(t)
 			promptProps, err := structpb.NewStruct(map[string]any{
 				"kind": "prompt", "name": "prompt-agent", "model": "gpt-4.1-mini", "instructions": "Help.",
@@ -75,7 +79,7 @@ func TestRootInitReportsExistingTelemetryBeforeFullTimingBuffer(t *testing.T) {
 			)
 			require.NoError(t, err)
 			project := &azdext.ProjectConfig{
-				Path: t.TempDir(),
+				Path: projectRoot,
 				Services: map[string]*azdext.ServiceConfig{
 					"hosted": inlineAgentService(t, "hosted", "hosted-agent"),
 					"prompt": {Name: "prompt", Host: AiAgentHost, AdditionalProperties: promptProps},
@@ -86,7 +90,7 @@ func TestRootInitReportsExistingTelemetryBeforeFullTimingBuffer(t *testing.T) {
 			initCmd, _, err := root.Find([]string{"init"})
 			require.NoError(t, err)
 			capture := &initBudgetTelemetryServer{
-				helpersProjectServer: helpersProjectServer{project: project},
+				project: project,
 				fillBuffer: func() {
 					for range 96 {
 						inittelemetry.Start(initCmd.Context(), inittelemetry.ModelSelection)()
@@ -96,6 +100,7 @@ func TestRootInitReportsExistingTelemetryBeforeFullTimingBuffer(t *testing.T) {
 			server := grpc.NewServer()
 			azdext.RegisterTelemetryServiceServer(server, capture)
 			azdext.RegisterProjectServiceServer(server, capture)
+			registerInitBetaProject(server, capture)
 			azdext.RegisterAiModelServiceServer(server, &initAuthOrderingAiServer{})
 			azdext.RegisterEnvironmentServiceServer(server, &testEnvironmentServiceServer{
 				current: &azdext.Environment{Name: "dev"},

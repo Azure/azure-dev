@@ -61,27 +61,27 @@ func managedIdentityDeploymentOutputFixture() (springmodel.ResolvedDatabase, map
 	identityID := "/subscriptions/sub/resourceGroups/rg/providers/" +
 		"Microsoft.ManagedIdentity/userAssignedIdentities/app"
 	return springmodel.ResolvedDatabase{
-			Type:             springmodel.DatabasePostgreSQL,
-			ServerResourceID: serverID,
-			Name:             "PetClinic",
-			Authentication:   springmodel.DatabaseAuthenticationManagedIdentity,
-			Username:         "PetClinic_App",
-			AppIdentity: &springmodel.DatabaseAppIdentity{
-				Type:       springmodel.DatabaseAppIdentityTypeUserAssigned,
-				ResourceID: identityID,
-			},
-		}, map[string]string{
-			springmodel.PostgresServerIDEnv:      serverID,
-			springmodel.PostgresServerNameEnv:    "pg",
-			springmodel.PostgresHostEnv:          "pg.postgres.database.azure.com",
-			springmodel.PostgresDatabaseEnv:      "PetClinic",
-			springmodel.PostgresAdministratorEnv: "Developer@contoso.com",
-			springmodel.ContainerAppIDEnv: "/subscriptions/sub/resourceGroups/rg/providers/" +
-				"Microsoft.App/containerApps/app",
-			springmodel.ServiceIdentityIDEnv:          identityID,
-			springmodel.ServiceIdentityClientIDEnv:    "11111111-1111-1111-1111-111111111111",
-			springmodel.ServiceIdentityPrincipalIDEnv: "22222222-2222-2222-2222-222222222222",
-		}
+		Type:             springmodel.DatabasePostgreSQL,
+		ServerResourceID: serverID,
+		Name:             "PetClinic",
+		Authentication:   springmodel.DatabaseAuthenticationManagedIdentity,
+		Username:         "PetClinic_App",
+		AppIdentity: &springmodel.DatabaseAppIdentity{
+			Type:       springmodel.DatabaseAppIdentityTypeUserAssigned,
+			ResourceID: identityID,
+		},
+	}, map[string]string{
+		springmodel.PostgresServerIDEnv:      serverID,
+		springmodel.PostgresServerNameEnv:    "pg",
+		springmodel.PostgresHostEnv:          "pg.postgres.database.azure.com",
+		springmodel.PostgresDatabaseEnv:      "PetClinic",
+		springmodel.PostgresAdministratorEnv: "Developer@contoso.com",
+		springmodel.ContainerAppIDEnv: "/subscriptions/sub/resourceGroups/rg/providers/" +
+			"Microsoft.App/containerApps/app",
+		springmodel.ServiceIdentityIDEnv:          identityID,
+		springmodel.ServiceIdentityClientIDEnv:    "11111111-1111-1111-1111-111111111111",
+		springmodel.ServiceIdentityPrincipalIDEnv: "22222222-2222-2222-2222-222222222222",
+	}
 }
 
 func deploymentOutputsFromValues(values map[string]string) CurrentDeploymentOutputs {

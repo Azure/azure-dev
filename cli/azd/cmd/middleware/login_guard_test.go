@@ -210,8 +210,7 @@ func TestLoginGuard_Run_EnsureLoggedInCredential_ErrNoCurrentUser(t *testing.T) 
 		require.NotNil(t, result)
 	} else {
 		// If it fails, check that ErrNoCurrentUser is wrapped with suggestion
-		var sugErr *internal.ErrorWithSuggestion
-		if errors.As(err, &sugErr) {
+		if sugErr, ok := errors.AsType[*internal.ErrorWithSuggestion](err); ok {
 			require.Contains(t, sugErr.Suggestion, "azd auth login")
 		}
 	}

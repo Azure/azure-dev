@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -616,8 +617,8 @@ func installProjectEjectStage(
 			// #nosec G301
 			restoreErr = os.Mkdir(targetDir, 0755)
 		}
-		for index := len(createdParents) - 1; index >= 0; index-- {
-			if removeErr := os.Remove(createdParents[index]); removeErr != nil &&
+		for _, createdParent := range slices.Backward(createdParents) {
+			if removeErr := os.Remove(createdParent); removeErr != nil &&
 				!errors.Is(removeErr, fs.ErrNotExist) {
 				restoreErr = errors.Join(restoreErr, removeErr)
 			}
@@ -644,8 +645,8 @@ func installProjectEjectStage(
 				restoreErrs = append(restoreErrs, err)
 			}
 		}
-		for index := len(createdParents) - 1; index >= 0; index-- {
-			if err := os.Remove(createdParents[index]); err != nil &&
+		for _, createdParent := range slices.Backward(createdParents) {
+			if err := os.Remove(createdParent); err != nil &&
 				!errors.Is(err, fs.ErrNotExist) {
 				restoreErrs = append(restoreErrs, err)
 			}

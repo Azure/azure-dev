@@ -272,12 +272,11 @@ func TestVoiceServiceLayoutAnchorsUnderProjectRoot(t *testing.T) {
 	cwd := filepath.Join(projectRoot, "nested", "work")
 	require.NoError(t, os.MkdirAll(cwd, 0o700))
 
-	sourceDir, relativePath, err := voiceServiceLayout(projectRoot, cwd, "voice-agent")
+	sourceDir, err := voiceServiceLayout(cwd, cwd, "voice-agent")
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(cwd, "src", "voice-agent"), sourceDir)
-	require.Equal(t, "nested/work/src/voice-agent", relativePath)
 
-	_, _, err = voiceServiceLayout(projectRoot, t.TempDir(), "voice-agent")
+	_, err = voiceServiceLayout(projectRoot, cwd, "voice-agent")
 	require.ErrorContains(t, err, "outside the resolved azd project")
 }
 

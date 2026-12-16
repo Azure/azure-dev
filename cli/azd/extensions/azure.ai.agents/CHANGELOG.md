@@ -2,6 +2,17 @@
 
 <!-- cspell:ignore Deeksharma JerryYangKai kseager vebudumu yiliuTo Yimin -->
 
+## 1.3.1 (2026-12-10)
+
+### Bugs Fixed
+
+- [[#11119]](https://github.com/Azure/azure-dev/pull/11119) Fix `azd ai agent add` for hosted source-container agents to default `language: docker` and `docker.remoteBuild: true` in `azure.yaml`, omitting `remoteBuild` when the Foundry project uses private networking (including via local `$ref` includes).
+- [[#11097]](https://github.com/Azure/azure-dev/pull/11097) Fix copyable shell command hints across agent commands to quote arguments safely across POSIX shells, PowerShell, and `cmd.exe`, label POSIX-only fallbacks, and suppress commands containing control or invisible format characters.
+
+### Other Changes
+
+- [[#11075]](https://github.com/Azure/azure-dev/pull/11075) Add the `ext.agent.memory.snapshot` telemetry marker on `agent.phase.completed` events for hosted agent deployments with memory snapshots enabled.
+
 ## 1.3.0 (2026-12-03)
 
 ### Features Added

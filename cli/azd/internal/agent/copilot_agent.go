@@ -435,8 +435,7 @@ func (a *CopilotAgent) Stop() error {
 	a.cleanupTasks = nil
 
 	var firstErr error
-	for i := len(tasks) - 1; i >= 0; i-- {
-		task := tasks[i]
+	for _, task := range slices.Backward(tasks) {
 		if err := task.fn(); err != nil {
 			log.Printf("failed to cleanup %s: %v", task.name, err)
 			if firstErr == nil {

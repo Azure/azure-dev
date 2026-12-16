@@ -32,7 +32,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
@@ -840,7 +840,7 @@ func (a *InvokeAction) reportInvokeUsage(
 		return
 	}
 	if rc.azdClient != nil {
-		foundryTelemetry.NewReporter(rc.azdClient.Telemetry(), nil).Report(ctx, event)
+		telemetry.NewReporter(rc.azdClient.Telemetry()).Report(ctx, event)
 		return
 	}
 
@@ -850,7 +850,7 @@ func (a *InvokeAction) reportInvokeUsage(
 		return
 	}
 	defer azdClient.Close()
-	foundryTelemetry.NewReporter(azdClient.Telemetry(), nil).Report(ctx, event)
+	telemetry.NewReporter(azdClient.Telemetry()).Report(ctx, event)
 }
 
 func (a *InvokeAction) closeResolvedRemoteContextClient() {

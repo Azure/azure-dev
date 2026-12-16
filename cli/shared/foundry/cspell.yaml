@@ -8,6 +8,7 @@ words:
   - envsubst
   - exterrors
   - ferrors
+  - filerefs
   - idempotently
   - managementgroups
   - permissiondenied

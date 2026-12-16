@@ -17,12 +17,12 @@ import (
 func TestCreateGPTLiveAgentAPIRequest_ResponsesDelegation(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "gpt-live"},
-		SubProtocol:     VoiceSubProtocolLive,
-		ModelType:       VoiceModelTypeSelfDeployed,
-		Model:           &Model{Id: "gpt-live-1"},
-		Instructions:    new("Teach English."),
-		Store:           new(false),
+		Kind: AgentKindVoice, Name: "gpt-live",
+		SubProtocol:  VoiceSubProtocolLive,
+		ModelType:    VoiceModelTypeSelfDeployed,
+		Model:        &Model{Id: "gpt-live-1"},
+		Instructions: new("Teach English."),
+		Store:        new(false),
 		Audio: &VoiceAudio{
 			Format: &VoiceAudioFormat{Type: "audio/pcm", Rate: new(24000)},
 			Output: &VoiceAudioOutput{Voice: &VoiceConfig{LiveName: "marin"}},
@@ -357,9 +357,9 @@ func TestValidateGPTLiveAgent_RejectsExplicitEmptyPolicies(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_ExplicitRealtime(t *testing.T) {
 	t.Parallel()
 	req, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "realtime"},
-		SubProtocol:     VoiceSubProtocolRealtime,
-		Model:           &Model{Id: "gpt-realtime"},
+		Kind: AgentKindVoice, Name: "realtime",
+		SubProtocol: VoiceSubProtocolRealtime,
+		Model:       &Model{Id: "gpt-realtime"},
 	})
 	require.NoError(t, err)
 	def := req.Definition.(agent_api.VoiceAgentDefinition)
@@ -370,9 +370,9 @@ func TestCreateVoiceAgentAPIRequest_ExplicitRealtime(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_RejectsLiveFieldsWithoutDiscriminator(t *testing.T) {
 	t.Parallel()
 	_, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "bad"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Audio:           &VoiceAudio{Format: &VoiceAudioFormat{Type: "audio/pcm", Rate: new(24000)}},
+		Kind: AgentKindVoice, Name: "bad",
+		Model: &Model{Id: "gpt-realtime"},
+		Audio: &VoiceAudio{Format: &VoiceAudioFormat{Type: "audio/pcm", Rate: new(24000)}},
 	})
 	require.ErrorContains(t, err, "require subProtocol 'live'")
 }
@@ -380,11 +380,11 @@ func TestCreateVoiceAgentAPIRequest_RejectsLiveFieldsWithoutDiscriminator(t *tes
 func TestCreateGPTLiveAgentAPIRequest_MapsRaiAndMCPToolChoice(t *testing.T) {
 	t.Parallel()
 	req, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "live"},
-		SubProtocol:     VoiceSubProtocolLive,
-		ModelType:       VoiceModelTypeSelfDeployed,
-		Model:           &Model{Id: "gpt-live-1"},
-		Policies:        []Policy{{Type: PolicyTypeRai, RaiPolicyName: "policy"}},
+		Kind: AgentKindVoice, Name: "live",
+		SubProtocol: VoiceSubProtocolLive,
+		ModelType:   VoiceModelTypeSelfDeployed,
+		Model:       &Model{Id: "gpt-live-1"},
+		Policies:    []Policy{{Type: PolicyTypeRai, RaiPolicyName: "policy"}},
 		Delegation: &LiveVoiceDelegation{Type: "responses", Responses: &LiveResponsesDelegation{
 			Model: "terra", ToolChoice: map[string]any{"type": "mcp", "name": "lookup", "serverLabel": "server"},
 			Tools: []map[string]any{{"type": "function", "name": "check"}, {"type": "web_search"}},

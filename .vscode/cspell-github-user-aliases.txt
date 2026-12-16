@@ -1,6 +1,7 @@
 aaronpowell
 adam-lavrik
 adamra
+akshat-lakhera
 AlecAivazis
 alexandair
 amitbhave
@@ -86,4 +87,5 @@ yiliuTo
 Yionse
 YoYoJa
 yungshinlintw
+yuvasreexgit
 Zyysurely

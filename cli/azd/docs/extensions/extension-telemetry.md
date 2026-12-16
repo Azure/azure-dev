@@ -98,6 +98,10 @@ extension should keep its approved event builders and bounded value types in
 the extension that owns those product semantics, and declare each attribute in
 the shared field inventory.
 
+The first-party governance scanner recognizes `Event` literals from both the
+azd SDK reporter and `cli/shared/foundry/telemetry`. Both must use the same
+inline attribute maps and static keys described below.
+
 Other extension families can call the generated client directly until they
 have an appropriate shared package:
 
@@ -187,7 +191,7 @@ grant approval; ask an owner to assess ambiguous identifier semantics.
 
 Set `Attributes` only in the telemetry payload literal, using `nil` or an
 inline `map[string]string` literal. Reading or assigning `Attributes` or
-`GetAttributes` through a selector anywhere in extension code is rejected, so
+`GetAttributes` through a selector is rejected by default, so
 aliases and helper mutations cannot quietly hide fields; the inline-literal key
 scan remains the guarantee that every key is declared. Because the check is
 syntactic rather than type-aware, an unrelated struct field named `Attributes`
@@ -205,7 +209,27 @@ an inline literal built at the call, for example
 `telemetry.ReportUsage(ctx, &azdext.ReportUsageRequest{Attributes: ...})`. A
 payload reaching the sink as a variable, parameter, or decoded value is rejected,
 because the host emits every entry in its `Attributes` map and only an inline
-literal has its keys scanned. Run the validation from `cli/azd`:
+literal has its keys scanned.
+
+The inline send callback passed to `cli/shared/foundry/telemetry.NewReporter`
+may forward the callback event's name and attributes directly to the host:
+
+```go
+reporter := sharedTelemetry.NewReporter(func(ctx context.Context, event sharedTelemetry.Event) error {
+  _, err := client.ReportUsage(ctx, &azdext.ReportUsageRequest{
+    EventName:  event.Name,
+    Attributes: event.Attributes,
+  })
+  return err
+}, nil)
+```
+
+The original `Event` literal must still declare every attribute key inline.
+Do not modify, replace, or pass the callback event to another function; this
+exception is only for forwarding the original fields, not building a new
+attribute map in the transport.
+
+Run the validation from `cli/azd`:
 
 ```bash
 go test ./extensions/telemetry

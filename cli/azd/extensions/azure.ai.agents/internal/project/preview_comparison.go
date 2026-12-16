@@ -69,11 +69,9 @@ func comparePreviewRequest(
 	if existing != nil {
 		latest := existing.Versions.Latest
 		remote := &agent_api.CreateAgentRequest{
-			Name: existing.Name,
-			CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-				Description: latest.Description, Metadata: latest.Metadata, Definition: latest.Definition,
-				DigitalWorkerType: existing.DigitalWorkerType,
-			},
+			Name:        existing.Name,
+			Description: latest.Description, Metadata: latest.Metadata, Definition: latest.Definition,
+			DigitalWorkerType: existing.DigitalWorkerType,
 		}
 		before, err = previewRequestState(remote)
 		if err != nil {
@@ -138,7 +136,7 @@ func comparePreviewRequest(
 			"Read-only comparison of the latest agent version; infrastructure and dependencies are not previewed.",
 			"Configuration values are shown; resolved environment inputs and URL credentials are protected.",
 			"Comparison is limited to metadata, protocols, resources, environment, model reference, " +
-				"and container image intent.",
+				"credential policy, and container image intent.",
 			"Deploy creates a new agent version even when configuration has no changes.",
 		},
 	}
@@ -299,6 +297,9 @@ func previewStructuralText(value string) string {
 // previewDisplayValue sanitizes values after comparison without classifying
 // ordinary in-scope properties as sensitive based on their field path.
 func previewDisplayValue(path string, value any, clean func(string) string) any {
+	if strings.HasPrefix(path, "definition.egress_policy.") {
+		return previewRedactedValue
+	}
 	if previewFieldGroup(path) == "" {
 		return previewRedactedValue
 	}
@@ -352,6 +353,8 @@ func previewFieldGroup(path string) string {
 		return "resources"
 	case path == "definition.protocol_versions":
 		return "protocols"
+	case strings.HasPrefix(path, "definition.egress_policy."):
+		return "credentialPolicy"
 	case path == previewImagePath || path == "definition.container_configuration.registry_connection_id" ||
 		path == "containerImage.build" || path == "containerImage.push":
 		return "containerImage"
@@ -430,6 +433,7 @@ func writeAgentPreview(writer io.Writer, result agentPreviewResult) error {
 		{"metadata", "Metadata"}, {"protocols", "Protocols"}, {"resources", "Resources"},
 		{"environmentVariables", "Environment variables"}, {"modelDeployment", "Model deployment"},
 		{"containerImage", "Container image"},
+		{"credentialPolicy", "Credential policy (values redacted)"},
 	} {
 		shown := false
 		for _, change := range result.Changes {

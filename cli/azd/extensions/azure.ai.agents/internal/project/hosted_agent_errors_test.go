@@ -40,10 +40,8 @@ const resourceTierErrorMessage = "CPU and Memory must be specified as a valid re
 
 func hostedResourceRequest(cpu, memory string) *agent_api.CreateAgentRequest {
 	return &agent_api.CreateAgentRequest{
-		Name: "foundry-agent",
-		CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-			Definition: agent_api.HostedAgentDefinition{CPU: cpu, Memory: memory},
-		},
+		Name:       "foundry-agent",
+		Definition: agent_api.HostedAgentDefinition{CPU: cpu, Memory: memory},
 	}
 }
 
@@ -271,9 +269,8 @@ func TestHostedAgentCreateErrorPreservesNonHostedAndMissingRequests(t *testing.T
 	expected := exterrors.ServiceFromAzure(original, exterrors.OpCreateAgent)
 	for _, request := range []*agent_api.CreateAgentRequest{
 		nil,
-		{CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-			Definition: agent_api.AgentDefinition{Kind: agent_api.AgentKindPrompt},
-		}},
+		{
+			Definition: agent_api.AgentDefinition{Kind: agent_api.AgentKindPrompt}},
 	} {
 		require.Equal(t, expected, hostedAgentCreateError(original, "my-service", request))
 	}
@@ -428,7 +425,7 @@ func TestHostedAgentResourceErrorsAcrossDeploymentModes(t *testing.T) {
 					}}},
 					func(string) {},
 					agent_yaml.ContainerAgent{
-						AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent"},
+						Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent",
 						CodeConfiguration: &agent_yaml.CodeConfiguration{
 							Runtime: "python_3_13", EntryPoint: "agent.py",
 						},
@@ -480,7 +477,7 @@ func TestPreflightGetAgentErrorsUseGetAgentOperation(t *testing.T) {
 			}}},
 			func(string) {},
 			agent_yaml.ContainerAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent"},
+				Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent",
 				CodeConfiguration: &agent_yaml.CodeConfiguration{
 					Runtime:    "python_3_13",
 					EntryPoint: "agent.py",
@@ -679,10 +676,8 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 	provider := &AgentServiceTargetProvider{}
 	serviceConfig := &azdext.ServiceConfig{Name: "my-agent"}
 	agentDef := agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Name: "my-agent",
-			Kind: agent_yaml.AgentKindHosted,
-		},
+		Name: "my-agent",
+		Kind: agent_yaml.AgentKindHosted,
 	}
 
 	//nolint:gosec // Synthetic URL credentials.
@@ -840,10 +835,8 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 
 			instructions := "Be helpful."
 			va := agent_yaml.VoiceAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{
-					Name: "my-voice-agent",
-					Kind: agent_yaml.AgentKindPromptVoice,
-				},
+				Name:         "my-voice-agent",
+				Kind:         agent_yaml.AgentKindPromptVoice,
 				Model:        &agent_yaml.Model{Id: "gpt-realtime"},
 				Instructions: &instructions,
 			}
@@ -1013,12 +1006,8 @@ func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
 			agent.AdditionalProperties = props
 
 			envServer := &promptEndpointEnvServer{
-				promptMemoryEnvServer: promptMemoryEnvServer{
-					stubEnvServer: stubEnvServer{
-						values: map[string]string{
-							"FOUNDRY_PROJECT_ENDPOINT": tt.endpoint,
-						},
-					},
+				values: map[string]string{
+					"FOUNDRY_PROJECT_ENDPOINT": tt.endpoint,
 				},
 			}
 			cred := &failingProjectCredential{err: errors.New("credential should not be invoked")}
@@ -1070,14 +1059,10 @@ func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
 		//nolint:gosec // Synthetic URL credentials.
 		rawEndpoint := "  HTTPS://svc-user:fake-cred@Demo.Services.AI.Azure.Com/api/projects/demo/?sig=fake-sig#frag-token  "
 		envServer := &promptEndpointEnvServer{
-			promptMemoryEnvServer: promptMemoryEnvServer{
-				stubEnvServer: stubEnvServer{
-					values: map[string]string{
-						"AZURE_SUBSCRIPTION_ID":    "sub-1",
-						"AZURE_RESOURCE_GROUP":     "rg-1",
-						"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint,
-					},
-				},
+			values: map[string]string{
+				"AZURE_SUBSCRIPTION_ID":    "sub-1",
+				"AZURE_RESOURCE_GROUP":     "rg-1",
+				"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint,
 			},
 		}
 

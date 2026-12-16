@@ -4,6 +4,10 @@
 
 `azd ai agent init --infra` generates editable infrastructure-as-code for the
 `host: azure.ai.project` service in `azure.yaml`.
+Run init and eject from the project root, or outside any parent azd project.
+Init refuses to run in a subdirectory beneath a parent `azure.yaml` or `azure.yml`.
+Outside a project, interactive init creates one before eject; `--no-prompt`
+requires explicit initialization inputs or an existing project.
 
 ```bash
 # Generate Bicep (default)

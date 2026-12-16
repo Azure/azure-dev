@@ -1,4 +1,4 @@
-# Azure Developer CLI Documentation
+# Azure Developer CLI documentation
 
 > Documentation for contributors and coding agents working on the Azure Developer CLI (`azd`).
 
@@ -37,10 +37,10 @@ Task-oriented how-tos for common contributor workflows.
 
 Schemas, flags, environment variables, and configuration details.
 
-- [Environment Variables](reference/environment-variables.md) — All environment variables that configure azd behavior
+- [Environment Variables](reference/environment-variables.md) — Curated summary of common variables, with a link to the canonical reference
 - [azure.yaml Schema](reference/azure-yaml-schema.md) — Project configuration file reference
 - [Feature Status](reference/feature-status.md) — Current maturity status of all features
-- [Telemetry Data Reference](reference/telemetry-data.md) — Complete schema of all telemetry events and fields
+- [Telemetry Data Reference](reference/telemetry-data.md) — Consumer guide to emitted telemetry, feature mappings, and analysis nuances
 - [Network Endpoints](reference/network-endpoints.md) — External hosts `azd` contacts at runtime (for firewall allowlisting)
 
 ## Architecture
@@ -75,3 +75,17 @@ System overviews, design context, and decision records.
 - [cli/azd/docs/](../cli/azd/docs/) — Detailed implementation-level documentation
 - [cli/azd/docs/style-guidelines/](../cli/azd/docs/style-guidelines/): Core CLI user experience and code standards
 - [cli/azd/docs/extensions/](../cli/azd/docs/extensions/): Extension framework details, user experience guidance, and code standards
+
+## Checking documentation links
+
+Use the existing [link verification script](../eng/common/scripts/Verify-Links.ps1) with PowerShell 7
+from the repository root to check a documentation page:
+
+```powershell
+& ".\eng\common\scripts\Verify-Links.ps1" -urls ".\docs\README.md" -recursive:$false
+```
+
+The script checks linked local paths and HTTP URLs, but does not validate anchors, images, or whether
+pages are reachable from this index. By default, HTTP 400, 404, and selected DNS errors fail the check;
+other HTTP errors and request exceptions may be reported without failing.
+Full-tree checks currently report pre-existing broken links, so this is a manual check, not a CI gate.

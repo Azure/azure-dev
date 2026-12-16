@@ -3195,7 +3195,7 @@ func Test_EnvGetValuesAction_LoadError(t *testing.T) {
 	console := mockinput.NewMockConsole()
 	buf := &bytes.Buffer{}
 	formatter := &output.JsonFormatter{}
-	flags := &envGetValuesFlags{EnvFlag: internal.EnvFlag{EnvironmentName: "myenv"}}
+	flags := &envGetValuesFlags{EnvironmentName: "myenv"}
 
 	action := newEnvGetValuesAction(azdCtx, mgr, console, formatter, buf, flags)
 	_, err := action.Run(t.Context())
@@ -3215,7 +3215,7 @@ func Test_EnvConfigGetAction_JsonFormat(t *testing.T) {
 	buf := &bytes.Buffer{}
 	formatter := &output.JsonFormatter{}
 	flags := &envConfigGetFlags{
-		EnvFlag: internal.EnvFlag{EnvironmentName: "myenv"},
+		EnvironmentName: "myenv",
 	}
 	action := newEnvConfigGetAction(azdCtx, mgr, formatter, buf, flags, []string{"mykey"})
 	_, err := action.Run(t.Context())
@@ -3233,7 +3233,7 @@ func Test_EnvConfigGetAction_NotFound(t *testing.T) {
 	mgr.On("Get", mock.Anything, mock.Anything).Return(env, nil)
 
 	flags := &envConfigGetFlags{
-		EnvFlag: internal.EnvFlag{EnvironmentName: "myenv"},
+		EnvironmentName: "myenv",
 	}
 	action := newEnvConfigGetAction(azdCtx, mgr, &output.NoneFormatter{}, &bytes.Buffer{}, flags, []string{"missing"})
 	_, err := action.Run(t.Context())

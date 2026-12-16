@@ -446,11 +446,11 @@ func (a *toolListAction) Run(ctx context.Context) (*actions.ActionResult, error)
 		prettyFormatter := &output.PrettyTableFormatter{}
 		columns := []output.PrettyColumn{
 			{
-				Column:   output.Column{Heading: "ID", ValueTemplate: "{{.Id}}"},
+				Heading: "ID", ValueTemplate: "{{.Id}}",
 				Priority: 1,
 			},
 			{
-				Column:      output.Column{Heading: "NAME", ValueTemplate: "{{.DisplayName}}"},
+				Heading: "NAME", ValueTemplate: "{{.DisplayName}}",
 				Priority:    2,
 				CardTitle:   true,
 				Wrappable:   true,
@@ -458,21 +458,19 @@ func (a *toolListAction) Run(ctx context.Context) (*actions.ActionResult, error)
 				ColorFunc:   colorAgentPrefix,
 			},
 			{
-				Column:      output.Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+				Heading: "STATUS", ValueTemplate: "{{.Status}}",
 				Priority:    1,
 				Truncatable: true,
 				ColorFunc:   toolStatusColor,
 			},
 			{
-				Column: output.Column{
-					Heading:       "INSTALLED",
-					ValueTemplate: `{{if .Version}}{{.Version}}{{else}}-{{end}}`,
-				},
+				Heading:           "INSTALLED",
+				ValueTemplate:     `{{if .Version}}{{.Version}}{{else}}-{{end}}`,
 				CardValueTemplate: `{{if .Version}}{{.Version}}{{end}}`,
 				Priority:          1,
 			},
 			{
-				Column:      output.Column{Heading: "CATEGORY", ValueTemplate: "{{.Category}}"},
+				Heading: "CATEGORY", ValueTemplate: "{{.Category}}",
 				Priority:    3,
 				Truncatable: true,
 			},
@@ -1995,11 +1993,11 @@ func (a *toolCheckAction) Run(ctx context.Context) (*actions.ActionResult, error
 		prettyFormatter := &output.PrettyTableFormatter{}
 		columns := []output.PrettyColumn{
 			{
-				Column:   output.Column{Heading: "ID", ValueTemplate: "{{.Id}}"},
+				Heading: "ID", ValueTemplate: "{{.Id}}",
 				Priority: 1,
 			},
 			{
-				Column:      output.Column{Heading: "NAME", ValueTemplate: "{{.DisplayName}}"},
+				Heading: "NAME", ValueTemplate: "{{.DisplayName}}",
 				Priority:    2,
 				CardTitle:   true,
 				Wrappable:   true,
@@ -2007,24 +2005,20 @@ func (a *toolCheckAction) Run(ctx context.Context) (*actions.ActionResult, error
 				ColorFunc:   colorAgentPrefix,
 			},
 			{
-				Column:      output.Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+				Heading: "STATUS", ValueTemplate: "{{.Status}}",
 				Priority:    1,
 				Truncatable: true,
 				ColorFunc:   extensionStatusColor,
 			},
 			{
-				Column: output.Column{
-					Heading:       "INSTALLED",
-					ValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
-				},
+				Heading:           "INSTALLED",
+				ValueTemplate:     `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
 				CardValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{end}}`,
 				Priority:          1,
 			},
 			{
-				Column: output.Column{
-					Heading:       "LATEST",
-					ValueTemplate: "{{.LatestVersion}}",
-				},
+				Heading:           "LATEST",
+				ValueTemplate:     "{{.LatestVersion}}",
 				CardValueTemplate: `{{if or .UpdateAvailable (not .InstalledVersion)}}{{.LatestVersion}}{{end}}`,
 				Priority:          3,
 				Truncatable:       true,

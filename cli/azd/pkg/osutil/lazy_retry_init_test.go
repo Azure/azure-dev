@@ -60,13 +60,13 @@ func TestLazyRetryInit_FailureRetried(t *testing.T) {
 
 func TestLazyRetryInit_ConcurrentSuccess(t *testing.T) {
 	var l LazyRetryInit
-	var callCount int32
+	var callCount atomic.Int32
 
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() {
 			_ = l.Do(func() error {
-				atomic.AddInt32(&callCount, 1)
+				callCount.Add(1)
 				// justified: simulates a slow initializer so multiple goroutines queue
 				// on the internal mutex, exercising the "first caller wins" behaviour.
 				time.Sleep(10 * time.Millisecond)
@@ -77,12 +77,12 @@ func TestLazyRetryInit_ConcurrentSuccess(t *testing.T) {
 	wg.Wait()
 
 	// Only one goroutine should have executed the init function (since it succeeded)
-	require.Equal(t, int32(1), atomic.LoadInt32(&callCount))
+	require.Equal(t, int32(1), callCount.Load())
 }
 
 func TestLazyRetryInit_ConcurrentFailureRetry(t *testing.T) {
 	var l LazyRetryInit
-	var callCount int32
+	var callCount atomic.Int32
 	errTemporary := errors.New("temporary failure")
 
 	// First wave: all goroutines should see the failure
@@ -90,7 +90,7 @@ func TestLazyRetryInit_ConcurrentFailureRetry(t *testing.T) {
 	for range 20 {
 		wg.Go(func() {
 			err := l.Do(func() error {
-				atomic.AddInt32(&callCount, 1)
+				callCount.Add(1)
 				// justified: simulates a slow, failing initializer so multiple goroutines
 				// queue on the internal mutex and each observes the failure.
 				time.Sleep(5 * time.Millisecond)
@@ -103,15 +103,15 @@ func TestLazyRetryInit_ConcurrentFailureRetry(t *testing.T) {
 
 	// At least one goroutine must have called the init function, but since the mutex
 	// serializes access and each call fails (not cached), multiple calls are expected.
-	firstWaveCount := atomic.LoadInt32(&callCount)
+	firstWaveCount := callCount.Load()
 	require.GreaterOrEqual(t, firstWaveCount, int32(1))
 
 	// Second wave: succeed this time
-	atomic.StoreInt32(&callCount, 0)
+	callCount.Store(0)
 	for range 20 {
 		wg.Go(func() {
 			_ = l.Do(func() error {
-				atomic.AddInt32(&callCount, 1)
+				callCount.Add(1)
 				return nil
 			})
 		})
@@ -120,5 +120,5 @@ func TestLazyRetryInit_ConcurrentFailureRetry(t *testing.T) {
 
 	// After success, only one goroutine should execute the init (the first to acquire the lock).
 	// Subsequent goroutines find done==true and skip.
-	require.Equal(t, int32(1), atomic.LoadInt32(&callCount))
+	require.Equal(t, int32(1), callCount.Load())
 }

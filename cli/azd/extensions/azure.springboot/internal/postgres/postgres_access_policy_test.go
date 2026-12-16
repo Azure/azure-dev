@@ -387,7 +387,7 @@ func TestPostgresAdministratorVerifiesIdentityTenantAndExplicitName(t *testing.T
 			require.NoError(t, err)
 			reads := 0
 			client, err := armresources.NewClient(resourceTenant, postgresPolicyCredential{}, &arm.ClientOptions{
-				ClientOptions: policy.ClientOptions{Transport: postgresPolicyTransport(
+				Transport: postgresPolicyTransport(
 					func(request *http.Request) (*http.Response, error) {
 						reads++
 						require.Equal(t, http.MethodGet, request.Method)
@@ -398,7 +398,7 @@ func TestPostgresAdministratorVerifiesIdentityTenantAndExplicitName(t *testing.T
 							Body:   io.NopCloser(strings.NewReader(string(encoded))),
 						}, nil
 					},
-				)},
+				),
 			})
 			require.NoError(t, err)
 			err = verifyPostgresAdministrator(t.Context(), client, springmodel.ResolvedDatabase{

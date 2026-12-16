@@ -46,10 +46,8 @@ func TestVoiceAgentInlineServicePropertiesRoundTrip_BYOM(t *testing.T) {
 	voice := "alloy"
 	store := true
 	props, err := VoiceAgentDefinitionToServiceProperties(agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindPromptVoice,
-			Name: "voice-agent",
-		},
+		Kind:         agent_yaml.AgentKindPromptVoice,
+		Name:         "voice-agent",
 		ModelType:    agent_yaml.VoiceModelTypeSelfDeployed,
 		Model:        &agent_yaml.Model{Id: "my-realtime-deployment"},
 		Instructions: &instructions,
@@ -98,9 +96,7 @@ func TestVoiceTelephonyTransferTargetsRoundTrip_OmittedVersusEmpty(t *testing.T)
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			props, err := VoiceAgentDefinitionToServiceProperties(agent_yaml.VoiceAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{
-					Kind: agent_yaml.AgentKindPromptVoice, Name: "voice-agent",
-				},
+				Kind: agent_yaml.AgentKindPromptVoice, Name: "voice-agent",
 				ModelType: agent_yaml.VoiceModelTypeManaged,
 				Model:     &agent_yaml.Model{Id: "gpt-realtime"},
 				Telephony: &agent_yaml.VoiceTelephony{Bindings: []agent_yaml.VoiceTelephonyBinding{{
@@ -134,10 +130,8 @@ func TestAgentDefinitionFromStruct_RejectsTelephonyOnHosted(t *testing.T) {
 
 func TestVoiceAgentInlineServicePropertiesRoundTrip_HostedAgent(t *testing.T) {
 	props, err := VoiceAgentDefinitionToServiceProperties(agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindPromptVoice,
-			Name: "voice-wrapper",
-		},
+		Kind: agent_yaml.AgentKindPromptVoice,
+		Name: "voice-wrapper",
 		ConversationEngine: &agent_yaml.VoiceConversationEngine{
 			Type:    "hosted_agent",
 			Name:    "voice-target",
@@ -163,11 +157,11 @@ func TestVoiceAgentInlineServicePropertiesRoundTrip_GPTLive(t *testing.T) {
 	store := false
 	rate := 24000
 	props, err := VoiceAgentDefinitionToServiceProperties(agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindVoice, Name: "gpt-live"},
-		SubProtocol:     agent_yaml.VoiceSubProtocolLive,
-		ModelType:       agent_yaml.VoiceModelTypeSelfDeployed,
-		Model:           &agent_yaml.Model{Id: "gpt-live-1"},
-		Store:           &store,
+		Kind: agent_yaml.AgentKindVoice, Name: "gpt-live",
+		SubProtocol: agent_yaml.VoiceSubProtocolLive,
+		ModelType:   agent_yaml.VoiceModelTypeSelfDeployed,
+		Model:       &agent_yaml.Model{Id: "gpt-live-1"},
+		Store:       &store,
 		Audio: &agent_yaml.VoiceAudio{
 			Format: &agent_yaml.VoiceAudioFormat{Type: "audio/pcm", Rate: &rate},
 			Output: &agent_yaml.VoiceAudioOutput{Voice: &agent_yaml.VoiceConfig{LiveName: "marin"}},
@@ -876,8 +870,8 @@ policies:
 func TestVoiceAgentDefinitionMarshalJSON_OmitsNilAudio(t *testing.T) {
 	t.Parallel()
 	encoded, err := json.Marshal(agent_api.VoiceAgentDefinition{
-		AgentDefinition: agent_api.AgentDefinition{Kind: agent_api.AgentKindVoice},
-		SubProtocol:     "live", ModelType: agent_api.VoiceModelTypeSelfDeployed, Model: "gpt-live-1",
+		Kind:        agent_api.AgentKindVoice,
+		SubProtocol: "live", ModelType: agent_api.VoiceModelTypeSelfDeployed, Model: "gpt-live-1",
 	})
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), `"audio"`)
@@ -885,7 +879,7 @@ func TestVoiceAgentDefinitionMarshalJSON_OmitsNilAudio(t *testing.T) {
 
 func TestVoiceAgentInlineServicePropertiesRoundTrip_HostedAgentVoiceKind(t *testing.T) {
 	props, err := VoiceAgentDefinitionToServiceProperties(agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindVoice, Name: "voice"},
+		Kind: agent_yaml.AgentKindVoice, Name: "voice",
 		ConversationEngine: &agent_yaml.VoiceConversationEngine{
 			Type:    "hosted_agent",
 			Name:    "voice-target",
@@ -908,7 +902,7 @@ func TestVoiceAgentInlineServicePropertiesRoundTrip_HostedAgentVoiceKind(t *test
 
 func TestVoiceAgentInlineServicePropertiesRoundTrip_ConversationEngine(t *testing.T) {
 	props, err := VoiceAgentDefinitionToServiceProperties(agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindVoice, Name: "voice"},
+		Kind: agent_yaml.AgentKindVoice, Name: "voice",
 		ConversationEngine: &agent_yaml.VoiceConversationEngine{
 			Type: "hosted_agent",
 			Name: "voice-target",
@@ -1056,10 +1050,8 @@ func TestApplyAgentMetadata(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			request := &agent_api.CreateAgentRequest{
-				Name: "test-agent",
-				CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-					Metadata: tt.existingMeta,
-				},
+				Name:     "test-agent",
+				Metadata: tt.existingMeta,
 			}
 
 			applyAgentMetadata(request)
@@ -1434,8 +1426,8 @@ func TestPreflightVoiceTelephonyState_Ignores404OnlyForMissingAgent(t *testing.T
 
 func TestVoiceAgentDefinitionToServiceProperties_RejectsInvalidTeamsTargetBeforeConversion(t *testing.T) {
 	va := agent_yaml.VoiceAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &agent_yaml.Model{Id: "gpt-realtime"},
+		Kind: agent_yaml.AgentKindPromptVoice, Name: "voice-agent",
+		Model: &agent_yaml.Model{Id: "gpt-realtime"},
 		Telephony: &agent_yaml.VoiceTelephony{Bindings: []agent_yaml.VoiceTelephonyBinding{{
 			Provider: "twilio", Identifier: "+14255550123", Connection: "connection",
 			TransferTargets: []map[string]any{{
@@ -3159,9 +3151,9 @@ func TestShouldUpdateVoiceAgent(t *testing.T) {
 			require.True(t, update)
 
 			voice := agent_yaml.VoiceAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindVoice, Name: "voice"},
-				SubProtocol:     transition.to,
-				Model:           &agent_yaml.Model{Id: "gpt-realtime"},
+				Kind: agent_yaml.AgentKindVoice, Name: "voice",
+				SubProtocol: transition.to,
+				Model:       &agent_yaml.Model{Id: "gpt-realtime"},
 			}
 			if transition.to == agent_yaml.VoiceSubProtocolLive {
 				voice.ModelType = agent_yaml.VoiceModelTypeSelfDeployed
@@ -3346,13 +3338,12 @@ func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
 			if test.definition != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "definition.yaml"), []byte(test.definition), 0o600))
 			}
-			recorder := &snapshotPhaseProjectServer{stubProjectServer: stubProjectServer{
-				project: &azdext.ProjectConfig{Path: root},
-			}}
-			env := &snapshotPhaseEnvironmentServer{stubEnvServer: stubEnvServer{values: map[string]string{
+			recorder := &snapshotPhaseProjectServer{
+				project: &azdext.ProjectConfig{Path: root}}
+			env := &snapshotPhaseEnvironmentServer{values: map[string]string{
 				"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_AI_PROJECT_ID": resourceID.String(),
 				"AZURE_LOCATION": "eastus",
-			}}}
+			}}
 			if test.prompt {
 				env.values["FOUNDRY_PROJECT_ENDPOINT"] = "not-a-url"
 			}
@@ -4390,10 +4381,8 @@ func TestAgentPlaygroundURL_AccountLevelID(t *testing.T) {
 func hostedTestService(t *testing.T, name, image string) *azdext.ServiceConfig {
 	t.Helper()
 	props, err := AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "test-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "test-agent",
 		Protocols: []agent_yaml.ProtocolVersionRecord{
 			{Protocol: "invocations", Version: "1.0.0"},
 		},
@@ -4825,9 +4814,7 @@ func TestActivityProfileFromCreateRequest(t *testing.T) {
 		{
 			name: "digital worker",
 			request: &agent_api.CreateAgentRequest{
-				CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-					DigitalWorkerType: agent_api.DigitalWorkerTypeM365,
-				},
+				DigitalWorkerType: agent_api.DigitalWorkerTypeM365,
 			},
 			want: ActivityProfile{IsActivity: true, UseCase: ActivityUseCaseDigitalWorker},
 		},

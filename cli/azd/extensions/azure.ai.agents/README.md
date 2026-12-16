@@ -17,6 +17,79 @@ requirements, and Bicep/Terraform ejection and cleanup semantics.
 
 ## Preview feature switches
 
+### Hosted agent token protection
+
+Hosted agents can declare `egressPolicy.credentialRules` to keep agent-identity
+tokens out of the sandbox. Configure the definition inline in `azure.yaml`, or
+use an explicit root `$ref` to an agent definition containing the same camelCase
+fields. No additional init step is required. Then run `azd deploy` as usual.
+The extension sends `egress_policy.credential_rules` and automatically adds
+`EgressCredentialRules=V1Preview` to the `Foundry-Features` request header.
+
+```yaml
+services:
+  reports:
+    host: azure.ai.agent
+    kind: hosted
+    name: reports-agent
+    image: your-registry.azurecr.io/reports-agent:v1
+    protocols:
+      - protocol: responses
+        version: 2.0.0
+    policies:
+      - type: rai_policy
+        raiPolicyName: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example-rg/providers/Microsoft.CognitiveServices/accounts/example-account/raiPolicies/example-policy
+    egressPolicy:
+      credentialRules:
+        - name: read-reports
+          type: entra
+          identity: agent
+          resource: https://storage.azure.com
+          mode: mask
+          destinations:
+            - match:
+                - host: example.blob.core.windows.net
+                  path: /reports/*
+                  methods: [GET]
+```
+
+This preview supports hosted `entra` and `entra_wildcard` rules with
+`identity: agent`, not user delegation or connection credentials. Every declared
+protocol must be version 2.0.0 or later. Omitted protocols retain the hosted
+Responses 2.0.0 default. Use the agent endpoint, not project-level Responses.
+The service must enable the feature for the subscription and region; BYO AKS
+is not supported. The example is configuration only, not a runnable agent image.
+
+The agent identity still needs permission on the target, such as **Storage Blob
+Data Reader**. The attached RAI policy must separately allow the network request.
+Credential rules do not open network access or grant target permissions. By
+default the egress policy mode is `enforced`; explicitly set
+`egressPolicy.mode: audit` to preserve auditing when the RAI policy is in Audit
+mode. A RAI policy in Enforce mode still enforces requests.
+
+`mask` returns a placeholder and the platform injects the real token outside the
+sandbox for matching HTTPS requests on port 443. Path and method restrictions are
+best effort. Keep roles and destinations narrow: sandbox code can still use the
+approved permissions, and responses are not scrubbed. Never approve a target that
+echoes authentication headers or returns credentials that the agent must not read.
+Explicit `mode: real` returns a real token to the sandbox and loses this protection
+for that resource; it is not a fallback when a masked request fails.
+
+Rules belong to an immutable agent version. After deployment, test a new session
+on the new routed version: confirm that the token is a placeholder without
+printing it, that the approved Blob read works, and that an unapproved destination
+does not receive the real token. Removing the policy from the definition and
+redeploying creates a new version without these rules; existing versions and
+sessions are not rewritten. User Blueprint-token invocation and downstream OBO
+are separate from this preview and are not enabled by these settings.
+
+Omitted or empty `credentialRules` preserve the existing token-delivery behavior
+and do not enable token protection. An otherwise empty `egressPolicy` is omitted
+from the deployment request. Explicit `egressPolicy.mode` is still sent, with the
+preview header, even without credential rules.
+
+### Other preview capabilities
+
 All six preview capabilities are off by default. Each switch is controlled independently.
 
 | Feature ID | Scope | Environment variable |
@@ -77,11 +150,7 @@ capabilities, so templates are checked after staging and before adoption.
 Explicit remote `--template` inputs are staged and checked before Azure
 authentication, including `$ref` definitions. Adoption reuses that directory.
 
-BYO AKS checks cover inline and referenced project configuration during init/adoption.
-The Projects provider also requires the BYO AKS switch for `azd provision` and
-`azd provision --preview` when effective `agentHosting.enabled=true`.
-Foundry provider initialization, lifecycle hooks, and Bicep eject do not check
-the BYO AKS switch. Ordinary Foundry provisioning without AKS hosting is unchanged.
+BYO AKS checks cover inline and referenced project configuration during init/adoption. The Projects provider also requires the BYO AKS switch for `azd provision` and `azd provision --preview` when effective AKS hosting is enabled through `agentHosting` or locally resolved `agentHostingConfigurations` on an active Foundry account. Foundry provider initialization, validation checks, lifecycle hooks, and Bicep eject do not check the BYO AKS switch. Ordinary Foundry provisioning without AKS hosting is unchanged.
 
 The RBAC warnings switch controls retention only, not whether checks run.
 With it off, `predeploy` uses the stable event API and prints warnings and
@@ -332,11 +401,11 @@ structured-message API to retain RBAC warnings; `postdeploy` and project
 listeners remain stable.
 
 Extension code reports best-effort usage events through the shared
-`pkg/foundry/telemetry` reporter. Extension-owned event builders remain in
-`internal/telemetry`:
+`cli/shared/foundry/telemetry` reporter. The azd transport adapter and
+extension-owned event builders live in `internal/telemetry`:
 
 ```go
-reporter := foundryTelemetry.NewReporter(azdClient.Telemetry(), nil)
+reporter := extensionTelemetry.NewReporter(azdClient.Telemetry())
 reporter.Report(ctx, extensionTelemetry.LocalClientRouteSelected(route))
 ```
 
@@ -1259,6 +1328,17 @@ needs shell-specific quoting or cannot be displayed safely. When invoking the
 CLI without a shell, pass `manifestUrl` or `repoUrl` as one argument to the
 corresponding init command.
 
+### Initialization failures
+
+Init checks for a project manifest in the selected project directory before
+asking the host to load it. If a manifest exists but the host cannot load it,
+Init reports the error instead of scaffolding. A missing or unknown reason from
+the host does not mean the project is missing. If the host cannot confirm
+project discovery or does not support the beta lookup, follow the upgrade
+guidance, then retry from the intended directory. When scaffolding a new project
+from code or a prebuilt image, Init also checks the actual destination and
+refuses to scaffold over an existing `azure.yaml` or `azure.yml`.
+
 ### Environment reference validation
 
 `azd ai agent init` validates environment references before scaffolding or
@@ -1982,6 +2062,11 @@ published.
 When the sample project is already present with its `azure.yaml`, run
 `azd ai agent init` from the project directory to reuse the existing azd
 configuration before provisioning and deployment.
+
+Run init from a project root containing `azure.yaml` or `azure.yml`, or from a
+directory outside any existing project. Init refuses to run in a subdirectory
+of a parent project. Without a local project, `--no-prompt` requires an explicit
+template, source directory, or agent-defining input.
 
 The sample `azure.yaml` contains both services and references the target by its
 service name:

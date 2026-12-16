@@ -137,7 +137,77 @@ const MicrosoftCopilotPreviewFeature = "MicrosoftCopilot=V1Preview"
 const SkillsPreviewFeature = "Skills=V1Preview"
 
 func setDigitalWorkerPreviewFeature(req *policy.Request) {
-	req.Raw().Header.Set("Foundry-Features", DigitalWorkerPreviewFeature)
+	addPreviewFeature(req, DigitalWorkerPreviewFeature)
+}
+
+func addPreviewFeature(req *policy.Request, feature string) {
+	current := req.Raw().Header.Get("Foundry-Features")
+	for value := range strings.SplitSeq(current, ",") {
+		if strings.TrimSpace(value) == feature {
+			return
+		}
+	}
+	if current != "" {
+		feature = current + "," + feature
+	}
+	req.Raw().Header.Set("Foundry-Features", feature)
+}
+
+// Set the opt-in from the wire payload so typed, map, and ZIP metadata follow
+// exactly the same rule, without changing ordinary requests.
+func setCredentialRulesPreview(req *policy.Request, payload []byte) {
+	var envelope struct {
+		Definition struct {
+			Kind         string                     `json:"kind"`
+			EgressPolicy map[string]json.RawMessage `json:"egress_policy"`
+		} `json:"definition"`
+	}
+	if json.Unmarshal(payload, &envelope) == nil && envelope.Definition.Kind == "hosted" &&
+		envelope.Definition.EgressPolicy != nil {
+		addPreviewFeature(req, "EgressCredentialRules=V1Preview")
+	}
+}
+
+// marshalAgentWrite removes policies with no explicit mode and absent/empty rules.
+// Keep raw JSON fields intact so map-backed read/modify/write flows do not lose
+// forward-compatible definition properties or numeric precision.
+func marshalAgentWrite(value any) ([]byte, error) {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(payload, &envelope) != nil {
+		return payload, nil
+	}
+	var definition map[string]json.RawMessage
+	if json.Unmarshal(envelope["definition"], &definition) != nil || string(definition["kind"]) != `"hosted"` {
+		return payload, nil
+	}
+	var egress map[string]json.RawMessage
+	if json.Unmarshal(definition["egress_policy"], &egress) != nil || egress == nil {
+		return payload, nil
+	}
+	if _, exists := egress["mode"]; exists {
+		return payload, nil
+	}
+	for key := range egress {
+		if key != "credential_rules" {
+			return payload, nil
+		}
+	}
+	if rules, exists := egress["credential_rules"]; exists {
+		var items []json.RawMessage
+		if json.Unmarshal(rules, &items) != nil || len(items) != 0 {
+			return payload, nil
+		}
+	}
+	delete(definition, "egress_policy")
+	envelope["definition"], err = json.Marshal(definition)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(envelope)
 }
 
 func hasDigitalWorkerType(request any) bool {
@@ -228,7 +298,7 @@ func (c *AgentClient) CreateAgentWithHeaders(
 ) (*AgentObject, error) {
 	url := fmt.Sprintf("%s/agents?api-version=%s", c.endpoint, apiVersion)
 
-	payload, err := json.Marshal(request)
+	payload, err := marshalAgentWrite(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
@@ -243,6 +313,7 @@ func (c *AgentClient) CreateAgentWithHeaders(
 	if hasDigitalWorkerType(request) {
 		setDigitalWorkerPreviewFeature(req)
 	}
+	setCredentialRulesPreview(req, payload)
 
 	if err := req.SetBody(streaming.NopCloser(bytes.NewReader(payload)), "application/json"); err != nil {
 		return nil, fmt.Errorf("failed to set request body: %w", err)
@@ -499,7 +570,7 @@ func (c *AgentClient) UpdateAgentWithHeaders(
 ) (*AgentObject, error) {
 	url := fmt.Sprintf("%s/agents/%s?api-version=%s", c.endpoint, agentName, apiVersion)
 
-	payload, err := json.Marshal(request)
+	payload, err := marshalAgentWrite(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
@@ -511,6 +582,7 @@ func (c *AgentClient) UpdateAgentWithHeaders(
 	for key, value := range headers {
 		req.Raw().Header.Set(key, value)
 	}
+	setCredentialRulesPreview(req, payload)
 
 	if err := req.SetBody(streaming.NopCloser(bytes.NewReader(payload)), "application/json"); err != nil {
 		return nil, fmt.Errorf("failed to set request body: %w", err)
@@ -692,7 +764,7 @@ func (c *AgentClient) CreateAgentVersion(
 ) (*AgentVersionObject, error) {
 	url := fmt.Sprintf("%s/agents/%s/versions?api-version=%s", c.endpoint, agentName, apiVersion)
 
-	payload, err := json.Marshal(request)
+	payload, err := marshalAgentWrite(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
@@ -704,6 +776,7 @@ func (c *AgentClient) CreateAgentVersion(
 	if hasDigitalWorkerType(request) {
 		setDigitalWorkerPreviewFeature(req)
 	}
+	setCredentialRulesPreview(req, payload)
 
 	if err := req.SetBody(streaming.NopCloser(bytes.NewReader(payload)), "application/json"); err != nil {
 		return nil, fmt.Errorf("failed to set request body: %w", err)
@@ -782,7 +855,7 @@ func (c *AgentClient) zipDeployRequest(
 	writer := multipart.NewWriter(&body)
 
 	// Part 1: metadata (JSON)
-	metadataJSON, err := json.Marshal(metadata)
+	metadataJSON, err := marshalAgentWrite(metadata)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal metadata: %w", err)
 	}
@@ -825,6 +898,7 @@ func (c *AgentClient) zipDeployRequest(
 	if agentName != "" && hasDigitalWorkerType(metadata) {
 		setDigitalWorkerPreviewFeature(req)
 	}
+	setCredentialRulesPreview(req, metadataJSON)
 	if agentName != "" {
 		req.Raw().Header.Set("x-ms-agent-name", agentName)
 	}

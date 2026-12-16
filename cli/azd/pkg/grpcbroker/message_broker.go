@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/syncmap"
@@ -181,12 +182,11 @@ func newResponseWaiter[T any](progressCapacity int) *responseWaiter[T] {
 
 func (w *responseWaiter[T]) close() {
 	w.closeOnce.Do(func() {
+		// we don't clear out the queue state fields (w.queue, w.pendingProgress, w.finalQueued)
+		// because the user can still read from this waiter. close()'ing just makes it so no new
+		// messages will arrive.
 		w.mu.Lock()
 		w.closed = true
-		clear(w.queue)
-		w.queue = nil
-		w.pendingProgress = 0
-		w.finalQueued = false
 		w.mu.Unlock()
 		close(w.done)
 	})
@@ -283,7 +283,7 @@ type MessageBroker[TMessage any] struct {
 	sendMu          sync.Mutex                                     // Protects concurrent stream.Send() calls
 	stateMu         sync.Mutex                                     // Protects active requests and broker closure
 	active          map[string]map[*activeRequest]struct{}
-	closed          bool
+	closed          atomic.Bool // Set under stateMu, read lock-free by the send path
 	closeOnce       sync.Once
 	closedCh        chan struct{}
 
@@ -351,7 +351,7 @@ func (mb *MessageBroker[TMessage]) registerResponseWaiter(
 ) error {
 	for {
 		mb.stateMu.Lock()
-		if mb.closed {
+		if mb.closed.Load() {
 			mb.stateMu.Unlock()
 			return errMessageBrokerClosed
 		}
@@ -495,7 +495,8 @@ func (mb *MessageBroker[TMessage]) On(handler any) error {
 	return nil
 }
 
-// SendAndWait sends a message and waits for the response
+// SendAndWait sends a message and waits for the response.
+// If ctx is already canceled before starting the send, no message is sent.
 func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessage) (*TMessage, error) {
 	requestId := mb.envelope.GetRequestId(ctx, msg)
 	if requestId == "" {
@@ -517,12 +518,14 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 		mb.unregisterResponseWaiter(requestId, waiter)
 	}()
 
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+
 	// Send request in goroutine to ensure we're waiting before response arrives
 	errCh := make(chan error, 1)
 	go func() {
-		mb.sendMu.Lock()
-		defer mb.sendMu.Unlock()
-		errCh <- mb.stream.Send(msg)
+		errCh <- mb.sendRequest(ctx, msg)
 	}()
 
 	requestSent := false
@@ -535,10 +538,7 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 			return nil, mb.cancelPendingRequest(ctx, msg, requestId, msgType, waiter, errCh, requestSent)
 		case <-waiter.done:
 			mb.logger.Printf("[%s] [RequestId=%s] Waiter closed (broker stopped)", mb.name, requestId)
-			if ctxErr := contextError(ctx); ctxErr != nil {
-				return nil, ctxErr
-			}
-			return nil, errMessageBrokerClosed
+			return mb.receiveQueuedOrClosed(ctx, waiter)
 		case err := <-errCh:
 			if err != nil {
 				err = wrapResourceExhausted(err, "SendAndWait")
@@ -563,11 +563,7 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 			mb.logger.Printf("[%s] [RequestId=%s] Received response, MessageType=%v", mb.name, requestId, respType)
 			responseErr := mb.envelope.GetError(resp)
 			if ctxErr := contextError(ctx); ctxErr != nil {
-				if responseErr != nil && !errors.Is(responseErr, context.Canceled) &&
-					!errors.Is(responseErr, context.DeadlineExceeded) {
-					return nil, errors.Join(responseErr, ctxErr)
-				}
-				return nil, ctxErr
+				return nil, mergeResponseError(ctxErr, responseErr)
 			}
 			if responseErr != nil {
 				mb.logger.Printf(
@@ -582,6 +578,42 @@ func (mb *MessageBroker[TMessage]) SendAndWait(ctx context.Context, msg *TMessag
 			return resp, nil
 		}
 	}
+}
+
+// receiveQueuedOrClosed gets the next non-progress message from our in-memory queue.
+func (mb *MessageBroker[TMessage]) receiveQueuedOrClosed(ctx context.Context,
+	waiter *responseWaiter[TMessage]) (*TMessage, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+
+	for {
+		resp, hasMessage := waiter.receive()
+
+		if !hasMessage {
+			return nil, errMessageBrokerClosed
+		}
+
+		if !mb.envelope.IsProgressMessage(resp) {
+			if err := mb.envelope.GetError(resp); err != nil {
+				return nil, err
+			}
+
+			return resp, nil
+		}
+	}
+}
+
+// mergeResponseError creates a single error from the context.Err() and a response
+// error. It's main purpose is just to avoid doubling-up context based errors
+// and making it ambiguous when checking for whether you got a context.DeadlineExceeded
+// or a context.Canceled.
+func mergeResponseError(ctxErr, responseErr error) error {
+	if ctxErr != nil && (errors.Is(responseErr, context.Canceled) || errors.Is(responseErr, context.DeadlineExceeded)) {
+		responseErr = nil
+	}
+
+	return errors.Join(responseErr, ctxErr)
 }
 
 // Send sends a message without waiting for a response.
@@ -620,7 +652,8 @@ func (mb *MessageBroker[TMessage]) Send(ctx context.Context, msg *TMessage) erro
 	return nil
 }
 
-// SendAndWaitWithProgress sends a message and waits for the response, handling progress updates
+// SendAndWaitWithProgress sends a message and waits for the response, handling progress updates.
+// If ctx is already canceled before starting the send, no message is sent.
 func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 	ctx context.Context,
 	msg *TMessage,
@@ -648,13 +681,15 @@ func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 		mb.unregisterResponseWaiter(requestId, waiter)
 	}()
 
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+
 	// Send request in goroutine to ensure we're waiting before response arrives
 	mb.logger.Printf("[%s] [RequestId=%s] Sending request, MessageType=%v", mb.name, requestId, msgType)
 	errCh := make(chan error, 1)
 	go func() {
-		mb.sendMu.Lock()
-		defer mb.sendMu.Unlock()
-		errCh <- mb.stream.Send(msg)
+		errCh <- mb.sendRequest(ctx, msg)
 	}()
 
 	requestSent := false
@@ -673,10 +708,7 @@ func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 			return nil, mb.cancelPendingRequest(ctx, msg, requestId, msgType, waiter, errCh, requestSent)
 		case <-waiter.done:
 			mb.logger.Printf("[%s] [RequestId=%s] Waiter closed (dispatcher stopped)", mb.name, requestId)
-			if ctxErr := contextError(ctx); ctxErr != nil {
-				return nil, ctxErr
-			}
-			return nil, errMessageBrokerClosed
+			return mb.receiveQueuedOrClosed(ctx, waiter)
 		case err := <-errCh:
 			if err != nil {
 				err = wrapResourceExhausted(err, "SendAndWaitWithProgress")
@@ -722,11 +754,7 @@ func (mb *MessageBroker[TMessage]) SendAndWaitWithProgress(
 			mb.logger.Printf("[%s] [RequestId=%s] Received final response, MessageType=%v", mb.name, requestId, respType)
 			responseErr := mb.envelope.GetError(resp)
 			if ctxErr := contextError(ctx); ctxErr != nil {
-				if responseErr != nil && !errors.Is(responseErr, context.Canceled) &&
-					!errors.Is(responseErr, context.DeadlineExceeded) {
-					return nil, errors.Join(responseErr, ctxErr)
-				}
-				return nil, ctxErr
+				return nil, mergeResponseError(ctxErr, responseErr)
 			}
 			if responseErr != nil {
 				mb.logger.Printf(
@@ -811,14 +839,7 @@ func (mb *MessageBroker[TMessage]) cancelPendingRequest(
 				continue
 			}
 			deferPendingCancellationCleanup()
-			if responseErr := mb.envelope.GetError(response); responseErr != nil {
-				if errors.Is(responseErr, context.Canceled) ||
-					errors.Is(responseErr, context.DeadlineExceeded) {
-					return cause
-				}
-				return errors.Join(responseErr, cause)
-			}
-			return cause
+			return mergeResponseError(cause, mb.envelope.GetError(response))
 		case sendErr := <-cancelSendErrCh:
 			if sendErr != nil {
 				return markCancellationUnacknowledged(errors.Join(cause, sendErr))
@@ -859,6 +880,23 @@ func (mb *MessageBroker[TMessage]) sendCancellationMessage(
 	}
 
 	return nil
+}
+
+func (mb *MessageBroker[TMessage]) sendRequest(ctx context.Context, msg *TMessage) error {
+	mb.sendMu.Lock()
+	defer mb.sendMu.Unlock()
+
+	// Recheck after acquiring sendMu so a request that queued behind another send
+	// doesn't go out after the caller canceled or the broker closed.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if mb.closed.Load() {
+		return errMessageBrokerClosed
+	}
+
+	return mb.stream.Send(msg)
 }
 
 func (mb *MessageBroker[TMessage]) createCancellationMessage(
@@ -1051,7 +1089,7 @@ func (mb *MessageBroker[TMessage]) startHandlerRequest(
 	msgType reflect.Type,
 ) {
 	mb.stateMu.Lock()
-	if mb.closed {
+	if mb.closed.Load() {
 		mb.stateMu.Unlock()
 		return
 	}
@@ -1296,7 +1334,7 @@ func (mb *MessageBroker[TMessage]) Done() <-chan struct{} {
 func (mb *MessageBroker[TMessage]) Close() {
 	mb.closeOnce.Do(func() {
 		mb.stateMu.Lock()
-		mb.closed = true
+		mb.closed.Store(true)
 
 		var activeRequests []*activeRequest
 		for requestId, requests := range mb.active {

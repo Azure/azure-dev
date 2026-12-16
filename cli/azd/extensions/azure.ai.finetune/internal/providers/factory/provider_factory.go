@@ -129,11 +129,9 @@ func NewModelDeploymentProvider(subscriptionId string, credential azcore.TokenCr
 		subscriptionId,
 		credential,
 		&arm.ClientOptions{
-			ClientOptions: policy.ClientOptions{
-				PerCallPolicies: []policy.Policy{
-					azsdk.NewUserAgentPolicy(userAgent),
-					azsdk.NewMsClientRequestIdPolicy(),
-				},
+			PerCallPolicies: []policy.Policy{
+				azsdk.NewUserAgentPolicy(userAgent),
+				azsdk.NewMsClientRequestIdPolicy(),
 			},
 		},
 	)

@@ -164,10 +164,10 @@ func TestACRManagedProjectOnlyRepeatRetainsCreationEvidence(t *testing.T) {
 			if !missingEvidence {
 				require.NoError(t, p.retainManagedACREvidence(t.Context(), src, tags))
 			}
-			for _, recoverIdentity := range []bool{false, true} {
+			for _, purpose := range []acrRecoveryPurpose{acrRecoveryDestroy, acrRecoveryProvision} {
 				p.acrBinding = nil
 				p.acrBindingRecovered = false
-				err := p.recoverACRBinding(t.Context(), recoverIdentity)
+				err := p.recoverACRBinding(t.Context(), purpose)
 				if missingEvidence {
 					require.ErrorContains(t, err, "no successful registry creation operation")
 					require.Nil(t, p.acrBinding)
@@ -895,7 +895,7 @@ func TestACRDeploymentGrantRecoveryAfterStateLoss(t *testing.T) {
 							return nil
 						}
 					}
-					p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+					p.armClientOptions = &arm.ClientOptions{
 						Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 							require.Equal(t, "down", action)
 							if request.Method == http.MethodDelete {
@@ -910,8 +910,7 @@ func TestACRDeploymentGrantRecoveryAfterStateLoss(t *testing.T) {
 							require.Equal(t, http.MethodGet, request.Method)
 							require.True(t, strings.HasSuffix(request.URL.Path, "/Microsoft.CognitiveServices/accounts"))
 							return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{"value": []any{}})
-						}),
-					}}
+						})}
 					if action == "recover" {
 						require.NoError(t, p.recoverDeployedACRBinding(t.Context()))
 						if tt.pendingSelector {
@@ -1287,7 +1286,7 @@ func TestACRFullOutputRecoveryRequiresCreationEvidence(t *testing.T) {
 				beforeConfig, pending := maps.Clone(env.config), p.acrPending
 				rootID := "/subscriptions/sub/providers/Microsoft.Resources/deployments/" + p.deploymentName()
 				groupDeleted, historyDeleted := false, false
-				p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+				p.armClientOptions = &arm.ClientOptions{
 					Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 						require.Empty(t, tt.wantError, "unverified ownership must fail before destructive clients")
 						require.Equal(t, "down", action)
@@ -1299,8 +1298,7 @@ func TestACRFullOutputRecoveryRequiresCreationEvidence(t *testing.T) {
 						require.Equal(t, http.MethodGet, request.Method)
 						require.True(t, strings.HasSuffix(request.URL.Path, "/Microsoft.CognitiveServices/accounts"))
 						return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{"value": []any{}})
-					}),
-				}}
+					})}
 				if action == "down" && tt.wantError == "" {
 					p.credential = acrTestCredential{}
 				}
@@ -1868,7 +1866,7 @@ func TestACRRepeatProvisionThenStateLossCleanup(t *testing.T) {
 						return nil, errors.New("unexpected ARM request")
 					}
 				})
-				p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{Transport: transport}}
+				p.armClientOptions = &arm.ClientOptions{Transport: transport}
 				repeats := 2
 				if tt.changeMode {
 					repeats = 3
@@ -2180,7 +2178,7 @@ func TestACRProjectOnlyProvisionPreservesPendingSelector(t *testing.T) {
 			require.Equal(t, "none", p.greenfieldAcrMode)
 			p.credential = acrTestCredential{}
 			var deployedOutputs map[string]any
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					if request.Method == http.MethodGet &&
 						strings.HasSuffix(request.URL.Path, "/Microsoft.CognitiveServices/accounts") {
@@ -2219,8 +2217,7 @@ func TestACRProjectOnlyProvisionPreservesPendingSelector(t *testing.T) {
 					return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{
 						"properties": map[string]any{"provisioningState": "Succeeded", "outputs": outputs},
 					})
-				}),
-			}}
+				})}
 			result, err := p.Deploy(t.Context(), func(string) {})
 			require.NoError(t, err)
 			require.NotNil(t, result.Deployment)
@@ -2378,7 +2375,7 @@ func TestACRStatePreservesDeployedRegistryOutputs(t *testing.T) {
 					}
 					p.credential = acrTestCredential{}
 					reads := 0
-					p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+					p.armClientOptions = &arm.ClientOptions{
 						Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 							require.Equal(t, http.MethodGet, request.Method)
 							require.Equal(t, "/subscriptions/sub/providers/Microsoft.Resources/deployments/"+
@@ -2396,8 +2393,7 @@ func TestACRStatePreservesDeployedRegistryOutputs(t *testing.T) {
 							return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{
 								"properties": map[string]any{"provisioningState": "Succeeded", "outputs": outputs},
 							})
-						}),
-					}}
+						})}
 					state, err := p.State(t.Context(), &azdext.ProvisioningStateOptions{})
 					if failRead != "" {
 						require.ErrorContains(t, err, "preserve deployed registry output")
@@ -2508,9 +2504,8 @@ func TestACRFailedDeploymentRecoversIndependentOwnership(t *testing.T) {
 					return nil, errors.New("unexpected ARM request")
 				}
 			})
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
-				Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
-			}}
+			p.armClientOptions = &arm.ClientOptions{
+				Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1}}
 			recovering := true
 			p.acrRequest = func(ctx context.Context, method, path, _ string, out any) error {
 				switch {
@@ -2689,7 +2684,7 @@ func TestACRPreviewUsesReadOnlyAccessPlan(t *testing.T) {
 				}
 			}
 			var parameters map[string]struct{ Value any }
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					require.Equal(t, http.MethodPost, request.Method)
 					require.True(t, strings.HasSuffix(request.URL.Path, "/whatIf"))
@@ -2703,8 +2698,7 @@ func TestACRPreviewUsesReadOnlyAccessPlan(t *testing.T) {
 					return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{
 						"status": "Succeeded", "properties": map[string]any{"changes": []any{}},
 					})
-				}),
-			}}
+				})}
 			_, err = p.Preview(t.Context(), func(string) {})
 			require.NoError(t, err)
 			require.Contains(t, parameters, "acrPullAssigned")
@@ -2774,12 +2768,11 @@ func TestACRPreviewAccessFailureDoesNotSubmitWhatIf(t *testing.T) {
 					return readErr
 				}
 			}
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(*http.Request) (*http.Response, error) {
 					t.Fatal("preview must not submit what-if when access planning fails")
 					return nil, readErr
-				}),
-			}}
+				})}
 			p.credential = acrTestCredential{}
 			_, err = p.Preview(t.Context(), func(string) {})
 			if failure == "pending identity" {
@@ -2918,7 +2911,7 @@ func TestACRDestroyThenDeploy(t *testing.T) {
 						return nil, errors.New("unexpected ARM request")
 					}
 				})
-				p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{Transport: transport}}
+				p.armClientOptions = &arm.ClientOptions{Transport: transport}
 				result, err := p.Destroy(t.Context(),
 					&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
 				require.NoError(t, err)
@@ -3001,7 +2994,7 @@ func TestACRRecoveredZeroGrantBindingSurvivesDestroyRetry(t *testing.T) {
 			groupID := "/subscriptions/sub/resourceGroups/foundry"
 			groupGone, failRetirement := false, true
 			projectReads, groupDeletes := 0, 0
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Retry: policy.RetryOptions{MaxRetries: -1},
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					path := request.URL.Path
@@ -3024,8 +3017,7 @@ func TestACRRecoveredZeroGrantBindingSurvivesDestroyRetry(t *testing.T) {
 						t.Fatalf("unexpected resource-group request: %s %s", request.Method, path)
 						return nil, errors.New("unexpected resource-group request")
 					}
-				}),
-			}}
+				})}
 			p.acrRequest = func(_ context.Context, method, path, _ string, out any) error {
 				switch {
 				case method == http.MethodGet && path == deploymentID:
@@ -3186,7 +3178,7 @@ func TestACRDestroyFailureDoesNotRetireDeployment(t *testing.T) {
 			data, err := json.Marshal(p.acrBinding)
 			require.NoError(t, err)
 			env.config = map[string][]byte{synthesis.ACRBindingConfigKey: data}
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					statusCode := http.StatusOK
 					var body string
@@ -3214,8 +3206,7 @@ func TestACRDestroyFailureDoesNotRetireDeployment(t *testing.T) {
 						StatusCode: statusCode, Header: http.Header{"Content-Type": {"application/json"}},
 						Body: io.NopCloser(strings.NewReader(body)), Request: request,
 					}, nil
-				}),
-			}}
+				})}
 			result, err := p.Destroy(t.Context(),
 				&azdext.ProvisioningDestroyOptions{Force: true, Purge: true}, func(string) {})
 			require.ErrorContains(t, err, "teardown failed")
@@ -3321,7 +3312,7 @@ func TestACRDeploymentRetryRefreshesParameters(t *testing.T) {
 			return errors.New("unexpected registry request")
 		}
 	}
-	p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+	p.armClientOptions = &arm.ClientOptions{
 		Retry: policy.RetryOptions{MaxRetries: -1},
 		Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 			require.Equal(t, http.MethodPut, request.Method)
@@ -3350,8 +3341,7 @@ func TestACRDeploymentRetryRefreshesParameters(t *testing.T) {
 					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": map[string]any{"type": "string", "value": testACRID},
 				},
 			}})
-		}),
-	}}
+		})}
 
 	result, err := p.Deploy(t.Context(), func(string) {})
 	require.NoError(t, err)

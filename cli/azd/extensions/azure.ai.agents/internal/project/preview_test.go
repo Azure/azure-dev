@@ -261,7 +261,7 @@ func TestPreviewRemoteOutcomes(t *testing.T) {
 		{name: "empty response", agent: &agent_api.AgentObject{}},
 		{name: "no latest", agent: &agent_api.AgentObject{Name: request.Name}},
 		{name: "bad definition", agent: remotePreviewAgent(&agent_api.CreateAgentRequest{
-			Name: request.Name, CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{Definition: "private-bad"},
+			Name: request.Name, Definition: "private-bad",
 		})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

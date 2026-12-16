@@ -78,12 +78,10 @@ func RegisterUpdateOnlineEndpoint(
 		*mockRequest = *request
 
 		response := armmachinelearning.OnlineEndpointsClientCreateOrUpdateResponse{
-			OnlineEndpoint: armmachinelearning.OnlineEndpoint{
-				Name: &endpointName,
-				Properties: &armmachinelearning.OnlineEndpointProperties{
-					Traffic:           trafficMap,
-					ProvisioningState: to.Ptr(armmachinelearning.EndpointProvisioningStateSucceeded),
-				},
+			Name: &endpointName,
+			Properties: &armmachinelearning.OnlineEndpointProperties{
+				Traffic:           trafficMap,
+				ProvisioningState: to.Ptr(armmachinelearning.EndpointProvisioningStateSucceeded),
 			},
 		}
 

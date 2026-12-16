@@ -40,10 +40,8 @@ func TestWarnInitPolicyIfBlocked(t *testing.T) {
 		ProjectName:       "proj",
 	}
 	pa := &agent_yaml.PromptAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindPrompt,
-			Name: "my-prompt-agent",
-		},
+		Kind:         agent_yaml.AgentKindPrompt,
+		Name:         "my-prompt-agent",
 		Model:        "gpt-4.1",
 		Instructions: "Help users.",
 	}

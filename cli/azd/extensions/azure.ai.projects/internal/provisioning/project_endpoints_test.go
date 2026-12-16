@@ -102,7 +102,7 @@ func TestExistingProjectEffectiveParametersValidateBeforeMutation(t *testing.T) 
 					credential:       acrTestCredential{},
 				}
 				var reads, writes []string
-				p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+				p.armClientOptions = &arm.ClientOptions{
 					Retry: policy.RetryOptions{MaxRetries: -1},
 					Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 						if request.Method != http.MethodGet {
@@ -133,8 +133,7 @@ func TestExistingProjectEffectiveParametersValidateBeforeMutation(t *testing.T) 
 						return acrTestHTTPReply(t, request, http.StatusNotFound, map[string]any{
 							"error": map[string]any{"code": "DeploymentNotFound"},
 						})
-					}),
-				}}
+					})}
 				switch operation {
 				case "deploy":
 					_, err = p.Deploy(t.Context(), func(string) {})
@@ -173,7 +172,7 @@ func TestValidateProjectIdentityClassifiesLookupFailures(t *testing.T) {
 	t.Run("arm response error becomes service error", func(t *testing.T) {
 		p := &FoundryProvisioningProvider{
 			credential: acrTestCredential{},
-			armClientOptions: &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			armClientOptions: &arm.ClientOptions{
 				Retry: policy.RetryOptions{MaxRetries: -1},
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					if request.URL.Path == projectID {
@@ -184,8 +183,7 @@ func TestValidateProjectIdentityClassifiesLookupFailures(t *testing.T) {
 					return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{
 						"properties": map[string]any{"customSubDomainName": "custom-dns"},
 					})
-				}),
-			}},
+				})},
 		}
 		err := p.validateProjectIdentity(t.Context(), projectID, endpoint)
 		require.Error(t, err)
@@ -198,7 +196,7 @@ func TestValidateProjectIdentityClassifiesLookupFailures(t *testing.T) {
 	t.Run("invalid metadata becomes validation error", func(t *testing.T) {
 		p := &FoundryProvisioningProvider{
 			credential: acrTestCredential{},
-			armClientOptions: &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			armClientOptions: &arm.ClientOptions{
 				Retry: policy.RetryOptions{MaxRetries: -1},
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					if request.URL.Path == projectID {
@@ -211,8 +209,7 @@ func TestValidateProjectIdentityClassifiesLookupFailures(t *testing.T) {
 					return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{
 						"properties": map[string]any{"customSubDomainName": "custom-dns"},
 					})
-				}),
-			}},
+				})},
 		}
 		err := p.validateProjectIdentity(t.Context(), projectID, endpoint)
 		require.Error(t, err)
@@ -306,7 +303,7 @@ func TestExistingProjectCustomSubdomainValidation(t *testing.T) {
 				outputs[key] = map[string]any{"type": "String", "value": value}
 			}
 			p.credential = acrTestCredential{}
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					requests = append(requests, request.Method+" "+request.URL.Path)
 					switch request.URL.Path {
@@ -352,8 +349,7 @@ func TestExistingProjectCustomSubdomainValidation(t *testing.T) {
 						t.Fatalf("unexpected request before identity validation: %s", request.URL.Path)
 						return nil, context.Canceled
 					}
-				}),
-			}}
+				})}
 			if tt.configured == endpoint {
 				result, err := p.Deploy(t.Context(), func(string) {})
 				require.NoError(t, err)
@@ -451,7 +447,7 @@ func TestExistingProjectDestroyVerifiesIdentity(t *testing.T) {
 			groupDeleted := false
 			connectionDeleted := tt.connectionMissing
 			p.credential = acrTestCredential{}
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					path := request.URL.Path
 					requests = append(requests, request.Method+" "+path)
@@ -513,8 +509,7 @@ func TestExistingProjectDestroyVerifiesIdentity(t *testing.T) {
 						t.Fatalf("unexpected teardown request: %s %s", request.Method, path)
 						return nil, context.Canceled
 					}
-				}),
-			}}
+				})}
 			result, err := p.Destroy(t.Context(), &azdext.ProvisioningDestroyOptions{Force: true}, func(string) {})
 			require.Contains(t, requests, "GET "+projectID)
 			if tt.wantError != "" {

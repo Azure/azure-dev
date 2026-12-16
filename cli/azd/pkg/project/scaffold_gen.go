@@ -317,11 +317,9 @@ func infraSpec(projectConfig *ProjectConfig) (*scaffold.InfraSpec, error) {
 			}
 			for _, model := range props.Models {
 				foundryModels = append(foundryModels, scaffold.AiFoundryModel{
-					AIModelModel: scaffold.AIModelModel{
-						Name:    model.Name,
-						Version: model.Version,
-					},
-					Format: model.Format,
+					Name:    model.Name,
+					Version: model.Version,
+					Format:  model.Format,
 					Sku: scaffold.AiFoundryModelSku{
 						Name:      model.Sku.Name,
 						UsageName: model.Sku.UsageName,

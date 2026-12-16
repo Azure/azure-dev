@@ -20,7 +20,10 @@ $primaryError = $null
 try {
     New-Item -ItemType Directory -Path $temp | Out-Null
     $env:GOWORK = 'off'
-    $env:GOTOOLCHAIN = 'go1.26.4'
+    $goDirective = Select-String -LiteralPath (Join-Path $extension 'go.mod') -Pattern '^go\s+(\d+\.\d+\.\d+)\s*$' |
+        Select-Object -First 1
+    if (-not $goDirective) { throw 'Could not read the go directive from the extension go.mod.' }
+    $env:GOTOOLCHAIN = 'go' + $goDirective.Matches[0].Groups[1].Value
     Push-Location $extension
     try {
         go test -c -o $binary ./internal/project

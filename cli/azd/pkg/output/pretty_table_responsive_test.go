@@ -30,29 +30,27 @@ type responsiveInput struct {
 // wrapping NAME card title, truncatable STATUS/LATEST, card value omission.
 func toolCheckTestColumns() []PrettyColumn {
 	return []PrettyColumn{
-		{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
+		{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
 		{
-			Column:      Column{Heading: "NAME", ValueTemplate: "{{.Name}}"},
+			Heading: "NAME", ValueTemplate: "{{.Name}}",
 			Priority:    2,
 			CardTitle:   true,
 			Wrappable:   true,
 			Truncatable: true,
 		},
 		{
-			Column:      Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+			Heading: "STATUS", ValueTemplate: "{{.Status}}",
 			Priority:    1,
 			Truncatable: true,
 		},
 		{
-			Column: Column{
-				Heading:       "INSTALLED",
-				ValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
-			},
+			Heading:           "INSTALLED",
+			ValueTemplate:     `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
 			CardValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{end}}`,
 			Priority:          1,
 		},
 		{
-			Column:            Column{Heading: "LATEST", ValueTemplate: "{{.LatestVersion}}"},
+			Heading: "LATEST", ValueTemplate: "{{.LatestVersion}}",
 			CardValueTemplate: `{{if or .UpdateAvailable (not .InstalledVersion)}}{{.LatestVersion}}{{end}}`,
 			Priority:          3,
 			Truncatable:       true,
@@ -206,11 +204,11 @@ func TestWrapValueNarrowWidthTerminates(t *testing.T) {
 
 func TestShrinkOrderLeastImportantFirst(t *testing.T) {
 	cols, err := parseColumns([]PrettyColumn{
-		{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-		{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 2, Wrappable: true},
-		{Column: Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"}, Priority: 1, Truncatable: true},
-		{Column: Column{Heading: "CATEGORY", ValueTemplate: "{{.Category}}"}, Priority: 3, Truncatable: true},
-		{Column: Column{Heading: "PRIORITY", ValueTemplate: "{{.Priority}}"}, Priority: 3, Truncatable: true},
+		{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+		{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 2, Wrappable: true},
+		{Heading: "STATUS", ValueTemplate: "{{.Status}}", Priority: 1, Truncatable: true},
+		{Heading: "CATEGORY", ValueTemplate: "{{.Category}}", Priority: 3, Truncatable: true},
+		{Heading: "PRIORITY", ValueTemplate: "{{.Priority}}", Priority: 3, Truncatable: true},
 	})
 	require.NoError(t, err)
 
@@ -301,8 +299,8 @@ func TestResponsiveCompactAddsHiddenColumnAndHint(t *testing.T) {
 func TestResponsiveCompactNoHintWhenNoColumnsHidden(t *testing.T) {
 	rows := []responsiveInput{{Id: "az-cli", Status: "ok"}}
 	cols := []PrettyColumn{
-		{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-		{Column: Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"}, Priority: 1},
+		{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+		{Heading: "STATUS", ValueTemplate: "{{.Status}}", Priority: 1},
 	}
 	formatter := &PrettyTableFormatter{ConsoleWidthFn: func() int { return 80 }}
 	buf := &bytes.Buffer{}
@@ -345,19 +343,17 @@ func TestCardTitleGroupedLayout(t *testing.T) {
 		},
 	}
 	columns := []PrettyColumn{
-		{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-		{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 2, CardTitle: true},
-		{Column: Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"}, Priority: 1},
+		{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+		{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 2, CardTitle: true},
+		{Heading: "STATUS", ValueTemplate: "{{.Status}}", Priority: 1},
 		{
-			Column: Column{
-				Heading:       "INSTALLED",
-				ValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
-			},
+			Heading:           "INSTALLED",
+			ValueTemplate:     `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
 			CardValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{end}}`,
 			Priority:          1,
 		},
-		{Column: Column{Heading: "CATEGORY", ValueTemplate: "{{.Category}}"}, Priority: 3},
-		{Column: Column{Heading: "PRIORITY", ValueTemplate: "{{.Priority}}"}, Priority: 3},
+		{Heading: "CATEGORY", ValueTemplate: "{{.Category}}", Priority: 3},
+		{Heading: "PRIORITY", ValueTemplate: "{{.Priority}}", Priority: 3},
 	}
 	formatter := &PrettyTableFormatter{ConsoleWidthFn: func() int { return 40 }}
 	buf := &bytes.Buffer{}
@@ -464,14 +460,14 @@ func TestResponsiveTruncatedStatusKeepsColor(t *testing.T) {
 		}
 	}
 	columns := []PrettyColumn{
-		{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
+		{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
 		{
-			Column:      Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+			Heading: "STATUS", ValueTemplate: "{{.Status}}",
 			Priority:    1,
 			Truncatable: true,
 			ColorFunc:   statusColor,
 		},
-		{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 1},
+		{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 1},
 	}
 	rows := []responsiveInput{
 		{Id: "microsoft.azd.extensions.preview.longbuild", Status: "⟳ Update available", Source: "azd"},
@@ -491,10 +487,10 @@ func TestResponsiveTruncatedStatusKeepsColor(t *testing.T) {
 
 func TestColumnFloorWrappableTruncatable(t *testing.T) {
 	cols, err := parseColumns([]PrettyColumn{
-		{Column: Column{Heading: "WRAPONLY", ValueTemplate: "{{.Name}}"}, Wrappable: true},
-		{Column: Column{Heading: "BOTH", ValueTemplate: "{{.Name}}"}, Wrappable: true, Truncatable: true},
-		{Column: Column{Heading: "TRUNC", ValueTemplate: "{{.Name}}"}, Truncatable: true},
-		{Column: Column{Heading: "FIXED", ValueTemplate: "{{.Name}}"}},
+		{Heading: "WRAPONLY", ValueTemplate: "{{.Name}}", Wrappable: true},
+		{Heading: "BOTH", ValueTemplate: "{{.Name}}", Wrappable: true, Truncatable: true},
+		{Heading: "TRUNC", ValueTemplate: "{{.Name}}", Truncatable: true},
+		{Heading: "FIXED", ValueTemplate: "{{.Name}}"},
 	})
 	require.NoError(t, err)
 
@@ -516,19 +512,19 @@ func TestFitColumnsWrappableYieldsToHigherPriority(t *testing.T) {
 	// higher-priority truncatable STATUS (priority 1) stays as readable as
 	// possible, rather than NAME hogging width and forcing STATUS to its floor.
 	cols, err := parseColumns([]PrettyColumn{
-		{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
+		{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
 		{
-			Column:      Column{Heading: "NAME", ValueTemplate: "{{.Name}}"},
+			Heading: "NAME", ValueTemplate: "{{.Name}}",
 			Priority:    2,
 			Wrappable:   true,
 			Truncatable: true,
 		},
 		{
-			Column:      Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+			Heading: "STATUS", ValueTemplate: "{{.Status}}",
 			Priority:    1,
 			Truncatable: true,
 		},
-		{Column: Column{Heading: "INSTALLED", ValueTemplate: "{{.V}}"}, Priority: 1},
+		{Heading: "INSTALLED", ValueTemplate: "{{.V}}", Priority: 1},
 	})
 	require.NoError(t, err)
 
@@ -551,8 +547,8 @@ func TestForceCardsIgnoresWidth(t *testing.T) {
 		{Id: "tmpl-a", Name: "Template A", Status: "x"},
 	}
 	columns := []PrettyColumn{
-		{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, CardTitle: true},
-		{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}},
+		{Heading: "NAME", ValueTemplate: "{{.Name}}", CardTitle: true},
+		{Heading: "ID", ValueTemplate: "{{.Id}}"},
 	}
 	// A very wide terminal would normally select the full table; ForceCards overrides.
 	formatter := &PrettyTableFormatter{ConsoleWidthFn: func() int { return 400 }}

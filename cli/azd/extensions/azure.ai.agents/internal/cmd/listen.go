@@ -27,7 +27,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -52,7 +51,7 @@ func configureExtensionHostWithTelemetry(host *azdext.ExtensionHost, telemetryRe
 		ctx context.Context, args *azdext.ServiceEventArgs,
 	) (*azdext.BetaServiceEventResponse, error) {
 		telemetryReporter.reportService(ctx, azdClient.Telemetry(), args.Project, args.Service, "deploy")
-		usage := foundryTelemetry.NewReporter(azdClient.Telemetry(), nil)
+		usage := agentTelemetry.NewReporter(azdClient.Telemetry())
 		operationReporter.report(ctx, usage, "deploy", []agentTelemetry.OperationClass{
 			operationServiceClass(args.Service),
 		})
@@ -66,7 +65,7 @@ func configureExtensionHostWithTelemetry(host *azdext.ExtensionHost, telemetryRe
 		}).
 		WithProjectEventHandler("preprovision", func(ctx context.Context, args *azdext.ProjectEventArgs) error {
 			telemetryReporter.reportProjectConfig(ctx, azdClient.Telemetry(), args.Project, "provision")
-			usage := foundryTelemetry.NewReporter(azdClient.Telemetry(), nil)
+			usage := agentTelemetry.NewReporter(azdClient.Telemetry())
 			if classes := operationProjectClasses(args.Project); len(classes) > 0 {
 				operationReporter.report(ctx, usage, "provision", classes)
 			}

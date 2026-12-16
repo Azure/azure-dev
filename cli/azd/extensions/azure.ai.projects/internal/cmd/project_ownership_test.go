@@ -1717,9 +1717,8 @@ func TestEjectProjectInfraUsesAzdEnvironmentForCondition(t *testing.T) {
 	}
 	server := grpc.NewServer()
 	azdext.RegisterProjectServiceServer(server, projectServer)
-	envServer := &ejectEnvironmentServer{transactionEnvironmentServer: transactionEnvironmentServer{
-		values: map[string]string{},
-	}}
+	envServer := &ejectEnvironmentServer{
+		values: map[string]string{}}
 	azdext.RegisterEnvironmentServiceServer(server, envServer)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

@@ -27,7 +27,7 @@ import (
 	"azureaiagent/internal/telemetry"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	goyaml "go.yaml.in/yaml/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -1147,8 +1147,8 @@ func TestMergeAgentRunEnvironment(t *testing.T) {
 
 	value := func(environment []string, key string) (string, bool) {
 		t.Helper()
-		for i := len(environment) - 1; i >= 0; i-- {
-			name, entryValue, found := strings.Cut(environment[i], "=")
+		for _, e := range slices.Backward(environment) {
+			name, entryValue, found := strings.Cut(e, "=")
 			if found && name == key {
 				return entryValue, true
 			}

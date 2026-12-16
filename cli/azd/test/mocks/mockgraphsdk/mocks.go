@@ -227,9 +227,7 @@ func RegisterRoleDefinitionListMock(
 		}
 
 		response := armauthorization.RoleDefinitionsClientListResponse{
-			RoleDefinitionListResult: armauthorization.RoleDefinitionListResult{
-				Value: roleDefinitions,
-			},
+			Value: roleDefinitions,
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, statusCode, response)
@@ -242,11 +240,9 @@ func RegisterRoleAssignmentPutMock(mockContext *mocks.MockContext, statusCode in
 			strings.Contains(request.URL.Path, "/providers/Microsoft.Authorization/roleAssignments/")
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		response := armauthorization.RoleAssignmentsClientCreateResponse{
-			RoleAssignment: armauthorization.RoleAssignment{
-				ID:   new("ASSIGNMENT_ID"),
-				Name: new("ROLE_NAME"),
-				Type: new("ASSIGNMENT_TYPE"),
-			},
+			ID:   new("ASSIGNMENT_ID"),
+			Name: new("ROLE_NAME"),
+			Type: new("ASSIGNMENT_TYPE"),
 		}
 
 		if statusCode == http.StatusCreated {

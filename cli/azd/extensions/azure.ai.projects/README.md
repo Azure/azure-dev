@@ -9,11 +9,12 @@ Requires azd 1.37.0 or later. Deployment preview uses the stable v1 API.
 ## Extension telemetry API
 
 Extension code can report best-effort usage events through the shared
-`pkg/foundry/telemetry` package:
+`cli/shared/foundry/telemetry` package and the azd transport adapter in
+`internal/telemetry`:
 
 ```go
-reporter := telemetry.NewReporter(azdClient.Telemetry(), nil)
-reporter.Report(ctx, telemetry.Event{
+reporter := extensionTelemetry.NewReporter(azdClient.Telemetry())
+reporter.Report(ctx, foundryTelemetry.Event{
   Name: "project.operation.completed",
   Attributes: map[string]string{
     "operation": "provision",
@@ -330,9 +331,9 @@ The generated account, project and model deployment resources use API `2025-06-0
 
 Accounts use `cog-<resourceToken>` without AKS hosting and `aks-cog-<resourceToken>` with AKS hosting. The selected account name is also its custom subdomain and is used in Project IDs, endpoints, registry connections, and private endpoints. Storage, managed identity, and registry names are derived from the shared resource token.
 
-Agents init/adoption checks inline and referenced project configuration. The Projects provider also requires this switch for `azd provision` and `azd provision --preview` when effective `agentHosting.enabled=true`. A disabled preview returns the `feature_not_enabled` compatibility error with the variable to set, before credential initialization or BYO AKS, role, or identity reads. Foundry provider initialization, infrastructure state and parameter queries, synthesis, lifecycle hooks, Bicep eject, and `azd down` do not check this switch.
+Agents init/adoption checks inline and referenced project configuration. The Projects provider also requires this switch for `azd provision` and `azd provision --preview` when effective AKS hosting is enabled through `agentHosting` or locally resolved `agentHostingConfigurations` on an active Foundry account in the compiled template. Within the provider entry points, a disabled preview returns the `feature_not_enabled` compatibility error with the variable to set, before provider credential initialization or BYO AKS, role, or identity reads. Foundry provider initialization, infrastructure state and parameter queries, synthesis, validation checks, lifecycle hooks, Bicep eject, and `azd down` do not check this switch.
 
-Provision and preview inspect the template's effective `agentHosting` value after parameter merging, including template defaults when no value is supplied. On-disk deployment parameters can override the hosting selections from `azure.yaml`, enable hosting without a YAML declaration, or disable hosting. Local binding lookups require a literal hosting object with a readable `enabled` flag and cluster resource ID; managed identity IDs are read only when needed for an automatic binding. Additional object properties are passed to ARM unchanged. YAML configuration retains its own field and resource-ID validation.
+Provision and preview inspect both the template's effective `agentHosting` value after parameter merging, including template defaults when no value is supplied, and the compiled Foundry account's `agentHostingConfigurations` resolved through locally supported template expressions. On-disk deployment parameters can override the hosting selections from `azure.yaml`, enable hosting without a YAML declaration, or disable hosting; custom templates that configure locally resolvable `agentHostingConfigurations` without declaring `agentHosting` still run the BYO AKS preview gate, preflight, and declared-binding pipeline (runtime references and unsupported ARM constructs remain outside local detection, and provider-managed root or recovered container registry routing rejects fallback-only BYO unless a new Foundry account sets `agentHosting.enabled=true`; custom child modules remain responsible for their own pull grants). When declared, `agentHosting` requires a literal hosting object with a readable `enabled` flag and cluster resource ID; managed identity IDs are read only when needed for an automatic binding. Additional object properties are passed to ARM unchanged. YAML configuration retains its own field and resource-ID validation.
 
 Set `agentHosting.clusterResourceId` on the `azure.ai.project` service to use an existing AKS cluster when creating a **new** Foundry account and project:
 
@@ -348,7 +349,9 @@ services:
 
 `agentHosting` does not require a `network` block or additional subnets. Omit `network` for public networking, or supply it to use the standard account network injection and private-endpoint resources. Both ordinary Foundry and existing AKS hosting reject automatic ACR creation with private account networking. Use prebuilt images, code/ZIP deployments, or select an external registry for source builds. Selecting an external registry does not change or verify its network connectivity.
 
-Use an existing AKS cluster configured for Foundry agent hosting. Before deployment, the provider reads the cluster and its AgentPool children to check the Foundry hosting prerequisites. When effective hosting is enabled, it always reads and validates the selected cluster's actual kubelet principal object ID, regardless of `includeAcr` or an explicit kubelet binding. It resolves the built-in federation role when that deployment binding is needed. These checks do not create or reconfigure AKS, inspect Kubernetes node Ready conditions, or test runtime connectivity.
+Use an existing AKS cluster configured for Foundry agent hosting. When the provider can resolve the effective Foundry account, its hosting configuration, and the selected AKS cluster's resource ID, it reads the cluster and its AgentPool children to check the Foundry hosting prerequisites. It verifies the actual kubelet principal object ID even when `includeAcr` is false or the user supplied a kubelet binding. The provider resolves the built-in federation role when that deployment binding is needed. These checks do not create or reconfigure AKS, inspect Kubernetes node Ready conditions, or test runtime connectivity.
+
+Checks that depend on unresolved template values are recorded as `SKIPPED`. Provision and preview can continue if no required binding depends on those values and the other mandatory checks pass. To run the cluster checks, make the effective Foundry account, its hosting configuration, and the selected cluster's complete AKS resource ID resolvable before deployment. A successful ARM what-if does not mean the skipped checks passed.
 
 The default resource graph creates:
 
@@ -414,7 +417,7 @@ BYO AKS uses the standard Foundry resource-group creation/update behavior. The d
 
 The provider fills `federatedIdentityRoleDefinitionId`, the selected identities' required `hostingPrincipalId` / `workloadPrincipalId` bindings, and `byoAksExistingRoleAssignmentKeys` only when the template declares the parameter and the user has not provided it. The same rule applies to `kubeletObjectId` when `includeAcr=true`. Explicit parameter values and envelopes take precedence, with parameter names matched ignoring case. With BYO AKS and `includeAcr=true`, an explicit `kubeletObjectId` must be supplied once in a value envelope containing a literal principal object ID GUID matching the actual kubelet identity read from the effective AKS cluster. Invalid inputs or mismatches fail before registry access preparation; matching values are forwarded unchanged. When `includeAcr=false`, this additional binding validation does not apply. Other explicit bindings retain their existing forwarding behavior. User parameters absent from the template are also forwarded so ARM reports the error. Location, resource-name salt and resource-group parameters follow the normal on-disk parameter precedence and ARM validation.
 
-Provision and preview run read-only preflight for every BYO AKS plan, including plans that supply only AKS and create all supporting resources. Checks cover resource existence and identity metadata, subscription owning tenants, supplied-identity grants, AKS hosting prerequisites, and the selected existing Agent subnet. Ordinary Foundry projects without `agentHosting` do not enter this pipeline.
+Provision and preview run read-only preflight for every detected BYO AKS plan, including plans that supply only AKS and create all supporting resources. Checks cover resource existence and identity metadata, subscription owning tenants, supplied-identity grants, AKS hosting prerequisites, and the selected existing Agent subnet. Ordinary Foundry projects without effective AKS hosting do not enter this pipeline.
 
 | Checks | Required evidence |
 |---|---|

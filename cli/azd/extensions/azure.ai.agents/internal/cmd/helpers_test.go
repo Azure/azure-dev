@@ -575,6 +575,7 @@ func newHelpersTestAzdClient(
 
 	grpcServer := grpc.NewServer()
 	azdext.RegisterProjectServiceServer(grpcServer, projectServer)
+	registerInitBetaProject(grpcServer, projectServer)
 	azdext.RegisterPromptServiceServer(grpcServer, promptServer)
 	if len(environmentServers) > 0 {
 		azdext.RegisterEnvironmentServiceServer(grpcServer, environmentServers[0])
@@ -726,18 +727,14 @@ func TestResolveServiceRunContext_RejectsInvalidTargetConfig(t *testing.T) {
 
 func TestResolveServiceRunContext_SupportedDefinitions(t *testing.T) {
 	hostedProps, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "hosted-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "hosted-agent",
 	}, nil)
 	require.NoError(t, err)
 	hostedProps.Fields["startupCommand"] = structpb.NewStringValue("python custom.py")
 	promptProps, err := projectpkg.PromptAgentDefinitionToServiceProperties(agent_yaml.PromptAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindPrompt,
-			Name: "prompt-agent",
-		},
+		Kind:  agent_yaml.AgentKindPrompt,
+		Name:  "prompt-agent",
 		Model: "gpt-4.1-mini",
 	})
 	require.NoError(t, err)
@@ -819,10 +816,8 @@ func TestResolveAgentServiceFromProject_UsesVerifiedInlineNameForBrownfieldProje
 
 	projectEndpoint := "https://account.services.ai.azure.com/api/projects/existing"
 	agentProps, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "inline-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "inline-agent",
 		Protocols: []agent_yaml.ProtocolVersionRecord{{
 			Protocol: "invocations",
 			Version:  "2.0.0",
@@ -975,10 +970,8 @@ func TestBrownfieldInlineAgentReferenceExpandsReferencedEndpoint(t *testing.T) {
 	}
 	agentProps, err := projectpkg.AgentDefinitionToServiceProperties(
 		agent_yaml.ContainerAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{
-				Kind: agent_yaml.AgentKindHosted,
-				Name: "inline-agent",
-			},
+			Kind: agent_yaml.AgentKindHosted,
+			Name: "inline-agent",
 		},
 		nil,
 	)
@@ -1012,10 +1005,8 @@ func TestResolveAgentServiceFromProject_GreenfieldRequiresDeploy(t *testing.T) {
 	t.Parallel()
 
 	agentProps, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "inline-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "inline-agent",
 	}, nil)
 	require.NoError(t, err)
 	projectProps, err := projectpkg.MarshalStruct(&projectpkg.ServiceTargetAgentConfig{})
@@ -1073,10 +1064,8 @@ func TestResolveAgentServiceFromProject_EnvironmentNameWins(t *testing.T) {
 	const projectEndpoint = "https://account.services.ai.azure.com/api/projects/existing"
 
 	agentProps, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "inline-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "inline-agent",
 	}, nil)
 	require.NoError(t, err)
 	projectProps, err := projectpkg.MarshalStruct(&projectpkg.ServiceTargetAgentConfig{
@@ -1101,17 +1090,15 @@ func TestResolveAgentServiceFromProject_EnvironmentNameWins(t *testing.T) {
 		},
 	}}
 	envServer := &helpersFailingEnvironmentServer{
-		testEnvironmentServiceServer: testEnvironmentServiceServer{
-			current: &azdext.Environment{Name: "test"},
-			values: map[string]map[string]string{"test": {
-				"AGENT_SERVICE_KEY_NAME":                       "deployed-agent",
-				"AGENT_SERVICE_KEY_VERSION":                    "2.0.0",
-				"AGENT_SERVICE_KEY_ENDPOINT":                   "https://example.test/agents/deployed-agent/versions/2.0.0",
-				"AGENT_SERVICE_KEY_PROJECT_ENDPOINT":           projectEndpoint,
-				"AGENT_SERVICE_KEY_PROTOCOL_ENDPOINTS_VERSION": "1",
-				"AGENT_SERVICE_KEY_RESPONSES_ENDPOINT":         "https://example.test/responses",
-			}},
-		},
+		current: &azdext.Environment{Name: "test"},
+		values: map[string]map[string]string{"test": {
+			"AGENT_SERVICE_KEY_NAME":                       "deployed-agent",
+			"AGENT_SERVICE_KEY_VERSION":                    "2.0.0",
+			"AGENT_SERVICE_KEY_ENDPOINT":                   "https://example.test/agents/deployed-agent/versions/2.0.0",
+			"AGENT_SERVICE_KEY_PROJECT_ENDPOINT":           projectEndpoint,
+			"AGENT_SERVICE_KEY_PROTOCOL_ENDPOINTS_VERSION": "1",
+			"AGENT_SERVICE_KEY_RESPONSES_ENDPOINT":         "https://example.test/responses",
+		}},
 		getValueErr: errors.New("per-key environment lookup must not be used"),
 	}
 	azdClient := newHelpersTestAzdClient(
@@ -1153,10 +1140,8 @@ func TestResolveAgentServiceFromProject_EnvironmentNameWins(t *testing.T) {
 // absent. Falling back in that case could target a different existing agent.
 func TestResolveAgentServiceFromProject_EnvLookupFailureIsReturned(t *testing.T) {
 	agentProps, err := projectpkg.AgentDefinitionToServiceProperties(agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "inline-agent",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "inline-agent",
 	}, nil)
 	require.NoError(t, err)
 	projectProps, err := projectpkg.MarshalStruct(&projectpkg.ServiceTargetAgentConfig{
@@ -1199,9 +1184,7 @@ func TestResolveAgentServiceFromProject_EnvLookupFailureIsReturned(t *testing.T)
 			t.Parallel()
 
 			envServer := &helpersFailingEnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					current: &azdext.Environment{Name: "test"},
-				},
+				current:      &azdext.Environment{Name: "test"},
 				getValuesErr: tt.err,
 			}
 			azdClient := newHelpersTestAzdClient(

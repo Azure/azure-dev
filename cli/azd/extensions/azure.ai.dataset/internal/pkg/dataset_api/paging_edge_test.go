@@ -62,10 +62,10 @@ func TestFollowPagesDoesNotWriteIntoTheCallersSlice(t *testing.T) {
 	backing[0] = Dataset{Name: "first"}
 	first := &DatasetList{Value: backing}
 
-	var hits int32
+	var hits atomic.Int32
 	var base string
 	client, srv := pagingClient(t, func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		fmt.Fprint(w, `{"value":[{"name":"second"}]}`)
 	})
 	base = srv.URL

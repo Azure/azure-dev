@@ -50,7 +50,7 @@ func resolvedCustomSubdomainProject(t *testing.T) *resolvedProject {
 	require.NoError(t, err)
 	var requests []string
 	project, err = hydrateResolvedProject(t.Context(), project, endpointTestCredential{},
-		&arm.ClientOptions{ClientOptions: policy.ClientOptions{
+		&arm.ClientOptions{
 			Transport: endpointTestTransport(func(request *http.Request) (*http.Response, error) {
 				requests = append(requests, request.URL.Path)
 				body := `{"location":"eastus","properties":{"endpoints":{"AI Foundry API":` +
@@ -63,8 +63,7 @@ func resolvedCustomSubdomainProject(t *testing.T) *resolvedProject {
 					StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 					Body: io.NopCloser(strings.NewReader(body)), Request: request,
 				}, nil
-			}),
-		}})
+			})})
 	require.NoError(t, err)
 	require.Equal(t, []string{projectID, strings.TrimSuffix(projectID, "/projects/project")}, requests)
 	require.Equal(t, projectID, project.ResourceId)
@@ -84,7 +83,7 @@ func TestHydrateResolvedProjectClassifiesLookupFailures(t *testing.T) {
 	t.Run("arm response error becomes service error", func(t *testing.T) {
 		project := *baseProject
 		_, err := hydrateResolvedProject(t.Context(), &project, endpointTestCredential{},
-			&arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			&arm.ClientOptions{
 				Retry: policy.RetryOptions{MaxRetries: -1},
 				Transport: endpointTestTransport(func(request *http.Request) (*http.Response, error) {
 					return &http.Response{
@@ -93,8 +92,7 @@ func TestHydrateResolvedProjectClassifiesLookupFailures(t *testing.T) {
 							`{"error":{"code":"AuthorizationFailed","message":"access denied"}}`)),
 						Request: request,
 					}, nil
-				}),
-			}})
+				})})
 		require.Error(t, err)
 		serviceErr, ok := errors.AsType[*azdext.ServiceError](err)
 		require.True(t, ok)
@@ -106,7 +104,7 @@ func TestHydrateResolvedProjectClassifiesLookupFailures(t *testing.T) {
 	t.Run("malformed metadata becomes validation error", func(t *testing.T) {
 		project := *baseProject
 		_, err := hydrateResolvedProject(t.Context(), &project, endpointTestCredential{},
-			&arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			&arm.ClientOptions{
 				Transport: endpointTestTransport(func(request *http.Request) (*http.Response, error) {
 					body := `{"properties":{"endpoints":{"AI Foundry API":"https://example.com/api/projects/project"}}}`
 					if request.URL.Path != projectID {
@@ -116,8 +114,7 @@ func TestHydrateResolvedProjectClassifiesLookupFailures(t *testing.T) {
 						StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 						Body: io.NopCloser(strings.NewReader(body)), Request: request,
 					}, nil
-				}),
-			}})
+				})})
 		require.Error(t, err)
 		localErr, ok := errors.AsType[*azdext.LocalError](err)
 		require.True(t, ok)
@@ -268,7 +265,7 @@ func TestProjectDeploymentAddAfterCustomSubdomainAuthoring(t *testing.T) {
 				selected, err := projectFromResourceID(id)
 				require.NoError(t, err)
 				return hydrateResolvedProject(ctx, selected, endpointTestCredential{},
-					&arm.ClientOptions{ClientOptions: policy.ClientOptions{
+					&arm.ClientOptions{
 						Retry: policy.RetryOptions{MaxRetries: -1},
 						Transport: endpointTestTransport(func(request *http.Request) (*http.Response, error) {
 							reads = append(reads, request.URL.Path)
@@ -299,8 +296,7 @@ func TestProjectDeploymentAddAfterCustomSubdomainAuthoring(t *testing.T) {
 								StatusCode: statusCode, Header: http.Header{"Content-Type": {"application/json"}},
 								Body: io.NopCloser(strings.NewReader(body)), Request: request,
 							}, nil
-						}),
-					}})
+						})})
 			}
 			action := &ProjectDeploymentAddAction{
 				client: client,

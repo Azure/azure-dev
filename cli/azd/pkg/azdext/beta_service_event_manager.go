@@ -285,7 +285,7 @@ func (m *betaServiceEventManager) onInvokeServiceHandler(
 				Status:      status,
 				Message:     message,
 				Error:       extensionErr,
-				Messages:    messages,
+				Messages:    messages, //nolint:staticcheck // Preserve the retained beta wire field.
 			},
 		},
 	}, nil

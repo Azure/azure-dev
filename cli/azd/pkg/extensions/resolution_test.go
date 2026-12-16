@@ -65,11 +65,9 @@ func Test_CreateExtensionFilter_AzdCompatibilityUsesSelectedVersion(t *testing.T
 			manager.sources = []Source{&mockSource{name: "test", extensions: []*ExtensionMetadata{ext}}}
 
 			result, err := manager.ResolveExtensions(t.Context(), &InstallResolutionOptions{
-				FilterOptions: FilterOptions{
-					Version:    test.version,
-					Capability: ProvisioningProviderCapability,
-					Provider:   "microsoft.foundry",
-				},
+				Version:    test.version,
+				Capability: ProvisioningProviderCapability,
+				Provider:   "microsoft.foundry",
 			})
 			require.NoError(t, err)
 			require.Equal(t, test.shouldFind, len(result.Matches) == 1)
@@ -92,11 +90,9 @@ func Test_ResolveExtensions_MissingVersionReportsCompatibleAlternative(t *testin
 	manager.sources = []Source{source}
 
 	matches, err := manager.FindInstallableExtensions(t.Context(), &InstallResolutionOptions{
-		FilterOptions: FilterOptions{
-			Id:      extension.Id,
-			Version: "0.1.0",
-			Source:  source.name,
-		},
+		Id:      extension.Id,
+		Version: "0.1.0",
+		Source:  source.name,
 	})
 
 	require.Nil(t, matches)
@@ -194,11 +190,9 @@ func Test_ResolveExtensions_UnsatisfiedRangeConstraintDoesNotSuggestInstall(t *t
 	manager.sources = []Source{source}
 
 	matches, err := manager.FindInstallableExtensions(t.Context(), &InstallResolutionOptions{
-		FilterOptions: FilterOptions{
-			Id:      extension.Id,
-			Version: ">=5.0.0",
-			Source:  source.name,
-		},
+		Id:      extension.Id,
+		Version: ">=5.0.0",
+		Source:  source.name,
 	})
 
 	require.Nil(t, matches)
@@ -311,7 +305,7 @@ func Test_ResolveExtensions_ReportsAzdIncompatibility(t *testing.T) {
 
 	t.Run("extension id", func(t *testing.T) {
 		matches, err := manager.FindInstallableExtensions(t.Context(), &InstallResolutionOptions{
-			FilterOptions: FilterOptions{Id: extension.Id},
+			Id: extension.Id,
 		})
 
 		require.Nil(t, matches)
@@ -327,10 +321,8 @@ func Test_ResolveExtensions_ReportsAzdIncompatibility(t *testing.T) {
 
 	t.Run("provider", func(t *testing.T) {
 		matches, err := manager.FindInstallableExtensions(t.Context(), &InstallResolutionOptions{
-			FilterOptions: FilterOptions{
-				Capability: ProvisioningProviderCapability,
-				Provider:   "microsoft.foundry",
-			},
+			Capability: ProvisioningProviderCapability,
+			Provider:   "microsoft.foundry",
 		})
 
 		require.Nil(t, matches)
@@ -430,7 +422,7 @@ func TestClassifyInstallResolution_SelectedCandidate(t *testing.T) {
 
 	result := ClassifyInstallResolution(
 		[]*ExtensionMetadata{extension},
-		&InstallResolutionOptions{FilterOptions: FilterOptions{Id: extension.Id}},
+		&InstallResolutionOptions{Id: extension.Id},
 		semver.MustParse("1.0.0"),
 	)
 
@@ -478,10 +470,9 @@ func TestClassifyInstallResolution_ProviderUsesSelectedRelease(t *testing.T) {
 	t.Run("keeps extensions whose selected version provides the provider", func(t *testing.T) {
 		result := ClassifyInstallResolution(
 			[]*ExtensionMetadata{current, superseded},
-			&InstallResolutionOptions{FilterOptions: FilterOptions{
+			&InstallResolutionOptions{
 				Capability: ProvisioningProviderCapability,
-				Provider:   "demo",
-			}},
+				Provider:   "demo"},
 			nil,
 		)
 
@@ -494,10 +485,9 @@ func TestClassifyInstallResolution_ProviderUsesSelectedRelease(t *testing.T) {
 	t.Run("ignores versions other than the selected one", func(t *testing.T) {
 		result := ClassifyInstallResolution(
 			[]*ExtensionMetadata{current},
-			&InstallResolutionOptions{FilterOptions: FilterOptions{
+			&InstallResolutionOptions{
 				Capability: ServiceTargetProviderCapability,
-				Provider:   "demo",
-			}},
+				Provider:   "demo"},
 			nil,
 		)
 
@@ -511,10 +501,9 @@ func TestClassifyInstallResolution_ProviderUsesSelectedRelease(t *testing.T) {
 				Id:       "provisioning.only",
 				Versions: []ExtensionVersion{provisioningDemo},
 			}},
-			&InstallResolutionOptions{FilterOptions: FilterOptions{
+			&InstallResolutionOptions{
 				Capability: ServiceTargetProviderCapability,
-				Provider:   "demo",
-			}},
+				Provider:   "demo"},
 			nil,
 		)
 
@@ -535,10 +524,9 @@ func TestClassifyInstallResolution_ProviderUsesSelectedRelease(t *testing.T) {
 					Providers: []Provider{{Type: ProvisioningProviderType, Name: "demo"}},
 				}},
 			}},
-			&InstallResolutionOptions{FilterOptions: FilterOptions{
+			&InstallResolutionOptions{
 				Capability: ServiceTargetProviderCapability,
-				Provider:   "demo",
-			}},
+				Provider:   "demo"},
 			nil,
 		)
 
@@ -561,10 +549,9 @@ func TestClassifyInstallResolution_ProviderUsesSelectedRelease(t *testing.T) {
 
 		result := ClassifyInstallResolution(
 			[]*ExtensionMetadata{extension},
-			&InstallResolutionOptions{FilterOptions: FilterOptions{
+			&InstallResolutionOptions{
 				Capability: ProvisioningProviderCapability,
-				Provider:   "demo",
-			}},
+				Provider:   "demo"},
 			semver.MustParse("1.0.0"),
 		)
 

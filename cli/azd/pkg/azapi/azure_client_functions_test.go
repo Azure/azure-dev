@@ -29,25 +29,23 @@ func Test_GetFunctionAppProperties(t *testing.T) {
 			ran = true
 
 			response := armappservice.WebAppsClientGetResponse{
-				Site: armappservice.Site{
-					Location: new("eastus2"),
-					Kind:     new("functionapp,linux,container"),
-					Name:     new("FUNC_APP_NAME"),
-					Properties: &armappservice.SiteProperties{
-						DefaultHostName: new("FUNC_APP_NAME.azurewebsites.net"),
-						//nolint:lll
-						ServerFarmID: new(
-							"/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP_ID/providers/Microsoft.Web/serverfarms/FUNC_APP_PLAN",
-						),
-						HostNameSSLStates: []*armappservice.HostNameSSLState{
-							{
-								HostType: to.Ptr(armappservice.HostTypeRepository),
-								Name:     new("FUNC_APP_NAME.scm.azurewebsites.net"),
-							},
+				Location: new("eastus2"),
+				Kind:     new("functionapp,linux,container"),
+				Name:     new("FUNC_APP_NAME"),
+				Properties: &armappservice.SiteProperties{
+					DefaultHostName: new("FUNC_APP_NAME.azurewebsites.net"),
+					//nolint:lll
+					ServerFarmID: new(
+						"/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP_ID/providers/Microsoft.Web/serverfarms/FUNC_APP_PLAN",
+					),
+					HostNameSSLStates: []*armappservice.HostNameSSLState{
+						{
+							HostType: to.Ptr(armappservice.HostTypeRepository),
+							Name:     new("FUNC_APP_NAME.scm.azurewebsites.net"),
 						},
-						SiteConfig: &armappservice.SiteConfig{
-							LinuxFxVersion: new("DOCKER|registry.azurecr.io/function:latest"),
-						},
+					},
+					SiteConfig: &armappservice.SiteConfig{
+						LinuxFxVersion: new("DOCKER|registry.azurecr.io/function:latest"),
 					},
 				},
 			}
@@ -330,17 +328,15 @@ func registerPollingMocks(mockContext *mocks.MockContext, ran *bool) {
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		*ran = true
 		completeStatus := azsdk.DeployStatusResponse{
-			DeployStatus: azsdk.DeployStatus{
-				Id:         "ID",
-				Status:     http.StatusOK,
-				StatusText: "OK",
-				Message:    "Deployment Complete",
-				Progress:   nil,
-				Complete:   true,
-				Active:     true,
-				SiteName:   "FUNC_APP_NAME",
-				LogUrl:     "https://log.url",
-			},
+			Id:         "ID",
+			Status:     http.StatusOK,
+			StatusText: "OK",
+			Message:    "Deployment Complete",
+			Progress:   nil,
+			Complete:   true,
+			Active:     true,
+			SiteName:   "FUNC_APP_NAME",
+			LogUrl:     "https://log.url",
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, completeStatus)

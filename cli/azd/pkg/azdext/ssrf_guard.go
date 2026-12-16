@@ -179,8 +179,7 @@ func (g *SSRFGuard) Check(rawURL string) error {
 	g.mu.RUnlock()
 
 	if err != nil && onBlocked != nil {
-		var ssrfErr *SSRFError
-		if errors.As(err, &ssrfErr) {
+		if ssrfErr, ok := errors.AsType[*SSRFError](err); ok {
 			onBlocked(ssrfErr.Reason, ssrfErr.Detail)
 		}
 	}

@@ -32,9 +32,8 @@ func testClient(t *testing.T, apiVersion string, handler http.HandlerFunc) (*res
 	t.Cleanup(server.Close)
 	client, err := restclient.NewClientWithKeyCredential(
 		server.URL, azcore.NewKeyCredential("test-key"), &restclient.ClientOptions{
-			APIVersion: apiVersion, ClientOptions: azcore.ClientOptions{
-				Transport: server.Client(), Retry: policy.RetryOptions{MaxRetries: -1},
-			},
+			APIVersion: apiVersion,
+			Transport:  server.Client(), Retry: policy.RetryOptions{MaxRetries: -1},
 		})
 	require.NoError(t, err)
 	return client, server
@@ -220,10 +219,8 @@ func TestWritePreservesRequestTimeout(t *testing.T) {
 	t.Cleanup(server.Close)
 	client, err := restclient.NewClientWithKeyCredential(
 		server.URL, azcore.NewKeyCredential("test-key"), &restclient.ClientOptions{
-			ClientOptions: azcore.ClientOptions{
-				Transport: server.Client(),
-				Retry:     policy.RetryOptions{MaxRetries: 3, TryTimeout: 100 * time.Millisecond},
-			},
+			Transport: server.Client(),
+			Retry:     policy.RetryOptions{MaxRetries: 3, TryTimeout: 100 * time.Millisecond},
 		})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -763,7 +760,7 @@ func TestBearerAuthAndConstructorValidation(t *testing.T) {
 	defer server.Close()
 	credential := &testCredential{}
 	client, err := restclient.NewClient(server.URL, credential, &restclient.ClientOptions{
-		ClientOptions: azcore.ClientOptions{Transport: server.Client()},
+		Transport: server.Client(),
 	})
 	require.NoError(t, err)
 	_, err = client.GetDefaults(t.Context())
@@ -828,9 +825,9 @@ func TestWriteSubmissionIsNotRetried(t *testing.T) {
 	client, err := restclient.NewClientWithKeyCredential(
 		server.URL, azcore.NewKeyCredential("key"), &restclient.ClientOptions{
 			APIVersion: restclient.APIVersionPreview,
-			ClientOptions: azcore.ClientOptions{Transport: server.Client(), Retry: policy.RetryOptions{
+			Transport:  server.Client(), Retry: policy.RetryOptions{
 				MaxRetries: 1, RetryDelay: time.Millisecond, MaxRetryDelay: time.Millisecond,
-			}},
+			},
 		})
 	require.NoError(t, err)
 	_, err = client.AnalyzeBinaryInline(t.Context(), "a", streamingBody("input"), "")

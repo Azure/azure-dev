@@ -10,8 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"azureaiagent/internal/telemetry"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 )
 
 // Step is a fixed identifier, never a question, answer, path, or resource name.
@@ -107,7 +108,7 @@ func (t *Tracker) Report(ctx context.Context) {
 		return
 	}
 	defer client.Close()
-	t.Flush(ctx, foundryTelemetry.NewReporter(client.Telemetry(), nil))
+	t.Flush(ctx, telemetry.NewReporter(client.Telemetry()))
 }
 
 // Report flushes the invocation's timings after existing successful post-run

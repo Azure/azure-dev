@@ -347,14 +347,14 @@ func TestPromptInitMode_NoPromptNonEmptyDirUsesCurrentDirectory(t *testing.T) {
 	require.Equal(t, initModeFromCode, mode)
 }
 
-func TestPromptInitMode_NoPromptEmptyDirUsesTemplate(t *testing.T) {
+func TestPromptInitMode_NoPromptEmptyDirUsesCode(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 
 	mode, err := promptInitMode(t.Context(), nil, true)
 
 	require.NoError(t, err)
-	require.Equal(t, initModeTemplate, mode)
+	require.Equal(t, initModeFromCode, mode)
 }
 
 func TestPromptInitMode_ShowsVoiceChoiceWhenEnabled(t *testing.T) {

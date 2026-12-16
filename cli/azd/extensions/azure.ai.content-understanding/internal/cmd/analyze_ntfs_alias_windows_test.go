@@ -10,15 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"testing"
-	"unsafe"
+
+	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-var getShortPathNameW = syscall.NewLazyDLL("kernel32.dll").NewProc("GetShortPathNameW")
 
 func TestAnalyzeRejectsNTFSParentAliases(t *testing.T) {
 	for _, kind := range []string{"result-output", "report-result", "report-output"} {
@@ -31,7 +29,7 @@ func TestAnalyzeRejectsNTFSParentAliases(t *testing.T) {
 				longParent, err := filepath.Abs(longParent)
 				require.NoError(t, err)
 
-				shortParent, err := getWindowsShortPath(longParent)
+				shortParent, err := testutil.ShortPath(longParent)
 				require.NoError(t, err, "query the directory alias using GetShortPathNameW")
 				if filepath.Clean(shortParent) == filepath.Clean(longParent) ||
 					filepath.Base(shortParent) == filepath.Base(longParent) {
@@ -120,24 +118,4 @@ func TestAnalyzeRejectsNTFSParentAliases(t *testing.T) {
 			})
 		}
 	}
-}
-
-func getWindowsShortPath(path string) (string, error) {
-	input, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return "", err
-	}
-	buffer := make([]uint16, 32768)
-	length, _, callErr := getShortPathNameW.Call(
-		uintptr(unsafe.Pointer(input)),      // #nosec G103 -- Required by GetShortPathNameW.
-		uintptr(unsafe.Pointer(&buffer[0])), // #nosec G103 -- Required by GetShortPathNameW.
-		uintptr(len(buffer)),
-	)
-	if length == 0 {
-		return "", callErr
-	}
-	if length >= uintptr(len(buffer)) {
-		return "", fmt.Errorf("GetShortPathNameW returned a path exceeding the buffer")
-	}
-	return syscall.UTF16ToString(buffer[:length]), nil
 }

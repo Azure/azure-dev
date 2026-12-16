@@ -19,18 +19,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/sys/windows"
 )
 
-func ntfsShortPath(t *testing.T, path string) string {
+func requireNTFSShortPath(t *testing.T, path string) string {
 	t.Helper()
-	long, err := windows.UTF16PtrFromString(path)
+	short, err := testutil.ShortPath(path)
 	require.NoError(t, err)
-	const size uint32 = windows.MAX_LONG_PATH
-	buffer := make([]uint16, size)
-	n, err := windows.GetShortPathName(long, &buffer[0], size)
-	require.NoError(t, err)
-	short := windows.UTF16ToString(buffer[:n])
 	if filepath.Base(short) == filepath.Base(path) {
 		t.Skipf("the volume does not provide an 8.3 name for %q", path)
 	}
@@ -50,7 +44,7 @@ func TestURLAllocationRejectsNTFSShortNameOfReservedDirectory(t *testing.T) {
 	_, err = index.claim(t.Context(), first, "file:"+pathKey(reserved), fixedURLEntry(first, "", reserved), false)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(reserved, 0o700))
-	alias := ntfsShortPath(t, reserved)
+	alias := requireNTFSShortPath(t, reserved)
 	t.Logf("reserved %s; selected through %s", reserved, alias)
 	require.False(t, pathComponentsOverlap(reserved, alias, true, true, localio.DirectoryNameSemantics),
 		"the selected spelling must be a real non-lexical alias")
@@ -179,7 +173,7 @@ func TestURLReuseRejectsNTFSShortNameOfIndexedResult(t *testing.T) {
 	// the same bytes via a direct NTFS creation before looking up its alias.
 	require.NoError(t, os.Remove(stored))
 	require.NoError(t, os.WriteFile(stored, before, 0o600))
-	short := ntfsShortPath(t, stored)
+	short := requireNTFSShortPath(t, stored)
 
 	calls.Store(0)
 	plan, err = PlanResults(t.Context(), inputs, ResultOptions{
@@ -207,7 +201,7 @@ func TestURLResultDirectoryThroughNTFSShortNameMissesIndex(t *testing.T) {
 	require.NoError(t, err)
 	resultDir := filepath.Join(workDir, "SavedResultsDirectory")
 	require.NoError(t, os.Mkdir(resultDir, 0o700))
-	short := ntfsShortPath(t, resultDir)
+	short := requireNTFSShortPath(t, resultDir)
 	stored := filepath.Join(resultDir, "example_com_invoice.pdf.result.json")
 	var calls atomic.Int32
 	run := func(dir, existing string) error {
@@ -247,7 +241,7 @@ func TestChooseURLEntryRejectsNTFSShortNameOfHardLink(t *testing.T) {
 	// index the hard link added afterward.
 	original := filepath.Join(dir, "original-result.json")
 	require.NoError(t, os.WriteFile(original, []byte("saved"), 0o600))
-	originalShort := ntfsShortPath(t, original)
+	originalShort := requireNTFSShortPath(t, original)
 	stored := filepath.Join(dir, "stored-result.json")
 	require.NoError(t, os.Link(original, stored))
 	const id = "test entry"

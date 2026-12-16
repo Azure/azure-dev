@@ -459,6 +459,18 @@ func chooseURLEntryWithStat(
 			return first, blockedURLResultDirectory(path)
 		}
 	}
+	return firstAvailableURLEntry(ctx, directory, source, func(candidate urlEntry) (bool, error) {
+		// Only a confirmed occupant advances the serial; an inspection failure stops.
+		return used(candidate.Path, true)
+	})
+}
+
+func firstAvailableURLEntry(
+	ctx context.Context,
+	directory string,
+	source urlSource,
+	occupied func(urlEntry) (bool, error),
+) (urlEntry, error) {
 	stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
 	for serial := 0; ; serial++ {
 		if err := ctx.Err(); err != nil {
@@ -468,14 +480,13 @@ func chooseURLEntryWithStat(
 		if serial > 0 {
 			name = stem + "_" + strconv.Itoa(serial) + filepath.Ext(source.basename)
 		}
-		path := filepath.Join(directory, name) + resultJSONSuffix
-		// Only a confirmed occupant advances the serial; an inspection failure stops.
-		exists, err := used(path, true)
+		candidate := urlEntry{Path: filepath.Join(directory, name) + resultJSONSuffix, Name: name}
+		isOccupied, err := occupied(candidate)
 		if err != nil {
-			return urlEntry{Path: path, Name: name}, err
+			return candidate, err
 		}
-		if !exists {
-			return urlEntry{Path: path, Name: name}, nil
+		if !isOccupied {
+			return candidate, nil
 		}
 	}
 }
@@ -660,40 +671,27 @@ func (i urlIndex) claim(
 				reservation.entry = first // The planned serial-0 destination, as in planning.
 				return err
 			}
-			stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
-			for serial := 0; ; serial++ {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				name := source.basename
-				if serial > 0 {
-					name = stem + "_" + strconv.Itoa(serial) + filepath.Ext(source.basename)
-				}
-				candidate := urlEntry{
-					Path: filepath.Join(dir, name) + resultJSONSuffix,
-					Name: name,
-				}
+			candidate, err := firstAvailableURLEntry(ctx, dir, source, func(candidate urlEntry) (bool, error) {
 				conflict, err := urlReservationConflictsWithStat(ctx, state.Entries, id, candidate.Path, stat)
 				if err != nil {
-					reservation.entry = candidate
-					return err
+					return false, err
 				}
 				if conflict {
-					continue
+					return true, nil
 				}
 				exists, err := localio.Check(candidate.Path)
 				if err != nil {
-					reservation.entry = candidate
-					return &destinationCheckError{
+					return false, &destinationCheckError{
 						path: candidate.Path, stage: "save-result-json", err: err,
 					}
 				}
-				if exists {
-					continue
-				}
-				desired = candidate
-				break
+				return exists, nil
+			})
+			if err != nil {
+				reservation.entry = candidate
+				return err
 			}
+			desired = candidate
 		}
 		if !found {
 			if !serialNames {

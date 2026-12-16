@@ -126,6 +126,7 @@ func (c *ResourceCompatibilityChecker) Validate(
 			armParams,
 			envLocation,
 			rawSnapshot,
+			subscriptionID,
 		)
 		targets = mergeFallbackTargets(targets, fallback, subscriptionID)
 	}

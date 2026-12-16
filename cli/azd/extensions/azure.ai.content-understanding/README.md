@@ -195,21 +195,17 @@ Pretty is enabled by default, including when redirected. Use `--pretty=false`
 to obtain original content through stdout. Terminal previews format Markdown and simple HTML tables as
 tables or labeled cards. Colors distinguish headings and tables when enabled.
 Analysis previews apply to one input and also support JSON, usage, and dry-run.
-Saving results automatically disables implicit pretty, including local batches
-that save beside their inputs. Saved results retain original Markdown/HTML tables
-or the complete JSON response. Explicitly supplying `--pretty` when saving results
-is rejected, even as false. See
+The automatic JSON save does not affect a single result's terminal preview.
+Omit `--pretty` with `--output-file`, `--output-dir`, or when running a batch:
+these outputs retain the original Markdown and HTML tables or the complete JSON
+response. An explicit `--pretty` is rejected in those cases, even as false. See
 [pretty-print behavior and limitations](docs/usage.md#pretty-print-results-in-the-terminal).
 
-For the complete JSON response, including service warnings and usage when
-present, use `--output json`. Display it in the console or save it to a file:
+To display the saved JSON response, including service warnings and usage when
+present, use `--output json`:
 
 ```bash
-# Display the saved service response as JSON.
 azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output json
-# Copy the saved sidecar to a new JSON output file.
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --result-json-file invoice.pdf.result.json \
-  --output json --output-file invoice.result.json
 ```
 
 `-u` requires a matching saved result and never starts analysis on a miss.

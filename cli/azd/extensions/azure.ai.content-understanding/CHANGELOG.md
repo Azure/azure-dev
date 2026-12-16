@@ -4,25 +4,22 @@
 
 ### Features Added
 
-- Save complete `azd ai cu analyze` responses by default. Use `--reuse` (`-u`)
-  to render a saved result without another analysis, `--force` (`-f`) to
-  analyze again, or `--no-result-json` to opt out of saving.
-  [[#11169]](https://github.com/Azure/azure-dev/pull/11169)
-- An existing result JSON alone is skipped with a warning under the default
-  policy; local `--on-existing skip` can render missing output from a valid
-  saved result without another analysis. Batch runs write a report by default.
-  URL results can be reused only with an explicit command-line reuse option and
-  a matching local index; pending recovery requires the saved bytes to match
-  the recorded digest. The index does not store raw URLs, but URL reuse does
-  not check source freshness and the local filesystem may reveal host/path
-  metadata. Local result reuse is separate from service-side caching;
-  `--force` may incur charges and does not control that cache.
+- Save complete `azd ai cu analyze` responses by default, beside local inputs
+  or under `./cu-results/` for URLs. Use `--reuse` (`-u`) to render a saved
+  result without another analysis, `--force` (`-f`) to analyze again (charges
+  may apply), or `--no-result-json` to opt out of automatic result saving.
+- Write a per-input JSON report by default for batch analysis. Use
+  `--report-file` to choose a report path or request a report for a single input.
 
 ### Breaking Changes
 
-- Batch analysis reports now use `cu-cli/analyze-report/v2` and replace the
-  `succeeded` status and count with `analyzed` and `reused`.
-  [[#11169]](https://github.com/Azure/azure-dev/pull/11169)
+- An existing saved result now skips the input by default, including when it
+  doubles as the requested JSON output. An existing separate output still
+  fails the input. Check per-input outcomes if your script relied on an error
+  for existing JSON output.
+- Analysis reports now use `cu-cli/analyze-report/v2`. Update scripts to accept
+  `analyzed` and `reused` in place of `succeeded`, and use
+  `counts.analyzed + counts.reused` for the total success count.
 
 ## 0.1.2-preview (2026-11-12)
 

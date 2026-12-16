@@ -201,13 +201,12 @@ azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty=false > invoice.raw
 ```
 
 Alternatively, use `--output-file` to save original results directly.
-When saving results, including local batches without an output directory, pretty
-is automatically disabled when omitted, and the terminal prints the existing JSON
-execution summary. Saved results retain original Markdown and HTML tables, or the
-complete response for `--output json`; pretty affects only terminal presentation.
-Do not explicitly specify `--pretty` in result-file mode, even as `--pretty=false`:
-both true and false are rejected. `--report-file` remains compatible with terminal
-previews.
+Omit `--pretty` with `--output-file`, `--output-dir`, or when running a batch,
+even if the batch writes beside its inputs. These modes write original Markdown
+and HTML tables or complete JSON, and print an execution summary. Both
+`--pretty` and `--pretty=false` are rejected in these modes. A single terminal
+result can still use pretty presentation when the CLI saves its JSON automatically
+or writes a `--report-file`.
 
 Keep these limitations in mind:
 
@@ -274,6 +273,8 @@ Local batches without an output directory continue to save original results besi
 their inputs, with pretty automatically disabled. Omit the pretty flag when saving
 batch results, whether beside the inputs or under `--output-dir`.
 
+### Analyze URLs and batches
+
 For a URL not yet analyzed in this working directory, submit an HTTPS or
 Azure Blob SAS URL without downloading it first:
 
@@ -306,9 +307,17 @@ azd ai cu analyze \
 | `--pattern "*.pdf"` | Match source-relative paths using this pattern. Quoting keeps the shell from expanding it. |
 | `--recursive` | Include nested directories, excluding hidden directories. |
 | `--output-dir ./results` | Save results here, preserving source-relative paths. The default suffix is `.result.md`; use `--output json` for `.result.json`. |
+| `--result-json-dir ./results` | Save complete JSON responses under the same directory, preserving source-relative paths. |
 | `--report-file ./report.json` | Write a new JSON report of per-input outcomes, separate from extracted results. |
 | `--analyzer prebuilt-layout` | Explicitly select the analyzer instead of a configured default. |
+| `--on-existing error` | Select the built-in existing-result policy instead of a configured default. |
 | `--yes` | Confirm the cost of batches larger than 50 inputs without prompting. |
+
+An invocation with multiple inputs that includes a URL requires `--output-dir`,
+even with `--result-json-dir` or `--no-result-json`. For directory input, keep
+custom-named reports and result files outside the source tree, or use `--pattern`
+to select only your documents. Discovery skips the default report and result
+filename patterns, but does not recognize arbitrary output filenames.
 
 Use `--dry-run` without `--yes` to inspect the execution plan before CU calls or
 writes. Analysis dry runs still require resolved endpoint and analyzer
@@ -331,6 +340,9 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
 
 - Batch concurrency defaults to 4; `--concurrency` accepts 1-32.
 - More than 50 selected inputs require confirmation or explicit `--yes`.
+
+### Save and reuse analysis results
+
 - Analysis saves the complete service response as `<input>.result.json` by
   default, even when Markdown is printed. For URLs the default directory is
   `./cu-results/`. Use `--result-json-file` for an exact single-input path,
@@ -339,20 +351,20 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   unless you set a separate result destination. For a local file discovered
   under `--source`, `--result-json-dir` preserves its path relative to the
   source directory; a directly specified file uses only its filename.
-  To render Markdown from JSON previously written with `--output-dir`, use
-  `-u` and pass the old output directory as `--result-json-dir`.
+  To render Markdown from a compatible local result previously written with
+  `--output-dir`, use `-u` and pass the old output directory as `--result-json-dir`.
+  Previously saved URL results without an index entry aren't eligible for reuse.
 - `--no-result-json` also bypasses saved-result lookup and the URL index.
   It cannot be combined with `reuse`, `--result-json-file`, or
   `--result-json-dir`. For URL inputs, a generated filename under
   `--output-dir` must fit in 240 UTF-8 bytes; use `--output-file` for one input
   if it does not. A requested `--output json --output-file` is still written.
-- With the default policy, an existing result JSON alone skips the input with
-  a warning; a conflicting requested output fails it. With
+- With the default policy, an existing saved result skips the input with a
+  notice, including when that file doubles as the requested JSON output.
+  An existing **separate** requested output fails the input. With
   `--on-existing skip`, an existing output skips the input. If only a local
   result JSON exists, `skip` validates it and renders the missing output without
-  another analysis. It does not read saved URL results. If a separate URL
-  output already exists, the skip notice names that file and the planned
-  result JSON path without implying that the result exists or suggesting reuse.
+  another analysis. It does not read saved URL results.
 - Use `-u` / `--reuse` or `--on-existing reuse` to render from a matching saved result.
   The saved result must contain an `analyzerId` that matches the selected analyzer.
   A miss, outdated local result, invalid JSON, or missing or mismatched analyzer ID
@@ -361,87 +373,80 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   after success. This may incur charges; it does not control service-side
   caching. Use only one policy selector.
 
+```bash
+# Save Markdown and complete JSON beside two inputs without saved results.
+azd ai cu analyze first.pdf second.pdf -a prebuilt-layout --on-existing error
+
+# Render Markdown from the saved JSON into a new directory.
+azd ai cu analyze first.pdf second.pdf -a prebuilt-layout -u --output-dir ./rendered
+```
+
+### Reuse URL results
+
 For URL inputs, reuse must be selected on the command line. The CLI keeps a
 local index under `./cu-results/`; rerun from the same working directory and
-select the same result destination. Standard Azure Blob URLs mirror the
-account, container, and blob path without SAS parameters, and distinguish
+select the same result destination. For example, after running the Azure Blob
+example above, pass the same URL with `-u` to render the saved result:
+
+```bash
+azd ai cu analyze \
+  --url "https://<storage-account>.blob.core.windows.net/<container>/<blob>?<sas-token>" \
+  --analyzer prebuilt-layout -u
+```
+
+Standard Azure Blob result paths mirror the account, container, and blob path
+without SAS parameters, and distinguish
 `versionid` and `snapshot`. Other URLs use host/path filenames with numeric
 suffixes when names collide. Their query strings affect the keyed fingerprint,
 not the filename. For derived paths, a separate `--output-dir` uses the same
 relative Blob path or allocated basename as the saved JSON. Exact
 `--result-json-file` and `--output-file` paths are never renumbered; with an
 exact result file, generated output uses the sanitized URL basename.
-The index never stores the full URL. This does not hide
-host/path information or change shell history or the raw service response.
-Reuse does not check URL freshness. If saving the JSON succeeded but the final
-index update failed, `-u` can recover only when the file matches the expected
-digest recorded before publication. A reservation without an expected digest
-cannot be recovered.
-When a selected destination uses a different spelling from its indexed path,
-the CLI accepts it only when the filesystem confirms both names identify the
-same existing directory entry. Reuse matches the indexed path by spelling,
-ignoring case only on Windows. Another alias of the same entry, such as a
-Windows 8.3 short name or a case variant on macOS, is not matched for reuse
-and never overwrites the indexed result. An occupied exact result file or
-deterministic Azure Blob result path is rejected; `--force` cannot replace
-it through that alias. For generic URLs, an aliased result directory is
-treated as a different index scope: `-u` reports no indexed result, and
-`--force` can allocate a new numbered result. Use the original spelling to reuse.
-A different hard link to the same file, or a distinct file on case-sensitive
-storage, is never associated with the indexed result. Because
-writes replace directory entries, separate hard links are also independent
-destinations. An accepted spelling used with `--output json
---output-file` remains one shared destination: reuse leaves it untouched and
-`--force` writes it once. A result directory at or beneath another URL's
-reserved result path, including through an alias of an existing directory such
-as an 8.3 short name, is rejected before allocation.
-Keep the index at `./cu-results/.cu-url-index.json` in the working directory,
-and keep its key in azd's private local user-config directory, separate from
-`azd config` settings.
-If only one is missing, URL operations fail closed; if both are deleted, the
-URL-to-result mapping is lost and existing files are not adopted as indexed
-results. Before analysis, the CLI rejects a batch if multiple inputs resolve to
-the same keyed URL identity and result-destination scope. URL fragments do not
-distinguish identities; generic URL query strings do, while recognized Blob SAS
-authorization parameters do not. Blob `versionid` and `snapshot` remain
-identity selectors.
-URLs with embedded user information are rejected. After a successful analysis,
-`--force` replaces an unverifiable file at a reserved result path and warns on
-stderr. An existing, separate generated output is replaced only if the URL
-already has a completed index entry. The index does not track the origin or
-contents of that output; confirm `--output-dir` before reanalyzing. If the
-entry is new or pending, move the existing output or choose an exact
-`--output-file`.
+The index does not store full URLs, but filenames can reveal host and path
+information. Reuse doesn't check whether the URL's contents have changed.
+URL fragments and recognized Azure Blob SAS authorization parameters do not
+make distinct inputs. The CLI rejects duplicates in the same result destination.
+Generic URL queries and Blob `versionid` and `snapshot` can distinguish inputs.
+URLs with embedded user information are rejected.
 
-Batch reports use `cu-cli/analyze-report/v2`, with `analyzed`, `reused`,
-`skipped`, and `failed` statuses and counts; scripts must not expect the v1
-`succeeded` status or count. The default batch report goes in `--output-dir`,
-then `--result-json-dir`, then the working directory. `--report-file` overrides
-this location and enables reporting for a single input. Reports are never
-overwritten. If a report destination problem is detectable before analysis,
-the command fails without analyzing. Dry-run still prints the per-input
-preview before reporting the problem. A later report write failure returns
-nonzero without removing completed results or retrying any analysis.
-- Without an output directory, local batches write beside their inputs with
-  pretty automatically disabled. An invocation with multiple inputs that
-  includes a URL requires `--output-dir`; `--result-json-dir` and
-  `--no-result-json` do not change this requirement.
-- The report includes planned `result_json_path` and `output` values, or
-  `null` for a path that does not apply. If a result or output destination
-  cannot be checked or written, the report records the affected path, error,
-  and `save-result-json` or `write-output` stage. Such a check failure fails
-  only that input; it is not reported as a path conflict with other inputs or
-  the report, and independent inputs and the report continue. Path-allocation
-  conflicts do not have a stage. With `--usage`, unavailable usage is omitted; zero
-  counters are preserved when usage is available.
+- Use the original destination spelling. On Windows, case-only differences can
+  match if they resolve to the same entry. Windows 8.3 short names, macOS case
+  variants, and different hard links don't match for reuse. An occupied exact
+  or Azure Blob result path cannot be replaced through an 8.3 or macOS case
+  alias, even with `--force`. For generic URLs, a directory alias can instead
+  select a different scope and cause `--force` to allocate a new result.
+- Keep the index (`./cu-results/.cu-url-index.json`) in the working directory
+  and its key in azd's private user-config directory. If one is missing,
+  indexed URL operations are blocked. Removing both loses the mappings;
+  existing files aren't automatically indexed.
+  If saving succeeded but updating the index failed, retry with `-u`. Recovery
+  succeeds only if the CLI can verify that the saved file matches the index.
+- Before using `--force`, check your output paths. It can replace an
+  unverifiable file at a reserved result path after successful analysis, with a
+  warning. It can replace a separate generated output only if the URL already
+  has a completed index entry. Otherwise move the existing output or, for a
+  single input, choose an unused `--output-file`.
 
-```bash
-# For two inputs without saved results, save original results beside each input.
-azd ai cu analyze first.pdf second.pdf -a prebuilt-layout --on-existing error
+### Batch reports
 
-# Reuse the saved JSON to render Markdown in a new directory; omit the pretty flag.
-azd ai cu analyze first.pdf second.pdf -a prebuilt-layout -u --output-dir ./results
-```
+Batch runs write a `cu-analyze-report-<timestamp>.json` file by default.
+The CLI places it in `--output-dir` if set, otherwise in `--result-json-dir`
+if set, and otherwise in the working directory. Use `--report-file` to specify
+another path or to request a report for one input. Reports are never overwritten.
+
+Reports use `cu-cli/analyze-report/v2`. To migrate a script from v1, handle both
+`analyzed` and `reused` where it previously expected `succeeded`. For a total
+success count, use `counts.analyzed + counts.reused`. The `failed` and
+`skipped` statuses and counts remain. Each entry includes `result_json_path`
+and `output`, which can be `null` when the path does not apply.
+
+An input with an unusable result or output path can fail without blocking the
+other inputs. The report identifies the affected path and, for filesystem
+errors, the `save-result-json` or `write-output` stage. A batch with failed
+inputs returns a nonzero exit code even if the report is saved. If the report path
+itself is unusable, the CLI stops before analysis when it can detect the problem
+in advance. If the report write fails later, the command returns a nonzero exit
+code and keeps any results already written.
 
 ## Create a custom analyzer
 
@@ -656,10 +661,11 @@ explicit port `443`. Arbitrary hosts, IP addresses, and other ports are rejected
 before service authentication to prevent sending credentials to an untrusted server.
 This applies to endpoints supplied through flags, process variables, azd environments,
 user defaults, and Azure resource discovery.
-Explicitly empty command flags are rejected; empty process/environment values
-are treated as unset, except that an explicitly present empty `CU_API_KEY` is
-rejected. `config set` rejects empty values; use `config unset` to
-remove a user default.
+Explicitly empty command flags are rejected. Empty process or azd environment
+values are generally treated as unset, but an empty `CU_ON_EXISTS` is rejected
+if it is the selected policy setting. An explicitly empty process `CU_API_KEY`
+is also rejected. `config set` rejects empty values; use `config unset` to remove
+a user default.
 
 `config get` and `config list` show only stored CU user defaults, not merged
 effective settings. Unsupported setting names are rejected by the shortcut.

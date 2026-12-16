@@ -1685,6 +1685,9 @@ func ensureProject(
 	}
 	var projectResponse *azdext.GetProjectResponse
 	if config == nil {
+		if err := validateInitScaffoldTarget(targetDir); err != nil {
+			return nil, err
+		}
 		defer inittelemetry.Start(ctx, inittelemetry.ProjectScaffolding)()
 
 		fmt.Println("Let's get your project initialized.")

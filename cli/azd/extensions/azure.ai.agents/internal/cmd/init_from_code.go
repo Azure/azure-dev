@@ -234,6 +234,9 @@ func (a *InitFromCodeAction) ensureProject(ctx context.Context) (*azdext.Project
 		return nil, err
 	}
 	if config == nil {
+		if err := validateInitScaffoldTarget("."); err != nil {
+			return nil, err
+		}
 		defer inittelemetry.Start(ctx, inittelemetry.ProjectScaffolding)()
 
 		fmt.Println("Let's get your project initialized.")

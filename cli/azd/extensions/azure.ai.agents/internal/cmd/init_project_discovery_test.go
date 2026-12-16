@@ -71,6 +71,7 @@ func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 		{name: "legacy unknown without reason", code: codes.Unknown},
 		{name: "not found without project reason", code: codes.NotFound},
 		{name: "unknown project reason", code: codes.Unknown, reason: "PROJECT_FUTURE_REASON"},
+		{name: "unsupported beta discovery", code: codes.Unimplemented},
 		{name: "unavailable", code: codes.Unavailable},
 		{name: "deadline", code: codes.DeadlineExceeded},
 		{name: "canceled", code: codes.Canceled},
@@ -99,12 +100,56 @@ func TestInitProjectDiscoveryDoesNotScaffoldOnReadFailure(t *testing.T) {
 				} else {
 					require.Equal(t, tt.code, status.Code(err))
 					require.ErrorContains(t, err, "project discovery failed")
+					if tt.code == codes.Unimplemented {
+						require.ErrorContains(t, err, "update azd")
+					}
 				}
 			}
 			require.Equal(t, tt.scaffold, host.called("/Run"))
 			require.Equal(t, !tt.scaffold, host.called(v1beta.ProjectService_Get_FullMethodName))
 			require.False(t, host.called("/SetValue"))
 			require.NoFileExists(t, filepath.Join(source, "azure.yaml"))
+		})
+	}
+}
+
+func TestInitScaffoldRejectsManifestInActualDestination(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		target string
+	}{
+		{name: "from code with different discovery directory"},
+		{name: "image with existing nested target", target: "image-agent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			t.Setenv("AZD_EXEC_PROJECT_DIR", "")
+			if tt.target == "" {
+				t.Setenv("AZD_EXEC_PROJECT_DIR", filepath.Join(root, "missing"))
+			} else {
+				require.NoError(t, os.Mkdir(tt.target, 0o700))
+			}
+			destination := filepath.Join(root, tt.target)
+			path := filepath.Join(destination, "azure.yml")
+			invalidManifest := []byte("name: [")
+			require.NoError(t, os.WriteFile(path, invalidManifest, 0o600))
+
+			host := &initScopeHost{}
+			host.start(t)
+			client, err := azdext.NewAzdClient()
+			require.NoError(t, err)
+			t.Cleanup(client.Close)
+			action := &InitFromCodeAction{azdClient: client, flags: &initFlags{}, projectTargetDir: tt.target}
+			_, err = action.ensureProject(t.Context())
+			require.ErrorContains(t, err, "cannot scaffold over existing project manifest")
+			require.ErrorContains(t, err, "azure.yml")
+			require.False(t, host.called("/Run"))
+			require.False(t, host.called(v1beta.ProjectService_Get_FullMethodName))
+			require.NoFileExists(t, filepath.Join(destination, "azure.yaml"))
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, invalidManifest, content)
 		})
 	}
 }

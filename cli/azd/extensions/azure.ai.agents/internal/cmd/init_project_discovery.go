@@ -59,6 +59,9 @@ func probeInitProject(ctx context.Context, client *azdext.AzdClient) (*azdext.Pr
 	if code == codes.Canceled || code == codes.DeadlineExceeded {
 		return nil, err
 	}
+	if code == codes.Unimplemented {
+		return nil, fmt.Errorf("load existing azd project: update azd to a version that supports beta project discovery: %w", err)
+	}
 	// The pinned SDK predates ProjectErrorReason. Read the standard detail
 	// directly until the helper is available in a released SDK.
 	for _, detail := range status.Convert(err).Details() {

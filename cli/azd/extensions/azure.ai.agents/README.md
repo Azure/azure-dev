@@ -1260,7 +1260,9 @@ corresponding init command.
 Init checks for a project manifest in the selected project directory before
 asking the host to load it. If a manifest exists but the host cannot load it,
 Init reports the error instead of scaffolding. A missing or unknown reason from
-the host does not mean the project is missing.
+the host does not mean the project is missing. When scaffolding a new project
+from code or a prebuilt image, Init also checks the actual destination and
+refuses to scaffold over an existing `azure.yaml` or `azure.yml`.
 
 ### Environment reference validation
 

@@ -128,16 +128,14 @@ For scripts that parse `doctor` output, pass `--output json`.
 
 ## Analyze content
 
-In a directory without a saved result for this sample, download the public
-invoice and analyze it with `prebuilt-layout`, which does not require language
-or embeddings model deployments. The examples select the analyzer and policy
-explicitly so configured defaults do not change the sequence:
+Download the public sample invoice and start with `prebuilt-layout`, which does
+not require language or embeddings model deployments:
 
 ```bash
 curl --fail --location --output invoice.pdf \
   https://raw.githubusercontent.com/Azure-Samples/azure-ai-content-understanding-assets/main/document/invoice.pdf
 
-azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error
+azd ai cu analyze invoice.pdf
 ```
 
 When no analyzer is specified or configured, analysis defaults to
@@ -164,7 +162,7 @@ Pretty presentation is enabled by default for a single terminal result.
 Use `--pretty` (or `-p`) to enable it explicitly:
 
 ```bash
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty
+azd ai cu analyze invoice.pdf -u --pretty
 ```
 
 Omitting `--pretty` produces the same presentation.
@@ -190,14 +188,14 @@ Use `--pretty=false` (or `-p=false`) to display original Markdown and HTML table
 without pretty presentation:
 
 ```bash
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty=false
+azd ai cu analyze invoice.pdf -u --pretty=false
 ```
 
 Piping or redirecting stdout disables color, but not pretty presentation.
 To save original Markdown and HTML tables through stdout, disable pretty:
 
 ```bash
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty=false > invoice.raw.md
+azd ai cu analyze invoice.pdf -u --pretty=false > invoice.raw.md
 ```
 
 Alternatively, use `--output-file` to save original results directly.
@@ -229,9 +227,9 @@ sidecar from the initial analysis, first displaying it and then copying it:
 
 ```bash
 # Display the complete response as JSON.
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output json
+azd ai cu analyze invoice.pdf -u --output json
 # Select the saved sidecar explicitly when copying it to a different file.
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --result-json-file invoice.pdf.result.json \
+azd ai cu analyze invoice.pdf -u --result-json-file invoice.pdf.result.json \
   --output json --output-file invoice.result.json
 ```
 
@@ -255,7 +253,7 @@ To extract only the first content's Markdown body, without YAML front matter,
 install `jq` and use:
 
 ```bash
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output json --pretty=false \
+azd ai cu analyze invoice.pdf -u --output json --pretty=false \
   | jq -r '.result.contents[0].markdown'
 ```
 
@@ -278,8 +276,7 @@ Azure Blob SAS URL without downloading it first:
 ```bash
 azd ai cu analyze \
   --url "https://<storage-account>.blob.core.windows.net/<container>/<blob>?<sas-token>" \
-  --analyzer prebuilt-layout \
-  --on-existing error
+  --analyzer prebuilt-layout
 ```
 
 Analyze a batch while preserving source-relative paths. Start with an unused
@@ -294,7 +291,6 @@ azd ai cu analyze \
   --result-json-dir ./results \
   --report-file ./report.json \
   --analyzer prebuilt-layout \
-  --on-existing error \
   --yes
 ```
 
@@ -307,7 +303,6 @@ azd ai cu analyze \
 | `--result-json-dir ./results` | Save complete JSON responses under the same directory, preserving source-relative paths. |
 | `--report-file ./report.json` | Write a new JSON report of per-input outcomes, separate from extracted results. |
 | `--analyzer prebuilt-layout` | Explicitly select the analyzer instead of a configured default. |
-| `--on-existing error` | Select the built-in existing-result policy instead of a configured default. |
 | `--yes` | Confirm the cost of batches larger than 50 inputs without prompting. |
 
 An invocation with multiple inputs that includes a URL requires `--output-dir`,
@@ -372,10 +367,10 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
 
 ```bash
 # Save Markdown and complete JSON beside two inputs without saved results.
-azd ai cu analyze first.pdf second.pdf -a prebuilt-layout --on-existing error
+azd ai cu analyze first.pdf second.pdf
 
 # Render Markdown from the saved JSON into a new directory.
-azd ai cu analyze first.pdf second.pdf -a prebuilt-layout -u --output-dir ./rendered
+azd ai cu analyze first.pdf second.pdf -u --output-dir ./rendered
 ```
 
 ### Reuse URL results
@@ -598,7 +593,6 @@ azd ai cu analyze \
   --file invoice.pdf \
   --analyzer prebuilt-layout \
   --result-json-file invoice.inline.result.json \
-  --on-existing error \
   --inline \
   --api-version 2026-06-01-preview
 ```

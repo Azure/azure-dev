@@ -168,15 +168,14 @@ for precedence and preview-only inline analysis.
 ## Use prebuilt analyzers
 
 Start with `prebuilt-layout`, which does not require language or embeddings
-model deployments. In a directory without a saved result for this sample,
-download the public invoice and analyze it. The examples select the analyzer
-and policy explicitly so configured defaults do not change the sequence:
+model deployments. Download the public sample invoice and analyze it:
 
 ```bash
 curl --fail --location --output invoice.pdf \
   https://raw.githubusercontent.com/Azure-Samples/azure-ai-content-understanding-assets/main/document/invoice.pdf
 
-azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error
+# Analyze with prebuilt-layout when no analyzer is specified or configured.
+azd ai cu analyze invoice.pdf
 ```
 
 Without a specified or configured analyzer, analysis uses `prebuilt-layout`.
@@ -188,7 +187,7 @@ also saves `invoice.pdf.result.json`. To render Markdown from that result
 into a new file without another analysis, use `-u`:
 
 ```bash
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output-file invoice.result.md
+azd ai cu analyze invoice.pdf -u --output-file invoice.result.md
 ```
 
 Pretty is enabled by default, including when redirected. Use `--pretty=false`
@@ -201,7 +200,7 @@ To display the saved JSON response, including service warnings and usage when
 present, use `--output json`:
 
 ```bash
-azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output json
+azd ai cu analyze invoice.pdf -u --output json
 ```
 
 `-u` requires a matching saved result and never starts analysis on a miss.
@@ -214,9 +213,13 @@ structured invoice fields. It requires the model deployments and defaults
 described in [model setup](https://github.com/Azure/azure-dev/blob/main/cli/azd/extensions/azure.ai.content-understanding/docs/provisioning.md#deploy-models-and-configure-defaults).
 
 ```bash
-# Analyze with a different analyzer and save its result separately.
-azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --on-existing error \
+# Extract invoice fields and save the result separately from prebuilt-layout's.
+azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice \
   --result-json-file invoice.prebuilt-invoice.result.json
+
+# Use -a as shorthand for --analyzer and display the saved response as JSON.
+azd ai cu analyze invoice.pdf -a prebuilt-invoice -u \
+  --result-json-file invoice.prebuilt-invoice.result.json --output json
 ```
 
 In the saved response, structured fields are in each content entry's `fields`

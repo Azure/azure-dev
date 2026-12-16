@@ -767,6 +767,48 @@ func TestValidate_ProcessEnvSubscriptionFallbackAndDotEnvPrecedence(t *testing.T
 		require.Empty(t, resp.GetResults())
 		require.Equal(t, []string{"sub-from-dotenv"}, fakeCaps.seenSubscriptions)
 	})
+
+	t.Run("honors AZD_ENVIRONMENT over default environment", func(t *testing.T) {
+		t.Setenv(azdEnvironmentEnv, "env-selected")
+		fakeCaps := &fakeCapabilityClient{providerLocations: standardProviderLocations()}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{values: map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-default"}},
+			fakeCaps,
+		)
+		checker.envValuesByName = func(_ context.Context, envName string) (map[string]string, error) {
+			require.Equal(t, "env-selected", envName)
+			return map[string]string{springmodel.AzureSubscriptionIDEnv: "sub-selected"}, nil
+		}
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{Type: ResourceTypeManagedEnvironment, Name: "cae-selected"},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Empty(t, resp.GetResults())
+		require.Equal(t, []string{"sub-selected"}, fakeCaps.seenSubscriptions)
+	})
+
+	t.Run("env store read error warns instead of falling back to process env", func(t *testing.T) {
+		fakeCaps := &fakeCapabilityClient{providerLocations: standardProviderLocations()}
+		checker := newTestChecker(
+			newSpringProject(),
+			&stubEnvStore{err: errors.New("env store unavailable")},
+			fakeCaps,
+		)
+		valCtx := newValidationContext(t, "westus2", []azdext.PredictedResource{
+			{Type: ResourceTypeManagedEnvironment, Name: "cae-env-err"},
+		})
+
+		resp, err := checker.Validate(context.Background(), valCtx, &azdext.ValidationCheckRequest{})
+		require.NoError(t, err)
+		require.Len(t, resp.GetResults(), 1)
+		res := resp.GetResults()[0]
+		require.Equal(t, azdext.ValidationCheckSeverity_VALIDATION_CHECK_SEVERITY_WARNING, res.GetSeverity())
+		require.Equal(t, DiagnosticLookupIncomplete, res.GetDiagnosticId())
+		require.Zero(t, fakeCaps.providerCalls)
+	})
 }
 
 func TestValidate_BurstableHARejectedAndCrossSubSnapshotIDHonored(t *testing.T) {

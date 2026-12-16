@@ -6,6 +6,7 @@ package validation
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -16,12 +17,16 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
-const maxSuggestedItems = 5
+const (
+	maxSuggestedItems = 5
+	azdEnvironmentEnv = "AZD_ENVIRONMENT"
+)
 
 // ResourceCompatibilityChecker validates predicted Spring Boot Azure resources for
 // region and SKU compatibility before ARM provisioning starts.
 type ResourceCompatibilityChecker struct {
 	envStore            springmodel.EnvironmentStore
+	envValuesByName     func(ctx context.Context, envName string) (map[string]string, error)
 	projectGetter       func(ctx context.Context) (*azdext.ProjectConfig, error)
 	newCapabilityClient func() CapabilityClient
 	lookupTimeout       time.Duration
@@ -35,8 +40,26 @@ func NewResourceCompatibilityChecker(
 	if envStore == nil && client != nil {
 		envStore = springmodel.NewGrpcEnvironmentStore(client)
 	}
+	var byName func(context.Context, string) (map[string]string, error)
+	if client != nil {
+		byName = func(ctx context.Context, envName string) (map[string]string, error) {
+			resp, err := client.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{Name: envName})
+			if err != nil {
+				return nil, fmt.Errorf("getting values for azd environment %q: %w", envName, err)
+			}
+			values := make(map[string]string, len(resp.GetKeyValues())+1)
+			for _, pair := range resp.GetKeyValues() {
+				if pair != nil {
+					values[pair.GetKey()] = pair.GetValue()
+				}
+			}
+			values["AZURE_ENV_NAME"] = envName
+			return values, nil
+		}
+	}
 	return &ResourceCompatibilityChecker{
-		envStore: envStore,
+		envStore:        envStore,
+		envValuesByName: byName,
 		projectGetter: func(ctx context.Context) (*azdext.ProjectConfig, error) {
 			if client == nil {
 				return nil, fmt.Errorf("azd client is not initialized")
@@ -116,7 +139,7 @@ func (c *ResourceCompatibilityChecker) Validate(
 		targets = parsedTargets
 	}
 
-	subscriptionID, subWarning := c.resolveSubscriptionID(ctx, valCtx)
+	subscriptionID, rootResourceGroup, subWarning := c.resolveEnvironmentScope(ctx, valCtx)
 
 	if armTemplate, ok := valCtx.ARMTemplate(); ok && len(armTemplate) > 0 {
 		armParams, _ := valCtx.ARMParameters()
@@ -127,6 +150,7 @@ func (c *ResourceCompatibilityChecker) Validate(
 			envLocation,
 			rawSnapshot,
 			subscriptionID,
+			rootResourceGroup,
 		)
 		targets = mergeFallbackTargets(targets, fallback, subscriptionID)
 	}
@@ -154,36 +178,63 @@ func (c *ResourceCompatibilityChecker) Validate(
 	return &azdext.ValidationCheckResponse{Results: results}, nil
 }
 
-func (c *ResourceCompatibilityChecker) resolveSubscriptionID(
+func (c *ResourceCompatibilityChecker) resolveEnvironmentScope(
 	ctx context.Context,
 	valCtx *azdext.ValidationContext,
-) (string, *azdext.ValidationCheckResult) {
+) (subscriptionID string, resourceGroup string, warning *azdext.ValidationCheckResult) {
 	if valCtx != nil {
+		if rg, ok := valCtx.ResourceGroup(); ok && strings.TrimSpace(rg) != "" {
+			resourceGroup = strings.TrimSpace(rg)
+		}
 		if subID, ok := valCtx.SubscriptionID(); ok && strings.TrimSpace(subID) != "" {
-			return strings.TrimSpace(subID), nil
+			subscriptionID = strings.TrimSpace(subID)
 		}
 	}
 
-	if c.envStore == nil {
-		if envSub, ok := springmodel.EnvironmentLookup(nil)(springmodel.AzureSubscriptionIDEnv); ok &&
-			strings.TrimSpace(envSub) != "" {
-			return strings.TrimSpace(envSub), nil
+	var values map[string]string
+	var err error
+	selectedEnv := ""
+	if valCtx != nil {
+		if name, ok := valCtx.EnvName(); ok {
+			selectedEnv = strings.TrimSpace(name)
 		}
-		return "", warningResult(
-			DiagnosticSubscriptionMissing,
-			"AZURE_SUBSCRIPTION_ID is unavailable; "+
-				"Azure region and SKU compatibility could not be verified before provisioning.",
-			"Select an Azure subscription (azd env set AZURE_SUBSCRIPTION_ID <id>) to enable compatibility checks.",
-		)
+	}
+	if selectedEnv == "" {
+		selectedEnv = strings.TrimSpace(os.Getenv(azdEnvironmentEnv))
 	}
 
-	_, values, err := c.envStore.Values(ctx)
+	switch {
+	case selectedEnv != "" && c.envValuesByName != nil:
+		values, err = c.envValuesByName(ctx, selectedEnv)
+	case c.envStore != nil:
+		_, values, err = c.envStore.Values(ctx)
+	default:
+		if subscriptionID == "" {
+			if envSub, ok := springmodel.EnvironmentLookup(nil)(springmodel.AzureSubscriptionIDEnv); ok {
+				subscriptionID = strings.TrimSpace(envSub)
+			}
+		}
+		if resourceGroup == "" {
+			if envRG, ok := springmodel.EnvironmentLookup(nil)(springmodel.AzureResourceGroupEnv); ok {
+				resourceGroup = strings.TrimSpace(envRG)
+			}
+		}
+		if subscriptionID == "" {
+			return "", resourceGroup, warningResult(
+				DiagnosticSubscriptionMissing,
+				"AZURE_SUBSCRIPTION_ID is unavailable; "+
+					"Azure region and SKU compatibility could not be verified before provisioning.",
+				"Select an Azure subscription (azd env set AZURE_SUBSCRIPTION_ID <id>) to enable compatibility checks.",
+			)
+		}
+		return subscriptionID, resourceGroup, nil
+	}
+
 	if err != nil {
-		if envSub, ok := springmodel.EnvironmentLookup(nil)(springmodel.AzureSubscriptionIDEnv); ok &&
-			strings.TrimSpace(envSub) != "" {
-			return strings.TrimSpace(envSub), nil
+		if subscriptionID != "" {
+			return subscriptionID, resourceGroup, nil
 		}
-		return "", warningResult(
+		return "", resourceGroup, warningResult(
 			DiagnosticLookupIncomplete,
 			fmt.Sprintf(
 				"Could not read azd environment values to resolve AZURE_SUBSCRIPTION_ID: %v",
@@ -193,10 +244,19 @@ func (c *ResourceCompatibilityChecker) resolveSubscriptionID(
 		)
 	}
 
-	rawSub, _ := springmodel.EnvironmentLookup(values)(springmodel.AzureSubscriptionIDEnv)
-	subID := strings.TrimSpace(rawSub)
-	if subID == "" {
-		return "", warningResult(
+	lookup := springmodel.EnvironmentLookup(values)
+	if resourceGroup == "" {
+		if rawRG, ok := lookup(springmodel.AzureResourceGroupEnv); ok {
+			resourceGroup = strings.TrimSpace(rawRG)
+		}
+	}
+	if subscriptionID == "" {
+		if rawSub, ok := lookup(springmodel.AzureSubscriptionIDEnv); ok {
+			subscriptionID = strings.TrimSpace(rawSub)
+		}
+	}
+	if subscriptionID == "" {
+		return "", resourceGroup, warningResult(
 			DiagnosticSubscriptionMissing,
 			"AZURE_SUBSCRIPTION_ID is not set in the current azd environment; "+
 				"Azure region and SKU compatibility could not be verified before provisioning.",
@@ -204,7 +264,7 @@ func (c *ResourceCompatibilityChecker) resolveSubscriptionID(
 		)
 	}
 
-	return subID, nil
+	return subscriptionID, resourceGroup, nil
 }
 
 func (c *ResourceCompatibilityChecker) validateTarget(

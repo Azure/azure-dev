@@ -169,30 +169,30 @@ func parseShortCircuitedDeployments(rawSnapshot []byte) (hasSnapshot bool, short
 		if idx < 0 {
 			continue
 		}
-		// Extract the full deployment resource ID starting from /subscriptions/ (or /providers/) up to the delimiter.
+		// Slice normalized text so Unicode case folding cannot shift byte offsets.
 		start := strings.LastIndex(lower[:idx], "/subscriptions/")
 		if start < 0 {
 			start = idx
 		}
-		rest := msg[start:]
+		rest := lower[start:]
 		end := strings.IndexAny(rest, "'\" ,;)")
 		if end >= 0 {
 			rest = rest[:end]
 		}
 		fullID := strings.TrimSpace(rest)
-		nameStart := strings.Index(strings.ToLower(fullID), marker)
-		if nameStart < 0 {
+		_, after, found := strings.Cut(fullID, marker)
+		if !found {
 			continue
 		}
-		name := strings.ToLower(strings.TrimSpace(fullID[nameStart+len(marker):]))
+		name := strings.TrimSpace(after)
 		if name == "" {
 			continue
 		}
 		subID, _ := extractSubscriptionIDFromScope(fullID)
 		rg, _ := extractResourceGroupFromScope(fullID)
 		shortCircuited = append(shortCircuited, shortCircuitedDeployment{
-			subscriptionID: strings.ToLower(strings.TrimSpace(subID)),
-			resourceGroup:  strings.ToLower(strings.TrimSpace(rg)),
+			subscriptionID: strings.TrimSpace(subID),
+			resourceGroup:  strings.TrimSpace(rg),
 			name:           name,
 		})
 	}
@@ -202,6 +202,7 @@ func parseShortCircuitedDeployments(rawSnapshot []byte) (hasSnapshot bool, short
 func matchesShortCircuitedDeployment(
 	entries []shortCircuitedDeployment,
 	subID string,
+	subDynamic bool,
 	rootSubID string,
 	rg string,
 	rgDynamic bool,
@@ -216,6 +217,10 @@ func matchesShortCircuitedDeployment(
 
 	for _, entry := range entries {
 		if entry.name != normName {
+			continue
+		}
+		if subDynamic {
+			uncertainMatch = true
 			continue
 		}
 		if entry.subscriptionID != "" && effSub != "" && entry.subscriptionID != effSub {
@@ -245,7 +250,7 @@ func extractResourcesFromARMTemplate(
 	armParamsJSON []byte,
 	envLocation string,
 ) []TargetResource {
-	return extractResourcesFromARMTemplateForSnapshot(armTemplateJSON, armParamsJSON, envLocation, nil, "")
+	return extractResourcesFromARMTemplateForSnapshot(armTemplateJSON, armParamsJSON, envLocation, nil, "", "")
 }
 
 func extractResourcesFromARMTemplateForSnapshot(
@@ -254,6 +259,7 @@ func extractResourcesFromARMTemplateForSnapshot(
 	envLocation string,
 	rawSnapshot []byte,
 	rootSubscriptionID string,
+	rootResourceGroup string,
 ) []TargetResource {
 	if len(bytes.TrimSpace(armTemplateJSON)) == 0 {
 		return nil
@@ -278,6 +284,7 @@ func extractResourcesFromARMTemplateForSnapshot(
 		nil,
 		armTraversalContext{
 			rootSubscriptionID:   rootSubscriptionID,
+			resourceGroup:        strings.TrimSpace(rootResourceGroup),
 			filterShortCircuited: hasSnapshot,
 			shortCircuited:       shortCircuited,
 		},
@@ -494,6 +501,7 @@ func collectARMResources(
 						exact, uncertain := matchesShortCircuitedDeployment(
 							childCtx.shortCircuited,
 							childCtx.subscriptionID,
+							childCtx.subscriptionDynamic,
 							childCtx.rootSubscriptionID,
 							childCtx.resourceGroup,
 							childCtx.resourceGroupDynamic,

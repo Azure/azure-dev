@@ -507,7 +507,7 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 		]
 	}`)
 
-	fb := extractResourcesFromARMTemplateForSnapshot(armTemplate, nil, "westus2", rawSnapshot, "sub-1")
+	fb := extractResourcesFromARMTemplateForSnapshot(armTemplate, nil, "westus2", rawSnapshot, "sub-1", "")
 	require.Len(t, fb, 1)
 	require.Equal(t, "Standard_B99ms", fb[0].SKUName)
 	require.True(t, fb[0].fromShortCircuited)
@@ -521,7 +521,7 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 			"Warning NestedDeploymentShortCircuited: ` + shortMsg + `"
 		]
 	}`)
-	fbStr := extractResourcesFromARMTemplateForSnapshot(armTemplate, nil, "westus2", stringDiagSnapshot, "sub-1")
+	fbStr := extractResourcesFromARMTemplateForSnapshot(armTemplate, nil, "westus2", stringDiagSnapshot, "sub-1", "")
 	require.Len(t, fbStr, 1)
 	require.Equal(t, "Standard_B99ms", fbStr[0].SKUName)
 	require.True(t, fbStr[0].fromShortCircuited)
@@ -549,7 +549,7 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 		]
 	}`)
 	fbComputed := extractResourcesFromARMTemplateForSnapshot(
-		computedModTemplate, nil, "westus2", stringDiagSnapshot, "sub-1",
+		computedModTemplate, nil, "westus2", stringDiagSnapshot, "sub-1", "",
 	)
 	require.Len(t, fbComputed, 1)
 	require.True(t, fbComputed[0].DeploymentNameDynamic)
@@ -595,7 +595,7 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 		]
 	}`)
 	fbNested := extractResourcesFromARMTemplateForSnapshot(
-		computedParentTemplate, nil, "westus2", stringDiagSnapshot, "sub-1",
+		computedParentTemplate, nil, "westus2", stringDiagSnapshot, "sub-1", "",
 	)
 	require.Len(t, fbNested, 1)
 	require.Equal(t, "pg-literal-child", fbNested[0].Name)
@@ -650,11 +650,54 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 		"diagnostics": ["Warning NestedDeploymentShortCircuited: ` + rgBShortMsg + `"]
 	}`)
 	fbDiffRG := extractResourcesFromARMTemplateForSnapshot(
-		sameNameDiffRGTemplate, nil, "westus2", rgBSnapshot, "sub-1",
+		sameNameDiffRGTemplate, nil, "westus2", rgBSnapshot, "sub-1", "",
 	)
 	require.Len(t, fbDiffRG, 1)
 	require.Equal(t, "rg-b", fbDiffRG[0].ResourceGroup)
 	require.Equal(t, "Standard_B99ms", fbDiffRG[0].SKUName)
+
+	// Inherited root RG for RG-scoped root template + Unicode RG parsing + unresolved module subscription.
+	inheritedRGTemplate := []byte(`{
+		"resources": [
+			{
+				"type": "Microsoft.Resources/deployments",
+				"name": "database",
+				"properties": {
+					"expressionEvaluationOptions": {"scope": "inner"},
+					"template": {
+						"resources": [
+							{
+								"type": "Microsoft.DBforPostgreSQL/flexibleServers",
+								"name": "pg-inherited-rg",
+								"location": "westus2",
+								"sku": {"name": "Standard_B99ms", "tier": "Burstable"}
+							}
+						]
+					}
+				}
+			}
+		]
+	}`)
+	unicodeMsg := "The nested deployment '/subscriptions/sub-1/resourceGroups/rg-\u0130-test/" +
+		"providers/Microsoft.Resources/deployments/database' could not be expanded"
+	unicodeSnapshot := []byte(`{
+		"predictedResources": [{"id": "` + expandedID + `"}],
+		"diagnostics": ["Warning NestedDeploymentShortCircuited: ` + unicodeMsg + `"]
+	}`)
+	fbInherited := extractResourcesFromARMTemplateForSnapshot(
+		inheritedRGTemplate, nil, "westus2", unicodeSnapshot, "sub-1", "rg-\u0130-test",
+	)
+	require.Len(t, fbInherited, 1)
+	require.Equal(t, "pg-inherited-rg", fbInherited[0].Name)
+	require.True(t, fbInherited[0].fromShortCircuited)
+	require.False(t, fbInherited[0].DeploymentNameDynamic)
+
+	exact, uncertain := matchesShortCircuitedDeployment(
+		[]shortCircuitedDeployment{{subscriptionID: "sub-other", resourceGroup: "rg-a", name: "database"}},
+		"", true, "sub-1", "rg-a", false, "database",
+	)
+	require.False(t, exact)
+	require.True(t, uncertain)
 
 	// Dynamically-named target from an unmatched computed-name deployment is preserved even when
 	// an unrelated resource of the same type exists in the same resource group.
@@ -720,7 +763,7 @@ func TestMergeFallbackTargets_SameNameDifferentResourceGroupAndShortCircuitedPro
 		]
 	}`)
 	fbNoLiteralRG := extractResourcesFromARMTemplateForSnapshot(
-		noLiteralRGTemplate, nil, "westus2", stringDiagSnapshot, "sub-1",
+		noLiteralRGTemplate, nil, "westus2", stringDiagSnapshot, "sub-1", "",
 	)
 	require.Len(t, fbNoLiteralRG, 2)
 	dedupedNoLiteral := mergeFallbackTargets(primary, fbNoLiteralRG, "sub-1")

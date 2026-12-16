@@ -489,7 +489,7 @@ Automatic postprovision configuration copies the provisioned resource endpoint
 to the runtime setting `CU_ENDPOINT`, unless existing CU configuration is
 preserved. `_CU_PROVISIONED_ENDPOINT` is not a runtime endpoint alias. For
 user-supplied settings, see the
-[runtime environment-variable reference](../../../docs/environment-variables.md#azureaicontent-understanding).
+[runtime environment-variable reference](../../../docs/environment/environment-variables.md#azureaicontent-understanding).
 
 ### Postprovision-only override
 

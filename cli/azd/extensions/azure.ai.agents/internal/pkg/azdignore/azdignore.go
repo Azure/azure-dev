@@ -3,7 +3,7 @@
 
 // Package azdignore applies .azdignore rules inside the azure.ai.agents
 // extension. It mirrors the contract documented for core azd
-// (cli/azd/docs/azdignore.md): the root .azdignore file uses gitignore
+// (cli/azd/docs/project/azdignore.md): the root .azdignore file uses gitignore
 // syntax, only the root file is read for rules, and every .azdignore
 // (root + nested) is removed from the consumer output after processing.
 //

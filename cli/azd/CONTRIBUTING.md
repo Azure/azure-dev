@@ -78,7 +78,7 @@ azd config set defaults.test.subscription <SUBSCRIPTION_ID>
 azd config set defaults.test.tenant <TENANT_ID>
 ```
 
-These values are stored in your user-level azd config and persist across sessions. You can also set them via environment variables (`AZD_TEST_AZURE_SUBSCRIPTION_ID`, `AZD_TEST_TENANT_ID`), which take precedence. Any Azure subscription you have access to works; the `defaults.test.*` namespace is kept separate from the top-level `defaults.*` so test config does not affect regular `azd` usage. See the [recording guide](./docs/recording-functional-tests-guide.md) for details.
+These values are stored in your user-level azd config and persist across sessions. You can also set them via environment variables (`AZD_TEST_AZURE_SUBSCRIPTION_ID`, `AZD_TEST_TENANT_ID`), which take precedence. Any Azure subscription you have access to works; the `defaults.test.*` namespace is kept separate from the top-level `defaults.*` so test config does not affect regular `azd` usage. See the [recording guide](docs/testing/recording-functional-tests-guide.md) for details.
 
 Run tests:
 
@@ -151,14 +151,14 @@ azd collects coverage from both unit tests and integration/functional tests. Sev
 | **Full local** (unit + integration) | `./eng/scripts/Get-LocalCoverageReport.ps1 -ShowReport` | `go tool mage coverage:full` | Azure subscription + service principal | ~30-60 min |
 | **CI baseline** (latest main) | `./eng/scripts/Get-CICoverageReport.ps1 -ShowReport` | `go tool mage coverage:ci` | `az login` | ~1 min |
 
-Additional Mage targets: `go tool mage coverage:html` (HTML report), `go tool mage coverage:check` (enforce the local 50% unit-only threshold). The [CI gate](./docs/code-coverage-guide.md#ci-gate) checks combined unit and integration coverage separately.
+Additional Mage targets: `go tool mage coverage:html` (HTML report), `go tool mage coverage:check` (enforce the local 50% unit-only threshold). The [CI gate](docs/testing/code-coverage-guide.md#ci-gate) checks combined unit and integration coverage separately.
 Override the threshold with: `COVERAGE_MIN=55 go tool mage coverage:check`.
 
 **Typical workflow**: Use *Unit only* during development for fast feedback. After pushing a PR, use *Hybrid* or check your PR's CI coverage with `Get-CICoverageReport.ps1 -PullRequestId <N> -ShowReport`.
 
 For HTML reports: add `-Html` to any local command. For threshold checks: add `-MinCoverage <N>`.
 
-See [Code Coverage Guide](./docs/code-coverage-guide.md) for architecture details, prerequisites, and troubleshooting.
+See [Code Coverage Guide](docs/testing/code-coverage-guide.md) for architecture details, prerequisites, and troubleshooting.
 
 > Note: On Windows you may need to add `C:\Program Files\Git\usr\bin` to `%PATH%`
 

@@ -38,7 +38,7 @@ stages:
           runOnce:
             deploy:
               steps:
-                - task: NodeTool@1
+                - task: UseNode@1
                   inputs:
                     version: 24.x
 

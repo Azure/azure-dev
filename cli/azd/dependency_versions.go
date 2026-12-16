@@ -38,7 +38,20 @@ type dependencyVersionOverride struct {
 }
 
 type goModFile struct {
-	Require []goModRequirement
+	Go        string
+	Toolchain string
+	Require   []goModRequirement
+	Replace   []json.RawMessage
+}
+
+func (mod *goModFile) directVersions() map[string]string {
+	versions := map[string]string{}
+	for _, requirement := range mod.Require {
+		if !requirement.Indirect {
+			versions[requirement.Path] = requirement.Version
+		}
+	}
+	return versions
 }
 
 type goModRequirement struct {
@@ -175,12 +188,7 @@ func analyzeDependencyVersions(azdDir string) (*dependencyVersionReport, error) 
 	if err != nil {
 		return nil, fmt.Errorf("reading azd core go.mod: %w", err)
 	}
-	coreVersions := map[string]string{}
-	for _, requirement := range coreMod.Require {
-		if !requirement.Indirect {
-			coreVersions[requirement.Path] = requirement.Version
-		}
-	}
+	coreVersions := coreMod.directVersions()
 
 	goModPaths, err := extensionGoModPaths(azdDir)
 	if err != nil {

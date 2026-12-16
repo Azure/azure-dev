@@ -167,6 +167,53 @@ replace example.com/shared => ../../../shared
 	}
 }
 
+func TestGoScaffoldDependencyRefresh(t *testing.T) {
+	src, dir := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(src, "go.mod.tmpl"), `module {{.Metadata.Id}}
+
+go 1.26.0
+
+require (
+	github.com/azure/azure-dev/cli/azd v1.30.0
+	example.com/shared v1.0.0
+	example.com/other v1.0.0
+)
+`)
+	writeTestFile(t, filepath.Join(src, "internal", "cmd", "root.go.tmpl"),
+		`package cmd; const description = {{strconvQuote .Metadata.Description}}`)
+	if err := renderGoScaffold(os.DirFS(src), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "internal", "cmd", "root.go")); err != nil {
+		t.Fatal(err)
+	}
+	core := &goModFile{Go: "1.27.0", Require: []goModRequirement{
+		{Path: testSharedDependency, Version: "v1.2.0"},
+		{Path: "example.com/other", Version: "v1.3.0", Indirect: true},
+	}}
+	if err := pinGoScaffoldDependencies(dir, core, "v1.41.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkGoScaffoldDependencies(dir, core, "v1.41.0"); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := loadGoModFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := mod.directVersions()
+	if got[azdSDKModule] != "v1.41.0" || got[testSharedDependency] != "v1.2.0" || got["example.com/other"] != "v1.0.0" {
+		t.Fatalf("unexpected scaffold dependencies: %v", got)
+	}
+}
+
+func TestGoScaffoldRejectsPrereleaseSDK(t *testing.T) {
+	err := pinGoScaffoldDependencies(t.TempDir(), &goModFile{}, "v1.42.0-beta.1")
+	if err == nil || !strings.Contains(err.Error(), "stable azd SDK") {
+		t.Fatalf("expected an unstable SDK error, got %v", err)
+	}
+}
+
 func newDependencyVersionTestRepo(
 	t *testing.T,
 	coreVersion string,

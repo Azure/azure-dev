@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/azure/azure-dev/cli/azd/cmd/actions"
 	"github.com/azure/azure-dev/cli/azd/cmd/middleware"
@@ -376,6 +378,7 @@ type envSetSecretAction struct {
 	userProfileService  *azapi.UserProfileService
 	alphaFeatureManager *alpha.FeatureManager
 	projectConfig       *project.ProjectConfig
+	secretRetryBackoff  retry.Backoff
 }
 
 func (e *envSetSecretAction) Run(ctx context.Context) (*actions.ActionResult, error) {
@@ -453,7 +456,7 @@ func (e *envSetSecretAction) Run(ctx context.Context) (*actions.ActionResult, er
 
 			var kvSecretName string
 			if willCreateNewSecret {
-				kvSecretName, err = e.createNewKeyVaultSecret(ctx, secretName, kvSubId, kvAccount.Name)
+				kvSecretName, err = e.createNewKeyVaultSecret(ctx, secretName, kvSubId, kvAccount.Name, false)
 
 			} else {
 				kvSecretName, err = e.selectKeyVaultSecret(ctx, kvSubId, kvAccount.Name)
@@ -639,7 +642,7 @@ func (e *envSetSecretAction) Run(ctx context.Context) (*actions.ActionResult, er
 
 	var kvSecretName string
 	if willCreateNewSecret {
-		kvSecretName, err = e.createNewKeyVaultSecret(ctx, secretName, subId, kvAccount.Name)
+		kvSecretName, err = e.createNewKeyVaultSecret(ctx, secretName, subId, kvAccount.Name, willCreateNewKvAccount)
 	} else {
 		kvSecretName, err = e.selectKeyVaultSecret(ctx, subId, kvAccount.Name)
 	}
@@ -658,7 +661,9 @@ func (e *envSetSecretAction) Run(ctx context.Context) (*actions.ActionResult, er
 }
 
 // createNewKeyVaultSecret creates a new secret in an Azure Key Vault and returns the name of the created secret.
-func (e *envSetSecretAction) createNewKeyVaultSecret(ctx context.Context, secretName, subId, kvName string) (string, error) {
+func (e *envSetSecretAction) createNewKeyVaultSecret(
+	ctx context.Context, secretName, subId, kvName string, newVault bool,
+) (string, error) {
 	var kvSecretName string
 	var err error
 
@@ -685,18 +690,39 @@ func (e *envSetSecretAction) createNewKeyVaultSecret(ctx context.Context, secret
 		return "", fmt.Errorf("prompting for secret value: %w", err)
 	}
 
-	// Creating a secret in a new account too soon can fail due to rbac role assignment not being ready
+	maxRetries, interval := uint64(3), 5*time.Second
+	if newVault {
+		// New role assignments can take several minutes to reach the Key Vault data plane.
+		maxRetries, interval = 30, 10*time.Second
+	}
+	backoff := e.secretRetryBackoff
+	if backoff == nil {
+		backoff = retry.NewConstant(interval)
+	}
+	waitingForRole := false
 	err = retry.Do(
 		ctx,
-		retry.WithMaxRetries(3, retry.NewConstant(5*time.Second)),
+		retry.WithMaxRetries(maxRetries, backoff),
 		func(ctx context.Context) error {
-			err = e.kvService.CreateKeyVaultSecret(ctx, subId, kvName, kvSecretName, kvSecretValue)
+			err := e.kvService.CreateKeyVaultSecret(ctx, subId, kvName, kvSecretName, kvSecretValue)
 			if err != nil {
-				return retry.RetryableError(fmt.Errorf("creating Key Vault secret: %w", err))
+				err = fmt.Errorf("creating Key Vault secret: %w", err)
+				if responseErr, ok := errors.AsType[*azcore.ResponseError](err); ok &&
+					responseErr.StatusCode == http.StatusForbidden {
+					if newVault && !waitingForRole {
+						e.console.ShowSpinner(ctx, "Waiting for Key Vault role assignment to take effect", input.Step)
+						waitingForRole = true
+					}
+					return retry.RetryableError(err)
+				}
+				return err
 			}
 			return nil
 		},
 	)
+	if waitingForRole {
+		e.console.StopSpinner(ctx, "", input.Step)
+	}
 	if err != nil {
 		return "", fmt.Errorf("setting Key Vault secret: %w", err)
 	}

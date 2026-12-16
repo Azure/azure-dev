@@ -17,12 +17,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockexec"
 	"github.com/fatih/color"
+	"github.com/sethvargo/go-retry"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 )
@@ -254,6 +256,70 @@ func TestRestoreExeFromBackup_RemovesPartialInstall(t *testing.T) {
 	require.Equal(t, "good-backup", string(data), "should have restored backup content")
 }
 
+func TestRetryExecutableRestore(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		restoreErr error
+		failures   int
+		wantCalls  int
+		wantErr    bool
+	}{
+		{"mapped file", windows.ERROR_USER_MAPPED_FILE, 2, 3, false},
+		{"sharing violation", windows.ERROR_SHARING_VIOLATION, 2, 3, false},
+		{"access denied", windows.ERROR_ACCESS_DENIED, 2, 3, false},
+		{"exhausted", windows.ERROR_USER_MAPPED_FILE, 20, 10, true},
+		{"missing backup", windows.ERROR_FILE_NOT_FOUND, 2, 1, true},
+		{"other error", errors.New("copy failed"), 2, 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			backoff := retry.BackoffFunc(func() (time.Duration, bool) { return 0, false })
+			err := retryExecutableRestore(backoff, func() error {
+				calls++
+				if calls <= tt.failures {
+					return &os.PathError{Op: "restore", Path: "azd.exe", Err: tt.restoreErr}
+				}
+				return nil
+			})
+			if tt.wantErr {
+				require.ErrorIs(t, err, tt.restoreErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantCalls, calls)
+		})
+	}
+}
+
+func TestRestoreExeFromBackup_TransientLock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	originalPath := filepath.Join(dir, "azd.exe")
+	backupDir := filepath.Join(dir, "backup")
+	require.NoError(t, os.Mkdir(backupDir, 0700))
+	backupPath := filepath.Join(backupDir, "azd.exe")
+	require.NoError(t, os.WriteFile(originalPath, []byte("partial"), 0600))
+	require.NoError(t, os.WriteFile(backupPath, []byte("backup"), 0600))
+	path, err := windows.UTF16PtrFromString(originalPath)
+	require.NoError(t, err)
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	require.NoError(t, err)
+	released := make(chan error, 1)
+	time.AfterFunc(50*time.Millisecond, func() {
+		released <- windows.CloseHandle(handle)
+	})
+	t.Cleanup(func() { require.NoError(t, <-released) })
+
+	require.NoError(t, restoreExeFromBackup(originalPath, backupPath))
+	content, err := os.ReadFile(originalPath)
+	require.NoError(t, err)
+	require.Equal(t, "backup", string(content))
+	require.NoDirExists(t, backupDir)
+}
+
 func TestUpdateViaMSI_NonStandardInstallBlocks(t *testing.T) {
 	// Set LOCALAPPDATA to something that won't match the test binary location
 	t.Setenv("LOCALAPPDATA", `C:\NonExistentPath`)
@@ -455,6 +521,18 @@ func TestBackupExeRunningProcess(t *testing.T) {
 			name = "job prohibits breakaway"
 		}
 		t.Run(name, func(t *testing.T) {
+			if !restricted {
+				var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+				err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
+					//nolint:gosec // G103: Windows job queries require a pointer to the limits structure.
+					uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil)
+				if err != nil {
+					t.Logf("Could not query the parent job limits; attempting normal-terminal cleanup: %v", err)
+				} else if limits.BasicLimitInformation.LimitFlags&
+					(windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK|windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) == 0 {
+					t.Skip("parent job prohibits breakaway required by normal-terminal cleanup")
+				}
+			}
 			installDir := filepath.Join(t.TempDir(), "O'Connor & Tools")
 			require.NoError(t, os.Mkdir(installDir, 0755))
 			testExe := filepath.Join(installDir, "azd.exe")

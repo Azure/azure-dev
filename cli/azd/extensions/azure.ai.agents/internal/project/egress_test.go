@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"azureaiagent/internal/exterrors"
@@ -175,8 +176,11 @@ func TestTokenProtectionRejectsNestedReferencesBeforeExpansion(t *testing.T) {
 }
 
 func TestTokenProtectionReferencePreflightPathParity(t *testing.T) {
-	for _, form := range []string{"padded", "absolute", "parent", "extensionless", "chained"} {
+	for _, form := range []string{"padded", "absolute", "parent", "extensionless", "chained", "local-scheme-segment"} {
 		t.Run(form, func(t *testing.T) {
+			if form == "local-scheme-segment" && runtime.GOOS == "windows" {
+				t.Skip("Windows filenames cannot contain a colon")
+			}
 			parent := t.TempDir()
 			root := filepath.Join(parent, "project")
 			require.NoError(t, os.Mkdir(root, 0o750))
@@ -191,6 +195,10 @@ func TestTokenProtectionReferencePreflightPathParity(t *testing.T) {
 			case "extensionless", "chained":
 				path = filepath.Join(root, "agent")
 				ref = "agent"
+			case "local-scheme-segment":
+				require.NoError(t, os.Mkdir(filepath.Join(root, "config:"), 0o750))
+				path = filepath.Join(root, "config:", "agent.yaml")
+				ref = "./config://agent.yaml"
 			}
 			require.NoError(t, os.WriteFile(path, []byte("kind: hosted\nname: test-agent\n"+
 				"egressPolicy:\n  $ref: ./policy.yaml\n  credentialRules: []\n"), 0o600))

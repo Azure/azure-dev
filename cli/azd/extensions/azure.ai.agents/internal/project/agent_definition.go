@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -907,6 +908,8 @@ func validateRootRefCoreFields(
 	return nil
 }
 
+var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
+
 // Inspect raw root documents before recursive expansion can overwrite rules.
 func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
 	directory := filepath.Clean(projectRoot)
@@ -923,7 +926,7 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 		// agent-add file picker: trusted includes may be absolute, padded,
 		// outside projectRoot, or have no YAML/JSON filename extension.
 		path := strings.TrimSpace(ref)
-		if strings.Contains(path, "://") {
+		if egressReferenceURL.MatchString(path) {
 			return nil // Preserve existing resolver URL diagnostics.
 		}
 		if !filepath.IsAbs(path) {

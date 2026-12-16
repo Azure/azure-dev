@@ -5,9 +5,10 @@ package analysis
 
 import (
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
+
+	"azure.ai.content-understanding/internal/localio"
 )
 
 type OutputOptions struct {
@@ -26,9 +27,9 @@ type Plan struct {
 	Report   string
 	LLMInput bool
 
-	workingDir string
-	targets    []resultTarget
-	reportErr  error
+	index     urlIndex
+	targets   []resultTarget
+	reportErr error
 }
 
 type DryRunOutput struct {
@@ -48,26 +49,25 @@ type DryRun struct {
 	Outputs  []DryRunOutput `json:"outputs"`
 }
 
-func pathKey(path, workingDirectory string) string {
-	absolute := filepath.Clean(path)
-	if !filepath.IsAbs(absolute) {
-		absolute = filepath.Join(workingDirectory, absolute)
-	}
+// pathKey preserves the existing index key for an already absolute path.
+func pathKey(absolute string) string {
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(absolute)
 	}
 	return absolute
 }
 
-func urlPathKey(path, workingDirectory string) string {
-	return strings.ToLower(pathKey(path, workingDirectory))
+// AliasesInput detects lexical and physical aliases of discovered local files.
+// An unresolved destination is treated as unsafe.
+func AliasesInput(path string, inputs []Input) bool {
+	resolved, err := localio.ResolveDestination(path)
+	return err != nil || aliasesInput(resolved, inputs)
 }
 
-// AliasesInput detects lexical and physical aliases of discovered local files.
-func AliasesInput(path string, inputs []Input, workingDirectory string) bool {
+func aliasesInput(path string, inputs []Input) bool {
 	info, err := os.Stat(path)
 	for _, input := range inputs {
-		if input.Path != "" && (pathKey(path, workingDirectory) == pathKey(input.Path, workingDirectory) ||
+		if input.Path != "" && (pathKey(path) == pathKey(input.Path) ||
 			(err == nil && input.identity != nil && os.SameFile(info, input.identity))) {
 			return true
 		}

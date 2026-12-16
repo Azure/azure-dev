@@ -15,6 +15,7 @@ import (
 
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -109,5 +110,79 @@ func TestInlineAnalysisWithoutMIMETypeThroughCommand(t *testing.T) {
 				assert.Zero(t, result.Counts.Failed)
 			})
 		}
+	}
+}
+
+func TestAnalyzeInlineSavedResultRequiresMatchingAnalyzerID(t *testing.T) {
+	for _, tt := range []struct {
+		name, analyzerField string
+	}{
+		{"matching ID", `"analyzerId":"prebuilt-layout",`},
+		{"missing ID", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_ = newAnalyzeFixture(t)
+			const input, result, output = "invoice.pdf", "invoice.inline.result.json", "reused.md"
+			require.NoError(t, os.WriteFile(input, []byte(recordedBinaryInput), 0o600))
+			terminal := " {\n" + `"status":"Succeeded","result":{` + tt.analyzerField +
+				`"contents":[{"kind":"document","markdown":"# Invoice"}]},` +
+				`"usage":{"documentPagesStandardInline":1}}` + "\n"
+			requests := 0
+			reusing := false
+			session := func(_ *cobra.Command, _ *azdext.ExtensionContext, options config.Options) (*serviceSession, error) {
+				transport := copyWireTransport(func(request *http.Request) (*http.Response, error) {
+					requests++
+					assert.False(t, reusing, "reuse must not send a request")
+					assert.Equal(t, http.MethodPost, request.Method)
+					assert.Equal(t, "/contentunderstanding/analyzers/prebuilt-layout:analyzeBinaryInline", request.URL.Path)
+					assert.Equal(t, cuclient.PreviewAPIVersion, request.URL.Query().Get("api-version"))
+					return &http.Response{StatusCode: http.StatusOK, Request: request, Header: http.Header{},
+						Body: io.NopCloser(strings.NewReader(terminal))}, nil
+				})
+				client, err := cuclient.NewRESTTransport(options.Endpoint, &copyWireCredential{},
+					&cuclient.TransportOptions{APIVersion: options.APIVersion, Transport: transport})
+				if err != nil {
+					return nil, err
+				}
+				return &serviceSession{client: client, apiVersion: options.APIVersion,
+					analyzer: "prebuilt-layout", close: func() {}}, nil
+			}
+			execute := func(args ...string) (string, error) {
+				root := newRootCommand(session)
+				var stdout, stderr bytes.Buffer
+				root.SetOut(&stdout)
+				root.SetErr(&stderr)
+				common := []string{"analyze", input, "--endpoint", "https://resource.services.ai.azure.com",
+					"--analyzer", "prebuilt-layout", "--result-json-file", result}
+				root.SetArgs(append(common, args...))
+				err := root.ExecuteContext(t.Context())
+				return stdout.String(), err
+			}
+			stdout, err := execute("--inline", "--api-version", cuclient.PreviewAPIVersion)
+			require.NoError(t, err)
+			assert.Contains(t, stdout, "# Invoice")
+			require.Equal(t, 1, requests)
+			body, err := localio.Read(result)
+			require.NoError(t, err)
+			assert.Equal(t, terminal, string(body))
+
+			reusing = true
+			stdout, err = execute("-u", "--output-file", output)
+			if tt.analyzerField == "" {
+				require.ErrorContains(t, err, "not a complete")
+				assert.ErrorContains(t, err, "-f/--force")
+				assert.Empty(t, stdout)
+				assert.ElementsMatch(t, []string{input, result}, analyzeArtifactPaths(t))
+			} else {
+				require.NoError(t, err)
+				markdown, err := localio.Read(output)
+				require.NoError(t, err)
+				assert.Contains(t, string(markdown), "# Invoice")
+			}
+			assert.Equal(t, 1, requests, "one inline request and zero reuse requests")
+			after, err := localio.Read(result)
+			require.NoError(t, err)
+			assert.Equal(t, body, after, "reuse must preserve the exact saved service response")
+		})
 	}
 }

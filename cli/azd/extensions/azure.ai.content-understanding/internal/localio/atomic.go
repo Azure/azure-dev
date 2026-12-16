@@ -15,6 +15,22 @@ import (
 	"unicode/utf8"
 )
 
+// ResolveDestination returns the spelling used to compare file destinations.
+// Like guarded I/O, resolve the parent with filepath.Abs and address the
+// basename within it. In particular, Windows resolves \dir and C:dir using
+// the current drive and per-drive working directories, not filepath.Join.
+// This does not open or validate the directory, or follow its symlinks.
+func ResolveDestination(path string) (string, error) {
+	if strings.ContainsRune(path, 0) {
+		return "", fs.ErrInvalid
+	}
+	parent, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(path)), nil
+}
+
 // Check rejects symlinks and special files without creating parent directories.
 func Check(path string) (exists bool, err error) {
 	defer protectError(&err)

@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -58,45 +57,142 @@ func TestURLNamingAndIdentity(t *testing.T) {
 	}
 }
 
-func TestChooseURLEntryMatchesCaseFoldedStoredPaths(t *testing.T) {
+func TestURLDestinationNormalizationAgreesAtPlanAndReservation(t *testing.T) {
+	dir := testutil.TempDir(t)
+	index := newURLIndex(dir, testutil.TempDir(t))
+	first, err := describeURL("https://example.com/first.pdf")
+	require.NoError(t, err)
+	second, err := describeURL("https://example.com/second.pdf")
+	require.NoError(t, err)
+	one, two := filepath.Join(dir, "café.json"), filepath.Join(dir, "cafe\u0301.json")
+	r, err := index.claim(t.Context(), first, "file:"+pathKey(one), fixedURLEntry(first, "", one), false)
+	require.NoError(t, err)
+	require.Equal(t, one, r.entry.Path)
+	before, err := localio.Read(index.path)
+	require.NoError(t, err)
+	state, key, err := index.load()
+	require.NoError(t, err)
+
+	scope := "file:" + pathKey(two)
+	planned, planErr := chooseURLEntry(
+		t.Context(), state.Entries, urlEntryID(key, second, scope), second, "", two, nil,
+	)
+	assert.Equal(t, two, planned.Path)
+	reserved, reserveErr := index.claim(t.Context(), second, scope, fixedURLEntry(second, "", two), false)
+	if localio.DirectoryNameSemantics(dir).NormalizationDistinct {
+		require.NoError(t, planErr)
+		require.NoError(t, reserveErr)
+		assert.Equal(t, two, reserved.entry.Path, "the validator must not rewrite exact destinations")
+	} else {
+		require.ErrorIs(t, planErr, errURLDestinationOccupied)
+		require.ErrorContains(t, reserveErr, "reserved by another URL")
+		after, err := localio.Read(index.path)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	}
+	assert.NoFileExists(t, one)
+	assert.NoFileExists(t, two)
+}
+
+func TestChooseURLEntryKeepsSelectedPathsAndExactOutputName(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	source, err := describeURL("https://example.com/invoice.pdf")
 	require.NoError(t, err)
-	key := []byte("test URL index key")
+	dir := filepath.Join(workDir, "Results")
+	exact := filepath.Join(dir, "Invoice.json")
+	const id = "test entry"
+	stored := urlEntry{Path: filepath.Join(dir, "invoice.json"), Name: "different"}
+	_, err = chooseURLEntry(t.Context(), map[string]urlEntry{id: stored}, id, source, "", exact, nil)
+	require.ErrorContains(t, err, "does not match the selected destination")
 
-	for _, test := range []struct {
-		name      string
-		directory string
-		exact     string
-	}{
-		{
-			name:      "exact destination",
-			directory: filepath.Join(workDir, "Results"),
-			exact:     filepath.Join(workDir, "Results", "Invoice.json"),
-		},
-		{
-			name:      "generated destination",
-			directory: filepath.Join(workDir, "Results"),
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			name := source.basename
-			path := test.exact
-			if path == "" {
-				path = filepath.Join(test.directory, name) + resultJSONSuffix
-			}
-			entry := urlEntry{Path: strings.ToLower(path), Name: name}
-			scope := "dir:" + pathKey(test.directory, workDir)
-			if test.exact != "" {
-				scope = "file:" + pathKey(test.exact, workDir)
-			}
-			id := urlEntryID(key, source, scope)
-			selected, err := chooseURLEntry(map[string]urlEntry{id: entry}, id, source, test.directory,
-				test.exact, nil)
-			require.NoError(t, err)
-			assert.Equal(t, entry, selected)
-		})
+	stored.Path = exact
+	selected, err := chooseURLEntry(t.Context(), map[string]urlEntry{id: stored}, id, source, "", exact, nil)
+	require.NoError(t, err)
+	assert.Equal(t, urlEntry{Path: exact, Name: "example_com_invoice.pdf"}, selected)
+
+	stored = urlEntry{Path: filepath.Join(workDir, "results", "example_com_invoice.pdf.result.json"),
+		Name: "example_com_invoice.pdf"}
+	_, err = chooseURLEntry(t.Context(), map[string]urlEntry{id: stored}, id, source, dir, "", nil)
+	require.ErrorContains(t, err, "does not match the selected destination")
+}
+
+func TestChooseURLEntryAcceptsVerifiedSameFileAlias(t *testing.T) {
+	dir := testutil.TempDir(t)
+	source, err := describeURL("https://example.com/invoice.pdf")
+	require.NoError(t, err)
+	storedPath := filepath.Join(dir, "stored.json")
+	selectedPath := filepath.Join(dir, "alias.json")
+	require.NoError(t, os.WriteFile(storedPath, []byte("saved result"), 0o600))
+	if err := os.Link(storedPath, selectedPath); err != nil {
+		t.Skipf("hard links are unavailable: %v", err)
 	}
+
+	const id = "test entry"
+	stored := urlEntry{Path: storedPath, Name: "stored"}
+	selected, err := chooseURLEntry(t.Context(), map[string]urlEntry{id: stored}, id, source, "", selectedPath, nil)
+	require.NoError(t, err)
+	assert.Equal(t, storedPath, selected.Path, "keep the indexed spelling after confirming the alias")
+}
+
+func TestChooseURLEntryRejectsDistinctCaseSensitiveFiles(t *testing.T) {
+	dir := testutil.TempDir(t)
+	storedPath := filepath.Join(dir, "invoice.json")
+	selectedPath := filepath.Join(dir, "INVOICE.json")
+	require.NoError(t, os.WriteFile(storedPath, []byte("first result"), 0o600))
+	require.NoError(t, os.WriteFile(selectedPath, []byte("other result"), 0o600))
+	storedInfo, err := os.Stat(storedPath)
+	require.NoError(t, err)
+	selectedInfo, err := os.Stat(selectedPath)
+	require.NoError(t, err)
+	if os.SameFile(storedInfo, selectedInfo) {
+		t.Skip("the filesystem does not distinguish case-only file names")
+	}
+
+	source, err := describeURL("https://example.com/invoice.pdf")
+	require.NoError(t, err)
+	const id = "test entry"
+	_, err = chooseURLEntry(
+		t.Context(), map[string]urlEntry{id: {Path: storedPath, Name: "stored"}},
+		id, source, "", selectedPath, nil,
+	)
+	require.ErrorContains(t, err, "does not match the selected destination")
+}
+
+func TestChooseURLEntryFailsOnUninspectableIndexedPath(t *testing.T) {
+	root := testutil.TempDir(t)
+	unreadable := filepath.Join(root, "unreadable")
+	candidateDir := filepath.Join(root, "results")
+	require.NoError(t, os.MkdirAll(unreadable, 0o700))
+	require.NoError(t, os.MkdirAll(candidateDir, 0o700))
+	oldPath := filepath.Join(unreadable, "prior.json")
+	source, err := describeURL("https://example.com/invoice.pdf")
+	require.NoError(t, err)
+
+	stat := func(path string) (os.FileInfo, error) {
+		if filepath.Clean(path) == oldPath || filepath.Clean(path) == unreadable {
+			return nil, fs.ErrPermission
+		}
+		return os.Stat(path)
+	}
+	_, err = chooseURLEntryWithStat(
+		t.Context(), map[string]urlEntry{"other": {Path: oldPath, Name: "prior"}},
+		"current", source, candidateDir, "", nil, stat,
+	)
+	var check *destinationCheckError
+	require.ErrorAs(t, err, &check)
+	assert.Equal(t, unreadable, check.path)
+	assert.Equal(t, "save-result-json", check.stage)
+}
+
+func TestChooseURLEntryHonorsCancellationDuringAllocation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	dir := testutil.TempDir(t)
+	source, err := describeURL("https://example.com/invoice.pdf")
+	require.NoError(t, err)
+
+	_, err = chooseURLEntry(ctx, nil, "current", source, dir, "", nil)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestURLIndexAllocatesStablePrivateMappings(t *testing.T) {
@@ -111,20 +207,20 @@ func TestURLIndexAllocatesStablePrivateMappings(t *testing.T) {
 	require.NoError(t, localio.Write(occupied, []byte("unindexed"), false))
 	key := []byte("test URL index key")
 	entries := map[string]urlEntry{}
-	claimed := map[string]bool{}
-	scope := "dir:" + pathKey(dir, workDir)
+	var claimed []string
+	scope := "dir:" + pathKey(dir)
 	idA := urlEntryID(key, a, scope)
-	one, err := chooseURLEntry(entries, idA, a, dir, "", claimed)
+	one, err := chooseURLEntry(t.Context(), entries, idA, a, dir, "", claimed)
 	require.NoError(t, err)
 	assert.Equal(t, "example_com_invoice_1.pdf", one.Name)
 	entries[idA] = one
-	claimed[pathKey(one.Path, dir)] = true
+	claimed = append(claimed, one.Path)
 	idB := urlEntryID(key, b, scope)
-	two, err := chooseURLEntry(entries, idB, b, dir, "", claimed)
+	two, err := chooseURLEntry(t.Context(), entries, idB, b, dir, "", claimed)
 	require.NoError(t, err)
 	assert.Equal(t, "example_com_invoice_2.pdf", two.Name)
 	entries[idB] = two
-	again, err := chooseURLEntry(entries, idB, b, dir, "", claimed)
+	again, err := chooseURLEntry(t.Context(), entries, idB, b, dir, "", claimed)
 	require.NoError(t, err)
 	assert.Equal(t, two, again)
 
@@ -183,7 +279,7 @@ func TestURLIndexRejectsIncompleteCorruptAndUnprivateState(t *testing.T) {
 				if runtime.GOOS == "windows" {
 					t.Skip("POSIX permission bits are not enforced on Windows")
 				}
-				require.NoError(t, os.Chmod(index.path, 0o644))
+				require.NoError(t, os.Chmod(index.path, 0o644)) // #nosec G302 -- Test rejects non-private index files.
 			},
 			want: "private permissions",
 		},
@@ -193,7 +289,7 @@ func TestURLIndexRejectsIncompleteCorruptAndUnprivateState(t *testing.T) {
 				if runtime.GOOS == "windows" {
 					t.Skip("POSIX permission bits are not enforced on Windows")
 				}
-				require.NoError(t, os.Chmod(index.keyPath, 0o644))
+				require.NoError(t, os.Chmod(index.keyPath, 0o644)) // #nosec G302 -- Test rejects non-private key files.
 			},
 			want: "private permissions",
 		},
@@ -236,8 +332,8 @@ func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.entry.Path, second.entry.Path)
 
-	firstResult := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"A"}}`)
-	secondResult := []byte(`{"result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"B"}}`)
+	firstResult := []byte(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"A"}}`)
+	secondResult := []byte(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"B"}}`)
 	_, err = first.publishResult(ctx, firstResult, false)
 	require.NoError(t, err)
 	_, err = second.publishResult(ctx, secondResult, false)
@@ -249,21 +345,23 @@ func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
 	state, _, err := secondIndex.load()
 	require.NoError(t, err)
 	pending := state.Entries[second.id]
-	_, err = readSavedResult(ctx, first.entry.Path, Input{}, "prebuilt-invoice", &second)
+	_, _, err = reuseSavedResult(ctx, first.entry.Path, Input{}, "prebuilt-invoice", &second, false, false)
 	require.ErrorContains(t, err, "does not match the indexed result")
 	_, err = (urlEntry{}).verifyResult(saved)
 	require.Error(t, err)
 
 	// Simulate publication success followed by an interrupted index completion.
 	require.NoError(t, localio.Write(second.entry.Path, secondResult, true))
-	_, err = readSavedResult(ctx, second.entry.Path, Input{}, "wrong-analyzer", &second)
+	_, _, err = reuseSavedResult(ctx, second.entry.Path, Input{}, "wrong-analyzer", &second, false, false)
 	require.ErrorContains(t, err, "different analyzer")
 	state, _, err = secondIndex.load()
 	require.NoError(t, err)
 	assert.Equal(t, pending, state.Entries[second.id])
-	loaded, err := readSavedResult(ctx, second.entry.Path, Input{}, "prebuilt-invoice", &second)
+	loaded, _, err := reuseSavedResult(ctx, second.entry.Path, Input{}, "prebuilt-invoice", &second, false, false)
 	require.NoError(t, err)
-	assert.Equal(t, secondResult, []byte(loaded.raw))
+	raw, ok := loaded.(json.RawMessage)
+	require.True(t, ok)
+	assert.Equal(t, secondResult, []byte(raw))
 	state, _, err = secondIndex.load()
 	require.NoError(t, err)
 	assert.Empty(t, state.Entries[second.id].Expected)
@@ -373,7 +471,9 @@ func TestURLIndexReadersWaitForAtomicUpdates(t *testing.T) {
 		Name: "input.pdf",
 	}, false)
 	require.NoError(t, err)
-	remote := remoteTarget{index: index, source: source, scope: scope}
+	remote := remoteTarget{
+		index: index, source: source, scope: scope, exact: filepath.Join(workDir, "input.pdf") + resultJSONSuffix,
+	}
 
 	for _, test := range []struct {
 		name string

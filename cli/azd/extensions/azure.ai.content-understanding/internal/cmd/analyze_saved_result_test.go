@@ -10,12 +10,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -67,6 +70,7 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 		name, data, want string
 	}{
 		{"invalid", "not-json", "not a complete"},
+		{"incomplete", strings.Replace(savedEnvelope, `"Succeeded"`, `"Running"`, 1), "not a complete"},
 		{"wrong-analyzer", strings.Replace(savedEnvelope, "prebuilt-image", "prebuilt-invoice", 1), "different analyzer"},
 		{"stale", savedEnvelope, "older than the source"},
 	} {
@@ -91,6 +95,7 @@ func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
 	}{
 		{name: "missing", want: "no saved result JSON"},
 		{name: "invalid", data: "not-json", want: "not a complete"},
+		{name: "failed", data: strings.Replace(savedEnvelope, `"Succeeded"`, `"Failed"`, 1), want: "not a complete"},
 		{
 			name: "wrong analyzer",
 			data: strings.Replace(savedEnvelope, "prebuilt-image", "prebuilt-invoice", 1),
@@ -119,6 +124,241 @@ func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
 	}
 }
 
+func TestAnalyzeRejectsMalformedSavedEnvelopes(t *testing.T) {
+	const prefix = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-image","contents":`
+	cases := []struct{ Name, Body string }{
+		{"number", prefix + `[42]}}`},
+		{"null", prefix + `[null]}}`},
+		{"missing kind", prefix + `[{}]}}`},
+		{"wrong result key", strings.Replace(savedEnvelope, `"result":`, `"Result":`, 1)},
+		{"wrong status key", strings.Replace(savedEnvelope, `"status":`, `"Status":`, 1)},
+		{"wrong analyzer key", strings.Replace(savedEnvelope, `"analyzerId":`, `"AnalyzerID":`, 1)},
+		{"wrong contents key", strings.Replace(savedEnvelope, `"contents":`, `"Contents":`, 1)},
+		{"contents shadowed", prefix + `[42],"Contents":[]}}`},
+	}
+	for _, tc := range append(cases, testutil.MalformedAnalysisResponses("prebuilt-image")...) {
+		t.Run(tc.Name, func(t *testing.T) {
+			f := savedResultFixture(t)
+			input := schemaFile(t, "input")
+			result := input + ".result.json"
+			body := []byte(tc.Body)
+			require.NoError(t, localio.Write(result, body, false))
+			for _, policy := range []string{"reuse", "skip"} {
+				for _, view := range []string{"markdown", "json"} {
+					stdout, _, err := f.execute(t.Context(), input, "--on-existing", policy,
+						"--output", view, "--result-json-file", result, "--output-file", "rendered")
+					require.ErrorContains(t, err, "not a complete CU analysis response")
+					assert.ErrorContains(t, err, "-f/--force")
+					assert.Empty(t, stdout)
+					assert.NoFileExists(t, "rendered")
+					assert.Zero(t, f.client.calls.Load())
+					unchanged, err := localio.Read(result)
+					require.NoError(t, err)
+					assert.Equal(t, body, unchanged)
+				}
+			}
+		})
+	}
+}
+
+func TestAnalyzeDocumentedReuseWithConfiguredDefaults(t *testing.T) {
+	f := savedResultFixture(t)
+	t.Setenv("CU_DEFAULT_ANALYZER", "prebuilt-invoice")
+	t.Setenv("CU_ON_EXISTS", "reuse")
+	require.NoError(t, localio.Write("invoice.pdf", []byte("offline example"), false))
+	// Deliberate formatting and unknown fields must survive JSON copying.
+	body := []byte(" \n" + strings.Replace(savedEnvelope, `"analyzerId":"prebuilt-image"`,
+		`"analyzerId":"prebuilt-layout","apiVersion":"2024-12-01-preview"`, 1) + "\n")
+	f.client.call = func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		assert.Equal(t, "prebuilt-layout", request.AnalyzerID)
+		return cuclient.AnalyzeResponse{JSON: body}, nil
+	}
+	_, _, err := f.execute(t.Context(), "invoice.pdf", "-a", "prebuilt-layout", "--on-existing", "error")
+	require.NoError(t, err)
+	t.Setenv("CU_ON_EXISTS", "reanalyze")
+	_, stderr, err := f.execute(t.Context(), "--file", "invoice.pdf", "--analyzer", "prebuilt-layout", "-u",
+		"--output", "markdown", "--output-file", "invoice.result.md")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "Reused saved result")
+	rendered, err := localio.Read("invoice.result.md")
+	require.NoError(t, err)
+	assert.Contains(t, string(rendered), "Picture")
+	_, _, err = f.execute(t.Context(), "invoice.pdf", "-a", "prebuilt-layout", "-u",
+		"--result-json-file", "invoice.pdf.result.json", "--output", "json", "--output-file", "invoice.result.json")
+	require.NoError(t, err)
+	for _, path := range []string{"invoice.pdf.result.json", "invoice.result.json"} {
+		got, err := localio.Read(path)
+		require.NoError(t, err)
+		assert.Equal(t, body, got)
+	}
+	assert.EqualValues(t, 1, f.client.calls.Load())
+}
+
+func TestAnalyzeDocumentedInlineRequestUsesSeparateResult(t *testing.T) {
+	f := savedResultFixture(t)
+	t.Setenv("CU_ON_EXISTS", "skip")
+	t.Setenv("CU_DEFAULT_ANALYZER", "prebuilt-invoice")
+	require.NoError(t, localio.Write("invoice.pdf", []byte("offline example"), false))
+	asyncResult := []byte(savedEnvelope)
+	require.NoError(t, localio.Write("invoice.pdf.result.json", asyncResult, false))
+	inlineResult := strings.Replace(savedEnvelope, "Picture", "Inline result", 1)
+	f.client.call = func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		assert.Equal(t, "prebuilt-layout", request.AnalyzerID)
+		assert.Equal(t, cuclient.AnalysisModeInline, request.Mode)
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(inlineResult)}, nil
+	}
+	args := []string{"--file", "invoice.pdf", "--analyzer", "prebuilt-layout",
+		"--result-json-file", "invoice.inline.result.json", "--on-existing", "error",
+		"--inline", "--api-version", "2026-06-01-preview"}
+	output, _, err := f.execute(t.Context(), args...)
+	require.NoError(t, err)
+	assert.Contains(t, output, "Inline result")
+	_, stderr, err := f.execute(t.Context(), args...)
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "result JSON already exists")
+	assert.EqualValues(t, 1, f.client.calls.Load())
+	got, err := localio.Read("invoice.pdf.result.json")
+	require.NoError(t, err)
+	assert.Equal(t, asyncResult, got)
+	got, err = localio.Read("invoice.inline.result.json")
+	require.NoError(t, err)
+	assert.Equal(t, inlineResult, string(got))
+}
+
+func TestAnalyzeEarlyURLFailureKeepsDeterministicPaths(t *testing.T) {
+	for _, pathType := range []string{"exact", "Blob"} {
+		for _, cause := range []string{"configured reuse", "strict miss", "invalid index"} {
+			t.Run(pathType+"/"+cause, func(t *testing.T) {
+				f := savedResultFixture(t)
+				wd, err := os.Getwd()
+				require.NoError(t, err)
+				url, result := "https://example.com/input.pdf", filepath.Join(wd, "saved.json")
+				output := filepath.Join("out", "example_com_input.pdf.result.md")
+				args := []string{"--result-json-file", result}
+				if pathType == "Blob" {
+					url = "https://contosostorage.blob.core.windows.net/invoices/input.pdf"
+					rel := filepath.Join("contosostorage", "invoices", "input.pdf")
+					result = filepath.Join(wd, "results", rel+".result.json")
+					output = filepath.Join("out", rel+".result.md")
+					args = []string{"--result-json-dir", "results"}
+				}
+				args = append(args, url, "--output-dir", "out")
+				wantError := "no indexed URL result"
+				// For configured URL reuse, trigger the error that index lookup would discover:
+				// the rejection must take precedence, without creating an index lock.
+				index := filepath.Join("cu-results", ".cu-url-index.json")
+				if cause != "strict miss" {
+					require.NoError(t, localio.Write(index, []byte("not an index"), false))
+				}
+				if cause == "configured reuse" {
+					t.Setenv("CU_ON_EXISTS", "reuse")
+					wantError = "Configuration cannot reuse a URL result"
+				} else {
+					args = append(args, "-u")
+					if cause == "invalid index" {
+						wantError = "URL index and key must both be accessible"
+					}
+				}
+
+				for _, path := range []string{result, output} {
+					stdout, _, err := f.execute(t.Context(), append(args, "--report-file", path)...)
+					require.ErrorContains(t, err, "report path conflicts")
+					assert.Empty(t, stdout)
+					assert.NoFileExists(t, path)
+					assert.Zero(t, f.opens)
+				}
+				stdout, _, err := f.execute(t.Context(), append(args, "--report-file", result, "--dry-run")...)
+				require.ErrorContains(t, err, "report path conflicts")
+				var preview analysis.DryRun
+				require.NoError(t, json.Unmarshal([]byte(stdout), &preview))
+				require.True(t, preview.DryRun)
+				require.Len(t, preview.Outputs, 1)
+				assert.Equal(t, "failed", preview.Outputs[0].Status)
+				assert.ErrorContains(t, errors.New(preview.Outputs[0].Error), wantError)
+				assert.Equal(t, new(result), preview.Outputs[0].ResultJSONPath)
+				assert.Equal(t, new(output), preview.Outputs[0].Output)
+				assert.NoFileExists(t, result)
+
+				_, _, err = f.execute(t.Context(), append(args, "--report-file", "outcomes.json")...)
+				require.ErrorContains(t, err, wantError)
+				body, err := localio.Read("outcomes.json")
+				require.NoError(t, err)
+				var report struct {
+					Results []struct {
+						Status string `json:"status"`
+						Result string `json:"result_json_path"`
+						Output string `json:"output"`
+					} `json:"results"`
+				}
+				require.NoError(t, json.Unmarshal(body, &report))
+				require.Len(t, report.Results, 1)
+				assert.Equal(t, "failed", report.Results[0].Status)
+				assert.Equal(t, result, report.Results[0].Result)
+				assert.Equal(t, output, report.Results[0].Output)
+				assert.Zero(t, f.client.calls.Load())
+				assert.NoFileExists(t, result)
+				assert.NoFileExists(t, output)
+				if cause == "configured reuse" {
+					assert.NoFileExists(t, index+".lock")
+				}
+			})
+		}
+	}
+}
+
+func TestAnalyzeNestedLocalJSONOutputRoundTrip(t *testing.T) {
+	f := savedResultFixture(t)
+	source := filepath.Join("docs", "one", "two", "invoice.pdf")
+	result := filepath.Join("saved", "one", "two", "invoice.pdf.result.json")
+	output := filepath.Join("rendered", "one", "two", "invoice.pdf.result.md")
+	require.NoError(t, localio.Write(source, []byte("%PDF-1.7\n"), false))
+	// A different API version is allowed in a saved result, and unknown fields survive.
+	raw := strings.Replace(savedEnvelope, `"analyzerId":`, `"apiVersion":"2026-06-01-preview","analyzerId":`, 1)
+	f.client.call = func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(raw)}, nil
+	}
+	_, _, err := f.execute(t.Context(), "--source", "docs", "--recursive", "--output", "json", "--output-dir", "saved")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, f.client.calls.Load())
+	body, err := localio.Read(result)
+	require.NoError(t, err)
+	require.Equal(t, raw, string(body))
+	before, err := os.Stat(result)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{source, result}, analyzeArtifactPaths(t))
+
+	stdout, stderr, err := f.execute(t.Context(), "--source", "docs", "--recursive", "-u",
+		"--result-json-dir", "saved", "--output-dir", "rendered")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, f.client.calls.Load(), "reuse must not call the client")
+	assert.Contains(t, stderr, "Reused saved result")
+	assert.Contains(t, stdout, `"status": "reused"`)
+	body, err = localio.Read(output)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "Picture")
+	body, err = localio.Read(result)
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(body))
+	after, err := os.Stat(result)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after), "the saved file was not replaced")
+	assert.Equal(t, before.ModTime(), after.ModTime(), "the saved file was not rewritten")
+	assert.ElementsMatch(t, []string{source, result, output}, analyzeArtifactPaths(t))
+}
+
+func analyzeArtifactPaths(t *testing.T) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(".", func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			paths = append(paths, path)
+		}
+		return err
+	})
+	require.NoError(t, err)
+	return paths
+}
+
 func TestAnalyzeForceURLGeneratedOutput(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)
@@ -130,6 +370,11 @@ func TestAnalyzeForceURLGeneratedOutput(t *testing.T) {
 	require.ErrorContains(t, err, "generated output")
 	assert.Zero(t, f.client.calls.Load())
 	assert.NoFileExists(t, filepath.Join(dir, "example_com_invoice_1.pdf.result.md"))
+
+	// The first attempt reserved the URL path, but it did not complete it.
+	_, _, err = f.execute(t.Context(), source, "-d", dir, "--force")
+	require.ErrorContains(t, err, "generated output")
+	assert.Zero(t, f.client.calls.Load())
 
 	alternate := testutil.TempDir(t)
 	_, _, err = f.execute(t.Context(), source, "-d", alternate)
@@ -180,6 +425,9 @@ func TestAnalyzeHelpShowsReuse(t *testing.T) {
 	assert.Contains(t, stdout, "-u, --reuse")
 	assert.Contains(t, stdout, "URL results require an explicit command-line policy")
 	assert.Contains(t, stdout, "does not control service-side cache reuse")
+	assert.Contains(t, stdout, "--result-json-file invoice.fields.result.json")
+	assert.Contains(t, stdout, "invoice.pdf -a prebuilt-layout -u --output markdown")
+	assert.Contains(t, stdout, "invoice.pdf -a prebuilt-layout -u --pretty")
 }
 
 func TestAnalyzeRejectsURLUserInfoWithoutDisclosingIt(t *testing.T) {
@@ -268,7 +516,7 @@ func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
 	dir := testutil.TempDir(t)
 	const first = "https://example.com/invoice.pdf?sig=private-A#private-fragment"
 	const second = "https://example.com/invoice.pdf?sig=private-B"
-	_, _, err := f.execute(t.Context(), first, second, "-o", "json", "-d", dir)
+	_, _, err := f.execute(t.Context(), first, second, "-o", "json", "-d", dir, "--concurrency", "1")
 	require.NoError(t, err)
 	for _, name := range []string{"example_com_invoice.pdf.result.json", "example_com_invoice_1.pdf.result.json"} {
 		body, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- Reads a fixed test file.
@@ -462,6 +710,75 @@ func TestAnalyzeExistingOutputIsCheckedBeforeSavedResult(t *testing.T) {
 	}
 }
 
+func TestAnalyzeDefaultPolicyNamesBothExistingDestinations(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	output := schemaFile(t, "already rendered")
+	result := input + ".result.json"
+	require.NoError(t, os.WriteFile(result, []byte("do not read"), 0o600))
+	report := filepath.Join(testutil.TempDir(t), "report.json")
+
+	stdout, stderr, err := f.execute(t.Context(), input, "--output-file", output, "--report-file", report)
+	require.ErrorContains(t, err, "requested output already exists")
+	assert.ErrorContains(t, err, "result JSON already exists")
+	assert.NotContains(t, err.Error(), "--on-existing reuse")
+	assert.Empty(t, stdout)
+	assert.Empty(t, stderr)
+	assert.Zero(t, f.client.calls.Load())
+	body, err := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
+	require.NoError(t, err)
+	var content struct {
+		Results []struct{ Error string }
+	}
+	require.NoError(t, json.Unmarshal(body, &content))
+	require.Len(t, content.Results, 1)
+	assert.Contains(t, content.Results[0].Error, "requested output already exists: "+strconv.Quote(output))
+	assert.Contains(t, content.Results[0].Error, "result JSON already exists: "+strconv.Quote(result))
+}
+
+func TestAnalyzeV2MixedBatchWithSkipAndReuse(t *testing.T) {
+	f := savedResultFixture(t)
+	dir := testutil.TempDir(t)
+	outputDir := filepath.Join(dir, "out")
+	require.NoError(t, os.Mkdir(outputDir, 0o700))
+	for _, name := range []string{"new", "saved", "presented", "bad"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".pdf"), []byte("input"), 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "saved.pdf.result.json"), []byte(savedEnvelope), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.pdf.result.json"), []byte("malformed"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(outputDir, "presented.pdf.result.md"), []byte("pre-existing"), 0o600))
+	_, _, err := f.execute(t.Context(), "--source", dir, "--output-dir", outputDir, "--on-existing", "skip")
+	require.ErrorContains(t, err, "1 analysis input(s) failed")
+	assert.EqualValues(t, 1, f.client.calls.Load(), "only the uncached input is analyzed")
+	reports, err := filepath.Glob(filepath.Join(outputDir, "cu-analyze-report-*.json"))
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	body, err := os.ReadFile(reports[0]) // #nosec G304 -- Reads the report in the test directory.
+	require.NoError(t, err)
+	var report struct {
+		Schema  string         `json:"schema"`
+		Counts  map[string]int `json:"counts"`
+		Results []struct {
+			Status string `json:"status"`
+			Result string `json:"result_json_path"`
+			Output string `json:"output"`
+		} `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(body, &report))
+	assert.Equal(t, "cu-cli/analyze-report/v2", report.Schema)
+	assert.Equal(t, map[string]int{"total": 4, "failed": 1, "analyzed": 1, "skipped": 1, "reused": 1}, report.Counts)
+	names := []string{"bad", "new", "presented", "saved"}
+	statuses := []string{"failed", "analyzed", "skipped", "reused"}
+	require.Len(t, report.Results, len(names))
+	for i, entry := range report.Results {
+		assert.Equal(t, statuses[i], entry.Status)
+		assert.Equal(t, filepath.Join(dir, names[i]+".pdf.result.json"), entry.Result)
+		assert.Equal(t, filepath.Join(outputDir, names[i]+".pdf.result.md"), entry.Output)
+	}
+	assert.FileExists(t, filepath.Join(outputDir, "saved.pdf.result.md"))
+	assert.NoFileExists(t, filepath.Join(outputDir, "bad.pdf.result.md"))
+}
+
 func TestAnalyzeReportConflictDryRunStillShowsPlan(t *testing.T) {
 	f := savedResultFixture(t)
 	input := schemaFile(t, "input")
@@ -472,6 +789,155 @@ func TestAnalyzeReportConflictDryRunStillShowsPlan(t *testing.T) {
 	assert.Contains(t, stdout, `"status": "analyzed"`)
 	assert.NoFileExists(t, input+".result.json")
 	assert.Zero(t, f.client.calls.Load())
+}
+
+func TestAnalyzeForceRejectsAbsentDestinationAliases(t *testing.T) {
+	check := func(t *testing.T, alias func(string, string) string) {
+		t.Helper()
+		for _, kind := range []string{"result-output", "report-result", "report-output"} {
+			for _, dryRun := range []bool{false, true} {
+				t.Run(kind+"/dry-run="+strconv.FormatBool(dryRun), func(t *testing.T) {
+					f := savedResultFixture(t)
+					require.NoError(t, os.WriteFile("invoice.pdf", []byte("%PDF-1.7\n"), 0o600))
+					wd, err := os.Getwd()
+					require.NoError(t, err)
+					rel := filepath.Join("absent", "saved.json")
+					absolute := filepath.Join(wd, rel)
+					other := alias(absolute, rel)
+					require.NotEqual(t, absolute, other)
+					result, output, report := absolute, "presentation.md", ""
+					switch kind {
+					case "result-output":
+						output = other
+					case "report-result":
+						report = other
+					case "report-output":
+						result, output, report = "result.json", absolute, other
+					}
+					args := []string{"invoice.pdf", "--force", "--result-json-file", result, "--output-file", output}
+					if report != "" {
+						args = append(args, "--report-file", report)
+					}
+					if dryRun {
+						args = append(args, "--dry-run")
+					}
+					stdout, stderr, err := f.execute(t.Context(), args...)
+					if report != "" {
+						require.ErrorContains(t, err, "report path conflicts")
+						assert.Contains(t, stderr, "Report destination: "+strconv.Quote(report))
+					} else if !dryRun {
+						require.ErrorContains(t, err, "conflict")
+					} else {
+						require.NoError(t, err) // The per-input preview carries the failure.
+					}
+					assert.Zero(t, f.client.calls.Load())
+					assert.Empty(t, f.prompts)
+					entries, err := os.ReadDir(".")
+					require.NoError(t, err)
+					require.Len(t, entries, 1, "no artifacts, destination parents, staging directories, or index")
+					assert.Equal(t, "invoice.pdf", entries[0].Name())
+					if !dryRun {
+						assert.Zero(t, f.opens)
+						assert.Empty(t, stdout)
+						return
+					}
+					var preview analysis.DryRun
+					require.NoError(t, json.Unmarshal([]byte(stdout), &preview))
+					require.Len(t, preview.Outputs, 1)
+					row := preview.Outputs[0]
+					assert.Equal(t, new(result), row.ResultJSONPath)
+					assert.Equal(t, new(output), row.Output)
+					if report == "" {
+						assert.Equal(t, "failed", row.Status)
+						assert.Contains(t, row.Error, "conflict")
+					} else {
+						assert.Equal(t, "analyzed", row.Status, "the report blocks execution, not per-input planning")
+					}
+				})
+			}
+		}
+	}
+	t.Run("relative", func(t *testing.T) {
+		check(t, func(_, rel string) string { return rel })
+	})
+	t.Run("windows", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("requires native Windows path resolution")
+		}
+		t.Run("drive-root-relative", func(t *testing.T) {
+			check(t, func(absolute, _ string) string { return strings.TrimPrefix(absolute, filepath.VolumeName(absolute)) })
+		})
+		t.Run("drive-relative", func(t *testing.T) {
+			check(t, func(absolute, rel string) string { return filepath.VolumeName(absolute) + rel })
+		})
+	})
+}
+
+func TestAnalyzeForceRejectsUnresolvedDestination(t *testing.T) {
+	f := savedResultFixture(t)
+	require.NoError(t, os.WriteFile("invoice.pdf", []byte("%PDF-1.7\n"), 0o600))
+	const output = "invalid\x00name.md"
+	_, _, err := f.execute(t.Context(), "invoice.pdf", "--force", "--output-file", output)
+	require.ErrorContains(t, err, "invalid argument")
+	assert.Zero(t, f.opens)
+	assert.Zero(t, f.client.calls.Load())
+	assert.Equal(t, []string{"invoice.pdf"}, analyzeArtifactPaths(t))
+}
+
+func TestAnalyzeUnwritableReportParent(t *testing.T) {
+	for _, kind := range []string{"not a directory", "read-only directory"} {
+		for _, dryRun := range []bool{false, true} {
+			t.Run(kind+"/dry-run="+strconv.FormatBool(dryRun), func(t *testing.T) {
+				f := savedResultFixture(t)
+				require.NoError(t, localio.Write("invoice.pdf", []byte("%PDF-1.7\n"), false))
+				const parent = "blocked"
+				wantError := "directory"
+				if kind == "read-only directory" {
+					if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+						t.Skip("Read-only POSIX directory requires an unprivileged user")
+					}
+					require.NoError(t, os.Mkdir(parent, 0o500))
+					t.Cleanup(func() {
+						// #nosec G302 -- Restore private directory permissions for cleanup.
+						assert.NoError(t, os.Chmod(parent, 0o700))
+					})
+					wantError = "permission denied"
+				} else {
+					require.NoError(t, localio.Write(parent, []byte("not a directory"), false))
+				}
+				before := analyzeArtifactPaths(t)
+				report := filepath.Join(parent, "new", "report.json")
+				output := filepath.Join("out", "invoice.md")
+				args := []string{"invoice.pdf", "--output-file", output, "--report-file", report}
+				if dryRun {
+					args = append(args, "--dry-run")
+				}
+				stdout, stderr, err := f.execute(t.Context(), args...)
+				require.ErrorContains(t, err, "Cannot save the analysis report")
+				require.ErrorContains(t, err, wantError)
+				assert.Contains(t, stderr, "report.json")
+				assert.Empty(t, f.prompts)
+				assert.Zero(t, f.client.calls.Load())
+				assert.ElementsMatch(t, before, analyzeArtifactPaths(t), "neither mode writes artifacts or staging files")
+				assert.NoDirExists(t, "out")
+				assert.NoDirExists(t, filepath.Join(parent, "new"))
+				if dryRun {
+					require.Equal(t, 1, f.opens)
+					var preview analysis.DryRun
+					require.NoError(t, json.Unmarshal([]byte(stdout), &preview))
+					require.True(t, preview.DryRun)
+					require.Len(t, preview.Outputs, 1)
+					assert.Equal(t, "analyzed", preview.Outputs[0].Status)
+					assert.Equal(t, new(output), preview.Outputs[0].Output)
+					require.NotNil(t, preview.Outputs[0].ResultJSONPath)
+					assert.Equal(t, "invoice.pdf.result.json", filepath.Base(*preview.Outputs[0].ResultJSONPath))
+				} else {
+					assert.Zero(t, f.opens, "normal execution fails before opening a session")
+					assert.Empty(t, stdout)
+				}
+			})
+		}
+	}
 }
 
 func TestAnalyzeDryRunShowsExistingOutput(t *testing.T) {

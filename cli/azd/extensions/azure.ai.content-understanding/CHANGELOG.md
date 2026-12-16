@@ -21,7 +21,7 @@
 ### Breaking Changes
 
 - Batch analysis reports now use `cu-cli/analyze-report/v2` and replace the
-  `succeeded` count with `analyzed` and `reused`.
+  `succeeded` status and count with `analyzed` and `reused`.
   [[#11169]](https://github.com/Azure/azure-dev/pull/11169)
 
 ## 0.1.2-preview (2026-11-12)

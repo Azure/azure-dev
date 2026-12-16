@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -62,7 +63,8 @@ func TestDiscoveryDeterministicPatternsAndRecursion(t *testing.T) {
 	directory := testutil.TempDir(t)
 	for _, name := range []string{
 		"a/nested.pdf", "a.pdf", "b.pdf", "c.txt", ".hidden.pdf", ".hidden-dir/x.pdf",
-		"a/result.result.json", "output.result.md", "a/.secret.pdf",
+		"a/result.result.json", "output.result.md", "a/.secret.pdf", "a/cu-analyze-report-test.json",
+		"cu-results/.cu-url-index.json", "cu-results/.cu-url-index.json.lock", "cu-results/.cu-url-locks/entry",
 	} {
 		writeInput(t, directory, name)
 	}
@@ -74,6 +76,13 @@ func TestDiscoveryDeterministicPatternsAndRecursion(t *testing.T) {
 		assert.True(t, filepath.IsAbs(input.Path))
 	}
 	assert.Equal(t, []string{"a.pdf", "a/nested.pdf", "b.pdf"}, names)
+	inputs, err = Discover(t.Context(), InputOptions{Sources: []string{directory}, Recursive: true})
+	require.NoError(t, err)
+	var unfiltered []string
+	for _, input := range inputs {
+		unfiltered = append(unfiltered, filepath.ToSlash(input.Relative))
+	}
+	assert.Equal(t, []string{"a.pdf", "a/nested.pdf", "b.pdf", "c.txt"}, unfiltered)
 	inputs, err = Discover(t.Context(), InputOptions{Sources: []string{directory}})
 	require.NoError(t, err)
 	require.Len(t, inputs, 3)
@@ -253,6 +262,32 @@ func TestExecutionStreamingFileOutputUsageAndReportGolden(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, string(golden), normalized)
 	assert.NotContains(t, string(body), "analyzerId")
+}
+
+func TestExecutionRechecksReportDestinationBeforeAnalysis(t *testing.T) {
+	inputs := discoverFiles(t, "a.pdf", "b.pdf")
+	report := filepath.Join(testutil.TempDir(t), "report.json")
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Report: report},
+	})
+	require.NoError(t, err)
+	require.NoError(t, plan.CheckDestinations())
+	require.NoError(t, os.WriteFile(report, []byte("occupied before analysis"), 0o600))
+
+	_, err = Execute(t.Context(), fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		t.Error("must not analyze after the report destination becomes occupied")
+		return cuclient.AnalyzeResponse{}, errors.New("unexpected analysis")
+	}}, plan, runOptions())
+	require.ErrorContains(t, err, "report file already exists")
+	assert.Equal(t, report, ReportFailurePath(err))
+	body, err := localio.Read(report)
+	require.NoError(t, err)
+	assert.Equal(t, "occupied before analysis", string(body))
+	for _, input := range inputs {
+		assert.NoFileExists(t, input.Path+resultJSONSuffix)
+	}
 }
 
 func TestExecutionBoundedConcurrencyBodyLifetimeAndStableOrder(t *testing.T) {
@@ -583,5 +618,4 @@ func TestDiscoverySpecialPathsAndInvalidGlob(t *testing.T) {
 	requireCode(t, err, "empty_input")
 	_, err = globPattern("[z-a]")
 	requireCode(t, err, "invalid_pattern")
-	assert.True(t, filepath.IsAbs(pathKey("relative", testutil.TempDir(t))))
 }

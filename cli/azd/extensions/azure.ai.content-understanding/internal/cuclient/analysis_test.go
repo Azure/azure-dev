@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"azure.ai.content-understanding/internal/testutil"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/stretchr/testify/assert"
@@ -348,6 +350,22 @@ func TestAnalysisInlineRejectsPendingAndWrongHTTPStatus(t *testing.T) {
 		client := newWireClient(t, PreviewAPIVersion, step)
 		_, err := client.Analyze(t.Context(), request)
 		require.Error(t, err, "do not silently switch between inline and async")
+	}
+}
+
+func TestAnalysisTypedFieldsInSuccessfulResponse(t *testing.T) {
+	for _, malformed := range testutil.MalformedAnalysisResponses("prebuilt-layout") {
+		t.Run(malformed.Name, func(t *testing.T) {
+			request, step, _ := analysisSubmission(AnalysisModeInline, false)
+			step.response = malformed.Body
+			client := newWireClient(t, PreviewAPIVersion, step)
+			_, err := client.Analyze(t.Context(), request)
+			var envelope map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(malformed.Body), &envelope))
+			require.Error(t, err, "fresh response")
+			_, err = SavedAnalysisAnalyzer(json.RawMessage(malformed.Body), envelope)
+			require.Error(t, err, "saved response")
+		})
 	}
 }
 

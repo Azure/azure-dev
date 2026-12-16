@@ -5,6 +5,7 @@ package analysis
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,20 @@ import (
 )
 
 func executeResults(ctx context.Context, client cuclient.Client, plan *Plan, options RunOptions) (Execution, error) {
+	if err := plan.checkReport(true); err != nil {
+		return Execution{}, err
+	}
+	prepared := make([]*preparedResult, len(plan.Outputs))
+	defer func() {
+		for _, input := range prepared {
+			if input != nil {
+				input.close()
+			}
+		}
+	}()
+	if err := prepareResults(ctx, plan, prepared); err != nil {
+		return Execution{}, err
+	}
 	if err := plan.checkReport(false); err != nil {
 		return Execution{}, err
 	}
@@ -34,7 +50,12 @@ func executeResults(ctx context.Context, client cuclient.Client, plan *Plan, opt
 				if n >= len(plan.Outputs) {
 					return
 				}
-				record, stream := executeResult(ctx, client, plan, options, n)
+				input := prepared[n]
+				if input == nil {
+					input = lockResult(ctx, plan, n)
+					input.resolveURL(ctx, plan)
+				}
+				record, stream := executeResult(ctx, client, plan, options, n, input)
 				result.Records[n] = record
 				if stream != nil {
 					result.Stream = stream
@@ -71,10 +92,131 @@ func executeResults(ctx context.Context, client cuclient.Client, plan *Plan, opt
 	return result, nil
 }
 
+// prepareResults resolves mutable serials before any worker can bill.
+// Take the per-entry locks in the same order in every batch, and hand them to
+// the workers through publication. No index-wide lock is held during service work.
+func prepareResults(ctx context.Context, plan *Plan, prepared []*preparedResult) error {
+	var serials []int
+	for n, target := range plan.targets {
+		if target.err == nil && target.remote != nil && target.remote.serialNames {
+			serials = append(serials, n)
+		}
+	}
+	if len(serials) == 0 {
+		return ctx.Err()
+	}
+	slices.SortFunc(serials, func(a, b int) int {
+		first, second := plan.targets[a].remote, plan.targets[b].remote
+		return cmp.Or(cmp.Compare(first.scope, second.scope), cmp.Compare(first.source.identity, second.source.identity))
+	})
+	for _, n := range serials {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		prepared[n] = lockResult(ctx, plan, n)
+	}
+	// Reserve in input order, as in planning, regardless of lock order. Validate
+	// the combined snapshot: a reallocated URL can invalidate a peer's destination.
+	plan.Outputs, plan.targets = slices.Clone(plan.Outputs), slices.Clone(plan.targets)
+	for n := range prepared {
+		if input := prepared[n]; input != nil {
+			input.resolveURL(ctx, plan)
+			plan.Outputs[n], plan.targets[n] = input.out, input.target
+		}
+	}
+	validateResultPaths(plan, pathsConflict)
+	for n, input := range prepared {
+		if input != nil {
+			input.target = plan.targets[n]
+		}
+	}
+	return ctx.Err()
+}
+
+type preparedResult struct {
+	out         Output
+	target      resultTarget
+	reservation *urlReservation
+	lock        *os.File
+}
+
+func (p *preparedResult) close() {
+	if p.lock != nil {
+		_ = p.lock.Close()
+		p.lock = nil
+	}
+}
+
+func (p *preparedResult) reserve(ctx context.Context, plan *Plan, allocateSerial bool) error {
+	r, err := p.target.remote.reserve(ctx, *p.target.resultPath, allocateSerial)
+	if r.entry.Path != "" && (err == nil || allocateSerial) {
+		applyURLReservation(r, &p.out, &p.target, plan)
+	}
+	if err == nil {
+		p.reservation = &r
+	}
+	return err
+}
+
+func lockResult(ctx context.Context, plan *Plan, n int) *preparedResult {
+	p := &preparedResult{out: plan.Outputs[n], target: plan.targets[n]}
+	target := &p.target
+	if target.err != nil || target.remote == nil || ctx.Err() != nil {
+		return p
+	}
+	remote := target.remote
+	target.err = func() error {
+		if plan.Existing == "reuse" {
+			_, key, err := remote.index.loadConsistent(ctx)
+			if err != nil {
+				return err
+			}
+			if key == nil {
+				return fmt.Errorf(
+					"no indexed URL result at %q; use -f/--force to analyze again if needed", *target.resultPath)
+			}
+		} else {
+			if err := remote.index.initialize(ctx); err != nil {
+				return err
+			}
+		}
+		var err error
+		p.lock, err = remote.index.lockEntry(ctx, remote.source, remote.scope)
+		return err
+	}()
+	return p
+}
+
+func (p *preparedResult) resolveURL(ctx context.Context, plan *Plan) {
+	if p.lock == nil {
+		return
+	}
+	target := &p.target
+	remote := target.remote
+	target.err = func() error {
+		r, found, err := remote.lookupEntry(ctx)
+		if err != nil {
+			return err
+		}
+		if found {
+			applyURLReservation(r, &p.out, target, plan)
+			if plan.Existing == "reuse" {
+				p.reservation = &r
+			}
+		} else if plan.Existing == "reuse" {
+			return fmt.Errorf("no indexed URL result at %q; use -f/--force to analyze again if needed", *target.resultPath)
+		} else if remote.serialNames {
+			return p.reserve(ctx, plan, true)
+		}
+		return nil
+	}()
+}
+
 func executeResult(
-	ctx context.Context, client cuclient.Client, plan *Plan, options RunOptions, n int,
+	ctx context.Context, client cuclient.Client, plan *Plan, options RunOptions, n int, p *preparedResult,
 ) (Record, any) {
-	out, target := plan.Outputs[n], plan.targets[n]
+	defer p.close()
+	out, target := p.out, p.target
 	record := Record{
 		Input: inputLabel(out.Input), Output: out.Path, ResultPath: target.resultPath, Analyzer: options.Analyzer,
 	}
@@ -91,75 +233,16 @@ func executeResult(
 	if err := ctx.Err(); err != nil {
 		return fail("", err)
 	}
-	var reservation *urlReservation
-	reserve := func() error {
-		r, err := target.remote.reserve(ctx, *target.resultPath)
-		if err == nil {
-			reservation = &r
-		}
-		if r.entry.Path != "" {
-			applyURLReservation(r, &out, &target, plan)
-		}
-		return err
-	}
-	found := false
-	if target.err == nil && target.remote != nil {
-		remote := target.remote
-		if plan.Existing == "reuse" {
-			_, key, loadErr := remote.index.loadConsistent(ctx)
-			if loadErr != nil {
-				return fail("", loadErr)
-			}
-			if key == nil {
-				return fail("", errors.New("no indexed URL result; use -f/--force to analyze again if needed"))
-			}
-		} else if err := remote.index.initialize(ctx); err != nil {
-			return fail("", err)
-		}
-		lock, lockErr := remote.index.lockEntry(ctx, remote.source, remote.scope)
-		if lockErr != nil {
-			return fail("", lockErr)
-		}
-		defer func() { _ = lock.Close() }()
-		r, entryFound, lookupErr := remote.lookupEntry(ctx)
-		if lookupErr != nil {
-			return fail("", lookupErr)
-		}
-		found = entryFound
-		if found {
-			applyURLReservation(r, &out, &target, plan)
-			target.remote.recoverable = r.entry.Expected != ""
-			if plan.Existing == "reuse" {
-				reservation = &r
-			}
-		} else if plan.Existing == "reuse" {
-			return fail("", fmt.Errorf("no indexed URL result at %q; use -f/--force to analyze again if needed",
-				*target.resultPath))
-		}
-	}
-	if target.err == nil && target.remote != nil && !found && target.remote.serialNames {
-		if err := reserve(); err != nil {
-			return fail("", err)
-		}
-	}
-	if target.err == nil && target.remote != nil {
-		if err := validateRuntimeResultPaths(plan, n, out, target); err != nil {
-			return fail("", err)
-		}
-	}
 	status, reason, _, err := outcomeFor(plan, out, target)
 	if err != nil {
 		return fail("", err)
 	}
-	if target.remote != nil && status == "analyzed" {
-		if reservation == nil {
-			if err := reserve(); err != nil {
-				return fail("", err)
-			}
-		}
-		if err := validateRuntimeResultPaths(plan, n, out, target); err != nil {
+	if target.remote != nil && status == "analyzed" && p.reservation == nil {
+		// Workers can claim or recheck capacity only at the pre-dispatch path.
+		if err := p.reserve(ctx, plan, false); err != nil {
 			return fail("", err)
 		}
+		out, target = p.out, p.target
 		status, reason, _, err = outcomeFor(plan, out, target)
 		if err != nil {
 			return fail("", err)
@@ -176,14 +259,16 @@ func executeResult(
 			return fail("write-output", filesystemDestinationError("write-output", *out.Path, "write", err))
 		}
 	}
-	var response cuclient.AnalyzeResponse
+	var payload any
+	var usage json.RawMessage
 	switch status {
 	case "reused":
-		saved, err := readSavedResult(ctx, *target.resultPath, out.Input, options.Analyzer, reservation)
+		payload, usage, err = reuseSavedResult(
+			ctx, *target.resultPath, out.Input, options.Analyzer, p.reservation, plan.LLMInput, options.Usage,
+		)
 		if err != nil {
 			return fail("", errors.New(safeDiagnostic(err)))
 		}
-		response.JSON = saved.raw
 		record.Reason = fmt.Sprintf("Reused saved result %q.", *target.resultPath)
 		if target.remote != nil {
 			record.Reason += " URL source freshness was not checked."
@@ -201,7 +286,7 @@ func executeResult(
 				return fail("", err)
 			}
 		}
-		response, err = requestAnalysis(ctx, client, out.Input, options)
+		response, err := requestAnalysis(ctx, client, out.Input, options)
 		if options.Progress != nil {
 			err = errors.Join(err, options.Progress(n, out.Input, false))
 		}
@@ -212,8 +297,8 @@ func executeResult(
 			return fail("", err)
 		}
 		if target.resultPath != nil {
-			if reservation != nil {
-				record.Warning, err = reservation.publishResult(ctx, response.JSON, replace)
+			if p.reservation != nil {
+				record.Warning, err = p.reservation.publishResult(ctx, response.JSON, replace)
 			} else {
 				err = localio.Write(*target.resultPath, response.JSON, replace)
 			}
@@ -222,10 +307,10 @@ func executeResult(
 					filesystemDestinationError("save-result-json", *target.resultPath, "save", err))
 			}
 		}
-	}
-	payload, usage, err := presentResponse(response, plan.LLMInput, options.Usage)
-	if err != nil {
-		return fail("", errors.New(safeDiagnostic(err)))
+		payload, usage, err = presentResponse(response, plan.LLMInput, options.Usage)
+		if err != nil {
+			return fail("", errors.New(safeDiagnostic(err)))
+		}
 	}
 	if options.Usage {
 		trimmed := bytes.TrimSpace(usage)
@@ -259,13 +344,20 @@ func executeResult(
 
 func applyURLReservation(reservation urlReservation, out *Output, target *resultTarget, plan *Plan) {
 	target.resultPath = new(reservation.entry.Path)
-	target.completed = reservation.entry.Digest != ""
+	target.completed = reservation.entry.completed()
+	target.remote = new(*target.remote)
+	name := reservation.entry.Name
+	if target.remote.exact != "" {
+		name = target.remote.source.basename
+	}
+	target.remote.name = name
+	target.remote.recoverable = reservation.entry.Expected != ""
 	if target.remote.generatedOutput && out.Path != nil {
 		suffix := resultJSONSuffix
 		if plan.LLMInput {
 			suffix = ".result.md"
 		}
-		out.Path = new(filepath.Join(target.remote.outputDirectory, reservation.entry.Name) + suffix)
+		out.Path = new(filepath.Join(target.remote.outputDirectory, name) + suffix)
 	}
 }
 
@@ -275,10 +367,8 @@ func runtimeReportConflict(plan *Plan, records []Record) error {
 	}
 	for n, record := range records {
 		remote := plan.Outputs[n].Input.URL != ""
-		for _, path := range []*string{record.ResultPath, record.Output} {
-			if path != nil && pathsConflict(plan.Report, false, *path, remote, plan.workingDir) {
-				return fmt.Errorf("report path conflicts with %q", *path)
-			}
+		if err := reportDestinationConflict(plan, remote, record.ResultPath, record.Output); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -294,11 +384,30 @@ func (r remoteTarget) lookupEntry(ctx context.Context) (urlReservation, bool, er
 	}
 	id := urlEntryID(key, r.source, r.scope)
 	entry, found := state.Entries[id]
+	if found {
+		if _, err := entryForDestination(r.source, r.directory, r.exact, entry); err != nil {
+			return urlReservation{}, false, err
+		}
+		conflict, err := urlReservationConflicts(ctx, state.Entries, id, entry.Path)
+		if err != nil {
+			return urlReservation{}, false, err
+		}
+		if conflict {
+			return urlReservation{}, false, urlReservationConflict(entry.Path)
+		}
+	}
 	return urlReservation{r.index, id, entry}, found, nil
 }
 
-func (r remoteTarget) reserve(ctx context.Context, path string) (urlReservation, error) {
-	return r.index.claim(ctx, r.source, r.scope, urlEntry{Path: path, Name: r.name}, r.serialNames)
+func (r remoteTarget) reserve(ctx context.Context, path string, allocateSerial bool) (urlReservation, error) {
+	reservation, err := r.index.claim(ctx, r.source, r.scope, urlEntry{Path: path, Name: r.name}, allocateSerial)
+	if err != nil {
+		return reservation, err
+	}
+	if _, err := entryForDestination(r.source, r.directory, r.exact, reservation.entry); err != nil {
+		return urlReservation{}, err
+	}
+	return reservation, nil
 }
 
 func inputLabel(input Input) string {
@@ -316,7 +425,8 @@ func filesystemDestinationError(stage, path, action string, err error) error {
 	hint := ""
 	switch stage {
 	case "save-result-json":
-		hint = "choose another destination with --result-json-dir, or --result-json-file for one input"
+		hint = "choose another destination with --result-json-dir or --result-json-file (one input), " +
+			"or use --no-result-json to opt out of persistence"
 	case "write-output":
 		hint = "choose another destination with --output-dir, or --output-file for one input"
 	}
@@ -328,6 +438,7 @@ func filesystemDestinationError(stage, path, action string, err error) error {
 }
 
 func fsDiagnostic(err error) error {
+	//nolint:errorlint // Inspect one layer at a time so wrapping context is preserved during recursion.
 	switch typed := err.(type) {
 	case *fs.PathError:
 		return fmt.Errorf("%s: %w", typed.Op, fsDiagnostic(typed.Err))
@@ -361,6 +472,13 @@ func (p *Plan) checkReport(preview bool) error {
 		return nil
 	}
 	err := p.reportErr
+	if err == nil {
+		var exists bool
+		exists, err = localio.Check(p.Report)
+		if err == nil && exists {
+			err = errors.New("report file already exists")
+		}
+	}
 	if err == nil {
 		err = localio.CheckWritable(p.Report, preview)
 	}

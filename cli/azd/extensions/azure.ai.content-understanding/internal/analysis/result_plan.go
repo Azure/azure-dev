@@ -35,13 +35,14 @@ type resultTarget struct {
 }
 
 type remoteTarget struct {
-	index           urlIndex
-	source          urlSource
-	scope, name     string
-	outputDirectory string
-	generatedOutput bool
-	serialNames     bool
-	recoverable     bool
+	index            urlIndex
+	source           urlSource
+	scope, name      string
+	directory, exact string
+	outputDirectory  string
+	generatedOutput  bool
+	serialNames      bool
+	recoverable      bool
 }
 
 // ValidateBatchOutputDirectory rejects URL batches that lack an output directory.
@@ -79,7 +80,7 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 	}
 	plan := Plan{
 		Existing: options.Existing, LLMInput: options.LLMInput, Report: options.Report,
-		workingDir: wd, targets: make([]resultTarget, len(inputs)), Outputs: make([]Output, len(inputs)),
+		targets: make([]resultTarget, len(inputs)), Outputs: make([]Output, len(inputs)),
 	}
 	if plan.Report == "" && len(inputs) > 1 {
 		dir := "."
@@ -92,13 +93,14 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 	}
 	privateDir, configErr := os.UserConfigDir()
 	index := newURLIndex(wd, filepath.Join(privateDir, "azd", "content-understanding"))
+	plan.index = index
 	var (
 		state    urlIndexState
 		key      []byte
 		indexErr error
 		loaded   bool
 	)
-	claimed := map[string]bool{}
+	var claimed []string
 	seenURLIdentities := map[string]int{}
 	for n, input := range inputs {
 		if err := ctx.Err(); err != nil {
@@ -149,17 +151,44 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			target.resultPath = new(filepath.Clean(exact))
 			continue
 		}
+		if exact != "" {
+			// Preserve the explicitly supplied spelling on case-insensitive filesystems.
+			exact, err = filepath.Abs(exact)
+			if err != nil {
+				target.err = err
+				continue
+			}
+			target.resultPath = new(exact)
+		} else {
+			dir, err = filepath.Abs(dir)
+			if err != nil {
+				target.err = err
+				continue
+			}
+		}
+		source, err := describeURL(input.URL)
+		if err != nil {
+			target.err = err
+			continue
+		}
+		setPaths := func(entry urlEntry) {
+			if entry.Path != "" {
+				target.resultPath = new(entry.Path)
+				if options.Directory != "" {
+					out.Path = new(filepath.Join(options.Directory, entry.Name) + suffix)
+				}
+			}
+		}
+		if options.Directory != "" {
+			out.Path = nil // Generated paths for generic URLs need an allocated serial.
+		}
+		setPaths(fixedURLEntry(source, dir, exact))
 		if options.Existing == "reuse" && !options.ExplicitPolicy {
 			target.err = invalid("configured_url_reuse", "Configuration cannot reuse a URL result; pass -u explicitly.")
 			continue
 		}
 		if configErr != nil {
 			target.err = fmt.Errorf("resolve private CLI storage: %w", configErr)
-			continue
-		}
-		source, err := describeURL(input.URL)
-		if err != nil {
-			target.err = err
 			continue
 		}
 		if !loaded {
@@ -174,20 +203,9 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			target.err = indexErr
 			continue
 		}
-		dir, err = filepath.Abs(dir)
-		if err != nil {
-			target.err = err
-			continue
-		}
-		scope := "dir:" + pathKey(dir, wd)
+		scope := "dir:" + pathKey(dir)
 		if exact != "" {
-			// Preserve the explicitly supplied spelling of the path on case-insensitive filesystems.
-			exact, err = filepath.Abs(exact)
-			if err != nil {
-				target.err = err
-				continue
-			}
-			scope = "file:" + pathKey(exact, wd)
+			scope = "file:" + pathKey(exact)
 		}
 		id := urlEntryID(key, source, scope)
 		if previous, found := seenURLIdentities[id]; found {
@@ -208,65 +226,67 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			continue
 		}
 		entry, err := index.planEntry(ctx, state.Entries, id, source, scope, dir, exact, claimed, options.DryRun)
-		if entry.Path != "" {
-			target.resultPath = new(entry.Path)
-			if options.Directory != "" {
-				out.Path = new(filepath.Join(options.Directory, entry.Name) + suffix)
-			}
-		}
+		setPaths(entry)
 		if err != nil {
 			target.err = err
 			continue
 		}
-		target.completed = entry.Digest != ""
+		target.completed = entry.completed()
 		target.remote = &remoteTarget{
-			index: index, source: source, scope: scope, name: entry.Name, outputDirectory: options.Directory,
+			index: index, source: source, scope: scope, name: entry.Name, directory: dir, exact: exact,
+			outputDirectory: options.Directory,
 			generatedOutput: options.Directory != "", serialNames: exact == "" && source.blobPath == "",
 			recoverable: entry.Expected != "",
 		}
-		claimed[urlPathKey(entry.Path, wd)] = true
+		claimed = append(claimed, entry.Path)
 	}
 	if options.NoResult {
 		if err := resolveNoResultOutputCollisions(&plan); err != nil {
 			return Plan{}, err
 		}
 	}
-	validateResultPaths(&plan, inputs, index)
+	validateResultPaths(&plan, pathsConflict)
 	return plan, nil
 }
 
 func resolveNoResultOutputCollisions(plan *Plan) error {
 	destinations := make(map[string][]int)
-	reserved := make(map[string]bool)
+	reserved := make(map[string][]string)
 	remoteDestinations := make(map[string]bool)
+	resolvedPaths := make([]string, len(plan.Outputs))
+	aliases := func(a, b string) bool {
+		return pathsConflict(a, false, b, false)
+	}
 	for index, output := range plan.Outputs {
 		if output.Path == nil {
 			continue
 		}
-		key := pathKey(*output.Path, plan.workingDir)
+		resolved, err := localio.ResolveDestination(*output.Path)
+		if err != nil {
+			continue // validateResultPaths reports the resolution failure.
+		}
+		resolvedPaths[index] = resolved
+		key := foldedName(resolved)
 		destinations[key] = append(destinations[key], index)
-		reserved[key] = true
+		reserved[key] = append(reserved[key], resolved)
 		if output.Input.URL != "" {
-			remoteDestinations[urlPathKey(*output.Path, plan.workingDir)] = true
+			remoteDestinations[key] = true
 		}
 	}
 
 	var collisions []int
-	for _, indexes := range destinations {
-		if len(indexes) < 2 {
+	for key, indexes := range destinations {
+		if len(indexes) < 2 || remoteDestinations[key] {
 			continue
 		}
-		hasRemote := false
 		for _, index := range indexes {
-			if plan.Outputs[index].Input.URL != "" {
-				hasRemote = true
-				break
+			for _, other := range indexes {
+				if other != index && aliases(resolvedPaths[index], resolvedPaths[other]) {
+					collisions = append(collisions, index)
+					break
+				}
 			}
 		}
-		if hasRemote || remoteDestinations[urlPathKey(*plan.Outputs[indexes[0]].Path, plan.workingDir)] {
-			continue
-		}
-		collisions = append(collisions, indexes...)
 	}
 	slices.SortFunc(collisions, func(left, right int) int {
 		return strings.Compare(plan.Outputs[left].Input.Reference, plan.Outputs[right].Input.Reference)
@@ -292,9 +312,15 @@ func resolveNoResultOutputCollisions(plan *Plan) error {
 				}
 			}
 			candidate := filepath.Join(filepath.Dir(original), name+tail)
-			key := pathKey(candidate, plan.workingDir)
-			if !reserved[key] {
-				reserved[key] = true
+			absolute, err := localio.ResolveDestination(candidate)
+			if err != nil {
+				return filesystemDestinationError("write-output", candidate, "resolve", err)
+			}
+			key := foldedName(absolute)
+			if !remoteDestinations[key] && !slices.ContainsFunc(reserved[key], func(path string) bool {
+				return aliases(absolute, path)
+			}) {
+				reserved[key] = append(reserved[key], absolute)
 				output.Path = new(candidate)
 				resolved = true
 				break
@@ -307,13 +333,23 @@ func resolveNoResultOutputCollisions(plan *Plan) error {
 	return nil
 }
 
-func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
+func validateResultPaths(plan *Plan, conflicts func(string, bool, string, bool) bool) {
 	type owner struct {
 		n      int
-		path   string
+		path   string // comparison only; keep path as selected in diagnostics and reports
+		chosen string
 		remote bool
 	}
 	var paths []owner
+	inputs := make([]Input, len(plan.Outputs))
+	for n, out := range plan.Outputs {
+		inputs[n] = out.Input
+	}
+	fail := func(n int, err error) {
+		if plan.targets[n].err == nil {
+			plan.targets[n].err = err
+		}
+	}
 	for n, out := range plan.Outputs {
 		target := &plan.targets[n]
 		remote := out.Input.URL != ""
@@ -321,101 +357,74 @@ func validateResultPaths(plan *Plan, inputs []Input, index urlIndex) {
 			if path == nil || (path == out.Path && sharedResult(out, *target, plan)) {
 				continue
 			}
-			if aliasesIndex(*path, plan.workingDir, index) ||
-				AliasesInput(*path, inputs, plan.workingDir) {
-				target.err = fmt.Errorf("destination %q aliases an input or reserved state", *path)
+			resolved, err := localio.ResolveDestination(*path)
+			if err != nil {
+				stage := "save-result-json"
+				if path == out.Path {
+					stage = "write-output"
+				}
+				fail(n, &destinationCheckError{path: *path, stage: stage, err: err})
 				continue
 			}
+			if aliasesIndex(resolved, plan.index) || aliasesInput(resolved, inputs) {
+				fail(n, fmt.Errorf("destination %q aliases an input or reserved state", *path))
+			}
 			for _, other := range paths {
-				if pathsConflict(*path, remote, other.path, other.remote, plan.workingDir) {
-					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.path)
-					target.err = errors.Join(target.err, conflict)
-					plan.targets[other.n].err = errors.Join(plan.targets[other.n].err, conflict)
+				if conflicts(resolved, remote, other.path, other.remote) {
+					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.chosen)
+					fail(n, conflict)
+					fail(other.n, conflict)
 				}
 			}
-			paths = append(paths, owner{n: n, path: *path, remote: remote})
+			paths = append(paths, owner{n: n, path: resolved, chosen: *path, remote: remote})
 		}
 	}
 	if plan.Report == "" {
 		return
 	}
-	if AliasesInput(plan.Report, inputs, plan.workingDir) || aliasesIndex(plan.Report, plan.workingDir, index) {
+	report, err := localio.ResolveDestination(plan.Report)
+	if err != nil {
+		plan.reportErr = fmt.Errorf("resolve report destination: %w", err)
+		return
+	}
+	if aliasesInput(report, inputs) || aliasesIndex(report, plan.index) {
 		plan.reportErr = fmt.Errorf("report path aliases an input or reserved state")
 		return
 	}
-	for _, path := range paths {
-		if pathsConflict(plan.Report, false, path.path, path.remote, plan.workingDir) {
-			plan.reportErr = fmt.Errorf("report path conflicts with %q", path.path)
+	for n, out := range plan.Outputs {
+		if err := reportDestinationConflict(plan, out.Input.URL != "", plan.targets[n].resultPath, out.Path); err != nil {
+			plan.reportErr = err
 			return
 		}
 	}
-	exists, err := localio.Check(plan.Report)
-	if exists {
-		err = errors.New("report file already exists")
-	}
-	plan.reportErr = err
 }
 
-func validateRuntimeResultPaths(plan *Plan, current int, out Output, target resultTarget) error {
-	inputs := make([]Input, len(plan.Outputs))
-	for n := range plan.Outputs {
-		inputs[n] = plan.Outputs[n].Input
+func reportDestinationConflict(plan *Plan, remote bool, paths ...*string) error {
+	report, err := localio.ResolveDestination(plan.Report)
+	if err != nil {
+		return fmt.Errorf("resolve report destination: %w", err)
 	}
-	var index urlIndex
-	if target.remote != nil {
-		index = target.remote.index
-	}
-	remote := out.Input.URL != ""
-	shared := sharedResult(out, target, plan)
-	for _, path := range []*string{target.resultPath, out.Path} {
-		if path == nil || (path == out.Path && shared) {
+	for _, path := range paths {
+		if path == nil {
 			continue
 		}
-		if aliasesIndex(*path, plan.workingDir, index) || AliasesInput(*path, inputs, plan.workingDir) {
-			return fmt.Errorf("destination %q aliases an input or reserved state", *path)
+		resolved, err := localio.ResolveDestination(*path)
+		if err != nil {
+			return fmt.Errorf("cannot check report for conflicts with %q: %w", *path, fsDiagnostic(err))
 		}
-		for n := range plan.Outputs {
-			if n == current {
-				continue
-			}
-			otherTarget := plan.targets[n]
-			if otherTarget.remote != nil && otherTarget.remote.serialNames {
-				continue
-			}
-			otherOut := plan.Outputs[n]
-			for _, otherPath := range []*string{otherTarget.resultPath, otherOut.Path} {
-				if otherPath == nil || (otherPath == otherOut.Path &&
-					sharedResult(otherOut, otherTarget, plan)) {
-					continue
-				}
-				if pathsConflict(
-					*path, remote, *otherPath, otherOut.Input.URL != "", plan.workingDir,
-				) {
-					return fmt.Errorf("destinations %q and %q conflict", *path, *otherPath)
-				}
-			}
-		}
-		if plan.Report != "" && pathsConflict(plan.Report, false, *path, remote, plan.workingDir) {
+		if pathsConflict(report, false, resolved, remote) {
 			return fmt.Errorf("report path conflicts with %q", *path)
 		}
 	}
 	return nil
 }
 
-func pathsConflict(first string, firstRemote bool, second string, secondRemote bool, workingDir string) bool {
-	firstKey, secondKey := pathKey(first, workingDir), pathKey(second, workingDir)
-	if firstRemote || secondRemote {
-		firstKey, secondKey = urlPathKey(first, workingDir), urlPathKey(second, workingDir)
-	}
-	return pathsOverlap(firstKey, secondKey) || sameExistingFile(first, second)
-}
-
-func aliasesIndex(path, wd string, index urlIndex) bool {
-	key := pathKey(path, wd)
+func aliasesIndex(path string, index urlIndex) bool {
 	for _, state := range []string{
 		index.path, index.keyPath, index.path + ".lock", filepath.Join(filepath.Dir(index.path), ".cu-url-locks"),
 	} {
-		if pathsOverlap(key, pathKey(state, wd)) || sameExistingFile(path, state) {
+		resolved, err := localio.ResolveDestination(state)
+		if err != nil || pathsConflict(path, false, resolved, false) {
 			return true
 		}
 	}
@@ -423,8 +432,12 @@ func aliasesIndex(path, wd string, index urlIndex) bool {
 }
 
 func sharedResult(out Output, target resultTarget, plan *Plan) bool {
-	return !plan.LLMInput && out.Path != nil && target.resultPath != nil &&
-		pathKey(*out.Path, plan.workingDir) == pathKey(*target.resultPath, plan.workingDir)
+	if plan.LLMInput || out.Path == nil || target.resultPath == nil {
+		return false
+	}
+	output, outputErr := localio.ResolveDestination(*out.Path)
+	result, resultErr := localio.ResolveDestination(*target.resultPath)
+	return outputErr == nil && resultErr == nil && output == result
 }
 
 // CheckDestinations rejects unsafe single-input paths or unusable report destinations before opening a session.
@@ -466,20 +479,6 @@ func (p Plan) CheckDestinations() error {
 	return nil
 }
 
-func pathsOverlap(a, b string) bool {
-	sep := string(filepath.Separator)
-	return a == b || strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
-}
-
-func sameExistingFile(a, b string) bool {
-	first, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	second, err := os.Stat(b)
-	return err == nil && os.SameFile(first, second)
-}
-
 func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason string, outputExists bool, err error) {
 	if target.err != nil {
 		return "failed", "", false, target.err
@@ -512,13 +511,17 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			case "reuse":
 				return "failed", "", true, fmt.Errorf(
 					"requested output already exists: %q; choose another output", *out.Path)
-			case "error":
-				return "failed", "", true, fmt.Errorf(
-					"requested output already exists: %q; choose another output or use -f", *out.Path)
 			}
 		}
 	}
 	resultExists, err := check(target.resultPath, "save-result-json")
+	if plan.Existing == "error" && !shared && outputExists {
+		message := fmt.Sprintf("requested output already exists: %q", *out.Path)
+		if resultExists {
+			message += fmt.Sprintf("; result JSON already exists: %q", *target.resultPath)
+		}
+		return "failed", "", true, errors.New(message + "; choose another output or use -f/--force")
+	}
 	if err != nil {
 		return "failed", "", false, err
 	}
@@ -560,7 +563,8 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 	case "reuse":
 		if !resultExists {
-			return "failed", "", false, errors.New("no saved result JSON; use -f to analyze again if needed")
+			return "failed", "", false, fmt.Errorf(
+				"no saved result JSON at %q; use -f/--force to analyze again if needed", *target.resultPath)
 		}
 		return "reused", "", outputExists, nil
 	case "reanalyze":

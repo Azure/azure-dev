@@ -85,6 +85,10 @@ func (p *operationPoller[T]) Result(_ context.Context, out *T) error {
 	if p.failed {
 		return newOperationError(p.response, p.status, p.problem)
 	}
+	if result, ok := any(out).(*AnalyzeResponse); ok {
+		// Preserve the original analysis body as on the inline path.
+		return result.UnmarshalJSON(p.payload)
+	}
 	if err := json.Unmarshal(p.payload, out); err != nil {
 		return errors.Join(ErrInvalidResponse, err)
 	}

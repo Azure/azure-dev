@@ -154,14 +154,28 @@ func requestAnalysis(
 	return response, err
 }
 
-func presentResponse(response cuclient.AnalyzeResponse, llm, includeUsage bool) (any, json.RawMessage, error) {
+func analysisEnvelope(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(response.JSON, &envelope); err != nil || envelope == nil {
-		return nil, nil, invalidAnalysisResponse()
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope == nil {
+		return nil, invalidAnalysisResponse()
 	}
 	if nested := bytes.TrimSpace(envelope["result"]); len(nested) == 0 || nested[0] != '{' {
-		return nil, nil, invalidAnalysisResponse()
+		return nil, invalidAnalysisResponse()
 	}
+	return envelope, nil
+}
+
+func presentResponse(response cuclient.AnalyzeResponse, llm, includeUsage bool) (any, json.RawMessage, error) {
+	envelope, err := analysisEnvelope(response.JSON)
+	if err != nil {
+		return nil, nil, err
+	}
+	return presentEnvelope(response, envelope, llm, includeUsage)
+}
+
+func presentEnvelope(
+	response cuclient.AnalyzeResponse, envelope map[string]json.RawMessage, llm, includeUsage bool,
+) (any, json.RawMessage, error) {
 	usage := envelope["usage"]
 	if len(usage) == 0 {
 		var err error

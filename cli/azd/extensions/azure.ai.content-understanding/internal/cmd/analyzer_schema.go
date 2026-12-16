@@ -152,13 +152,12 @@ func checkSchemaOutput(path string, inputs []analysis.Input, force bool) error {
 	if path == "" {
 		return nil
 	}
-	working, err := os.Getwd()
-	if err != nil {
+	if _, err := os.Getwd(); err != nil {
 		return commandError("invalid_working_directory",
 			"The working directory could not be resolved.", "Run from an existing directory.")
 	}
 	exists, err := localio.Check(filepath.Clean(path))
-	if err != nil || analysis.AliasesInput(path, inputs, working) {
+	if err != nil || analysis.AliasesInput(path, inputs) {
 		return commandError("invalid_schema_output",
 			"The schema output must be a regular file distinct from the sample.", "Choose a safe --output-file path.")
 	}

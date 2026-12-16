@@ -124,6 +124,7 @@ func TestRecordedAnalysisDefaultLLMInput(t *testing.T) {
 		// #nosec G304 -- Reads the sidecar in the test's private directory.
 		saved, err := os.ReadFile(input + ".result.json")
 		require.NoError(t, err)
+		assert.Equal(t, []byte(terminal), saved, "the sidecar preserves the exact recorded response bytes")
 		wanted, err := recordedJSON(terminal)
 		require.NoError(t, err)
 		actual, err := recordedJSON(saved)
@@ -319,12 +320,18 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		require.NoError(t, ValidateInvocation(root, args))
 		root.SetArgs(args)
 		require.NoError(t, root.ExecuteContext(t.Context()))
+		require.NoError(t, transport.complete())
 		assert.Empty(t, stderr.String())
 		actual, err := recordedJSON(stdout.Bytes())
 		require.NoError(t, err)
 		wanted, err := recordedJSON(fixture.Interactions[len(fixture.Interactions)-1].Response.Body)
 		require.NoError(t, err)
 		assert.Equal(t, wanted, actual, "synthetic URL contract reuses recorded responses, not URL service evidence")
+		saved, err := os.ReadFile(filepath.Join("cu-results", "example_com_sample_invoice.pdf.result.json"))
+		require.NoError(t, err)
+		savedEnvelope, err := recordedJSON(saved)
+		require.NoError(t, err)
+		assert.Equal(t, wanted, savedEnvelope, "the indexed artifact retains the full response envelope")
 
 		offline := &recordedTransport{}
 		reuse := newRecordedCommand(t, offline, "prebuilt-layout")
@@ -339,6 +346,36 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		reused, err := recordedJSON(reusedStdout.Bytes())
 		require.NoError(t, err)
 		assert.Equal(t, wanted, reused, "indexed URL reuse must not send another service request")
+
+		for _, test := range []struct {
+			name, notice string
+			flags        []string
+		}{
+			{name: "default does not analyze or render", notice: "result JSON already exists"},
+			{
+				name: "strict miss", notice: "no indexed URL result",
+				// Request a report so the per-input failure passes through the session path.
+				flags: []string{"-u", "--result-json-dir", "unused", "--report-file", "strict-miss.json"},
+			},
+		} {
+			disallowed := &recordedTransport{}
+			command := newRecordedCommand(t, disallowed, "prebuilt-layout")
+			stdout.Reset()
+			stderr.Reset()
+			command.SetOut(&stdout)
+			command.SetErr(&stderr)
+			command.SetArgs(append(slices.Clone(args), test.flags...))
+			err := command.ExecuteContext(t.Context())
+			if len(test.flags) == 0 {
+				require.NoError(t, err, test.name)
+				assert.Contains(t, stderr.String(), test.notice)
+			} else {
+				require.ErrorContains(t, err, test.notice, test.name)
+				assert.Empty(t, stdout.String())
+			}
+			require.NoError(t, disallowed.complete(), test.name)
+		}
+		assert.NoDirExists(t, "unused")
 	})
 }
 

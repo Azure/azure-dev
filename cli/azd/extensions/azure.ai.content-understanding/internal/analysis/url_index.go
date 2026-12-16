@@ -31,6 +31,7 @@ const (
 	urlIndexName       = ".cu-url-index.json"
 	urlIndexSchema     = "cu-cli/url-index/v1"
 	resultJSONSuffix   = ".result.json"
+	maxURLIndexBytes   = 8 * 1024 * 1024
 )
 
 type urlSource struct {
@@ -245,7 +246,7 @@ func (i urlIndex) initialize(ctx context.Context) error {
 }
 
 func readPrivateIndexFile(path string) ([]byte, error) {
-	body, info, err := localio.ReadBounded(path, 8*1024*1024)
+	body, info, err := localio.ReadBounded(path, maxURLIndexBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +257,7 @@ func readPrivateIndexFile(path string) ([]byte, error) {
 }
 
 func (i urlIndex) update(
-	ctx context.Context, initialize bool, change func(*urlIndexState, []byte) error,
+	ctx context.Context, claiming bool, change func(*urlIndexState, []byte) error,
 ) (err error) {
 	lock, err := localio.Lock(ctx, i.path+".lock")
 	if err != nil {
@@ -269,7 +270,7 @@ func (i urlIndex) update(
 	}
 	created := key == nil
 	if created {
-		if !initialize {
+		if !claiming {
 			return errors.New("URL index is missing")
 		}
 		key = make([]byte, sha256.Size)
@@ -284,6 +285,25 @@ func (i urlIndex) update(
 	body, err := json.Marshal(state)
 	if err != nil {
 		return err
+	}
+	size := len(body)
+	if claiming {
+		// Budget the largest digest transition for every reservation, not just
+		// this one: other requests may still be in flight. Publishing Expected
+		// replaces Digest; completion switches back to the shorter field.
+		for _, entry := range state.Entries {
+			switch {
+			case entry.Expected != "":
+				// Already at (or above, for an older entry with both fields) its peak.
+			case entry.Digest != "":
+				size += len("expected_digest") - len("digest")
+			default:
+				size += len(`,"expected_digest":""`) + 2*sha256.Size
+			}
+		}
+	}
+	if size > maxURLIndexBytes {
+		return errors.New("URL index exceeds its size limit; use a different working directory for new analysis")
 	}
 	if created {
 		if err := localio.Write(i.keyPath, []byte(hex.EncodeToString(key)), false); err != nil {
@@ -317,9 +337,9 @@ var errURLDestinationOccupied = errors.New("already occupied")
 
 func (i urlIndex) planEntry(
 	ctx context.Context, entries map[string]urlEntry, id string, source urlSource,
-	scope, directory, exact string, claimed map[string]bool, dryRun bool,
+	scope, directory, exact string, claimed []string, dryRun bool,
 ) (urlEntry, error) {
-	entry, err := chooseURLEntry(entries, id, source, directory, exact, claimed)
+	entry, err := chooseURLEntry(ctx, entries, id, source, directory, exact, claimed)
 	if dryRun || !errors.Is(err, errURLDestinationOccupied) {
 		return entry, err
 	}
@@ -331,30 +351,60 @@ func (i urlIndex) planEntry(
 	if key != nil {
 		freshID := urlEntryID(key, source, scope)
 		if _, found := state.Entries[freshID]; found {
-			return chooseURLEntry(state.Entries, freshID, source, directory, exact, claimed)
+			return chooseURLEntry(ctx, state.Entries, freshID, source, directory, exact, claimed)
 		}
 	}
 	return entry, err
 }
 
 func chooseURLEntry(
-	entries map[string]urlEntry, id string, source urlSource, directory, exact string, claimed map[string]bool,
+	ctx context.Context, entries map[string]urlEntry, id string, source urlSource,
+	directory, exact string, claimed []string,
 ) (urlEntry, error) {
+	return chooseURLEntryWithStat(ctx, entries, id, source, directory, exact, claimed, os.Stat)
+}
+
+func chooseURLEntryWithStat(
+	ctx context.Context, entries map[string]urlEntry, id string, source urlSource,
+	directory, exact string, claimed []string, stat func(string) (os.FileInfo, error),
+) (urlEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return urlEntry{}, err
+	}
 	if entry, found := entries[id]; found {
-		if (exact != "" && urlPathKey(entry.Path, directory) != urlPathKey(exact, directory)) ||
-			(exact == "" && urlPathKey(entry.Path, directory) !=
-				urlPathKey(filepath.Join(directory, entry.Name)+resultJSONSuffix, directory)) {
-			return urlEntry{}, errors.New("indexed result path is outside the selected destination")
+		selected, err := entryForDestination(source, directory, exact, entry)
+		if err == nil {
+			conflict, conflictErr := urlReservationConflictsWithStat(ctx, entries, id, selected.Path, stat)
+			if conflictErr != nil {
+				err = conflictErr
+			} else if conflict {
+				err = urlReservationConflict(selected.Path)
+			}
 		}
-		return entry, nil
+		return selected, err
 	}
 	used := func(path string, includePlanned bool) (bool, error) {
-		if includePlanned && claimed[urlPathKey(path, directory)] {
+		conflict, err := urlReservationConflictsWithStat(ctx, entries, id, path, stat)
+		if err != nil {
+			return false, err
+		}
+		if conflict {
 			return true, nil
 		}
-		for _, entry := range entries {
-			if urlPathKey(entry.Path, directory) == urlPathKey(path, directory) {
-				return true, nil
+		if includePlanned {
+			for _, other := range claimed {
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+				conflict, err := pathsConflictWithSemanticsChecked(
+					path, true, other, true, localio.DirectoryNameSemantics, stat,
+				)
+				if err != nil {
+					return false, pathDestinationCheckError(err)
+				}
+				if conflict {
+					return true, nil
+				}
 			}
 		}
 		exists, err := localio.Check(path)
@@ -363,25 +413,30 @@ func chooseURLEntry(
 		}
 		return exists, nil
 	}
-	if exact != "" || source.blobPath != "" {
-		name, path := source.basename, exact
-		if path == "" {
-			name = source.blobPath
-			path = filepath.Join(directory, name) + resultJSONSuffix
-		}
-		entry := urlEntry{Path: path, Name: name}
-		exists, err := used(path, false)
+	if entry := fixedURLEntry(source, directory, exact); entry.Path != "" {
+		exists, err := used(entry.Path, false)
 		if err != nil {
 			return entry, err
 		}
 		if exists {
-			return urlEntry{}, fmt.Errorf("result destination %q is %w; choose a different destination or move the file",
-				path, errURLDestinationOccupied)
+			return entry, fmt.Errorf("result destination %q is %w; choose a different destination or move the file",
+				entry.Path, errURLDestinationOccupied)
 		}
 		return entry, nil
 	}
+	if err := checkURLResultDirectory(entries, directory); err != nil {
+		return urlEntry{}, err
+	}
+	for _, path := range claimed {
+		if urlResultDirectoryBlocked(path, directory) {
+			return urlEntry{}, blockedURLResultDirectory(path)
+		}
+	}
 	stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
 	for serial := 0; ; serial++ {
+		if err := ctx.Err(); err != nil {
+			return urlEntry{}, err
+		}
 		name := source.basename
 		if serial > 0 {
 			name = stem + "_" + strconv.Itoa(serial) + filepath.Ext(source.basename)
@@ -397,6 +452,44 @@ func chooseURLEntry(
 	}
 }
 
+// entryForDestination uses exact spelling for authority; folded keys are only
+// for collision detection. An exact filename does not get its output name from the index.
+func entryForDestination(source urlSource, directory, exact string, stored urlEntry) (urlEntry, error) {
+	selected := fixedURLEntry(source, directory, exact)
+	if selected.Path == "" && filepath.Base(stored.Name) == stored.Name {
+		selected = urlEntry{Path: filepath.Join(directory, stored.Name) + resultJSONSuffix, Name: stored.Name}
+	}
+	if exact == "" && selected.Name != stored.Name {
+		return urlEntry{}, errors.New("indexed result path or name does not match the selected destination; " +
+			"choose a different result destination")
+	}
+	if selected.Path != stored.Path {
+		sameFile, err := sameExistingFileChecked(selected.Path, stored.Path, os.Stat)
+		if err != nil {
+			return urlEntry{}, pathDestinationCheckError(err)
+		}
+		if !sameFile {
+			return urlEntry{}, errors.New("indexed result path or name does not match the selected destination; " +
+				"choose a different result destination")
+		}
+		selected.Path = stored.Path
+	}
+	selected.Digest, selected.Expected = stored.Digest, stored.Expected
+	return selected, nil
+}
+
+// fixedURLEntry computes paths that do not require index lookup or serial allocation.
+func fixedURLEntry(source urlSource, directory, exact string) urlEntry {
+	switch {
+	case exact != "":
+		return urlEntry{Path: exact, Name: source.basename}
+	case source.blobPath != "":
+		return urlEntry{Path: filepath.Join(directory, source.blobPath) + resultJSONSuffix, Name: source.blobPath}
+	default:
+		return urlEntry{}
+	}
+}
+
 func resultDigest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -408,16 +501,78 @@ func validDigest(value string) bool {
 	}) == -1
 }
 
+func (e urlEntry) completed() bool {
+	return e.Expected == "" && e.Digest != ""
+}
+
 func (e urlEntry) verifyResult(data []byte) (recoverPending bool, err error) {
 	digest := resultDigest(data)
 	switch {
 	case e.Expected != "" && digest == e.Expected:
 		return true, nil
-	case e.Digest != "" && digest == e.Digest:
+	case e.completed() && digest == e.Digest:
 		return false, nil
 	default:
 		return false, errors.New("saved URL result does not match the index; use -f/--force to analyze again")
 	}
+}
+
+func urlReservationConflicts(ctx context.Context, entries map[string]urlEntry, id, path string) (bool, error) {
+	return urlReservationConflictsWithStat(ctx, entries, id, path, os.Stat)
+}
+
+func urlReservationConflictsWithStat(
+	ctx context.Context, entries map[string]urlEntry, id, path string,
+	stat func(string) (os.FileInfo, error),
+) (bool, error) {
+	for key, other := range entries {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if key == id {
+			continue
+		}
+		conflict, err := pathsConflictWithSemanticsChecked(
+			filepath.Clean(path), true, filepath.Clean(other.Path), true,
+			localio.DirectoryNameSemantics, stat,
+		)
+		if err != nil {
+			return false, pathDestinationCheckError(err)
+		}
+		if conflict {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func pathDestinationCheckError(err error) error {
+	var pathErr *pathResolutionError
+	if errors.As(err, &pathErr) {
+		return &destinationCheckError{path: pathErr.path, stage: "save-result-json", err: pathErr.err}
+	}
+	return err
+}
+
+func urlReservationConflict(path string) error {
+	return fmt.Errorf("destination %q was reserved by another URL; retry with a different destination", path)
+}
+
+func urlResultDirectoryBlocked(path, directory string) bool {
+	return pathComponentsOverlap(path, directory, true, true, localio.DirectoryNameSemantics)
+}
+
+func blockedURLResultDirectory(path string) error {
+	return fmt.Errorf("indexed destination %q blocks URL result allocation; choose a different result directory", path)
+}
+
+func checkURLResultDirectory(entries map[string]urlEntry, directory string) error {
+	for _, entry := range entries {
+		if urlResultDirectoryBlocked(entry.Path, directory) {
+			return blockedURLResultDirectory(entry.Path)
+		}
+	}
+	return nil
 }
 
 type urlReservation struct {
@@ -433,16 +588,13 @@ func (i urlIndex) claim(
 	err := i.update(ctx, true, func(state *urlIndexState, key []byte) error {
 		id := urlEntryID(key, source, scope)
 		entry, found := state.Entries[id]
+		if found && !serialNames && entry.Path != desired.Path {
+			return errors.New("indexed result path changed; choose a different result destination")
+		}
 		if !found && serialNames {
 			dir := filepath.Dir(desired.Path)
-			dirKey := urlPathKey(dir, dir)
-			for _, other := range state.Entries {
-				if pathIsAncestor(urlPathKey(other.Path, dir), dirKey) {
-					return fmt.Errorf(
-						"indexed destination %q blocks URL result allocation; choose a different result directory",
-						other.Path,
-					)
-				}
+			if err := checkURLResultDirectory(state.Entries, dir); err != nil {
+				return err
 			}
 			stem := strings.TrimSuffix(source.basename, filepath.Ext(source.basename))
 			for serial := 0; ; serial++ {
@@ -457,15 +609,12 @@ func (i urlIndex) claim(
 					Path: filepath.Join(dir, name) + resultJSONSuffix,
 					Name: name,
 				}
-				occupied := false
-				for _, other := range state.Entries {
-					if pathsOverlap(urlPathKey(other.Path, dir), urlPathKey(candidate.Path, dir)) ||
-						sameExistingFile(other.Path, candidate.Path) {
-						occupied = true
-						break
-					}
+				conflict, err := urlReservationConflicts(ctx, state.Entries, id, candidate.Path)
+				if err != nil {
+					reservation.entry = candidate
+					return err
 				}
-				if occupied {
+				if conflict {
 					continue
 				}
 				exists, err := localio.Check(candidate.Path)
@@ -483,15 +632,15 @@ func (i urlIndex) claim(
 			}
 		}
 		if !found {
-			dir := filepath.Dir(desired.Path)
-			for _, other := range state.Entries {
-				if pathsOverlap(urlPathKey(other.Path, dir), urlPathKey(desired.Path, dir)) ||
-					sameExistingFile(other.Path, desired.Path) {
-					return fmt.Errorf("destination %q was reserved by another URL; retry with a different destination",
-						desired.Path)
-				}
-			}
 			if !serialNames {
+				conflict, err := urlReservationConflicts(ctx, state.Entries, id, desired.Path)
+				if err != nil {
+					reservation.entry = desired
+					return err
+				}
+				if conflict {
+					return urlReservationConflict(desired.Path)
+				}
 				exists, err := localio.Check(desired.Path)
 				if err != nil {
 					reservation.entry = desired
@@ -506,18 +655,19 @@ func (i urlIndex) claim(
 			}
 			entry = desired
 			state.Entries[id] = entry
+		} else {
+			conflict, err := urlReservationConflicts(ctx, state.Entries, id, entry.Path)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				return urlReservationConflict(entry.Path)
+			}
 		}
 		reservation.id, reservation.entry = id, entry
 		return nil
 	})
 	return reservation, err
-}
-
-func pathIsAncestor(parent, child string) bool {
-	relative, err := filepath.Rel(parent, child)
-	return err == nil && (relative == "." ||
-		(relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) &&
-			!filepath.IsAbs(relative)))
 }
 
 func (r *urlReservation) setEntry(ctx context.Context, entry urlEntry) error {
@@ -550,7 +700,7 @@ func (r *urlReservation) publishResult(ctx context.Context, data []byte, replace
 		}
 	}
 	next := r.entry
-	next.Expected = resultDigest(data)
+	next.Expected, next.Digest = resultDigest(data), ""
 	if err := r.setEntry(ctx, next); err != nil {
 		return "", fmt.Errorf("record the expected digest for %q: %w", path, err)
 	}

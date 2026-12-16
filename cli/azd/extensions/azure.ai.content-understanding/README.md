@@ -168,24 +168,27 @@ for precedence and preview-only inline analysis.
 ## Use prebuilt analyzers
 
 Start with `prebuilt-layout`, which does not require language or embeddings
-model deployments. Download the public sample invoice and analyze it:
+model deployments. In a directory without a saved result for this sample,
+download the public invoice and analyze it. The examples select the analyzer
+and policy explicitly so configured defaults do not change the sequence:
 
 ```bash
 curl --fail --location --output invoice.pdf \
   https://raw.githubusercontent.com/Azure-Samples/azure-ai-content-understanding-assets/main/document/invoice.pdf
 
-# Analyze with prebuilt-layout when no analyzer is specified or configured.
-azd ai cu analyze invoice.pdf
+azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error
 ```
 
 Without a specified or configured analyzer, analysis uses `prebuilt-layout`.
 Use `--analyzer` (or `-a`) to select a different analyzer.
 
 Analysis displays YAML front matter and Markdown in the console by default.
-`--output default` and `--output markdown` select this format. To save that text:
+`--output default` and `--output markdown` select this format. The first run
+also saves `invoice.pdf.result.json`. To render Markdown from that result
+into a new file without another analysis, use `-u`:
 
 ```bash
-azd ai cu analyze invoice.pdf --output-file invoice.result.md
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output-file invoice.result.md
 ```
 
 Pretty is enabled by default, including when redirected. Use `--pretty=false`
@@ -202,11 +205,15 @@ For the complete JSON response, including service warnings and usage when
 present, use `--output json`. Display it in the console or save it to a file:
 
 ```bash
-# Display the complete service response as JSON.
-azd ai cu analyze invoice.pdf --output json
-# Save the same JSON response instead of the default Markdown view.
-azd ai cu analyze invoice.pdf --output json --output-file invoice.result.json
+# Display the saved service response as JSON.
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output json
+# Copy the saved sidecar to a new JSON output file.
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --result-json-file invoice.pdf.result.json \
+  --output json --output-file invoice.result.json
 ```
+
+`-u` requires a matching saved result and never starts analysis on a miss.
+Use `-f` / `--force` to analyze again; that sends a new request and may incur charges.
 
 Content Understanding also provides
 [prebuilt analyzers](https://learn.microsoft.com/azure/ai-services/content-understanding/concepts/prebuilt-analyzers)
@@ -215,11 +222,13 @@ structured invoice fields. It requires the model deployments and defaults
 described in [model setup](https://github.com/Azure/azure-dev/blob/main/cli/azd/extensions/azure.ai.content-understanding/docs/provisioning.md#deploy-models-and-configure-defaults).
 
 ```bash
-# Extract invoice fields into YAML front matter, followed by document Markdown.
-azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice
+# Analyze with a different analyzer and save its result separately.
+azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --on-existing error \
+  --result-json-file invoice.prebuilt-invoice.result.json
 
-# Use -a as shorthand for --analyzer and save the complete response as JSON.
-azd ai cu analyze invoice.pdf -a prebuilt-invoice --output json --output-file invoice.result.json
+# Use -a as shorthand for --analyzer and display the saved complete response as JSON.
+azd ai cu analyze invoice.pdf -a prebuilt-invoice -u \
+  --result-json-file invoice.prebuilt-invoice.result.json --output json
 ```
 
 In the saved response, structured fields are in each content entry's `fields`

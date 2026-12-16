@@ -128,14 +128,16 @@ For scripts that parse `doctor` output, pass `--output json`.
 
 ## Analyze content
 
-Download the public sample invoice and start with `prebuilt-layout`, which does
-not require language or embeddings model deployments:
+In a directory without a saved result for this sample, download the public
+invoice and analyze it with `prebuilt-layout`, which does not require language
+or embeddings model deployments. The examples select the analyzer and policy
+explicitly so configured defaults do not change the sequence:
 
 ```bash
 curl --fail --location --output invoice.pdf \
   https://raw.githubusercontent.com/Azure-Samples/azure-ai-content-understanding-assets/main/document/invoice.pdf
 
-azd ai cu analyze invoice.pdf
+azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error
 ```
 
 When no analyzer is specified or configured, analysis defaults to
@@ -144,12 +146,14 @@ When no analyzer is specified or configured, analysis defaults to
 By default, a single analysis displays YAML front matter and Markdown in the
 console with pretty presentation. `--output default` and `--output markdown`
 select this same content format.
-Save the original Markdown with `--output-file`:
+The first run also saves `invoice.pdf.result.json`. Render original Markdown
+from that saved result with `-u` and write it to a new file with `--output-file`:
 
 ```bash
 azd ai cu analyze \
   --file invoice.pdf \
   --analyzer prebuilt-layout \
+  -u \
   --output markdown \
   --output-file invoice.result.md
 ```
@@ -160,7 +164,7 @@ Pretty presentation is enabled by default for a single terminal result.
 Use `--pretty` (or `-p`) to enable it explicitly:
 
 ```bash
-azd ai cu analyze invoice.pdf --pretty
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty
 ```
 
 Omitting `--pretty` produces the same presentation.
@@ -186,14 +190,14 @@ Use `--pretty=false` (or `-p=false`) to display original Markdown and HTML table
 without pretty presentation:
 
 ```bash
-azd ai cu analyze invoice.pdf --pretty=false
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty=false
 ```
 
 Piping or redirecting stdout disables color, but not pretty presentation.
 To save original Markdown and HTML tables through stdout, disable pretty:
 
 ```bash
-azd ai cu analyze invoice.pdf --pretty=false > invoice.result.md
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty=false > invoice.raw.md
 ```
 
 Alternatively, use `--output-file` to save original results directly.
@@ -220,15 +224,19 @@ Keep these limitations in mind:
 ### Complete JSON response
 
 For the complete JSON response envelope, including the result, service warnings,
-and usage when present, use `--output json`. These examples display the JSON
-in the console and save it to a file, respectively:
+and usage when present, use `--output json`. These examples reuse the saved
+sidecar from the initial analysis, first displaying it and then copying it:
 
 ```bash
 # Display the complete response as JSON.
-azd ai cu analyze invoice.pdf --output json
-# Save the complete response as JSON.
-azd ai cu analyze invoice.pdf --output json --output-file invoice.result.json
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output json
+# Select the saved sidecar explicitly when copying it to a different file.
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --result-json-file invoice.pdf.result.json \
+  --output json --output-file invoice.result.json
 ```
+
+`-u` does not analyze if the saved result is missing or invalid. To send a
+new analysis request instead, use `-f` / `--force`; charges may apply.
 
 `--output json` selects the complete response for both console and saved results.
 The view determines the result content, not the filename extension: naming a
@@ -247,7 +255,7 @@ To extract only the first content's Markdown body, without YAML front matter,
 install `jq` and use:
 
 ```bash
-azd ai cu analyze invoice.pdf --output json --pretty=false \
+azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output json --pretty=false \
   | jq -r '.result.contents[0].markdown'
 ```
 
@@ -266,15 +274,18 @@ Local batches without an output directory continue to save original results besi
 their inputs, with pretty automatically disabled. Omit the pretty flag when saving
 batch results, whether beside the inputs or under `--output-dir`.
 
-Analyze an HTTPS or Azure Blob SAS URL without downloading it first:
+For a URL not yet analyzed in this working directory, submit an HTTPS or
+Azure Blob SAS URL without downloading it first:
 
 ```bash
 azd ai cu analyze \
   --url "https://<storage-account>.blob.core.windows.net/<container>/<blob>?<sas-token>" \
-  --analyzer prebuilt-layout
+  --analyzer prebuilt-layout \
+  --on-existing error
 ```
 
-Analyze a batch while preserving source-relative paths under an output directory:
+Analyze a batch while preserving source-relative paths. Start with an unused
+`./results` directory and `./report.json` path:
 
 ```bash
 azd ai cu analyze \
@@ -282,8 +293,10 @@ azd ai cu analyze \
   --pattern "*.pdf" \
   --recursive \
   --output-dir ./results \
+  --result-json-dir ./results \
   --report-file ./report.json \
   --analyzer prebuilt-layout \
+  --on-existing error \
   --yes
 ```
 
@@ -323,7 +336,15 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   `./cu-results/`. Use `--result-json-file` for an exact single-input path,
   `--result-json-dir` for a directory, or `--no-result-json` to opt out. JSON
   written to an explicit output destination also serves as the saved result
-  unless you set a separate result destination.
+  unless you set a separate result destination. For a local file discovered
+  under `--source`, `--result-json-dir` preserves its path relative to the
+  source directory; a directly specified file uses only its filename.
+  To render Markdown from JSON previously written with `--output-dir`, use
+  `-u` and pass the old output directory as `--result-json-dir`.
+- `--no-result-json` also bypasses saved-result lookup and the URL index.
+  It cannot be combined with `reuse`, `--result-json-file`, or
+  `--result-json-dir`. A requested `--output json --output-file` is still
+  written.
 - With the default policy, an existing result JSON alone skips the input with
   a warning; a conflicting requested output fails it. With
   `--on-existing skip`, an existing output skips the input. If only a local
@@ -332,8 +353,9 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   output already exists, the skip notice names that file and the planned
   result JSON path without implying that the result exists or suggesting reuse.
 - Use `-u` / `--reuse` or `--on-existing reuse` to render from a matching saved result.
-  A miss, outdated local result, invalid JSON, or analyzer mismatch fails
-  without sending an analysis request. Use `-f` / `--force` (equivalent to
+  The saved result must contain an `analyzerId` that matches the selected analyzer.
+  A miss, outdated local result, invalid JSON, or missing or mismatched analyzer ID
+  fails without sending an analysis request. Use `-f` / `--force` (equivalent to
   `--on-existing reanalyze`) to analyze again and replace the saved result
   after success. This may incur charges; it does not control service-side
   caching. Use only one policy selector.
@@ -344,12 +366,20 @@ select the same result destination. Standard Azure Blob URLs mirror the
 account, container, and blob path without SAS parameters, and distinguish
 `versionid` and `snapshot`. Other URLs use host/path filenames with numeric
 suffixes when names collide. Their query strings affect the keyed fingerprint,
-not the filename. The index never stores the full URL. This does not hide
+not the filename. For derived paths, a separate `--output-dir` uses the same
+relative Blob path or allocated basename as the saved JSON. Exact
+`--result-json-file` and `--output-file` paths are never renumbered; with an
+exact result file, generated output uses the sanitized URL basename.
+The index never stores the full URL. This does not hide
 host/path information or change shell history or the raw service response.
 Reuse does not check URL freshness. If saving the JSON succeeded but the final
 index update failed, `-u` can recover only when the file matches the expected
 digest recorded before publication. A reservation without an expected digest
 cannot be recovered.
+When a selected destination uses a different spelling from its indexed path,
+the CLI accepts it only when the filesystem confirms both names identify the
+same existing file; otherwise it rejects the mismatch rather than associating
+a result with a different source.
 Keep the index at `./cu-results/.cu-url-index.json` in the working directory,
 and keep its key in azd's private local user-config directory, separate from
 `azd config` settings.
@@ -363,32 +393,37 @@ identity selectors.
 URLs with embedded user information are rejected. After a successful analysis,
 `--force` replaces an unverifiable file at a reserved result path and warns on
 stderr. An existing, separate generated output is replaced only if the URL
-already has a completed index entry. Otherwise, move the output or choose an
-exact `--output-file`.
+already has a completed index entry. The index does not track the origin or
+contents of that output; confirm `--output-dir` before reanalyzing. If the
+entry is new or pending, move the existing output or choose an exact
+`--output-file`.
 
 Batch reports use `cu-cli/analyze-report/v2`, with `analyzed`, `reused`,
-`skipped`, and `failed` replacing the v1 outcome counts; scripts must not
-expect `succeeded`. The default batch report goes in `--output-dir`, then
-`--result-json-dir`, then the working directory. `--report-file` overrides
+`skipped`, and `failed` statuses and counts; scripts must not expect the v1
+`succeeded` status or count. The default batch report goes in `--output-dir`,
+then `--result-json-dir`, then the working directory. `--report-file` overrides
 this location and enables reporting for a single input. Reports are never
-overwritten.
+overwritten. If a report destination problem is detectable before analysis,
+the command fails without analyzing. Dry-run still prints the per-input
+preview before reporting the problem. A later report write failure returns
+nonzero without removing completed results or retrying any analysis.
 - Without an output directory, local batches write beside their inputs with
   pretty automatically disabled. An invocation with multiple inputs that
   includes a URL requires `--output-dir`; `--result-json-dir` and
   `--no-result-json` do not change this requirement.
-- A requested report records successes, failures, and skipped inputs. Partial
-  failures or cancellation return nonzero while retaining completed result
-  files and the requested report. If a result or output destination cannot be
-  checked or written, the report records the affected path and the
-  `save-result-json` or `write-output` stage. Reports never overwrite existing
-  files.
+- The report includes planned `result_json_path` and `output` values, or
+  `null` for a path that does not apply. If a result or output destination
+  cannot be checked or written, the report records the affected path, error,
+  and `save-result-json` or `write-output` stage. Path-allocation conflicts
+  do not have a stage. With `--usage`, unavailable usage is omitted; zero
+  counters are preserved when usage is available.
 
 ```bash
-# Save original results beside each local input.
-azd ai cu analyze first.pdf second.pdf
+# For two inputs without saved results, save original results beside each input.
+azd ai cu analyze first.pdf second.pdf -a prebuilt-layout --on-existing error
 
-# Save original results under an explicit directory; omit the pretty flag.
-azd ai cu analyze first.pdf second.pdf --output-dir ./results
+# Reuse the saved JSON to render Markdown in a new directory; omit the pretty flag.
+azd ai cu analyze first.pdf second.pdf -a prebuilt-layout -u --output-dir ./results
 ```
 
 ## Create a custom analyzer
@@ -536,15 +571,24 @@ supports the operation. Other GA versions, malformed dates, and extra suffixes
 are rejected.
 
 Inline analysis requires a preview version and does not fall back to
-asynchronous analysis:
+asynchronous analysis. This example submits a new request that may incur
+charges. Use an unused result file so the earlier async result does not affect
+this run:
 
 ```bash
 azd ai cu analyze \
   --file invoice.pdf \
   --analyzer prebuilt-layout \
+  --result-json-file invoice.inline.result.json \
+  --on-existing error \
   --inline \
   --api-version 2026-06-01-preview
 ```
+
+By default the CLI saves the successful inline response unchanged. If its result lacks
+`analyzerId`, the CLI can present it on the original run but cannot verify the
+analyzer on a later `-u` run. Reuse then fails without producing new output or
+sending another analysis request.
 
 Offline authoring checks accept the same preview versions, but `analyzer validate
 --spec` requires a bundled contract. Contracts are available only for

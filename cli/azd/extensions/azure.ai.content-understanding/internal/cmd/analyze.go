@@ -43,32 +43,35 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 		Use: "analyze [INPUTS...]", Short: "Analyze local files, directories, or HTTPS URLs",
 		Long: "Analyze local files, directories, or HTTPS URLs using Microsoft Entra authentication.\n\n" +
 			"Uses prebuilt-layout when no analyzer is specified or configured.\n" +
-			"Results use YAML front matter and Markdown by default. Complete result JSON is saved unless opted out.\n" +
+			"Results use YAML front matter and Markdown by default. Complete result JSON is saved beside local inputs " +
+			"or under ./cu-results/ for URLs unless redirected or opted out.\n" +
 			"Use -u to reuse a saved result without analysis. URL reuse must be selected on the command line.\n" +
 			"Single-result terminal output is pretty by default, including when redirected.\n" +
 			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +
 			"--llm-input is removed: use --output markdown or json. --output none is no longer supported.\n" +
 			"Use --output json for complete JSON, or --dry-run to inspect the plan without service calls.",
-		Example: `  azd ai cu analyze invoice.pdf
-    Analyze one file using the configured analyzer, or prebuilt-layout if unset.
+		Example: `  azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error
+    Analyze one file with no saved result; creates invoice.pdf.result.json.
 
-  azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --output json
-    Extract invoice fields and return the complete response as JSON.
+  azd ai cu analyze invoice.pdf -a prebuilt-invoice --output json --on-existing error \
+    --result-json-file invoice.fields.result.json
+    Analyze with a different analyzer and an unused result filename; prints complete JSON.
 
-  azd ai cu analyze --url "https://example.com/document.pdf" --analyzer prebuilt-layout
-    Analyze an HTTPS URL without downloading the file locally.
+  azd ai cu analyze --url "https://example.com/document.pdf" -a prebuilt-layout --on-existing error
+    Analyze a URL not yet indexed in this working directory, without downloading it locally.
 
-  azd ai cu analyze --source ./documents --output-dir ./results
-    Analyze immediate files in a directory and save results under ./results.
+  azd ai cu analyze --source ./documents --output-dir ./results --result-json-dir ./results --on-existing error
+    Analyze immediate files in a directory; start with an unused ./results directory.
 
-  azd ai cu analyze --source ./documents --pattern '*.pdf' --recursive --output-dir ./results
-    Analyze matching PDF files recursively and preserve their relative paths.
+  azd ai cu analyze --source ./documents --pattern '*.pdf' --recursive --on-existing error \
+    --output-dir ./recursive-results --result-json-dir ./recursive-results
+    Analyze matching PDFs recursively; start with an unused ./recursive-results directory.
 
-  azd ai cu analyze invoice.pdf --output markdown --output-file invoice.md
-    Save YAML front matter and Markdown for generative AI model input.
+  azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output markdown --output-file invoice.md
+    Render the saved result from the first example to a new Markdown file, without another analysis.
 
-  azd ai cu analyze invoice.pdf --pretty
-    Pretty-print Markdown and tables in the terminal; wide tables use labeled cards.`,
+  azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty
+    Preview the saved result from the first example without another analysis; wide tables use labeled cards.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			err := runAnalyzeCommand(cmd, extCtx, open, options, args)
 			if path := analysis.ReportFailurePath(err); path != "" {
@@ -110,7 +113,8 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 	flags.BoolVar(&options.dryRun, "dry-run", false,
 		"Plan without analyzing, prompting, creating directories, or writing files")
 	flags.BoolVarP(&options.yes, "yes", "y", false, "Confirm batches larger than 50 inputs without prompting")
-	flags.StringVar(&options.output.Report, "report-file", "", "Save a new cu-cli/analyze-report/v2 report; never overwrite")
+	flags.StringVar(&options.output.Report, "report-file", "",
+		"Save a new cu-cli/analyze-report/v2 report; defaults to a new report for batches; never overwrite")
 	flags.IntVarP(&options.concurrency, "concurrency", "j", 4, "Concurrent analyses (1-32)")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
 		Name: "output", AllowedValues: []string{"default", "markdown", "json"},

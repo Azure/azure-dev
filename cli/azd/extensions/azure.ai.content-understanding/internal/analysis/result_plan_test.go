@@ -4,14 +4,19 @@
 package analysis
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,6 +52,96 @@ func TestPlanResultsUsesRelativePathsAndRejectsConflictingDestinations(t *testin
 	require.ErrorContains(t, plan.targets[1].err, "conflict")
 	_, err = os.Stat(directory)
 	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestFoldedDestinationsUseTheirParentCaseSemantics(t *testing.T) {
+	root := testutil.TempDir(t)
+	for _, tc := range []struct {
+		name, a, b          string
+		caseSensitiveParent string
+		want                bool
+	}{
+		{"absent filenames on insensitive storage", "same/result.json", "same/RESULT.json", "", true},
+		{"absent filenames on sensitive storage", "same/result.json", "same/RESULT.json", "same", false},
+		{"absent directories on insensitive storage", "dir/result.json", "DIR/result.json", "", true},
+		{"missing component aliases an ancestor file", "dir/result.json", "DIR/RESULT.json/nested", "", true},
+		{"case changes in mixed-volume paths", "dir/result.json", "DIR/RESULT.json", "dir", false},
+		{"different leaf", "dir/result.json", "DIR/output.json", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := filepath.Join(root, filepath.FromSlash(tc.a)), filepath.Join(root, filepath.FromSlash(tc.b))
+			got := pathComponentsOverlap(a, b, false, false, func(dir string) localio.NameSemantics {
+				// Both spellings resolve to the same parent on the simulated
+				// case-insensitive ancestor.
+				return localio.NameSemantics{
+					CaseDistinct: tc.caseSensitiveParent != "" &&
+						strings.EqualFold(dir, filepath.Join(root, tc.caseSensitiveParent)),
+				}
+			})
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestCaseFoldedAbsentLocalDestinations(t *testing.T) {
+	// Obtain independent read-only evidence during planning: only the test setup
+	// writes a witness file, then removes it before either of the actual checks.
+	dir := testutil.TempDir(t)
+	t.Chdir(dir)
+	require.NoError(t, localio.Write("CaseWitness", []byte("test"), false))
+	_, statErr := os.Stat("cASEwITNESS")
+	require.True(t, statErr == nil || errors.Is(statErr, fs.ErrNotExist), "%v", statErr)
+	require.NoError(t, os.Remove("CaseWitness"))
+	sensitive := localio.DirectoryNameSemantics(dir).CaseDistinct
+	t.Logf("case-distinct outputs supported in test directory: %t", sensitive)
+	if sensitive {
+		require.ErrorIs(t, statErr, fs.ErrNotExist)
+	}
+	input := discoverFiles(t, "input.pdf")
+	opts := ResultOptions{
+		OutputOptions: OutputOptions{Existing: "reanalyze", File: filepath.Join("missing", "RESULT.json"), LLMInput: true},
+		ResultFile:    filepath.Join("missing", "result.json"),
+		DryRun:        true,
+	}
+	plan, err := PlanResults(t.Context(), input, opts)
+	require.NoError(t, err)
+	preview, err := plan.PreviewResults(runOptions().Analyzer)
+	require.NoError(t, err)
+	require.Len(t, preview.Outputs, 1)
+	assert.NoDirExists(t, "missing")
+	if sensitive {
+		assert.Equal(t, "analyzed", preview.Outputs[0].Status)
+	} else {
+		assert.Equal(t, "failed", preview.Outputs[0].Status)
+		assert.Contains(t, preview.Outputs[0].Error, "conflict")
+	}
+
+	opts.DryRun = false
+	plan, err = PlanResults(t.Context(), input, opts)
+	require.NoError(t, err)
+	var calls int
+	execution, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls++
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}, plan, runOptions())
+	if !sensitive {
+		require.ErrorContains(t, err, "conflict")
+		assert.Zero(t, calls)
+		assert.NoDirExists(t, "missing")
+		return
+	}
+	require.NoError(t, err)
+	require.Len(t, execution.Records, 1)
+	assert.Equal(t, "analyzed", execution.Records[0].Status)
+	assert.Equal(t, 1, calls)
+	body, err := localio.Read(opts.ResultFile)
+	require.NoError(t, err)
+	assert.Equal(t, terminal, string(body))
+	body, err = localio.Read(opts.File)
+	require.NoError(t, err)
+	assert.False(t, json.Valid(body), "case-distinct Markdown output must not overwrite saved JSON")
 }
 
 func TestPlanResultsRejectsDestinationsAliasingInput(t *testing.T) {
@@ -117,6 +212,28 @@ func TestNoResultJSONPreservesStableLocalOutputCollisionNames(t *testing.T) {
 			assert.NoDirExists(t, directory, "planning must not create output files")
 		})
 	}
+}
+
+func TestNoResultJSONCaseFoldedLocalOutputNames(t *testing.T) {
+	inputs := discoverFiles(t, filepath.Join("north", "invoice.pdf"), filepath.Join("south", "INVOICE.pdf"))
+	directory := filepath.Join(testutil.TempDir(t), "out")
+	want := make(map[string]string, len(inputs))
+	for _, input := range inputs {
+		name := input.Relative
+		if !localio.DirectoryNameSemantics(directory).CaseDistinct {
+			digest := sha256.Sum256([]byte(input.Reference))
+			name += "." + hex.EncodeToString(digest[:])[:8]
+		}
+		want[input.Reference] = filepath.Join(directory, name+resultJSONSuffix)
+	}
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error", Directory: directory},
+		NoResult:      true,
+		DryRun:        true,
+	})
+	require.NoError(t, err)
+	assertNoResultOutputNames(t, plan, want)
+	assert.NoDirExists(t, directory)
 }
 
 func TestNoResultJSONDoesNotRenameURLOutputCollisions(t *testing.T) {
@@ -625,7 +742,7 @@ func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T)
 			assert.Equal(t, "skipped", status)
 			assert.Contains(t, reason, test.want)
 			if test.unwant != "" {
-				assert.NotContains(t, reason, test.unwant)
+				assert.NotContains(t, strings.ReplaceAll(reason, strconv.Quote(resultPath), "<path>"), test.unwant)
 			}
 		})
 	}
@@ -649,53 +766,682 @@ func TestURLSkipWithExistingOutputDoesNotSuggestPendingResultRecovery(t *testing
 }
 
 func TestRuntimeURLSerialReportCollisionFailsBeforeAnalysisAndKeepsPaths(t *testing.T) {
-	workDir := testutil.TempDir(t)
-	t.Chdir(workDir)
-	directory := filepath.Join(workDir, "out")
-	options := ResultOptions{OutputOptions: OutputOptions{
-		Existing: "error", Directory: directory,
-	}}
-	inputsA, err := Discover(t.Context(), InputOptions{URLs: []string{
-		"https://example.com/input.pdf?id=A",
-	}})
-	require.NoError(t, err)
-	inputsB, err := Discover(t.Context(), InputOptions{URLs: []string{
-		"https://example.com/input.pdf?id=B",
-	}})
-	require.NoError(t, err)
-	planA, err := PlanResults(t.Context(), inputsA, options)
-	require.NoError(t, err)
-	report := filepath.Join(directory, "example_com_input_1.pdf.result.json")
-	options.Report = report
-	planB, err := PlanResults(t.Context(), inputsB, options)
-	require.NoError(t, err)
-	require.NotEqual(t, report, *planB.targets[0].resultPath)
+	for _, conflict := range []string{"result", "output", "occupied during reservation"} {
+		t.Run(conflict, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			t.Chdir(dir)
+			opts := ResultOptions{
+				OutputOptions:   OutputOptions{Existing: "error", Directory: "out", LLMInput: true},
+				ResultDirectory: "results",
+			}
+			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf?id=A"}})
+			require.NoError(t, err)
+			first, err := PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
 
-	calls := 0
+			require.NoError(t, localio.Write("local.pdf", []byte("local"), false))
+			inputs, err = Discover(t.Context(), InputOptions{Positional: []string{
+				"local.pdf", "https://example.com/input.pdf?id=B",
+			}})
+			require.NoError(t, err)
+			switch conflict {
+			case "result":
+				opts.Report = filepath.Join(dir, "results", "example_com_input_1.pdf.result.json")
+			case "output":
+				opts.Report = filepath.Join("out", "example_com_input_1.pdf.result.md")
+			default:
+				opts.Report = "report.json"
+			}
+			second, err := PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			require.NoError(t, second.CheckDestinations())
+			_, err = Execute(t.Context(), successfulClient(), first, runOptions())
+			require.NoError(t, err)
+
+			wantError := "report path conflicts with " + strconv.Quote(opts.Report)
+			if conflict == "occupied during reservation" {
+				wantError = "report file already exists"
+				second.targets[1].remote.index.writeFile = func(path string, body []byte, replace bool) error {
+					if err := localio.Write(opts.Report, []byte("other writer"), false); err != nil {
+						return err
+					}
+					return localio.Write(path, body, replace)
+				}
+			}
+			var calls atomic.Int32
+			client := fakeAnalysisClient{analyze: func(
+				context.Context, cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				calls.Add(1)
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+			}}
+			run := runOptions()
+			run.Concurrency = 2
+			result, err := Execute(t.Context(), client, second, run)
+			require.ErrorContains(t, err, wantError)
+			assert.Equal(t, opts.Report, ReportFailurePath(err))
+			assert.Empty(t, result.Records, "report failure must precede dispatch")
+			assert.Zero(t, calls.Load(), "neither the URL nor the unrelated local input may be analyzed")
+			assert.NoFileExists(t, filepath.Join("results", "local.pdf.result.json"))
+			assert.NoFileExists(t, filepath.Join("out", "local.pdf.result.md"))
+			if conflict == "occupied during reservation" {
+				body, err := localio.Read(opts.Report)
+				require.NoError(t, err)
+				assert.Equal(t, "other writer", string(body))
+			} else {
+				assert.NoFileExists(t, opts.Report)
+			}
+			// The invocation-wide abort released the per-URL lock.
+			remote := second.targets[1].remote
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			lock, err := remote.index.lockEntry(ctx, remote.source, remote.scope)
+			require.NoError(t, err)
+			require.NoError(t, lock.Close())
+		})
+	}
+}
+
+func TestReportURLPreflightDoesNotHoldIndexLockDuringServiceWork(t *testing.T) {
+	t.Chdir(testutil.TempDir(t))
+	makePlan := func(report string, urls ...string) Plan {
+		t.Helper()
+		inputs, err := Discover(t.Context(), InputOptions{URLs: urls})
+		require.NoError(t, err)
+		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+			OutputOptions: OutputOptions{Existing: "error", Directory: "out", Report: report},
+		})
+		require.NoError(t, err)
+		return plan
+	}
+	const first, second = "https://example.com/a.pdf", "https://example.com/b.pdf"
+	forward := makePlan("forward.json", first, second)
+	reversed := makePlan("reversed.json", second, first)
+	independent := makePlan("independent.json", "https://example.org/c.pdf")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}, 2), make(chan struct{})
+	blockedClient := fakeAnalysisClient{analyze: func(
+		ctx context.Context, _ cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return cuclient.AnalyzeResponse{}, ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return cuclient.AnalyzeResponse{}, ctx.Err()
+		case <-release:
+			return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+		}
+	}}
+	run := runOptions()
+	run.Concurrency = 2
+	results := make(chan error, 2)
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
+	for _, plan := range []Plan{forward, reversed} {
+		workers.Go(func() {
+			_, err := Execute(ctx, blockedClient, plan, run)
+			results <- err
+		})
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("overlapping batches with opposite input order must reach service work without deadlocking")
+		}
+	}
+	_, err := Execute(ctx, successfulClient(), independent, runOptions())
+	require.NoError(t, err, "a disjoint run in the same index must not wait for service work")
+	close(release)
+	for range 2 {
+		require.NoError(t, <-results)
+	}
+	assert.Empty(t, started, "the overlapping default batch must not submit duplicate analyzes")
+}
+
+func TestURLIndexCapacityBeforeAnalysis(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		headroom    int
+		replacement bool
+		wantAnalyze bool
+	}{
+		{name: "reservation itself exceeds read limit", headroom: -200},
+		{name: "reservation fits but other pending entries need room", headroom: -1},
+		{name: "all reservations and digests fit exactly", wantAnalyze: true},
+		{name: "old completed entry needs room for replacement digest", headroom: -1, replacement: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			t.Chdir(dir)
+			source, err := describeURL("https://example.com/input.pdf")
+			require.NoError(t, err)
+			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+			require.NoError(t, err)
+			opts := ResultOptions{OutputOptions: OutputOptions{Existing: "reanalyze"},
+				ResultFile: filepath.Join(dir, "exact.json")}
+			plan, err := PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			remote := plan.targets[0].remote
+			require.NotNil(t, remote)
+			index := remote.index
+			require.NoError(t, index.initialize(t.Context()))
+			state, key, err := index.load()
+			require.NoError(t, err)
+			id := urlEntryID(key, source, remote.scope)
+			fillerID := resultDigest([]byte("unrelated reservation"))
+			filler := urlEntry{Path: filepath.Join(dir, "filler"), Name: "occupied"}
+			newResult := []byte(terminal)
+			next := urlEntry{Path: opts.ResultFile, Name: source.basename, Expected: resultDigest(newResult)}
+			filler.Expected = resultDigest([]byte("unrelated result"))
+			state.Entries[id], state.Entries[fillerID] = next, filler
+			projected, err := json.Marshal(state)
+			require.NoError(t, err)
+			filler.Name += strings.Repeat("x", maxURLIndexBytes-len(projected)-tc.headroom)
+			if tc.replacement {
+				// Simulate older entries with no capacity reserved. The unrelated entry is
+				// already at its peak so it is only the field-name growth that would overflow.
+				next.Digest, next.Expected = resultDigest([]byte("previous result")), ""
+				state.Entries[id] = next
+				require.NoError(t, localio.Write(opts.ResultFile, []byte("previous result"), false))
+			} else {
+				filler.Expected = "" // The other request has not published its digest yet.
+				delete(state.Entries, id)
+			}
+			state.Entries[fillerID] = filler
+			oldIndex, err := json.Marshal(state)
+			require.NoError(t, err)
+			require.NoError(t, localio.Write(index.path, oldIndex, true))
+			plan, err = PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			var calls, writes, largestWrite int
+			plan.targets[0].remote.index.writeFile = func(path string, body []byte, replace bool) error {
+				writes++
+				largestWrite = max(largestWrite, len(body))
+				assert.LessOrEqual(t, len(body), maxURLIndexBytes)
+				return localio.Write(path, body, replace)
+			}
+			execution, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+				ctx context.Context, _ cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				calls++
+				if tc.wantAnalyze {
+					r := urlReservation{index: index, id: fillerID, entry: filler}
+					pending := filler
+					pending.Expected = resultDigest([]byte("unrelated result"))
+					if err := r.setEntry(ctx, pending); err != nil {
+						return cuclient.AnalyzeResponse{}, err
+					}
+				}
+				return cuclient.AnalyzeResponse{JSON: newResult}, nil
+			}}, plan, runOptions())
+			if !tc.wantAnalyze {
+				require.ErrorContains(t, err, "URL index exceeds its size limit")
+				assert.Zero(t, calls)
+				assert.Zero(t, writes)
+				body, err := localio.Read(index.path)
+				require.NoError(t, err)
+				assert.True(t, bytes.Equal(oldIndex, body), "index must be preserved byte for byte")
+				if tc.replacement {
+					prior, err := localio.Read(opts.ResultFile)
+					require.NoError(t, err)
+					assert.Equal(t, "previous result", string(prior))
+				} else {
+					assert.NoFileExists(t, opts.ResultFile)
+				}
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, execution.Records, 1)
+			assert.Equal(t, "analyzed", execution.Records[0].Status)
+			assert.Equal(t, 1, calls)
+			assert.Equal(t, 3, writes, "reservation, expected digest and completion")
+			assert.Equal(t, maxURLIndexBytes, largestWrite, "simultaneous digest transitions fit the limit")
+			later, _, err := index.load()
+			require.NoError(t, err)
+			assert.Equal(t, resultDigest(newResult), later.Entries[id].Digest)
+		})
+	}
+}
+
+func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
+	t.Chdir(testutil.TempDir(t))
+	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+	require.NoError(t, err)
+	opts := ResultOptions{
+		OutputOptions:   OutputOptions{Existing: "error", Directory: "out", LLMInput: true},
+		ResultDirectory: "results",
+	}
+	old := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"prebuilt-invoice",`, 1)
+	replacement := strings.Replace(old, `"Succeeded",`, `"Succeeded","replacement":true,`, 1)
+	require.NotEqual(t, old, replacement)
+	var calls int
+	returnResult := old
 	client := fakeAnalysisClient{analyze: func(
 		context.Context, cuclient.AnalyzeRequest,
 	) (cuclient.AnalyzeResponse, error) {
 		calls++
-		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(returnResult)}, nil
 	}}
-	_, err = Execute(t.Context(), client, planA, runOptions())
+	run := func(opts ResultOptions) (Execution, error) {
+		t.Helper()
+		plan, err := PlanResults(t.Context(), inputs, opts)
+		require.NoError(t, err)
+		return Execute(t.Context(), client, plan, runOptions())
+	}
+	initial, err := run(opts)
+	require.NoError(t, err)
+	require.Len(t, initial.Records, 1)
+	resultPath, outputPath := *initial.Records[0].ResultPath, *initial.Records[0].Output
+	priorOutput, err := localio.Read(outputPath)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+
+	opts.Existing = "reanalyze"
+	plan, err := PlanResults(t.Context(), inputs, opts)
+	require.NoError(t, err)
+	index := plan.targets[0].remote.index
+	plan.targets[0].remote.index.writeFile = func(path string, data []byte, replace bool) error {
+		if err := localio.Write(path, data, replace); err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(`"expected_digest"`)) {
+			return errors.New("interrupted after recording expected digest")
+		}
+		return nil
+	}
+	returnResult = replacement
+	_, err = Execute(t.Context(), client, plan, runOptions())
+	require.ErrorContains(t, err, "interrupted after recording expected digest")
+	assert.Equal(t, 2, calls)
+	oldBytes, err := localio.Read(resultPath)
+	require.NoError(t, err)
+	assert.Equal(t, old, string(oldBytes))
+	state, key, err := index.load()
+	require.NoError(t, err)
+	remote := plan.targets[0].remote
+	id := urlEntryID(key, remote.source, remote.scope)
+	pending := state.Entries[id]
+	assert.Equal(t, resultDigest([]byte(replacement)), pending.Expected)
+	assert.Empty(t, pending.Digest)
+
+	// Older writers left both digests. The pending one must still take precedence.
+	prior := pending
+	prior.Digest = resultDigest(oldBytes)
+	r := urlReservation{index: index, id: id, entry: pending}
+	require.NoError(t, r.setEntry(t.Context(), prior))
+	previewPlan, err := PlanResults(t.Context(), inputs, opts)
+	require.NoError(t, err)
+	preview, err := previewPlan.PreviewResults("prebuilt-invoice")
+	require.NoError(t, err)
+	require.Len(t, preview.Outputs, 1)
+	assert.Equal(t, "failed", preview.Outputs[0].Status)
+	_, err = run(opts)
+	require.ErrorContains(t, err, "generated output")
+	assert.Equal(t, 2, calls, "force may not replace an occupied generated output while pending")
+
+	opts.Existing, opts.ExplicitPolicy, opts.Directory = "reuse", true, ""
+	_, err = run(opts)
+	require.ErrorContains(t, err, "does not match the indexed result fingerprint")
+	state, _, err = index.load()
+	require.NoError(t, err)
+	assert.Equal(t, prior, state.Entries[id], "old bytes cannot complete the pending entry")
+	require.NoError(t, localio.Write(resultPath, []byte(replacement), true))
+	reused, err := run(opts)
+	require.NoError(t, err)
+	require.Len(t, reused.Records, 1)
+	assert.Equal(t, "reused", reused.Records[0].Status)
+	state, _, err = index.load()
+	require.NoError(t, err)
+	assert.True(t, state.Entries[id].completed())
+	assert.Equal(t, resultDigest([]byte(replacement)), state.Entries[id].Digest)
+	output, err := localio.Read(outputPath)
+	require.NoError(t, err)
+	assert.Equal(t, priorOutput, output)
+	assert.Equal(t, 2, calls, "recovery must not make any additional requests")
+}
+
+func TestPendingURLRecoveryRejectsMalformedSavedEnvelopes(t *testing.T) {
+	const prefix = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","contents":`
+	type testCase struct {
+		name, body, want string
+		markdown         bool
+	}
+	cases := []testCase{
+		{"malformed contents", prefix + `[42]}}`, "not a complete CU analysis response", false},
+		{"wrong result key JSON", strings.Replace(terminal, `"result":`, `"Result":`, 1), "not a complete", false},
+		{"wrong result key Markdown", strings.Replace(terminal, `"result":`, `"Result":`, 1), "not a complete", true},
+		{"invalid Markdown shape", prefix + `[{"kind":"document","pages":"invalid"}]}}`, "cannot be rendered", true},
+	}
+	for _, malformed := range testutil.MalformedAnalysisResponses("prebuilt-invoice") {
+		cases = append(cases, testCase{malformed.Name, malformed.Body, "not a complete CU analysis response", false})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(testutil.TempDir(t))
+			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+			require.NoError(t, err)
+			opts := ResultOptions{
+				OutputOptions: OutputOptions{Existing: "error", File: "rendered", LLMInput: tc.markdown},
+				ResultFile:    "saved.json",
+			}
+			plan, err := PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			target := plan.targets[0]
+			r, err := target.remote.reserve(t.Context(), *target.resultPath, false)
+			require.NoError(t, err)
+			malformed := []byte(tc.body)
+			pending := r.entry
+			pending.Expected = resultDigest(malformed)
+			require.NoError(t, r.setEntry(t.Context(), pending))
+			require.NoError(t, localio.Write(r.entry.Path, malformed, false))
+			before, err := localio.Read(r.index.path)
+			require.NoError(t, err)
+
+			opts.Existing, opts.ExplicitPolicy = "reuse", true
+			plan, err = PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			var calls int
+			execution, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+				context.Context, cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				calls++
+				return cuclient.AnalyzeResponse{}, errors.New("unexpected analysis")
+			}}, plan, runOptions())
+			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, "-f/--force")
+			require.Len(t, execution.Records, 1)
+			assert.Equal(t, "failed", execution.Records[0].Status)
+			assert.Zero(t, calls)
+			assert.Nil(t, execution.Stream)
+			assert.NoFileExists(t, opts.File)
+			for path, want := range map[string][]byte{r.index.path: before, r.entry.Path: malformed} {
+				after, err := localio.Read(path)
+				require.NoError(t, err)
+				assert.Equal(t, want, after)
+			}
+		})
+	}
+}
+
+func TestRuntimeURLSerialCannotAliasItsGeneratedOutput(t *testing.T) {
+	dir := testutil.TempDir(t)
+	t.Chdir(dir)
+	results := filepath.Join(dir, "results")
+	discoverURL := func(value string) []Input {
+		t.Helper()
+		inputs, err := Discover(t.Context(), InputOptions{URLs: []string{value}})
+		require.NoError(t, err)
+		return inputs
+	}
+	first, err := PlanResults(t.Context(), discoverURL("https://example.com/input.pdf?id=A"), ResultOptions{
+		OutputOptions: OutputOptions{Existing: "error"}, ResultDirectory: results,
+	})
+	require.NoError(t, err)
+	// This directory does not conflict with the unsuffixed serial chosen during planning.
+	// It does conflict with the next serial chosen after the first plan publishes its reservation.
+	outputDir := filepath.Join(results, "example_com_input_1.pdf.result.json")
+	report := filepath.Join(dir, "report.json")
+	second, err := PlanResults(t.Context(), discoverURL("https://example.com/input.pdf?id=B"), ResultOptions{
+		OutputOptions:   OutputOptions{Existing: "error", Directory: outputDir, Report: report, LLMInput: true},
+		ResultDirectory: results,
+	})
+	require.NoError(t, err)
+	require.NoError(t, second.targets[0].err)
+	_, err = Execute(t.Context(), successfulClient(), first, runOptions())
 	require.NoError(t, err)
 
-	result, err := Execute(t.Context(), client, planB, runOptions())
-	require.ErrorContains(t, err, "report path conflicts")
+	result, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		t.Error("must not analyze with overlapping destinations")
+		return cuclient.AnalyzeResponse{}, errors.New("unexpected analysis")
+	}}, second, runOptions())
+	requireCode(t, err, "analysis_failed")
 	require.Len(t, result.Records, 1)
 	record := result.Records[0]
-	assert.Equal(t, "failed", record.Status)
+	assert.Contains(t, record.Error, "conflict")
 	assert.Empty(t, record.Stage)
-	recordJSON, err := json.Marshal(record)
-	require.NoError(t, err)
-	assert.NotContains(t, string(recordJSON), `"stage"`)
-	require.NotNil(t, record.ResultPath)
-	require.NotNil(t, record.Output)
-	assert.Equal(t, report, *record.ResultPath)
-	assert.Equal(t, report, *record.Output)
-	assert.Equal(t, 1, calls, "the colliding URL must not be analyzed")
-	assert.NoFileExists(t, report, "the report must not overwrite the reserved result path")
+	assert.Equal(t, new(outputDir), record.ResultPath)
+	assert.Equal(t, new(filepath.Join(outputDir, "example_com_input_1.pdf.result.md")), record.Output)
+	assert.NoDirExists(t, outputDir, "preflight must not create the result path as a directory")
+}
+
+func TestRuntimeURLSerialConflictsFailBothInputsBeforeDispatch(t *testing.T) {
+	for _, conflict := range []string{"both", "result", "output", "result without report"} {
+		t.Run(conflict, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			t.Chdir(dir)
+			opts := ResultOptions{
+				OutputOptions:   OutputOptions{Existing: "reanalyze", Directory: "out", LLMInput: true},
+				ResultDirectory: "results",
+			}
+			const stem = "example_com_input_1.pdf"
+			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf?id=A"}})
+			require.NoError(t, err)
+			first, err := PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			local := "conflicting.pdf"
+			if conflict == "both" {
+				local = stem
+			}
+			for _, name := range []string{local, "other.pdf"} {
+				require.NoError(t, localio.Write(name, []byte(name), false))
+			}
+			inputs, err = Discover(t.Context(), InputOptions{Positional: []string{
+				local, "https://example.com/input.pdf?id=B", "other.pdf",
+			}})
+			require.NoError(t, err)
+			second, err := PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			// Only the indicated destination conflicts. Such overlaps also arise from
+			// different destination roots and nested local paths.
+			actualResult := filepath.Join(dir, "results", stem+".result.json")
+			actualOutput := filepath.Join("out", stem+".result.md")
+			switch conflict {
+			case "output":
+				second.Outputs[0].Path = &actualOutput
+			case "result", "result without report":
+				second.targets[0].resultPath = &actualResult
+			}
+			validateResultPaths(&second, pathsConflict)
+			for _, target := range second.targets {
+				require.NoError(t, target.err)
+			}
+			if conflict == "result without report" {
+				// The CLI always selects a batch report. Also check the internal executor
+				// does not rely on that to validate the preparation snapshot.
+				second.Report = ""
+			}
+			_, err = Execute(t.Context(), successfulClient(), first, runOptions())
+			require.NoError(t, err)
+
+			var calls atomic.Int32
+			run := runOptions()
+			run.Concurrency = 3
+			result, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+				_ context.Context, request cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				calls.Add(1)
+				if request.Input.Body == nil {
+					return cuclient.AnalyzeResponse{}, errors.New("unexpected URL analysis")
+				}
+				body, err := io.ReadAll(request.Input.Body)
+				if err != nil {
+					return cuclient.AnalyzeResponse{}, err
+				}
+				assert.Equal(t, "other.pdf", string(body))
+				return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+			}}, second, run)
+			requireCode(t, err, "analysis_failed")
+			require.Len(t, result.Records, 3)
+			assert.EqualValues(t, 1, calls.Load())
+			for _, record := range result.Records[:2] {
+				assert.Equal(t, "failed", record.Status)
+				assert.Contains(t, record.Error, "conflict")
+				assert.Empty(t, record.Stage)
+				assert.NoFileExists(t, *record.ResultPath)
+				assert.NoFileExists(t, *record.Output)
+			}
+			assert.Equal(t, new(actualResult), result.Records[1].ResultPath)
+			assert.Equal(t, new(actualOutput), result.Records[1].Output)
+			assert.Equal(t, "analyzed", result.Records[2].Status)
+			assert.FileExists(t, *result.Records[2].ResultPath)
+			assert.FileExists(t, *result.Records[2].Output)
+			if second.Report != "" {
+				assert.FileExists(t, second.Report)
+			}
+			remote := second.targets[1].remote
+			state, key, err := remote.index.load()
+			require.NoError(t, err)
+			id := urlEntryID(key, remote.source, remote.scope)
+			assert.Equal(t, urlEntry{Path: actualResult, Name: stem}, state.Entries[id])
+		})
+	}
+}
+
+func TestURLMappingCannotOverrideFixedDestinations(t *testing.T) {
+	for _, stage := range []string{"planning", "locked reread"} {
+		for _, kind := range []string{"exact path casing", "exact output name", "Blob path and name", "Blob name only"} {
+			t.Run(stage+"/"+kind, func(t *testing.T) {
+				wd := testutil.TempDir(t)
+				t.Chdir(wd)
+				opts := ResultOptions{
+					OutputOptions: OutputOptions{Existing: "reanalyze", Directory: "out", LLMInput: true},
+				}
+				source := "https://contosostorage.blob.core.windows.net/invoices/Invoice.pdf"
+				blobName := filepath.Join("contosostorage", "invoices", "Invoice.pdf")
+				result := filepath.Join(wd, "results", blobName+".result.json")
+				output := filepath.Join("out", blobName+".result.md")
+				if strings.HasPrefix(kind, "exact") {
+					opts.ResultFile = "Chosen.json"
+					result = filepath.Join(wd, "Chosen.json")
+					output = filepath.Join("out", "contosostorage_blob_core_windows_net_invoices_Invoice.pdf.result.md")
+				} else {
+					opts.ResultDirectory = "results"
+				}
+				inputs, err := Discover(t.Context(), InputOptions{URLs: []string{source}})
+				require.NoError(t, err)
+				plan, err := PlanResults(t.Context(), inputs, opts)
+				require.NoError(t, err)
+				remote := plan.targets[0].remote
+				require.NotNil(t, remote)
+				stored := urlEntry{Path: result, Name: remote.name}
+				switch kind {
+				case "exact path casing":
+					stored.Path = filepath.Join(wd, "chosen.json")
+				case "Blob path and name":
+					stored.Name = filepath.Join("contosostorage", "invoices", "other.pdf")
+					stored.Path = filepath.Join(wd, "results", stored.Name+".result.json")
+				default:
+					stored.Name = filepath.Join("unrelated", "other.pdf")
+				}
+				err = remote.index.update(t.Context(), true, func(state *urlIndexState, key []byte) error {
+					state.Entries[urlEntryID(key, remote.source, remote.scope)] = stored
+					return nil
+				})
+				require.NoError(t, err)
+				before, err := localio.Read(remote.index.path)
+				require.NoError(t, err)
+				if stage == "planning" {
+					plan, err = PlanResults(t.Context(), inputs, opts)
+					require.NoError(t, err)
+				}
+				assert.Equal(t, new(result), plan.targets[0].resultPath)
+				assert.Equal(t, new(output), plan.Outputs[0].Path)
+				var calls int
+				execution, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+					context.Context, cuclient.AnalyzeRequest,
+				) (cuclient.AnalyzeResponse, error) {
+					calls++
+					return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+				}}, plan, runOptions())
+				require.Len(t, execution.Records, 1)
+				record := execution.Records[0]
+				assert.Equal(t, new(result), record.ResultPath)
+				assert.Equal(t, new(output), record.Output)
+				if kind == "exact output name" {
+					require.NoError(t, err)
+					assert.Equal(t, 1, calls)
+					assert.FileExists(t, result)
+					assert.FileExists(t, output)
+					assert.NoDirExists(t, filepath.Join("out", "unrelated"))
+					return
+				}
+				require.ErrorContains(t, err, "does not match the selected destination")
+				assert.Zero(t, calls)
+				assert.Equal(t, "failed", record.Status)
+				assert.NoFileExists(t, result)
+				assert.NoFileExists(t, stored.Path)
+				assert.NoDirExists(t, "out")
+				after, err := localio.Read(remote.index.path)
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+			})
+		}
+	}
+}
+
+func TestUnindexedFixedURLConflictsRetainV2ReportPaths(t *testing.T) {
+	for _, exact := range []bool{false, true} {
+		label := "blob"
+		if exact {
+			label = "exact"
+		}
+		t.Run(label, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			t.Chdir(dir)
+			const source = "https://contosostorage.blob.core.windows.net/invoices/input.pdf"
+			inputs, err := Discover(t.Context(), InputOptions{URLs: []string{source}})
+			require.NoError(t, err)
+			results, outputDir := filepath.Join(dir, "results"), filepath.Join(dir, "out")
+			report := filepath.Join(dir, "report.json")
+			opts := ResultOptions{
+				OutputOptions: OutputOptions{Existing: "reanalyze", Directory: outputDir, Report: report, LLMInput: true},
+			}
+			resultPath := filepath.Join(results, "contosostorage", "invoices", "input.pdf.result.json")
+			outputPath := filepath.Join(outputDir, "contosostorage", "invoices", "input.pdf.result.md")
+			if exact {
+				resultPath = filepath.Join(results, "exact.json")
+				outputPath = filepath.Join(outputDir, "contosostorage_blob_core_windows_net_invoices_input.pdf.result.md")
+				opts.ResultFile = resultPath
+			} else {
+				opts.ResultDirectory = results
+			}
+			require.NoError(t, localio.Write(resultPath, []byte("untracked"), false))
+			plan, err := PlanResults(t.Context(), inputs, opts)
+			require.NoError(t, err)
+			_, err = Execute(t.Context(), fakeAnalysisClient{analyze: func(
+				context.Context, cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				t.Error("must not analyze over an unindexed fixed result")
+				return cuclient.AnalyzeResponse{}, errors.New("unexpected analysis")
+			}}, plan, runOptions())
+			requireCode(t, err, "analysis_failed")
+			body, err := localio.Read(report)
+			require.NoError(t, err)
+			var summary resultReport
+			require.NoError(t, json.Unmarshal(body, &summary))
+			require.Len(t, summary.Results, 1)
+			record := summary.Results[0]
+			assert.Equal(t, "failed", record.Status)
+			assert.Contains(t, record.Error, "move the file")
+			assert.Equal(t, new(resultPath), record.ResultPath)
+			assert.Equal(t, new(outputPath), record.Output)
+			assert.NotContains(t, string(body), `"stage"`)
+			body, err = localio.Read(resultPath)
+			require.NoError(t, err)
+			assert.Equal(t, "untracked", string(body))
+		})
+	}
 }
 
 func TestFailedURLReportUsesRuntimeAllocatedPaths(t *testing.T) {
@@ -737,7 +1483,7 @@ func TestFailedURLReportUsesRuntimeAllocatedPaths(t *testing.T) {
 	assert.Equal(t, expected, *record.ResultPath)
 	assert.Equal(t, expected, *record.Output)
 
-	body, err := os.ReadFile(report)
+	body, err := localio.Read(report)
 	require.NoError(t, err)
 	var summary resultReport
 	require.NoError(t, json.Unmarshal(body, &summary))
@@ -802,6 +1548,7 @@ func TestDestinationInspectionFailureIncludesStagePathAndAlternateDestination(t 
 			if test.stage == "save-result-json" {
 				require.NotNil(t, record.ResultPath)
 				assert.Contains(t, record.Error, *record.ResultPath)
+				assert.Contains(t, record.Error, "--no-result-json")
 			}
 			assert.Contains(t, record.Error, *record.Output)
 		})
@@ -898,11 +1645,12 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
 	require.NoError(t, err)
 	report := filepath.Join(workDir, "report.json")
-	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+	options := ResultOptions{
 		OutputOptions: OutputOptions{
 			Existing: "error", Directory: filepath.Join(workDir, "out"), Report: report,
 		},
-	})
+	}
+	plan, err := PlanResults(t.Context(), inputs, options)
 	require.NoError(t, err)
 	require.NotNil(t, plan.targets[0].remote)
 	index := plan.targets[0].remote.index
@@ -920,12 +1668,13 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	}
 	plan.targets[0].remote.index = index
 
+	wantResult := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"prebuilt-invoice",`, 1)
 	var calls atomic.Int32
 	client := fakeAnalysisClient{analyze: func(
 		context.Context, cuclient.AnalyzeRequest,
 	) (cuclient.AnalyzeResponse, error) {
 		calls.Add(1)
-		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(wantResult)}, nil
 	}}
 	result, err := Execute(t.Context(), client, plan, runOptions())
 	requireCode(t, err, "analysis_failed")
@@ -940,11 +1689,46 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 
 	saved, err := os.ReadFile(*record.ResultPath) // #nosec G304 -- Reads the test's private result.
 	require.NoError(t, err)
-	assert.JSONEq(t, terminal, string(saved))
+	assert.Equal(t, wantResult, string(saved))
 	body, err := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"failed": 1`)
 	assert.Contains(t, string(body), `"stage": "save-result-json"`)
 	assert.Contains(t, string(body), *record.ResultPath)
 	assert.Contains(t, string(body), "injected index completion failure")
+
+	// A mismatched file cannot be recovered, but default and skip never read it.
+	require.NoError(t, localio.Write(*record.ResultPath, []byte("different bytes"), true))
+	options.Report = ""
+	for _, policy := range []string{"error", "skip", "reuse"} {
+		options.Existing = policy
+		options.ExplicitPolicy = policy == "reuse"
+		next, err := PlanResults(t.Context(), inputs, options)
+		require.NoError(t, err)
+		outcome, err := Execute(t.Context(), client, next, runOptions())
+		require.Len(t, outcome.Records, 1)
+		if policy == "reuse" {
+			require.ErrorContains(t, err, "does not match the indexed result")
+		} else {
+			require.NoError(t, err)
+			assert.Equal(t, "skipped", outcome.Records[0].Status)
+			assert.Contains(t, outcome.Records[0].Reason, "if the saved bytes match")
+		}
+		assert.EqualValues(t, 1, calls.Load(), policy)
+	}
+
+	require.NoError(t, localio.Write(*record.ResultPath, saved, true))
+	retry, err := PlanResults(t.Context(), inputs, options)
+	require.NoError(t, err)
+	reused, err := Execute(t.Context(), client, retry, runOptions())
+	require.NoError(t, err)
+	require.Len(t, reused.Records, 1)
+	assert.Equal(t, "reused", reused.Records[0].Status)
+	state, _, err := index.load()
+	require.NoError(t, err)
+	for _, entry := range state.Entries {
+		assert.Empty(t, entry.Expected)
+		assert.Equal(t, resultDigest(saved), entry.Digest)
+	}
+	assert.EqualValues(t, 1, calls.Load(), "pending recovery does not submit another analyze call")
 }

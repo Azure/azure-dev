@@ -337,6 +337,8 @@ type logWriter struct {
 	sb          strings.Builder
 	prefix      string
 	initialTime time.Time
+	// redact, when set, rewrites each line before it is logged (for example, to hide secrets).
+	redact func(string) string
 }
 
 func (l *logWriter) Write(bytes []byte) (n int, err error) {
@@ -347,7 +349,11 @@ func (l *logWriter) Write(bytes []byte) (n int, err error) {
 		}
 
 		if b == '\n' {
-			l.t.Logf("%s %s%s", time.Since(l.initialTime).Round(1*time.Millisecond), l.prefix, l.sb.String())
+			line := l.sb.String()
+			if l.redact != nil {
+				line = l.redact(line)
+			}
+			l.t.Logf("%s %s%s", time.Since(l.initialTime).Round(1*time.Millisecond), l.prefix, line)
 			l.sb.Reset()
 		}
 	}

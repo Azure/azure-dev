@@ -25,6 +25,18 @@ func TestMkdirPrivateTempUnderDarwin(t *testing.T) {
 		info, err := os.Stat(dir)
 		require.NoError(t, err)
 		require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+		require.NoError(t, requirePrivateDarwinTempDir(dir))
+	})
+
+	t.Run("reject a directory shared by mode before staging", func(t *testing.T) {
+		parent := t.TempDir()
+		require.NoError(t, os.Chmod(parent, 0o750))
+		dir, err := mkdirPrivateTempUnder(parent)
+		require.ErrorContains(t, err, "owner-only directory")
+		require.Empty(t, dir)
+		children, err := os.ReadDir(parent)
+		require.NoError(t, err)
+		require.Empty(t, children)
 	})
 
 	t.Run("reject inheritable ACL before staging", func(t *testing.T) {
@@ -38,7 +50,7 @@ func TestMkdirPrivateTempUnderDarwin(t *testing.T) {
 		require.NoError(t, err, "%s", out)
 		t.Cleanup(func() { _ = exec.Command("/bin/chmod", "-N", parent).Run() })
 		dir, err := mkdirPrivateTempUnder(parent)
-		require.ErrorContains(t, err, "temporary parent ACL")
+		require.ErrorContains(t, err, "temporary directory ACL")
 		require.Empty(t, dir)
 		children, err := os.ReadDir(parent)
 		require.NoError(t, err)

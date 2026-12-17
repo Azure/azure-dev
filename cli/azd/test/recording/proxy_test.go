@@ -155,3 +155,50 @@ func Test_connectHandler_DirectHTTPKeepAlive(t *testing.T) {
 
 	require.Equal(t, int32(1), connections.Load())
 }
+
+// Test_connectHandler_DirectHTTPKeepAliveExpectContinue verifies that a request which reuses a
+// keep-alive proxy connection and asks for 100-continue receives the interim response before it
+// sends its body. The proxy reads later requests off the hijacked connection itself, so net/http
+// does not answer the expectation for it.
+func Test_connectHandler_DirectHTTPKeepAliveExpectContinue(t *testing.T) {
+	var connections atomic.Int32
+	handler := &connectHandler{
+		Log:         slog.New(slog.DiscardHandler),
+		HttpHandler: echoConnHandler{},
+	}
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connections.Add(1)
+		handler.ServeHTTP(w, r)
+	}))
+	defer proxy.Close()
+
+	proxyUrl, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+	transport := &http.Transport{
+		Proxy:           http.ProxyURL(proxyUrl),
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test proxy certificate
+		MaxConnsPerHost: 1,
+		// Longer than the client timeout: the client waits for the interim response instead of
+		// sending the body after a short grace period, which is what exposes the stall.
+		ExpectContinueTimeout: time.Minute,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+
+	// The first request opens the keep-alive proxy connection. net/http answers its own
+	// 100-continue, so the second request is the one the proxy has to serve itself.
+	for _, body := range []string{"first", "second"} {
+		req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:1/token", strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Expect", "100-continue")
+
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		got, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, "POST "+body, string(got))
+	}
+
+	require.Equal(t, int32(1), connections.Load())
+}

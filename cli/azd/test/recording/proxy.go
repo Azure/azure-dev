@@ -255,6 +255,16 @@ func (p *connectHandler) serveDirect(conn net.Conn, buffered *bufio.Reader, req 
 			return
 		}
 
+		// The request was read off the hijacked connection, so net/http does not answer an
+		// Expect: 100-continue for it the way it does for the first request. Without the interim
+		// response a client that waits for it stalls before sending its body.
+		if strings.EqualFold(next.Header.Get("Expect"), "100-continue") {
+			if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
+				p.Log.Error("connectHandler failed to write 100-continue", "error", err.Error())
+				return
+			}
+		}
+
 		req = next
 	}
 }

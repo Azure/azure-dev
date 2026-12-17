@@ -6,6 +6,7 @@
 //
 // Consumers import child packages such as:
 //   - github.com/azure/azure-dev/cli/shared/foundry/access
+//   - github.com/azure/azure-dev/cli/shared/foundry/agents
 //   - github.com/azure/azure-dev/cli/shared/foundry/ferrors
 //   - github.com/azure/azure-dev/cli/shared/foundry/filerefs
 //   - github.com/azure/azure-dev/cli/shared/foundry/policy

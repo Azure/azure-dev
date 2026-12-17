@@ -18,6 +18,10 @@ or import `github.com/azure/azure-dev/cli/azd` or extension-internal packages.
   UUIDv5 `RoleAssignmentName` generation, 15-second initial settling, bounded
   propagation/sync polling (`Ensure[T]`, `PollReadiness`), and sanitized write
   error remediation (`WriteError`).
+- **`agents/`**: Foundry project data-plane agent discovery and deletion.
+  Supports opaque list pagination, Digital Worker classification, stable
+  voice-first deletion ordering, and explicit 404 detection. It does not call
+  Microsoft Graph or claim that agent deletion has finished identity cleanup.
 - **`ferrors/`**: Module-owned typed errors (`*ferrors.Error`, `Category`,
   `CodeAuthFailed`, `CodeAgentPolicyBlocked`, `CodeAgentKindBlockedByPolicy`,
   `CodeContainerImageBlockedByPolicy`, `CodeModelBlockedByPolicy`,
@@ -38,6 +42,19 @@ or import `github.com/azure/azure-dev/cli/azd` or extension-internal packages.
 - **`telemetry/`**: Best-effort reporting for extension-owned usage events.
   The reporter applies a one-second default timeout, copies attributes before
   sending, and never retries or logs attribute values or raw transport errors.
+
+## Agent teardown integration
+
+Create `agents.NewClient(endpoint, credential, nil)` for a project endpoint.
+Use `ListAll` to collect the entire inventory before making any deletion, and
+`DeletionOrder` to put voice agents before the hosted agents they may depend on.
+Call `Get` with `GetOptions{IncludeDigitalWorker: true}` when deciding whether
+an agent is safe to delete: an absent `digital_worker_type` on a list page does
+not prove that the agent is not a Digital Worker. Call `Delete` with `force=true`
+when teardown must end active sessions; a 404 can be treated as idempotent with
+`IsNotFound`. The caller owns project selection, shared-blueprint safety,
+warnings, and any context deadline. The module does not directly delete identities
+or wait for Foundry's asynchronous identity cleanup.
 
 ## Telemetry integration
 

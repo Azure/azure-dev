@@ -1,0 +1,330 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+// Package agents provides the Foundry project data-plane operations used to
+// discover and delete agents. It does not call Microsoft Graph or delete
+// identities directly.
+package agents
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+)
+
+// APIVersion is the Foundry project data-plane version for agent operations.
+const APIVersion = "v1"
+
+// DigitalWorkerPreviewFeature requests Digital Worker metadata on an agent read.
+const DigitalWorkerPreviewFeature = "DigitalWorker=V1Preview"
+
+const foundryScope = "https://ai.azure.com/.default"
+
+var agentNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// Client performs agent operations against one Foundry project endpoint.
+type Client struct {
+	endpoint *url.URL
+	pipeline runtime.Pipeline
+}
+
+// NewClient creates a client for an absolute HTTPS Foundry project endpoint.
+// The caller can provide transport, retry, logging, and other policies. Request
+// and response bodies are never logged. HTTP redirects are disabled for the
+// default transport and supplied *http.Client values; other custom transports
+// must not follow redirects themselves.
+func NewClient(endpoint string, credential azcore.TokenCredential, options *policy.ClientOptions) (*Client, error) {
+	u, err := parseEndpoint(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if credential == nil {
+		return nil, errors.New("a Foundry token credential is required")
+	}
+
+	clientOptions := policy.ClientOptions{}
+	if options != nil {
+		clientOptions = *options
+		clientOptions.PerCallPolicies = slices.Clone(options.PerCallPolicies)
+		clientOptions.PerRetryPolicies = slices.Clone(options.PerRetryPolicies)
+	}
+	clientOptions.Logging.IncludeBody = false
+	clientOptions.PerCallPolicies = append([]policy.Policy{
+		runtime.NewBearerTokenPolicy(credential, []string{foundryScope}, nil),
+	}, clientOptions.PerCallPolicies...)
+	clientOptions.Transport = withoutRedirects(clientOptions.Transport)
+
+	return &Client{
+		endpoint: u,
+		pipeline: runtime.NewPipeline("azd-foundry-agents", "v0.3.0", runtime.PipelineOptions{}, &clientOptions),
+	}, nil
+}
+
+func parseEndpoint(endpoint string) (*url.URL, error) {
+	const invalid = "invalid Foundry project endpoint: use an absolute HTTPS URL without credentials, query, or fragment"
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(endpoint, "#") {
+		return nil, errors.New(invalid)
+	}
+	if strings.ContainsAny(u.Path, `\`) || strings.Contains(strings.ToLower(u.EscapedPath()), "%2f") ||
+		strings.Contains(strings.ToLower(u.EscapedPath()), "%5c") {
+		return nil, errors.New(invalid)
+	}
+	for segment := range strings.SplitSeq(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return nil, errors.New(invalid)
+		}
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	if u.RawPath != "" {
+		u.RawPath = strings.TrimRight(u.RawPath, "/")
+	}
+	return u, nil
+}
+
+func withoutRedirects(transport policy.Transporter) policy.Transporter {
+	if transport == nil {
+		return &http.Client{CheckRedirect: rejectRedirect}
+	}
+	if client, ok := transport.(*http.Client); ok {
+		clone := *client
+		clone.CheckRedirect = rejectRedirect
+		return &clone
+	}
+	return transport
+}
+
+func rejectRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func (c *Client) agentURL(name string) (string, error) {
+	if err := validateAgentName(name); err != nil {
+		return "", err
+	}
+	return c.endpoint.JoinPath("agents", name).String(), nil
+}
+
+// Get retrieves an agent by name. IncludeDigitalWorker requests the preview
+// field needed to identify Microsoft 365 Digital Workers before teardown.
+func (c *Client) Get(ctx context.Context, name string, options GetOptions) (*Agent, error) {
+	address, err := c.agentURL(name)
+	if err != nil {
+		return nil, err
+	}
+	req, err := c.request(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	if options.IncludeDigitalWorker {
+		req.Raw().Header.Set("Foundry-Features", DigitalWorkerPreviewFeature)
+	}
+
+	body, err := c.do(req, http.StatusOK)
+	if err != nil {
+		return nil, fmt.Errorf("get Foundry agent: %w", err)
+	}
+	var agent Agent
+	if err := json.Unmarshal(body, &agent); err != nil {
+		return nil, fmt.Errorf("decode Foundry agent: %w", err)
+	}
+	if err := validateAgentName(agent.Name); err != nil {
+		return nil, fmt.Errorf("invalid Foundry agent response: %w", err)
+	}
+	if !strings.EqualFold(agent.Name, name) {
+		return nil, errors.New("Foundry agent response name does not match the requested name")
+	}
+	return &agent, nil
+}
+
+// List returns one page of agents. Pass the page's LastID as After to fetch the
+// next page when HasMore is true.
+func (c *Client) List(ctx context.Context, options ListOptions) (*Page, error) {
+	if options.Limit < 0 {
+		return nil, errors.New("Foundry agent list limit must not be negative")
+	}
+	query := url.Values{}
+	if options.Kind != "" {
+		query.Set("kind", options.Kind)
+	}
+	if options.Limit > 0 {
+		query.Set("limit", strconv.Itoa(options.Limit))
+	}
+	if options.After != "" {
+		query.Set("after", options.After)
+	}
+	req, err := c.request(ctx, http.MethodGet, c.endpoint.JoinPath("agents").String(), query)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.do(req, http.StatusOK)
+	if err != nil {
+		return nil, fmt.Errorf("list Foundry agents: %w", err)
+	}
+	var page struct {
+		Data    *[]Agent `json:"data"`
+		FirstID string   `json:"first_id"`
+		LastID  string   `json:"last_id"`
+		HasMore *bool    `json:"has_more"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		return nil, fmt.Errorf("decode Foundry agent list: %w", err)
+	}
+	if page.Data == nil || page.HasMore == nil {
+		return nil, errors.New("Foundry agent list response must include data and has_more")
+	}
+	if *page.HasMore && page.LastID == "" {
+		return nil, errors.New("Foundry agent list has more results but is missing last_id")
+	}
+	for _, agent := range *page.Data {
+		if err := validateAgentName(agent.Name); err != nil {
+			return nil, fmt.Errorf("invalid Foundry agent list response: %w", err)
+		}
+	}
+	return &Page{Data: *page.Data, FirstID: page.FirstID, LastID: page.LastID, HasMore: *page.HasMore}, nil
+}
+
+// ListAll follows opaque pagination cursors until the project inventory is
+// complete. It returns no partial inventory on error and keeps the first copy
+// of each agent name. It does not perform any deletion.
+func (c *Client) ListAll(ctx context.Context, options ListOptions) ([]Agent, error) {
+	seenCursors := map[string]bool{}
+	if options.After != "" {
+		seenCursors[options.After] = true
+	}
+	seenAgents := map[string]int{}
+	agents := []Agent{}
+	for {
+		page, err := c.List(ctx, options)
+		if err != nil {
+			return nil, err
+		}
+		for _, agent := range page.Data {
+			if index, ok := seenAgents[agent.Name]; ok {
+				if agent.ID != "" && agents[index].ID != "" && agent.ID != agents[index].ID {
+					return nil, fmt.Errorf("Foundry agent list returned conflicting IDs for %q", agent.Name)
+				}
+				continue
+			}
+			seenAgents[agent.Name] = len(agents)
+			agents = append(agents, agent)
+		}
+		if !page.HasMore {
+			return agents, nil
+		}
+		if seenCursors[page.LastID] {
+			return nil, errors.New("Foundry agent list returned a repeated pagination cursor")
+		}
+		seenCursors[page.LastID] = true
+		options.After = page.LastID
+	}
+}
+
+// Delete deletes an agent and all its versions. Force terminates active sessions.
+// A 404 is returned as an azcore.ResponseError so callers can choose whether an
+// already-deleted agent is acceptable. A 200/204 means the agent delete was
+// acknowledged; it does not prove that identity cleanup has finished.
+func (c *Client) Delete(ctx context.Context, name string, force bool) (*DeleteResult, error) {
+	address, err := c.agentURL(name)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{"force": {strconv.FormatBool(force)}}
+	req, err := c.request(ctx, http.MethodDelete, address, query)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.do(req, http.StatusOK, http.StatusNoContent)
+	if err != nil {
+		return nil, fmt.Errorf("delete Foundry agent: %w", err)
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return &DeleteResult{Name: name, Deleted: true}, nil
+	}
+	var result struct {
+		Object  string `json:"object"`
+		Name    string `json:"name"`
+		Deleted *bool  `json:"deleted"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("decode Foundry agent deletion: %w", err)
+	}
+	if result.Deleted == nil {
+		return nil, errors.New("Foundry agent deletion response is missing deleted")
+	}
+	if result.Name != "" && !strings.EqualFold(result.Name, name) {
+		return nil, errors.New("Foundry agent deletion response name does not match the requested name")
+	}
+	if result.Name == "" {
+		result.Name = name
+	}
+	deletion := &DeleteResult{Object: result.Object, Name: result.Name, Deleted: *result.Deleted}
+	if !deletion.Deleted {
+		return deletion, errors.New("Foundry did not delete the requested agent")
+	}
+	return deletion, nil
+}
+
+// IsNotFound reports whether an operation returned HTTP 404, including wrapped
+// errors. It does not prove that an identity was removed.
+func IsNotFound(err error) bool {
+	responseErr, ok := errors.AsType[*azcore.ResponseError](err)
+	return ok && responseErr != nil && responseErr.StatusCode == http.StatusNotFound
+}
+
+func (c *Client) request(ctx context.Context, method, address string, query url.Values) (*policy.Request, error) {
+	u, err := url.Parse(address)
+	if err != nil {
+		return nil, fmt.Errorf("build Foundry agent request: %w", err)
+	}
+	if query == nil {
+		query = url.Values{}
+	}
+	query.Set("api-version", APIVersion)
+	u.RawQuery = query.Encode()
+	req, err := runtime.NewRequest(ctx, method, u.String())
+	if err != nil {
+		return nil, fmt.Errorf("create Foundry agent request: %w", err)
+	}
+	return req, nil
+}
+
+func (c *Client) do(req *policy.Request, statuses ...int) ([]byte, error) {
+	resp, err := c.pipeline.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Body == nil {
+		resp.Body = http.NoBody
+	}
+	defer resp.Body.Close()
+	if !runtime.HasStatusCode(resp, statuses...) {
+		return nil, runtime.NewResponseError(resp)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read Foundry agent response: %w", err)
+	}
+	return body, nil
+}
+
+func validateAgentName(name string) error {
+	if name == "." || name == ".." || !agentNamePattern.MatchString(name) {
+		return errors.New("invalid Foundry agent name: expected a single URL-safe name segment")
+	}
+	return nil
+}

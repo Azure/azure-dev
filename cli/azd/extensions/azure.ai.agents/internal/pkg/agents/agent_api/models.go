@@ -203,6 +203,8 @@ type AgentEndpointAuthorizationSchemeType string
 
 const (
 	AgentEndpointAuthSchemeEntra            AgentEndpointAuthorizationSchemeType = "Entra"
+	AgentEndpointAuthSchemeAzureRbac        AgentEndpointAuthorizationSchemeType = "AzureRbac"
+	AgentEndpointAuthSchemeAgentBlueprint   AgentEndpointAuthorizationSchemeType = "AgentBlueprint"
 	AgentEndpointAuthSchemeBotService       AgentEndpointAuthorizationSchemeType = "BotService"
 	AgentEndpointAuthSchemeBotServiceRbac   AgentEndpointAuthorizationSchemeType = "BotServiceRbac"
 	AgentEndpointAuthSchemeBotServiceTenant AgentEndpointAuthorizationSchemeType = "BotServiceTenant"
@@ -219,14 +221,26 @@ const (
 // IsolationKeySource describes the source from which a per-user isolation key is derived.
 // Discriminated by Kind.
 type IsolationKeySource struct {
-	Kind IsolationKeySourceKind `json:"kind"`
+	Kind           IsolationKeySourceKind `json:"kind"`
+	AllowedClients []string               `json:"allowed_clients,omitzero"`
+}
+
+// TokenValidationRules restrict Blueprint endpoint callers. Nil lists use service
+// defaults; explicit empty allow lists deny all callers and must not be omitted.
+type TokenValidationRules struct {
+	AllowedAudiences  []string `json:"allowed_audiences,omitzero"`
+	AllowedTenants    []string `json:"allowed_tenants,omitzero"`
+	AllowedClients    []string `json:"allowed_clients,omitzero"`
+	AllowedPrincipals []string `json:"allowed_principals,omitzero"`
+	RequiredScopes    []string `json:"required_scopes,omitzero"`
 }
 
 // AgentEndpointAuthorizationScheme describes an authorization scheme for the agent endpoint.
 // Discriminated by Type. For Entra schemes, IsolationKeySource may be set.
 type AgentEndpointAuthorizationScheme struct {
-	Type               AgentEndpointAuthorizationSchemeType `json:"type"`
-	IsolationKeySource *IsolationKeySource                  `json:"isolation_key_source,omitempty"`
+	Type                 AgentEndpointAuthorizationSchemeType `json:"type"`
+	IsolationKeySource   *IsolationKeySource                  `json:"isolation_key_source,omitempty"`
+	TokenValidationRules *TokenValidationRules                `json:"token_validation_rules,omitempty"`
 }
 
 // ActivityProtocolConfiguration describes configuration specific to the activity protocol.

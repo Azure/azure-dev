@@ -17,6 +17,67 @@ requirements, and Bicep/Terraform ejection and cleanup semantics.
 
 ## Preview feature switches
 
+### Agent Blueprint endpoint authorization
+
+For a hosted agent, edit `agentEndpoint.authorizationSchemes` in the existing
+`azure.yaml` and deploy normally. No new init flow or invoke option is required
+to deploy this configuration. Include all schemes the endpoint must retain:
+the service replaces the complete authorization array when it is supplied.
+
+```yaml
+services:
+  hosted-agent:
+    host: azure.ai.agent
+    kind: hosted
+    name: blueprint-agent
+    agentEndpoint:
+      authorizationSchemes:
+        - type: AzureRbac
+          isolationKeySource:
+            kind: Entra
+        - type: AgentBlueprint
+          isolationKeySource:
+            kind: Entra
+          tokenValidationRules:
+            allowedClients:
+              - "11111111-1111-1111-1111-111111111111"
+            requiredScopes: [access_agent]
+```
+
+Replace the example client ID with the application that obtains users' Blueprint
+tokens. Deploy uses Foundry management credentials; it does not register clients,
+grant consent or change the credential used by `azd ai agent invoke`. That command
+continues to request the Foundry scope. Applications must acquire their own
+Blueprint token using a preauthorized/consented client and call the stable agent
+endpoint. Defaults are `api://<blueprint-client-id>/access_agent`, but custom
+Blueprint resource URIs/scopes must use their configured values.
+
+Keep `AzureRbac` (or its existing `Entra` alias) during preview for Foundry
+development clients and routines. An authorized Blueprint runtime caller does not
+need a Foundry RBAC role; management operations still do. Do not configure both
+`AzureRbac` and `Entra` aliases on the same endpoint.
+
+`tokenValidationRules` accepts `allowedAudiences`, `allowedTenants`,
+`allowedClients`, `allowedPrincipals` and `requiredScopes` (up to 10 values each).
+Omitted/null values use service defaults. **Empty allow lists intentionally block
+all requests**; empty `requiredScopes` is invalid. Required scopes are permission
+names, not full OAuth scope URIs. The service defaults audience/tenant to the
+backing Blueprint and required scope to `access_agent`, so a new deployment need
+not know its generated Blueprint ID in advance. These lists restrict incoming
+tokens; they do not authorize a client to obtain a token or grant downstream access.
+
+For app-only Header isolation, both `isolationKeySource.allowedClients` and
+`tokenValidationRules.allowedClients` must be nonempty; see the service reference
+for caller requirements. Header isolation is not delegated-user OBO.
+
+After deploying, `azd ai agent show` displays the returned Blueprint ID and the
+environment records `AGENT_<SERVICE_KEY>_BLUEPRINT_CLIENT_ID` (for example,
+`AGENT_HOSTED_AGENT_BLUEPRINT_CLIENT_ID`). Missing IDs clear the prior value.
+User delegation, credential rules and downstream consent are separate features.
+
+See [Configure agent endpoint authorization](https://learn.microsoft.com/azure/foundry/agents/how-to/configure-agent-endpoint-authorization)
+for client setup, defaults, token-validation semantics and verification.
+
 ### Hosted agent token protection
 
 Hosted agents can declare `egressPolicy.credentialRules` to keep agent-identity

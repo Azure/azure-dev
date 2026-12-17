@@ -30,6 +30,12 @@ func ValidateAgentDefinition(templateBytes []byte) error {
 	var errors []string
 	var raw map[string]any
 	if err := yaml.Unmarshal(templateBytes, &raw); err == nil {
+		// Unified and JSON round-tripped definitions use camelCase endpoint keys.
+		if _, present := raw["agentEndpoint"]; present {
+			if err := ValidateEndpointAuthorizationProperties(raw); err != nil {
+				errors = append(errors, err.Error())
+			}
+		}
 		if err := ValidateEgressProperties(raw); err != nil {
 			errors = append(errors, err.Error())
 		}

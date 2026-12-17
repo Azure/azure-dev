@@ -72,12 +72,18 @@ func comparePreviewRequest(
 			Name:        existing.Name,
 			Description: latest.Description, Metadata: latest.Metadata, Definition: latest.Definition,
 			DigitalWorkerType: existing.DigitalWorkerType,
+			AgentEndpoint:     existing.AgentEndpoint,
 		}
 		before, err = previewRequestState(remote)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"the Foundry service returned an invalid hosted-agent definition; preview cannot compare it")
 		}
+	}
+	// An omitted authorization array is not patched by deploy; do not report
+	// a remote scheme removal that will not actually occur.
+	if desired.AgentEndpoint == nil || desired.AgentEndpoint.AuthorizationSchemes == nil {
+		delete(before, "agent_endpoint.authorization_schemes")
 	}
 	secrets := slices.Clone(inputs.Secrets)
 	for _, state := range []map[string]any{before, after} {
@@ -262,6 +268,9 @@ func previewRequestState(request *agent_api.CreateAgentRequest) (map[string]any,
 	clone := *request
 	clone.Definition = definition
 	clone.AgentEndpoint = nil
+	if request.AgentEndpoint != nil && request.AgentEndpoint.AuthorizationSchemes != nil {
+		clone.AgentEndpoint = &agent_api.AgentEndpoint{AuthorizationSchemes: request.AgentEndpoint.AuthorizationSchemes}
+	}
 	clone.AgentCard = nil
 	data, err = json.Marshal(clone)
 	if err != nil {
@@ -297,6 +306,9 @@ func previewStructuralText(value string) string {
 // previewDisplayValue sanitizes values after comparison without classifying
 // ordinary in-scope properties as sensitive based on their field path.
 func previewDisplayValue(path string, value any, clean func(string) string) any {
+	if path == "agent_endpoint.authorization_schemes" {
+		return previewRedactedValue
+	}
 	if strings.HasPrefix(path, "definition.egress_policy.") {
 		return previewRedactedValue
 	}
@@ -345,6 +357,8 @@ func previewDisplayValue(path string, value any, clean func(string) string) any 
 
 func previewFieldGroup(path string) string {
 	switch {
+	case path == "agent_endpoint.authorization_schemes":
+		return "endpointAuthorization"
 	case path == "definition.environment_variables.AZURE_AI_MODEL_DEPLOYMENT_NAME":
 		return "modelDeployment"
 	case strings.HasPrefix(path, "definition.environment_variables."):
@@ -434,6 +448,7 @@ func writeAgentPreview(writer io.Writer, result agentPreviewResult) error {
 		{"environmentVariables", "Environment variables"}, {"modelDeployment", "Model deployment"},
 		{"containerImage", "Container image"},
 		{"credentialPolicy", "Credential policy (values redacted)"},
+		{"endpointAuthorization", "Endpoint authorization (values redacted)"},
 	} {
 		shown := false
 		for _, change := range result.Changes {

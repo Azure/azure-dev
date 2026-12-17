@@ -240,7 +240,7 @@ output unresolvedDefault string = privateDefault
 	}
 }
 
-func TestSnapshotBicepWithContainerAppsScaffoldSecrets(t *testing.T) {
+func TestSnapshotBicepSkipsPopulatedContainerAppsScaffoldSecrets(t *testing.T) {
 	binary := installedSnapshotBicep(t)
 	project := t.TempDir()
 	source := filepath.Join(project, "main.bicep")
@@ -249,7 +249,7 @@ metadata name = 'Container Apps'
 @secure()
 param secrets object
 param location string
-resource app 'Microsoft.App/containerApps@2024-03-01' = {
+resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(secrets.secureList)) {
   name: 'snapshot-app'
   location: location
   properties: {
@@ -301,25 +301,10 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 		"identity": {Value: "synthetic-identity"},
 	}
 	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), params)
-	require.NoError(t, err)
-	t.Cleanup(cleanup)
-	out, err := exec.CommandContext(t.Context(), binary, "snapshot", path).CombinedOutput()
-	require.NoError(t, err, "%s", out)
-
-	for _, name := range []string{"template.json", "deployment.bicepparam", "deployment.snapshot.json"} {
-		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
-		require.NoError(t, err)
-		require.NotContains(t, string(data), "synthetic-password-marker")
-		require.NotContains(t, string(data), "postgresql://")
+	if cleanup != nil {
+		t.Cleanup(cleanup)
 	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
-	require.NoError(t, err)
-	var snapshot snapshotResult
-	require.NoError(t, json.Unmarshal(data, &snapshot))
-	var names []string
-	for _, resource := range snapshot.PredictedResources {
-		names = append(names, resource.Name)
-	}
-	require.ElementsMatch(t, []string{"snapshot-app", "snapshototherstore"}, names)
+	require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+	require.Empty(t, path)
 	require.Equal(t, "synthetic-password-marker", params["password"].Value)
 }

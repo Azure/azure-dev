@@ -65,10 +65,15 @@ func run(root string, strict bool, out io.Writer) error {
 	}
 	c := &checker{root: root, pages: map[string]*page{}}
 	var scoped []string
+	// docgen.go writes the generated CLI reference to this ignored directory.
+	generated := filepath.Join(root, "cli", "azd", "docs", "md")
 	for _, dir := range []string{"docs", filepath.Join("cli", "azd", "docs")} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
+			}
+			if entry.IsDir() && path == generated {
+				return filepath.SkipDir
 			}
 			if !entry.IsDir() && strings.EqualFold(filepath.Ext(path), ".md") {
 				scoped = append(scoped, path)

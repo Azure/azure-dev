@@ -80,6 +80,15 @@ func TestReachabilityWarningAndStrictMode(t *testing.T) {
 	}
 }
 
+func TestSkipsGeneratedCLIReference(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "cli/azd/docs/md/azd.md", "# Generated\n\n[Missing](missing.md)\n")
+	var output bytes.Buffer
+	if err := run(root, true, &output); err != nil {
+		t.Fatalf("generated reference was checked: %v\n%s", err, output.String())
+	}
+}
+
 func TestRejectsLinksOutsideRepository(t *testing.T) {
 	root := fixture(t)
 	outside := filepath.Join(t.TempDir(), "outside.md")

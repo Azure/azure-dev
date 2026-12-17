@@ -133,8 +133,9 @@ The old root Markdown paths are compatibility pointers; update their topic pages
 
 From the repository root, run `go -C "cli/azd" run ./tools/doccheck -root "../.." -strict-reachability`.
 CI uses this check to catch broken local Markdown and HTML links, broken Markdown anchors, and pages
-in `docs/` and `cli/azd/docs/` that are unreachable from this index. It does not check external URLs
-or links inside code examples. Omit `-strict-reachability` to report unreachable pages as warnings locally.
+in `docs/` and `cli/azd/docs/` that are unreachable from this index. It does not check external URLs,
+links inside code examples, or the generated CLI reference in `cli/azd/docs/md/`. Omit `-strict-reachability`
+to report unreachable pages as warnings locally.
 
 To check HTTP URLs on a specific page, use the existing
 [link verification script](../eng/common/scripts/Verify-Links.ps1) with PowerShell 7:

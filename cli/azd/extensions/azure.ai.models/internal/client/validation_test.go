@@ -32,7 +32,7 @@ func TestValidationClientContracts(t *testing.T) {
 			t.Error("validation request is missing POST, API version, or project authorization")
 		}
 		switch r.URL.Path {
-		case "/api/projects/test/models/validation/prepare":
+		case "/api/projects/test/models/validation/resolve":
 			var got preflight.PrepareRequest
 			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got.BaseModel != base ||
 				got.Target != preflight.Target || got.WeightType != preflight.WeightType ||
@@ -41,7 +41,7 @@ func TestValidationClientContracts(t *testing.T) {
 				t.Errorf("unexpected Prepare request: %+v (%v)", got, err)
 			}
 			_ = json.NewEncoder(w).Encode(preflight.PrepareResponse{Ready: new(true), ResolvedBase: base})
-		case "/api/projects/test/models/validation/assess":
+		case "/api/projects/test/models/validation/compare":
 			body, err := io.ReadAll(r.Body)
 			if err != nil || string(body) != "test multipart content" || r.ContentLength != int64(len(body)) ||
 				r.Header.Get("Content-Type") != "multipart/form-data; boundary=test" {
@@ -80,13 +80,14 @@ func TestValidationClientContracts(t *testing.T) {
 
 func TestValidationClientDoesNotFollowRedirectsOrEchoErrorBody(t *testing.T) {
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/prepare") {
+		switch r.URL.Path {
+		case "/api/projects/test/models/validation/resolve":
 			http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
-		} else if strings.HasSuffix(r.URL.Path, "/assess") {
+		case "/api/projects/test/models/validation/compare":
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			_, _ = io.WriteString(w, "private response details")
-		} else {
-			t.Error("request followed a redirect")
+		default:
+			t.Errorf("unexpected request path: %s", r.URL.Path)
 		}
 	}))
 	defer s.Close()

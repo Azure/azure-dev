@@ -60,7 +60,7 @@ func (c *FoundryClient) PrepareModelValidation(
 	if err != nil {
 		return result, fmt.Errorf("encode Prepare request: %w", err)
 	}
-	err = c.postValidation(ctx, c.httpClient, "prepare", "application/json", body, &result)
+	err = c.postValidation(ctx, c.httpClient, "resolve", "application/json", body, &result)
 	return result, err
 }
 
@@ -73,7 +73,7 @@ func (c *FoundryClient) AssessModelValidation(
 	httpClient := *c.httpClient
 	httpClient.Timeout = assessTimeout
 	var result preflight.AssessResponse
-	err := c.postValidation(ctx, &httpClient, "assess", payload.ContentType, payload.Body, &result)
+	err := c.postValidation(ctx, &httpClient, "compare", payload.ContentType, payload.Body, &result)
 	return result, err
 }
 

@@ -15,6 +15,10 @@ go build -ldflags "-X azure.ai.models/internal/cmd.validationAPIVersion=$apiVers
 Without that build setting, `validate` exits without contacting Foundry. It does not use or
 change the API version of `create` or other commands. See the [usage guide](./installation-guide.md#53-validate-a-local-managed-compute-model-package-preview) for the public flags and exit codes.
 
+For a canary smoke test, use a backend that serves both `POST /models/validation/resolve`
+and `POST /models/validation/compare` relative to the project endpoint. The CLI does not fall
+back to the old routes.
+
 ---
 
 ## Project Structure

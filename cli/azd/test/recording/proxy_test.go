@@ -215,6 +215,8 @@ func Test_wantsContinue(t *testing.T) {
 	}{
 		{name: "http/1.1 request with a body", protoMinor: 1, contentLength: 4, expect: "100-continue", want: true},
 		{name: "expectation is case insensitive", protoMinor: 1, contentLength: 4, expect: "100-Continue", want: true},
+		{name: "expectation repeated in a comma-separated list", protoMinor: 1, contentLength: 4, expect: "100-continue, 100-continue", want: true},
+		{name: "another expectation token", protoMinor: 1, contentLength: 4, expect: "200-ok"},
 		{name: "http/1.0 has no informational responses", protoMinor: 0, contentLength: 4, expect: "100-continue"},
 		{name: "no body to wait for", protoMinor: 1, contentLength: 0, expect: "100-continue"},
 		{name: "no expectation", protoMinor: 1, contentLength: 4},

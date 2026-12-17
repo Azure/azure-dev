@@ -61,19 +61,38 @@ func TestNewClientValidatesEndpointAndCredential(t *testing.T) {
 	t.Parallel()
 
 	for _, endpoint := range []string{
-		"", "account.services.ai.azure.com/api/projects/project", "http://account.test/api/projects/project",
-		"https://user:password@account.test/api/projects/project", "https://account.test/api/projects/project?token=secret",
-		"https://account.test/api/projects/project?", "https://account.test/api/projects/project#fragment",
-		"https://account.test/api/projects/project#", "https://account.test/api/projects/../other",
-		"https://account.test/api/projects/%2e%2e/other", "https://account.test/api/projects/a%2fb",
-		"https://account.test/api/projects/a%5cb", "https://account.test/api/projects/a\\b",
+		"",
+		"account.services.ai.azure.com/api/projects/project",
+		"http://account.services.ai.azure.com/api/projects/project",
+		"https://user:password@account.services.ai.azure.com/api/projects/project",
+		"https://account.services.ai.azure.com/api/projects/project?token=secret",
+		"https://account.services.ai.azure.com/api/projects/project?",
+		"https://account.services.ai.azure.com/api/projects/project#fragment",
+		"https://account.services.ai.azure.com/api/projects/project#",
+		"https://account.services.ai.azure.com/api/projects/../other",
+		"https://account.services.ai.azure.com/api/projects/%2e%2e/other",
+		"https://account.services.ai.azure.com/api/projects/a%2fb",
+		"https://account.services.ai.azure.com/api/projects/a%5cb",
+		"https://account.services.ai.azure.com/api/projects/a\\b",
+		"https://evil.example/api/projects/project",
+		"https://account.services.ai.azure.com.evil.example/api/projects/project",
+		"https://services.ai.azure.com/api/projects/project",
+		"https://account.services.ai.azure.com:443/api/projects/project",
+		"https://-bad.services.ai.azure.com/api/projects/project",
+		"https://account.services.ai.azure.com",
+		"https://account.services.ai.azure.com/api/projects",
+		"https://account.services.ai.azure.com/projects",
+		"https://account.services.ai.azure.com/api/projects/project/agents",
+		"https://account.services.ai.azure.com/other/project",
 	} {
 		t.Run(endpoint, func(t *testing.T) {
 			t.Parallel()
 			client, err := NewClient(endpoint, &testCredential{}, nil)
 			require.Nil(t, client)
 			require.EqualError(t, err, "invalid Foundry project endpoint: "+
-				"use an absolute HTTPS URL without credentials, query, or fragment")
+				"use an absolute HTTPS URL with host <subdomain>.services.ai.azure.com "+
+				"and path /api/projects/<project> or /projects/<project>, "+
+				"without credentials, query, or fragment")
 		})
 	}
 
@@ -83,6 +102,10 @@ func TestNewClientValidatesEndpointAndCredential(t *testing.T) {
 	client, err = NewClient("https://account.privatelink.services.ai.azure.com/api/projects/project", &testCredential{}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, client)
+	client, err = NewClient("https://account.services.ai.azure.com/projects/project", &testCredential{}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, client)
+	require.Equal(t, "https://account.services.ai.azure.com/projects/project", client.endpoint.String())
 
 	_, err = NewClient(testEndpoint, nil, nil)
 	require.EqualError(t, err, "a Foundry token credential is required")
@@ -473,7 +496,7 @@ func TestCallerCancellationIsPreserved(t *testing.T) {
 
 func urlValues(apiVersion string, other ...string) url.Values {
 	result := url.Values{"api-version": {apiVersion}}
-	for i := 0; i < len(other); i += 2 {
+	for i := 0; i+1 < len(other); i += 2 {
 		result[other[i]] = []string{other[i+1]}
 	}
 	return result

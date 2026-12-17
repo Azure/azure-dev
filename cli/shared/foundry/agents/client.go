@@ -31,9 +31,15 @@ const APIVersion = "v1"
 // DigitalWorkerPreviewFeature requests Digital Worker metadata on an agent read.
 const DigitalWorkerPreviewFeature = "DigitalWorker=V1Preview"
 
-const foundryScope = "https://ai.azure.com/.default"
+const (
+	foundryScope             = "https://ai.azure.com/.default"
+	foundryProjectHostSuffix = ".services.ai.azure.com"
+)
 
-var agentNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var (
+	agentNamePattern        = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	foundryHostLabelPattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+)
 
 // Client performs agent operations against one Foundry project endpoint.
 type Client struct {
@@ -41,11 +47,12 @@ type Client struct {
 	pipeline runtime.Pipeline
 }
 
-// NewClient creates a client for an absolute HTTPS Foundry project endpoint.
-// The caller can provide transport, retry, logging, and other policies. Request
-// and response bodies are never logged. HTTP redirects are disabled for the
-// default transport and supplied *http.Client values; other custom transports
-// must not follow redirects themselves.
+// NewClient creates a client for an HTTPS Foundry project endpoint of the form
+// https://<subdomain>.services.ai.azure.com/api/projects/<project> (or
+// /projects/<project>). The caller can provide transport, retry, logging, and
+// other policies. Request and response bodies are never logged. HTTP redirects
+// are disabled for the default transport and supplied *http.Client values;
+// other custom transports must not follow redirects themselves.
 func NewClient(endpoint string, credential azcore.TokenCredential, options *policy.ClientOptions) (*Client, error) {
 	u, err := parseEndpoint(endpoint)
 	if err != nil {
@@ -74,11 +81,26 @@ func NewClient(endpoint string, credential azcore.TokenCredential, options *poli
 }
 
 func parseEndpoint(endpoint string) (*url.URL, error) {
-	const invalid = "invalid Foundry project endpoint: use an absolute HTTPS URL without credentials, query, or fragment"
+	const invalid = "invalid Foundry project endpoint: use an absolute HTTPS URL with host " +
+		"<subdomain>.services.ai.azure.com and path /api/projects/<project> or /projects/<project>, " +
+		"without credentials, query, or fragment"
 	u, err := url.Parse(strings.TrimSpace(endpoint))
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(endpoint, "#") {
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.Host != u.Hostname() ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(endpoint, "#") {
 		return nil, errors.New(invalid)
+	}
+	host := strings.ToLower(u.Hostname())
+	if !strings.HasSuffix(host, foundryProjectHostSuffix) {
+		return nil, errors.New(invalid)
+	}
+	subdomain := strings.TrimSuffix(host, foundryProjectHostSuffix)
+	if subdomain == "" {
+		return nil, errors.New(invalid)
+	}
+	for label := range strings.SplitSeq(subdomain, ".") {
+		if !foundryHostLabelPattern.MatchString(label) {
+			return nil, errors.New(invalid)
+		}
 	}
 	if strings.ContainsAny(u.Path, `\`) || strings.Contains(strings.ToLower(u.EscapedPath()), "%2f") ||
 		strings.Contains(strings.ToLower(u.EscapedPath()), "%5c") {
@@ -92,6 +114,19 @@ func parseEndpoint(endpoint string) (*url.URL, error) {
 	u.Path = strings.TrimRight(u.Path, "/")
 	if u.RawPath != "" {
 		u.RawPath = strings.TrimRight(u.RawPath, "/")
+	}
+	segments := strings.Split(u.Path, "/")
+	isAPIPath := len(segments) == 4 &&
+		segments[0] == "" &&
+		strings.EqualFold(segments[1], "api") &&
+		strings.EqualFold(segments[2], "projects") &&
+		segments[3] != ""
+	isLegacyPath := len(segments) == 3 &&
+		segments[0] == "" &&
+		strings.EqualFold(segments[1], "projects") &&
+		segments[2] != ""
+	if !isAPIPath && !isLegacyPath {
+		return nil, errors.New(invalid)
 	}
 	return u, nil
 }
@@ -146,7 +181,7 @@ func (c *Client) Get(ctx context.Context, name string, options GetOptions) (*Age
 		return nil, fmt.Errorf("invalid Foundry agent response: %w", err)
 	}
 	if !strings.EqualFold(agent.Name, name) {
-		return nil, errors.New("Foundry agent response name does not match the requested name")
+		return nil, errors.New("foundry agent response name does not match the requested name")
 	}
 	return &agent, nil
 }
@@ -155,7 +190,7 @@ func (c *Client) Get(ctx context.Context, name string, options GetOptions) (*Age
 // next page when HasMore is true.
 func (c *Client) List(ctx context.Context, options ListOptions) (*Page, error) {
 	if options.Limit < 0 {
-		return nil, errors.New("Foundry agent list limit must not be negative")
+		return nil, errors.New("foundry agent list limit must not be negative")
 	}
 	query := url.Values{}
 	if options.Kind != "" {
@@ -185,10 +220,10 @@ func (c *Client) List(ctx context.Context, options ListOptions) (*Page, error) {
 		return nil, fmt.Errorf("decode Foundry agent list: %w", err)
 	}
 	if page.Data == nil || page.HasMore == nil {
-		return nil, errors.New("Foundry agent list response must include data and has_more")
+		return nil, errors.New("foundry agent list response must include data and has_more")
 	}
 	if *page.HasMore && page.LastID == "" {
-		return nil, errors.New("Foundry agent list has more results but is missing last_id")
+		return nil, errors.New("foundry agent list has more results but is missing last_id")
 	}
 	for _, agent := range *page.Data {
 		if err := validateAgentName(agent.Name); err != nil {
@@ -216,7 +251,7 @@ func (c *Client) ListAll(ctx context.Context, options ListOptions) ([]Agent, err
 		for _, agent := range page.Data {
 			if index, ok := seenAgents[agent.Name]; ok {
 				if agent.ID != "" && agents[index].ID != "" && agent.ID != agents[index].ID {
-					return nil, fmt.Errorf("Foundry agent list returned conflicting IDs for %q", agent.Name)
+					return nil, fmt.Errorf("foundry agent list returned conflicting IDs for %q", agent.Name)
 				}
 				continue
 			}
@@ -227,7 +262,7 @@ func (c *Client) ListAll(ctx context.Context, options ListOptions) ([]Agent, err
 			return agents, nil
 		}
 		if seenCursors[page.LastID] {
-			return nil, errors.New("Foundry agent list returned a repeated pagination cursor")
+			return nil, errors.New("foundry agent list returned a repeated pagination cursor")
 		}
 		seenCursors[page.LastID] = true
 		options.After = page.LastID
@@ -264,17 +299,17 @@ func (c *Client) Delete(ctx context.Context, name string, force bool) (*DeleteRe
 		return nil, fmt.Errorf("decode Foundry agent deletion: %w", err)
 	}
 	if result.Deleted == nil {
-		return nil, errors.New("Foundry agent deletion response is missing deleted")
+		return nil, errors.New("foundry agent deletion response is missing deleted")
 	}
 	if result.Name != "" && !strings.EqualFold(result.Name, name) {
-		return nil, errors.New("Foundry agent deletion response name does not match the requested name")
+		return nil, errors.New("foundry agent deletion response name does not match the requested name")
 	}
 	if result.Name == "" {
 		result.Name = name
 	}
 	deletion := &DeleteResult{Object: result.Object, Name: result.Name, Deleted: *result.Deleted}
 	if !deletion.Deleted {
-		return deletion, errors.New("Foundry did not delete the requested agent")
+		return deletion, errors.New("foundry did not delete the requested agent")
 	}
 	return deletion, nil
 }

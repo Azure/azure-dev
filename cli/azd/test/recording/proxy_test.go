@@ -202,3 +202,35 @@ func Test_connectHandler_DirectHTTPKeepAliveExpectContinue(t *testing.T) {
 
 	require.Equal(t, int32(1), connections.Load())
 }
+
+// Test_wantsContinue covers the conditions net/http checks before it answers an expectation
+// with an interim response.
+func Test_wantsContinue(t *testing.T) {
+	tests := []struct {
+		name          string
+		protoMinor    int
+		contentLength int64
+		expect        string
+		want          bool
+	}{
+		{name: "http/1.1 request with a body", protoMinor: 1, contentLength: 4, expect: "100-continue", want: true},
+		{name: "expectation is case insensitive", protoMinor: 1, contentLength: 4, expect: "100-Continue", want: true},
+		{name: "http/1.0 has no informational responses", protoMinor: 0, contentLength: 4, expect: "100-continue"},
+		{name: "no body to wait for", protoMinor: 1, contentLength: 0, expect: "100-continue"},
+		{name: "no expectation", protoMinor: 1, contentLength: 4},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, "http://example.com/token", http.NoBody)
+			require.NoError(t, err)
+			req.ProtoMinor = tt.protoMinor
+			req.ContentLength = tt.contentLength
+			if tt.expect != "" {
+				req.Header.Set("Expect", tt.expect)
+			}
+
+			assert.Equal(t, tt.want, wantsContinue(req))
+		})
+	}
+}

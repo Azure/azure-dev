@@ -26,8 +26,9 @@ const (
 )
 
 type infraOutputTarget struct {
-	Path   string `yaml:"path"`
-	Module string `yaml:"module"`
+	Provider string `yaml:"provider"`
+	Path     string `yaml:"path"`
+	Module   string `yaml:"module"`
 }
 
 // bicepOutputPattern matches a Bicep top-level `output` declaration header.
@@ -135,7 +136,12 @@ func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.Infra
 			continue
 		}
 
-		appendBicepModuleOutputs(projectPath, target.Path, target.Module, seen)
+		if target.Provider == "" || target.Provider == "bicep" || target.Provider == "microsoft.foundry" {
+			appendBicepModuleOutputs(projectPath, target.Path, target.Module, seen)
+		}
+		if target.Provider != "" && target.Provider != "terraform" {
+			continue
+		}
 
 		entries, err := os.ReadDir(infraDir)
 		if err != nil {
@@ -202,9 +208,11 @@ func resolveInfraOutputTargets(
 		}
 	}
 
+	fallbackProvider := ""
 	fallbackPath := defaultInfraDir
 	fallbackModule := defaultInfraModule
 	if fallback != nil {
+		fallbackProvider = strings.TrimSpace(fallback.GetProvider())
 		if p := strings.TrimSpace(fallback.GetPath()); p != "" {
 			fallbackPath = p
 		}
@@ -214,18 +222,28 @@ func resolveInfraOutputTargets(
 	}
 
 	if raw == nil {
-		return []infraOutputTarget{{Path: fallbackPath, Module: fallbackModule}}
+		return []infraOutputTarget{{
+			Provider: fallbackProvider,
+			Path:     fallbackPath,
+			Module:   fallbackModule,
+		}}
 	}
 
 	var doc struct {
 		Infra struct {
-			Path   string              `yaml:"path"`
-			Module string              `yaml:"module"`
-			Layers []infraOutputTarget `yaml:"layers"`
+			Provider string              `yaml:"provider"`
+			Path     string              `yaml:"path"`
+			Module   string              `yaml:"module"`
+			Layers   []infraOutputTarget `yaml:"layers"`
 		} `yaml:"infra"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil
+	}
+
+	rootProvider := strings.TrimSpace(doc.Infra.Provider)
+	if rootProvider == "" {
+		rootProvider = fallbackProvider
 	}
 
 	if len(doc.Infra.Layers) == 0 {
@@ -237,7 +255,11 @@ func resolveInfraOutputTargets(
 		if targetModule == "" {
 			targetModule = fallbackModule
 		}
-		return []infraOutputTarget{{Path: targetPath, Module: targetModule}}
+		return []infraOutputTarget{{
+			Provider: rootProvider,
+			Path:     targetPath,
+			Module:   targetModule,
+		}}
 	}
 
 	targets := make([]infraOutputTarget, 0, len(doc.Infra.Layers))
@@ -246,13 +268,18 @@ func resolveInfraOutputTargets(
 		if layerPath == "" {
 			continue
 		}
+		layerProvider := strings.TrimSpace(layer.Provider)
+		if layerProvider == "" {
+			layerProvider = rootProvider
+		}
 		layerModule := strings.TrimSpace(layer.Module)
 		if layerModule == "" {
 			layerModule = defaultInfraModule
 		}
 		targets = append(targets, infraOutputTarget{
-			Path:   layerPath,
-			Module: layerModule,
+			Provider: layerProvider,
+			Path:     layerPath,
+			Module:   layerModule,
 		})
 	}
 	return targets
@@ -387,8 +414,8 @@ func stripBicepComments(line string, inBlock bool) (string, bool) {
 
 func stripInfraComments(line string, inBlock, allowHash bool) (string, bool) {
 	var b strings.Builder
-	i := 0
-	for i < len(line) {
+	inQuotes := false
+	for i := 0; i < len(line); {
 		if inBlock {
 			// Look for the end of the block comment on this line.
 			end := strings.Index(line[i:], "*/")
@@ -400,8 +427,29 @@ func stripInfraComments(line string, inBlock, allowHash bool) (string, bool) {
 			inBlock = false
 			continue
 		}
-		if allowHash && line[i] == '#' {
-			return b.String(), false
+		if inQuotes {
+			if line[i] == '\\' && i+1 < len(line) {
+				b.WriteString(line[i : i+2])
+				i += 2
+				continue
+			}
+			if line[i] == '"' {
+				inQuotes = false
+			}
+			b.WriteByte(line[i])
+			i++
+			continue
+		}
+		if allowHash {
+			if line[i] == '"' {
+				inQuotes = true
+				b.WriteByte(line[i])
+				i++
+				continue
+			}
+			if line[i] == '#' {
+				return b.String(), false
+			}
 		}
 		// Not in a block comment: look for the next comment opener.
 		if i+1 < len(line) {

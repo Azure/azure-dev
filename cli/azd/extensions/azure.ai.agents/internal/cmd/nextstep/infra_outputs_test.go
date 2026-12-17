@@ -296,9 +296,13 @@ func TestParseTerraformOutputs(t *testing.T) {
 	}{
 		{name: "empty input", in: ""},
 		{
-			name: "utf8 BOM and URL slashes inside string values",
-			in: "\uFEFFoutput \"FOUNDRY_PROJECT_ENDPOINT\" {\n" +
-				"  value = \"https://${azapi_resource.foundry_account.name}.services.ai.azure.com\"\n" +
+			name: "utf8 BOM and comment-like tokens inside string literals",
+			in: "\uFEFFlocals {\n" +
+				"  glob    = fileset(path.module, \"policies/*.json\")\n" +
+				"  escaped = \"quote \\\"/*\\\" # // still string\"\n" +
+				"}\n" +
+				"output \"FOUNDRY_PROJECT_ENDPOINT\" {\n" +
+				"  value = \"https://${azapi_resource.foundry_account.name}.services.ai.azure.com/#frag\"\n" +
 				"}\n" +
 				"output \"AZURE_AI_PROJECT_ID\" { value = azapi_resource.project.id }\n",
 			want: []string{"AZURE_AI_PROJECT_ID", "FOUNDRY_PROJECT_ENDPOINT"},
@@ -364,16 +368,27 @@ func TestDiscoverInfraOutputs(t *testing.T) {
 		want         []string
 	}{
 		{
-			name:         "default infra scans *.tf and ignores .tf.json and subdirectories",
+			name:         "terraform provider scans *.tf and ignores stale bicep, .tf.json, and subdirs",
 			manifestName: "azure.yaml",
 			manifest:     "name: demo\ninfra:\n  provider: terraform\n",
 			files: map[string]string{
 				"infra/outputs.tf":             "output \"FOUNDRY_PROJECT_ENDPOINT\" { value = \"x\" }\n",
 				"infra/main.tf":                "output \"AZURE_AI_PROJECT_ID\" { value = \"y\" }\n",
+				"infra/main.bicep":             "output STALE_BICEP string = ''\n",
 				"infra/ignored.tf.json":        `{"output":{"JSON_IGNORED":{"value":"z"}}}`,
 				"infra/modules/sub/outputs.tf": "output \"CHILD_IGNORED\" { value = \"w\" }\n",
 			},
 			want: []string{"AZURE_AI_PROJECT_ID", "FOUNDRY_PROJECT_ENDPOINT"},
+		},
+		{
+			name:         "bicep provider ignores .tf in same directory",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\ninfra:\n  provider: bicep\n",
+			files: map[string]string{
+				"infra/main.bicep": "output BICEP_ONLY string = ''\n",
+				"infra/outputs.tf": "output \"STALE_TF\" { value = \"x\" }\n",
+			},
+			want: []string{"BICEP_ONLY"},
 		},
 		{
 			name:         "custom root infra.path and module in azure.yml",

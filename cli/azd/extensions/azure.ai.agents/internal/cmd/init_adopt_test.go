@@ -3172,6 +3172,12 @@ func TestEnsureFoundryProviderDeclared_PreservesUserInfrastructure(t *testing.T)
 			wantStamp: false,
 		},
 		{
+			name:      "explicit terraform with external path is preserved",
+			azureYAML: "name: sample-tf\ninfra:\n  provider: terraform\n  path: ../shared-tf\n",
+			infraOpts: &azdext.InfraOptions{Provider: "terraform", Path: "../shared-tf"},
+			wantStamp: false,
+		},
+		{
 			name:      "empty starter infra.path stamps microsoft.foundry and unsets infra.path",
 			azureYAML: "name: sample-starter\ninfra:\n  path: ./infra\n",
 			infraOpts: &azdext.InfraOptions{Path: "./infra"},

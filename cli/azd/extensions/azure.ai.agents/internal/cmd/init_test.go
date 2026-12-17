@@ -231,7 +231,6 @@ func TestHasConfiguredInfrastructure(t *testing.T) {
 		yamlFile  string
 		azureYAML string
 		files     map[string]string
-		outside   string
 		want      bool
 	}{
 		{name: "empty project without infra", azureYAML: "name: demo\n", want: false},
@@ -272,36 +271,16 @@ func TestHasConfiguredInfrastructure(t *testing.T) {
 			want: true,
 		},
 		{
-			name:      "terraform layer missing required path",
-			azureYAML: "name: demo\ninfra:\n  layers:\n    - name: aks\n      provider: terraform\n",
-			want:      false,
-		},
-		{
-			name: "escaping root path", azureYAML: "name: demo\ninfra:\n  provider: terraform\n  path: ../outside\n",
-			outside: "main.tf", want: false,
-		},
-		{
-			name: "escaping module", azureYAML: "name: demo\ninfra:\n  module: ../outside\n",
-			outside: "main.bicep", want: false,
-		},
-		{
-			name:      "escaping layer path",
-			azureYAML: "name: demo\ninfra:\n  layers:\n    - name: aks\n      path: ../outside\n      provider: terraform\n",
-			outside:   "main.tf", want: false,
+			name:      "explicit provider with external path remains configured",
+			azureYAML: "name: demo\ninfra:\n  provider: terraform\n  path: ../outside\n",
+			want:      true,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			parent := t.TempDir()
-			projectDir := filepath.Join(parent, "project")
-			require.NoError(t, os.MkdirAll(projectDir, 0o750))
-			if tc.outside != "" {
-				outsideFile := filepath.Join(parent, "outside", tc.outside)
-				require.NoError(t, os.MkdirAll(filepath.Dir(outsideFile), 0o750))
-				require.NoError(t, os.WriteFile(outsideFile, []byte("# outside\n"), 0o600))
-			}
+			projectDir := t.TempDir()
 			yamlName := valueOrDefault(tc.yamlFile, "azure.yaml")
 			require.NoError(t, os.WriteFile(filepath.Join(projectDir, yamlName), []byte(tc.azureYAML), 0o600))
 			for rel, content := range tc.files {

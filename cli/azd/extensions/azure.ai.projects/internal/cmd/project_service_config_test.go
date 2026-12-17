@@ -1357,7 +1357,7 @@ func TestProjectPredeployHandlerDoesNotWriteDeploymentsOrPrompt(t *testing.T) {
 	})
 }
 
-func TestProjectOnDiskFoundryTemplatePresentRejectsEscapingPath(t *testing.T) {
+func TestProjectOnDiskFoundryTemplatePresentEdgeCases(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "project")
 	require.NoError(t, os.MkdirAll(root, 0o750))
@@ -1368,4 +1368,19 @@ func TestProjectOnDiskFoundryTemplatePresentRejectsEscapingPath(t *testing.T) {
 	))
 	_, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{Path: root, Infra: &azdext.InfraOptions{}})
 	require.ErrorContains(t, err, "must be inside the project")
+
+	foundryRoot := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(foundryRoot, "infra"), 0o750))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(foundryRoot, "azure.yaml"),
+		[]byte("name: test\ninfra:\n  provider: microsoft.foundry\n"),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(filepath.Join(foundryRoot, "infra", "extra.tf"), []byte("# stray\n"), 0o600))
+	present, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{
+		Path:  foundryRoot,
+		Infra: &azdext.InfraOptions{Provider: provisioning.FoundryProviderName},
+	})
+	require.NoError(t, err)
+	assert.False(t, present)
 }

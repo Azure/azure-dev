@@ -354,6 +354,7 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 
 	path := "infra"
 	module := "main"
+	rootProvider := ""
 	if declaration.layerCount > 0 {
 		if declaration.foundryLayer == nil {
 			return true, nil
@@ -365,8 +366,9 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 			module = normalizeProjectInfraEjectModule(declaration.foundryLayer.module)
 		}
 	} else {
-		provider, rawPath, rawModule := effectiveProjectRootInfra(project, declaration)
-		if provider != "" && provider != provisioning.FoundryProviderName {
+		var rawPath, rawModule string
+		rootProvider, rawPath, rawModule = effectiveProjectRootInfra(project, declaration)
+		if rootProvider != "" && rootProvider != provisioning.FoundryProviderName {
 			return true, nil
 		}
 		if rawPath != "" {
@@ -393,7 +395,7 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 			return false, fmt.Errorf("inspect on-disk infrastructure %q: %w", filepath.Join(infraDir, name), statErr)
 		}
 	}
-	if declaration.layerCount > 0 {
+	if declaration.layerCount > 0 || rootProvider != "" {
 		return false, nil
 	}
 	entries, err := os.ReadDir(infraDir)

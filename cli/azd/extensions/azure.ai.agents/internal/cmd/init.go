@@ -1965,71 +1965,24 @@ func hasConfiguredInfrastructure(proj *azdext.ProjectConfig) bool {
 		}
 	}
 
-	if len(cfg.Layers) == 0 {
-		valid, configured := checkConfiguredInfraTarget(projectRoot, cfg.Provider, cfg.Path, cfg.Module, false)
-		return valid && configured
-	}
-	for _, layer := range cfg.Layers {
-		provider := valueOrDefault(strings.TrimSpace(layer.Provider), strings.TrimSpace(cfg.Provider))
-		valid, _ := checkConfiguredInfraTarget(projectRoot, provider, layer.Path, layer.Module, true)
-		if !valid {
-			return false
-		}
-	}
-	return true
-}
-
-func checkConfiguredInfraTarget(
-	projectRoot, provider, rawPath, rawModule string,
-	isLayer bool,
-) (valid bool, configured bool) {
-	provider = strings.TrimSpace(provider)
-	rawPath = strings.TrimSpace(rawPath)
-	rawModule = strings.TrimSpace(rawModule)
-
-	module := valueOrDefault(rawModule, defaultInfraModule)
-	if module == "." || module == ".." || filepath.Base(module) != module || strings.ContainsAny(module, `/\:`) {
-		return false, false
-	}
-	if provider == project.FoundryProviderName {
-		if rawPath != "" && projectRoot != "" {
-			if _, err := paths.JoinAllowRoot(projectRoot, rawPath); err != nil {
-				return false, false
-			}
-		}
-		return true, true
-	}
-
-	if rawPath == "" {
-		if provider != "" && provider != project.BicepProviderName && provider != project.TerraformProviderName {
-			return true, true
-		}
-		if isLayer {
-			return false, false
-		}
-	}
-
-	effectivePath := valueOrDefault(rawPath, defaultInfraPath)
-	var infraDir string
-	if projectRoot != "" {
-		var err error
-		infraDir, err = paths.JoinAllowRoot(projectRoot, effectivePath)
-		if err != nil {
-			return false, false
-		}
-	}
-
-	if isLayer || provider != "" ||
+	provider := strings.TrimSpace(cfg.Provider)
+	rawPath := strings.TrimSpace(cfg.Path)
+	rawModule := strings.TrimSpace(cfg.Module)
+	if len(cfg.Layers) > 0 ||
+		provider != "" ||
 		(rawPath != "" && !sameInfraPath(rawPath, defaultInfraPath)) ||
 		(rawModule != "" && rawModule != defaultInfraModule) {
-		return true, true
+		return true
 	}
-	if infraDir == "" {
-		return true, false
+	if projectRoot == "" {
+		return false
 	}
-	hasEntry := hasInfrastructureEntrypoint(infraDir, project.BicepProviderName, module) ||
-		hasInfrastructureEntrypoint(infraDir, project.TerraformProviderName, module)
-	return true, hasEntry
+	infraDir, err := paths.JoinAllowRoot(projectRoot, valueOrDefault(rawPath, defaultInfraPath))
+	if err != nil {
+		return false
+	}
+	return hasInfrastructureEntrypoint(infraDir, project.BicepProviderName, defaultInfraModule) ||
+		hasInfrastructureEntrypoint(infraDir, project.TerraformProviderName, defaultInfraModule)
 }
 
 func getExistingEnvironment(ctx context.Context, envName string, azdClient *azdext.AzdClient) *azdext.Environment {

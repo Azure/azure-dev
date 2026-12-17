@@ -264,6 +264,9 @@ When adding a method that mutates one of these types: take the documented lock, 
 
 ### Documentation Standards
 
+- Browse the [documentation hub](../../docs/README.md) for contributor docs and
+  [`cli/azd/docs/README.md`](docs/README.md) for CLI implementation docs. Add each new implementation page to its
+  topic folder and index
 - Public functions and types must have Go doc comments
 - Comments should start with the function/type name
 - Document non-obvious dependencies or assumptions

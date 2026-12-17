@@ -9,11 +9,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/osutil"
@@ -220,14 +223,15 @@ func Test_CLI_Deploy_SlotDeployment(t *testing.T) {
 
 // serviceHealthProber probes service endpoints for expected responses with configurable retry delays.
 type serviceHealthProber struct {
-	client     *http.Client
-	retryDelay time.Duration
+	client         *http.Client
+	retryDelay     time.Duration
+	requestTimeout time.Duration
 }
 
 // newServiceHealthProber creates a new service health prober.
 // The retry delay is set based on the session's playback mode:
 // - 1ms in playback mode for fast test execution
-// - 5 seconds in live/record modes for actual service health checks
+// - 10 seconds in live/record modes for actual service health checks
 func newServiceHealthProber(
 	client *http.Client,
 	session *recording.Session,
@@ -238,19 +242,32 @@ func newServiceHealthProber(
 	}
 
 	return &serviceHealthProber{
-		client:     client,
-		retryDelay: retryDelay,
+		client:         client,
+		retryDelay:     retryDelay,
+		requestTimeout: 30 * time.Second,
 	}
 }
 
 // probe verifies that an endpoint returns the expected JSON response.
-// It retries up to 60 times with the configured retry delay.
+// It retries up to 120 times, with a 30-second limit per request (including body reads)
+// and a 20-minute overall limit matching the live retry window.
 func (p *serviceHealthProber) probe(t *testing.T, ctx context.Context, url string, expectedBody string) error {
-	return retry.Do(ctx, retry.WithMaxRetries(120, retry.NewConstant(p.retryDelay)), func(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+
+	err := retry.Do(ctx, retry.WithMaxRetries(120, retry.NewConstant(p.retryDelay)), func(ctx context.Context) error {
 		t.Logf("Attempting to GET URL: %s", url)
 
+		requestCtx, cancel := context.WithTimeout(ctx, p.requestTimeout)
+		defer cancel()
+
+		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, url, nil)
+		if err != nil {
+			return err
+		}
+
 		/* #nosec G107 - Potential HTTP request made with variable url false positive */
-		res, err := p.client.Get(url)
+		res, err := p.client.Do(req)
 		if err != nil {
 			return retry.RetryableError(err)
 		}
@@ -276,6 +293,104 @@ func (p *serviceHealthProber) probe(t *testing.T, ctx context.Context, url strin
 		}
 
 		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("probing %s for the expected response failed: %w", url, err)
+	}
+
+	return nil
+}
+
+func TestServiceHealthProber_RequestTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, stallBody := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stallBody=%t", stallBody), func(t *testing.T) {
+			t.Parallel()
+			var attempts atomic.Int32
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) == 1 {
+					if stallBody {
+						w.WriteHeader(http.StatusOK)
+						if err := http.NewResponseController(w).Flush(); err != nil {
+							t.Error(err)
+							return
+						}
+					}
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+					return
+				}
+				_, err := w.Write([]byte(`{"ready":true}`))
+				if err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+
+			// A client timeout also bounds a regression that stops propagating request contexts.
+			client := server.Client()
+			client.Timeout = 5 * time.Second
+			prober := newServiceHealthProber(client, nil)
+			prober.retryDelay = time.Millisecond
+			prober.requestTimeout = 100 * time.Millisecond
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+
+			err := prober.probe(t, ctx, server.URL, `{"ready":true}`)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, attempts.Load(), "a stalled request should time out and retry")
+		})
+	}
+}
+
+func TestServiceHealthProber_Cancellation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+
+	client := server.Client()
+	client.Timeout = 5 * time.Second
+	prober := newServiceHealthProber(client, nil)
+
+	start := time.Now()
+	err := prober.probe(t, ctx, server.URL, `{}`)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, server.URL)
+	require.Less(t, time.Since(start), 2*time.Second, "cancellation should interrupt the in-flight request")
+}
+
+type stalledProbeTransport struct{}
+
+func (stalledProbeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestServiceHealthProber_OverallTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		prober := newServiceHealthProber(&http.Client{Transport: stalledProbeTransport{}}, nil)
+
+		start := time.Now()
+		err := prober.probe(t, t.Context(), "https://example.com", `{}`)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "https://example.com")
+		require.Equal(t, 20*time.Minute, time.Since(start))
 	})
 }
 

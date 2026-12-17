@@ -43,6 +43,7 @@ jobs:
       - task: UseNode@1
         inputs:
           version: $(NodeVersion)
+          checkLatest: true
 
       - pwsh: |
           npm i -g npm tfx-cli

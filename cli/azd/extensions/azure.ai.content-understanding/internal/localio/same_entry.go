@@ -14,7 +14,8 @@ import (
 // SameDirectoryEntry reports whether two spellings name one existing directory
 // entry, such as case, Unicode, or NTFS 8.3 aliases of one filename. Unlike
 // os.SameFile, distinct hard links to one file are different entries, and a
-// symlink is never equated with its target. Missing paths are not the same entry.
+// symlink leaf is never equated with its target. Missing paths are not the same
+// entry.
 func SameDirectoryEntry(first, second string) (bool, error) {
 	var leaves, parents [2]os.FileInfo
 	for side, path := range [2]string{first, second} {

@@ -1,6 +1,6 @@
 # BYO AKS Terraform 支持分阶段实现计划（Stage 1～Stage 4）
 
-<!-- cspell:ignore BYOAKS kubelet kubeletidentity tfvars tfstate katagen azurerm azapi tftest envsubst TFE AMPLS OIDC Kusto -->
+<!-- cspell:ignore BYOAKS kubelet kubeletidentity tfvars tfstate katagen azurerm azapi tftest envsubst TFE AMPLS OIDC Kusto Kata tonumber uuidv -->
 
 ## 1. 背景、目标与核心设计原则
 

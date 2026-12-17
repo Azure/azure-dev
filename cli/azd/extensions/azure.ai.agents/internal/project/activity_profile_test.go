@@ -302,10 +302,8 @@ func TestDigitalWorkerBotTransitionWarning(t *testing.T) {
 // dropping AgentEndpoint/Protocols from the inline round-trip.
 func TestActivityDeclarationSurvivesInitRoundTrip(t *testing.T) {
 	src := agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "echo28ju3pm",
-		},
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "echo28ju3pm",
 		Protocols: []agent_yaml.ProtocolVersionRecord{
 			{Protocol: "activity_protocol", Version: "v1"},
 		},
@@ -370,9 +368,9 @@ func TestActivityAgentEndpoint(t *testing.T) {
 	// A definition assembled the way init_from_code does (protocol record +
 	// injected endpoint) must be recognized as an activity agent.
 	ca := agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "echo"},
-		Protocols:       []agent_yaml.ProtocolVersionRecord{{Protocol: "activity_protocol", Version: "v1"}},
-		AgentEndpoint:   expectedActivityEndpoint(),
+		Kind: agent_yaml.AgentKindHosted, Name: "echo",
+		Protocols:     []agent_yaml.ProtocolVersionRecord{{Protocol: "activity_protocol", Version: "v1"}},
+		AgentEndpoint: expectedActivityEndpoint(),
 	}
 	require.True(t, IsActivityProtocol(ca))
 	require.Equal(t, ActivityUseCaseSimple, ResolveActivityProfile(ca).UseCase)

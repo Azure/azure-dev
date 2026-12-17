@@ -16,7 +16,7 @@ import (
 	agentTelemetry "azureaiagent/internal/telemetry"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -112,7 +112,7 @@ func reportInitOperation(ctx context.Context) {
 		return
 	}
 	defer client.Close()
-	reporter := foundryTelemetry.NewReporter(client.Telemetry(), nil)
+	reporter := agentTelemetry.NewReporter(client.Telemetry())
 	newOperationReporter().report(reportCtx, reporter, "init", state.classes)
 }
 

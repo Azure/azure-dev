@@ -11,6 +11,10 @@ import (
 
 // Generate returns Bicep and its parameter file, without writing or invoking Azure.
 func Generate(entry string, config Config) (map[string][]byte, error) {
+	return generate(entry, config, false)
+}
+
+func generate(entry string, config Config, preserveExistingResourceGroup bool) (map[string][]byte, error) {
 	if err := ValidateEntryName(entry); err != nil {
 		return nil, err
 	}
@@ -23,6 +27,7 @@ func Generate(entry string, config Config) (map[string][]byte, error) {
 		return nil, fmt.Errorf("generating infrastructure spec: %w", err)
 	}
 	spec.LayerName = entry
+	spec.PreserveExistingResourceGroup = preserveExistingResourceGroup
 	files, err := scaffold.ExecInfraFs(*spec)
 	if err != nil {
 		return nil, fmt.Errorf("generating infrastructure files: %w", err)

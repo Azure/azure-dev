@@ -319,6 +319,7 @@ type SessionConfigurationAPI struct {
 // Both deploy modes now use "protocol_versions" in the serialized JSON.
 type HostedAgentDefinition struct {
 	AgentDefinition
+	EgressPolicy           *HostedEgressPolicy        `json:"egress_policy,omitempty"`
 	ProtocolVersions       []ProtocolVersionRecord    `json:"protocol_versions,omitempty"`
 	CPU                    string                     `json:"cpu"`
 	Memory                 string                     `json:"memory"`

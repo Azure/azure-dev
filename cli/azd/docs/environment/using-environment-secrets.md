@@ -1,10 +1,10 @@
-# Using Environment Secrets
+# Using environment secrets
 
 The Azure Developer CLI has introduced the capability to reference Azure Key Vault secrets within your project environment (the .env file). This functionality has been available since version 1.12.
 
 To set a Key Vault secret, execute the command `azd env set-secret <name>`, where the `name` argument represents the key in the environment that references the Key Vault secret. Subsequently, the Azure Developer CLI will automatically retrieve the value from the Key Vault secret in the specified use cases.
 
-## Bicep Parameters
+## Bicep parameters
 
 To associate a Bicep parameter with the value of an Azure Key Vault secret, please follow these steps:
 

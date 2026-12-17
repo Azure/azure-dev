@@ -65,8 +65,8 @@ func TestPromptAgentPoliciesReachRaiConfig(t *testing.T) {
 		{Type: agent_api.ManagedAgentHarnessMicrosoftCopilot},
 	} {
 		managed := agent_yaml.PromptAgent{
-			AgentDefinition: agent_yaml.AgentDefinition{Name: "rai-agent", Kind: agent_yaml.AgentKindPrompt},
-			Model:           "gpt-4.1-mini", Instructions: "be helpful", Harness: harness,
+			Name: "rai-agent", Kind: agent_yaml.AgentKindPrompt,
+			Model: "gpt-4.1-mini", Instructions: "be helpful", Harness: harness,
 			Policies: []agent_yaml.Policy{{Type: agent_yaml.PolicyTypeRai, RaiPolicyName: raiPolicyID}},
 		}
 		request, err := agent_yaml.CreatePromptAgentAPIRequest(managed, nil)

@@ -1,8 +1,8 @@
 # Feature Status
 
-Current maturity status of Azure Developer CLI features. This page is the source of truth for feature stages. See [Feature Stages](../concepts/feature-stages.md) for what each stage means and how features graduate.
+Current maturity stage for each Azure Developer CLI feature. This page owns the current status inventory; [Feature Stages](../concepts/feature-stages.md) owns stage definitions and graduation criteria.
 
-Every feature was first evaluated and assigned a stage as of azd `1.21.1`. Update this table when a feature changes stage.
+The initial feature-stage assessment was made for azd `1.21.1`. Later-added entries and contract graduations reflect their own release milestones. Update this table when a feature changes stage.
 
 ## Commands
 
@@ -52,6 +52,7 @@ Every feature was first evaluated and assigned a stage as of azd `1.21.1`. Updat
 |---|---|
 | Azure App Service | Stable |
 | Azure Static Web Apps | Stable |
+| Azure Storage static website | Beta |
 | Azure Container Apps | Stable |
 | Azure Functions | Stable |
 | Azure Kubernetes Service (AKS) | Beta |
@@ -91,6 +92,7 @@ Every feature was first evaluated and assigned a stage as of azd `1.21.1`. Updat
 | Current Azure principal (`AccountService.GetCurrentPrincipal`) | Stable v1 | azd 1.36.0 | Deprecated; wire route retained |
 | Deployment preview (`ServiceTargetService.Stream`) | Stable v1 | azd 1.37.0 | Preview messages/fields deprecated; wire route and Go SDK compatibility retained |
 | Structured service lifecycle messages (`ServiceHandlerStatus.messages`) | Stable v1 | azd 1.40.0 (target) | Beta messages deprecated; beta `EventStream` override and Go SDK compatibility retained |
+| Infrastructure generation (`InfraGenerationService.Stream`) | Beta-only | — | Beta service |
 
 The deployment preview contract graduation does not change the CLI feature stage
 in Advanced Features above. Host and SDK 1.37.0 shipped on October 21, 2026; see the

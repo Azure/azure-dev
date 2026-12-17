@@ -1,6 +1,6 @@
-# Alpha Features (moved)
+# Alpha Features
 
-This page has moved:
+Alpha features are experimental features in the Azure Developer CLI that people turn on with a flag.
 
-- For how to enable, discover, and add alpha features, see [Alpha Features](../../../docs/concepts/alpha-features.md).
-- For the original alpha feature toggle design, see [Alpha feature toggle design](design/alpha-feature-toggle.md).
+See [Alpha Features](../../../docs/concepts/alpha-features.md) for how to enable, discover, and add alpha features.
+See the [alpha feature toggle design](design/alpha-features.md) for why alpha exists and what it promises.

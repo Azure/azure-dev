@@ -23,6 +23,7 @@ import (
 	"azureaiagent/internal/pkg/agents/optconfig"
 	"azureaiagent/internal/pkg/agents/optimize_api"
 	"azureaiagent/internal/pkg/paths"
+	"azureaiagent/internal/shellcmd"
 
 	azdext "github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
@@ -562,18 +563,21 @@ func warnBaselineAdvancementFailure(
 	serviceName, candidateID string,
 	err error,
 ) {
+	apply := shellcmd.Render("azd", "ai", "agent", "optimize", "apply", "--agent", serviceName, "--candidate", candidateID)
+	deploy := shellcmd.Render("azd", "deploy", serviceName)
+	guidance := "run `azd ai agent optimize apply` with the original agent and candidate arguments, then deploy the agent.\n"
+	if apply.Line != "" && deploy.Line != "" {
+		guidance = fmt.Sprintf("set this candidate as its baseline by running%s:\n  %s\n  %s\n",
+			apply.ShellSuffix(), apply.Line, deploy.Line)
+	}
 	fmt.Fprintf(writer, "%s", output.WithWarningFormat(
 		"WARNING: candidate %q was promoted for service %q, but the local optimization baseline "+
 			"could not be updated: %v\n"+
-			"Before starting the next optimization round, set this candidate as its baseline by running:\n"+
-			"  azd ai agent optimize apply --agent %q --candidate %q\n"+
-			"  azd deploy %q\n",
+			"Before starting the next optimization round, %s",
 		candidateID,
 		serviceName,
 		err,
-		serviceName,
-		candidateID,
-		serviceName,
+		guidance,
 	))
 }
 

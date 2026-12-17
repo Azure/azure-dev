@@ -1,5 +1,11 @@
 # Release History
 
+## 1.1.2 (2026-12-17)
+
+### Other Changes
+
+- [[#11181]](https://github.com/Azure/azure-dev/pull/11181) Update Go to v1.27.5, which honors `SSL_CERT_FILE` and `SSL_CERT_DIR` instead of the OS certificate store on Windows and macOS when set.
+
 ## 1.1.1 (2026-12-03)
 
 ### Other Changes

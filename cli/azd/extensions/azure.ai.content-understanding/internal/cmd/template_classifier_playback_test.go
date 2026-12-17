@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -192,8 +193,8 @@ func TestRecordedTemplateClassifierLifecycle(t *testing.T) {
 						executeRecordedAnalyzerStep(t, recordedAnalyzerStep{
 							"show", shown, nil, shown.Interactions[0].Response.Body, 0,
 						}, test.analyzer, nil, format)
-						for index := len(resources) - 1; index >= 0; index-- {
-							item := resources[index]
+						for _, item := range slices.Backward(resources) {
+
 							deletion := loadRecordedFixture(t, item.prefix+"_delete")
 							require.Len(t, deletion.Interactions, 2)
 							require.Equal(t, "GET", deletion.Interactions[0].Request.Method)

@@ -1,4 +1,4 @@
-# Azure Developer CLI Documentation
+# Azure Developer CLI documentation
 
 <!-- cspell:ignore doccheck -->
 
@@ -39,10 +39,10 @@ Task-oriented how-tos for common contributor workflows. Browse the [guides index
 
 Schemas, flags, environment variables, and configuration details. Browse the [reference index](reference/README.md).
 
-- [Environment Variables](reference/environment-variables.md) — All environment variables that configure azd behavior
+- [Environment Variables](reference/environment-variables.md) — Curated summary of common variables, with a link to the canonical reference
 - [azure.yaml Schema](reference/azure-yaml-schema.md) — Project configuration file reference
 - [Feature Status](reference/feature-status.md) — Current maturity status of all features
-- [Telemetry Data Reference](reference/telemetry-data.md) — Complete schema of all telemetry events and fields
+- [Telemetry Data Reference](reference/telemetry-data.md) — Consumer guide to emitted telemetry, feature mappings, and analysis nuances
 - [Network Endpoints](reference/network-endpoints.md) — External hosts `azd` contacts at runtime (for firewall allowlisting)
 
 ## Architecture
@@ -103,6 +103,7 @@ The style guides stay at their existing paths in `cli/azd/docs/style-guidelines/
 | A how-to for contributors | `docs/guides/` |
 | A configuration reference | `docs/reference/` |
 | A system design or ADR | `docs/architecture/` |
+| A detailed feature specification or audit | `docs/specs/` |
 | Authentication or networking implementation | `cli/azd/docs/auth-and-networking/` |
 | IDE and host integration protocols | `cli/azd/docs/integrations/` |
 | Environment variables and secrets | `cli/azd/docs/environment/` |
@@ -116,6 +117,7 @@ The style guides stay at their existing paths in `cli/azd/docs/style-guidelines/
 | Extension development details | `cli/azd/docs/extensions/` |
 | Core CLI user experience and code standards | `cli/azd/docs/style-guidelines/` |
 
+Link each new page from its folder's `README.md` so readers can reach it from this hub.
 Add implementation pages to the matching topic directory, not the `cli/azd/docs/` root.
 The old root Markdown paths are compatibility pointers; update their topic pages instead.
 
@@ -129,8 +131,17 @@ The old root Markdown paths are compatibility pointers; update their topic pages
 
 ## Checking documentation links
 
-From the repository root, run `go -C cli/azd run ./tools/doccheck -root ../.. -strict-reachability`.
-The check validates local Markdown and HTML links and Markdown anchors in `docs/` and `cli/azd/docs/`.
-CI fails for broken links or pages unreachable from this index. External URLs and links in code examples
-are not checked. Omit `-strict-reachability` to report unreachable pages as warnings locally. Link every
-new page from its folder index.
+From the repository root, run `go -C "cli/azd" run ./tools/doccheck -root "../.." -strict-reachability`.
+CI uses this check to catch broken local Markdown and HTML links, broken Markdown anchors, and pages
+in `docs/` and `cli/azd/docs/` that are unreachable from this index. It does not check external URLs
+or links inside code examples. Omit `-strict-reachability` to report unreachable pages as warnings locally.
+
+To check HTTP URLs on a specific page, use the existing
+[link verification script](../eng/common/scripts/Verify-Links.ps1) with PowerShell 7:
+
+```powershell
+& ".\eng\common\scripts\Verify-Links.ps1" -urls ".\docs\README.md" -recursive:$false
+```
+
+By default, HTTP 400, 404, and selected DNS errors fail this manual check; other HTTP errors and
+request exceptions may be reported without failing.

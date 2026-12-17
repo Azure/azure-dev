@@ -24,19 +24,20 @@ const (
 // ExecInfraFs renders an infrastructure specification into owned files.
 func ExecInfraFs(spec InfraSpec) (map[string][]byte, error) {
 	functions := template.FuncMap{
-		"bicepName":        BicepName,
-		"containerAppName": ContainerAppName,
-		"upper":            strings.ToUpper,
-		"lower":            strings.ToLower,
-		"alphaSnakeUpper":  AlphaSnakeUpper,
-		"formatParam":      FormatParameter,
-		"bicepString":      BicepString,
-		"secretName":       SecretName,
-		"hasACA":           HasACA,
-		"hasAppService":    HasAppService,
-		"isACA":            IsACA,
-		"isAppService":     IsAppService,
-		"entryEnvKey":      EntryEnvKey,
+		"bicepName":               BicepName,
+		"containerAppName":        ContainerAppName,
+		"upper":                   strings.ToUpper,
+		"lower":                   strings.ToLower,
+		"alphaSnakeUpper":         AlphaSnakeUpper,
+		"formatParam":             FormatParameter,
+		"bicepString":             BicepString,
+		"secretName":              SecretName,
+		"hasACA":                  HasACA,
+		"hasAppService":           HasAppService,
+		"isACA":                   IsACA,
+		"isAppService":            IsAppService,
+		"entryEnvKey":             EntryEnvKey,
+		"aiLocationParameterName": AILocationParameterName,
 	}
 
 	t, err := template.New("templates").
@@ -48,7 +49,7 @@ func ExecInfraFs(spec InfraSpec) (map[string][]byte, error) {
 	}
 
 	preExecExpand(&spec)
-	if err := validateParameterNames(spec.Parameters); err != nil {
+	if err := validateParameterNames(spec.Parameters, AILocationParameterName(spec.LayerName)); err != nil {
 		return nil, err
 	}
 	files := make(map[string][]byte)
@@ -77,15 +78,15 @@ func ExecInfraFs(spec InfraSpec) (map[string][]byte, error) {
 	return files, nil
 }
 
-func validateParameterNames(parameters []Parameter) error {
+func validateParameterNames(parameters []Parameter, aiLocationParameter string) error {
 	reserved := map[string]string{
-		"environmentname":          "main.bicep",
-		"location":                 "main.bicep and resources.bicep",
-		"aideploymentslocation":    "main.bicep",
-		"principalid":              "main.bicep and resources.bicep",
-		"principaltype":            "main.bicep and resources.bicep",
-		"tags":                     "resources.bicep",
-		"aifoundryprojectendpoint": "resources.bicep",
+		"environmentname":                    "main.bicep",
+		"location":                           "main.bicep and resources.bicep",
+		strings.ToLower(aiLocationParameter): "main.bicep",
+		"principalid":                        "main.bicep and resources.bicep",
+		"principaltype":                      "main.bicep and resources.bicep",
+		"tags":                               "resources.bicep",
+		"aifoundryprojectendpoint":           "resources.bicep",
 	}
 	seen := make(map[string]string, len(parameters))
 	for _, parameter := range parameters {

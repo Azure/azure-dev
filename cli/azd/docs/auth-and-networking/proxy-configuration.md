@@ -1,4 +1,4 @@
-# Proxy Configuration
+# Proxy configuration
 
 If behind a proxy server, `HTTP_PROXY` and `HTTPS_PROXY` and environment variables can be configured which will set the proxy that `azd` will use for all http/https requests.
 

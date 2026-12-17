@@ -1,5 +1,18 @@
 # Release History
 
+## 1.0.4 (2026-12-17)
+
+### Other Changes
+
+- [[#11181]](https://github.com/Azure/azure-dev/pull/11181) Update Go to v1.27.5, which honors `SSL_CERT_FILE` and `SSL_CERT_DIR` instead of the OS certificate store on Windows and macOS when set.
+- [[#11154]](https://github.com/Azure/azure-dev/pull/11154) Update `github.com/klauspost/compress` to v1.20.2.
+
+## 1.0.3 (2026-12-10)
+
+### Bugs Fixed
+
+- [[#11097]](https://github.com/Azure/azure-dev/pull/11097) Fix missing-endpoint `azd provision` hints to double-quote valid environment names containing parentheses and omit the command hint for invalid environment names.
+
 ## 1.0.2 (2026-12-03)
 
 ### Other Changes

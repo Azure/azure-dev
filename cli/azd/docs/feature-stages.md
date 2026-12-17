@@ -1,6 +1,6 @@
-# Alpha, Beta and Stable Feature Stages (moved)
+# Feature stages
 
-This page has moved. Its feature table was reconciled into the current reference:
+Every azd feature is in one of three stages: alpha, beta, or stable.
 
-- For the current stage of each feature, see [Feature Status](../../../docs/reference/feature-status.md).
-- For stage definitions and graduation criteria, see [Feature Stages](../../../docs/concepts/feature-stages.md).
+- For each feature's current stage, see [Feature Status](../../../docs/reference/feature-status.md).
+- For what each stage means and how features graduate, see [Feature Stages](../../../docs/concepts/feature-stages.md).

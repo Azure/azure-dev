@@ -2,6 +2,23 @@
 
 <!-- cspell:ignore kseager -->
 
+## 1.1.4 (2026-12-17)
+
+### Bugs Fixed
+
+- [[#11176]](https://github.com/Azure/azure-dev/pull/11176) Fix BYO AKS deployment previews to skip reading the previous Foundry project identity when the last successful deployment recorded a project and no container registry state requires recovery. Thanks @jessiezhu-m for the contribution!
+- [[#11048]](https://github.com/Azure/azure-dev/pull/11048) Fix BYO AKS provisioning and previews to detect locally resolvable `agentHostingConfigurations` from compiled custom Bicep templates when `agentHosting.enabled` is false or undeclared, enforce the `agents.byo_aks` preview gate before authentication, and reject unsupported provider-managed container registry routing in fallback BYO mode. Thanks @jessiezhu-m for the contribution!
+
+### Other Changes
+
+- [[#11181]](https://github.com/Azure/azure-dev/pull/11181) Update Go to v1.27.5, which honors `SSL_CERT_FILE` and `SSL_CERT_DIR` instead of the OS certificate store on Windows and macOS when set.
+
+## 1.1.3 (2026-12-10)
+
+### Bugs Fixed
+
+- [[#11050]](https://github.com/Azure/azure-dev/pull/11050) Fix BYO AKS preflight account selection to honor `AZURE_AI_ACCOUNT_NAME`, isolate account matching from unresolved or conditional module outputs, and require a proven workload identity scope before resolving `federatedIdentityRoleDefinitionId`. Thanks @jessiezhu-m for the contribution!
+
 ## 1.1.2 (2026-12-03)
 
 ### Bugs Fixed

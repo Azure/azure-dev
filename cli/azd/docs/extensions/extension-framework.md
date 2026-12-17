@@ -1,21 +1,17 @@
-# Extension Framework
+# Extension framework
 
-Use this page to find extension development guidance without loading the entire
-framework reference. For the system's design and boundaries, start with the
-[architecture overview](../../../../docs/architecture/extension-framework.md).
+Use this page to find extension development guidance without loading the entire framework reference. For the system's design and boundaries, start with the [architecture overview](../../../../docs/architecture/extension-framework.md).
 
-## Getting Started
+## Getting started
 
 The `azd` extension framework is generally available (GA). See the [Azure Developer CLI extension framework is GA](https://devblogs.microsoft.com/azure-sdk/azd-extension-framework-ga/) announcement for release context. Individual extensions or capabilities might have their own preview status.
 
-- Official extensions must be developed in a fork of the [azure/azure-dev](https://github.com/azure/azure-dev) github repo.
-- Extension binaries are shipped as Github releases to the same repo through our official pipelines.
+- Official Microsoft-authored extensions must be developed in a fork of the [azure/azure-dev](https://github.com/azure/azure-dev) GitHub repo.
+- Our official pipelines publish each extension as its own release in this repo, separate from `azd` CLI releases.
 
-Start with [Creating an extension](../../../../docs/guides/creating-an-extension.md)
-for the scaffold, build, and publishing path, or the
-[end-to-end walkthrough](extension-e2e-walkthrough.md) for a complete worked example.
+Start with [Creating an extension](../../../../docs/guides/creating-an-extension.md) for the scaffold, build, and publishing path, or the [end-to-end walkthrough](extension-e2e-walkthrough.md) for a complete worked example.
 
-### Related Guides
+### Related guides
 
 | Page | Use it for |
 |------|------------|
@@ -34,13 +30,12 @@ for the scaffold, build, and publishing path, or the
 
 ## Legacy section links
 
-Existing section URLs remain valid below. Follow the link at the destination
-to the owning page; new links should point directly to that page.
+Existing section URLs remain valid below. Follow the link at the destination to the owning page; new links should point directly to that page.
 
 The [former custom-language guide](extension-framework-services.md) also retains
 its historical section URLs.
 
-<!-- Keep every historical heading ID, including duplicate-generated IDs. -->
+<!-- Keep every historical heading ID, including duplicate-generated IDs. Remove this section per https://github.com/Azure/azure-dev/issues/11185. -->
 
 <a id="managing-extensions"></a>
 
@@ -104,7 +99,15 @@ its historical section URLs.
 
 <a id="capabilities-1"></a><a id="current-capabilities"></a><a id="extension-commands-custom-commands"></a><a id="lifecycle-events-lifecycle-events"></a><a id="service-target-providers-service-target-provider"></a><a id="framework-service-providers-framework-service-provider"></a><a id="provisioning-providers-provisioning-provider"></a><a id="model-context-protocol-server-mcp-server"></a><a id="validation-provider-validation-provider"></a><a id="future-considerations"></a>
 
-[Capabilities](extension-capabilities.md#capabilities-1)
+[Capability Reference](extension-capabilities.md#capability-reference)
+
+<a id="infrastructure-generation-providers-infra-generation-provider-beta"></a>
+
+[Infrastructure generation providers](extension-capabilities.md#infrastructure-generation-providers-infra-generation-provider-beta)
+
+<a id="add-providers-add-provider-beta"></a>
+
+[Add providers](extension-capabilities.md#add-providers-add-provider-beta)
 
 <a id="snapshot-testing-for-extensions"></a>
 

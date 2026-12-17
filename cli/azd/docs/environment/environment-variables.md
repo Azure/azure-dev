@@ -1,4 +1,4 @@
-# Environment Variables
+# Environment variables
 
 Comprehensive reference of environment variables used by `azd`.
 
@@ -9,7 +9,7 @@ page first when adding or changing a variable.
 For environment variables that accept a boolean, the values `1, t, T, TRUE, true, True` are accepted
 as "true"; the values `0, f, F, FALSE, false, False` are all accepted as "false".
 
-## Core Azure Variables
+## Core Azure variables
 
 These variables are typically set by infrastructure provisioning outputs and stored in the `.env` file
 for each environment.
@@ -28,7 +28,7 @@ for each environment.
 | `AZURE_APP_SERVICE_DASHBOARD_URI` | The URI for the Aspire dashboard hosted on Azure App Service. |
 | `AZURE_AKS_CLUSTER_NAME` | The name of the Azure Kubernetes Service cluster. |
 
-## Dev Center Variables
+## Dev Center variables
 
 Variables for [Azure Dev Center](https://learn.microsoft.com/azure/dev-box/overview-what-is-microsoft-dev-box)
 integration.
@@ -41,8 +41,9 @@ integration.
 | `AZURE_DEVCENTER_ENVIRONMENT_TYPE` | The environment type in Dev Center (e.g., `Dev`, `Test`, `Prod`). |
 | `AZURE_DEVCENTER_ENVIRONMENT_DEFINITION` | The environment definition name. |
 | `AZURE_DEVCENTER_ENVIRONMENT_USER` | The user identity for the Dev Center environment. |
+| `AZD_PLATFORM_TYPE` | Process-environment fallback used only when neither `azure.yaml` nor user config supplies a `platform` section. Supports `devcenter` or `default`; unsupported values warn and fall back to `default`. |
 
-## General Configuration
+## General configuration
 
 | Variable | Description |
 | --- | --- |
@@ -68,7 +69,7 @@ integration.
 
 All concurrency variables are parsed as positive integers and clamped to `64`. If a variable is explicitly set to an invalid or non-positive value, its limit is disabled and azd does not consult that variable's fallback. Fallback occurs only when the higher-precedence variable is unset.
 
-## AI Agent Detection
+## AI agent detection
 
 `azd` detects when it is launched by a known AI coding agent and records the agent for telemetry. Unless explicitly overridden, agent detection automatically enables no-prompt mode when stdin and stdout are not attached to an interactive terminal. An inherited agent marker does not disable prompts in an interactive terminal. Detection checks the environment-variable markers below first, followed by known substrings in [`AZURE_DEV_USER_AGENT`](#telemetry--tracing), and then parent-process names.
 
@@ -119,7 +120,7 @@ process. All environment variables from the `.env` file (including provisioning 
 automatically. Key Vault secret references (`akvs://` and `@Microsoft.KeyVault(SecretUri=...)`) are
 resolved transparently before injection.
 
-### Execution Modes
+### Execution modes
 
 `azd exec` selects an execution mode based on the arguments provided:
 
@@ -137,7 +138,7 @@ bash, `.ps1` → pwsh, `.cmd`/`.bat` → cmd).
 A missing path-like input remains an error instead of falling through to shell execution. Use
 `--shell` when a single inline command contains shell operators or script-like path arguments.
 
-### Cancellation and Background Processes
+### Cancellation and background processes
 
 Pressing Ctrl+C cancels execution. `azd` stops the command and its child processes,
 waits for shutdown, and reports `ERROR: command execution was canceled by the user`.
@@ -153,7 +154,7 @@ processes.
 | `--interactive`, `-i` | Run in interactive mode (connects stdin to the child process). |
 | `--environment`, `-e` | The azd environment to load. |
 
-## Extension Variables
+## Extension variables
 
 These variables are set and consumed by azd extension hosts (for example, IDE/editor integrations)
 and the azd extension framework. They are not intended to be configured as general CLI settings.
@@ -166,14 +167,14 @@ and the azd extension framework. They are not intended to be configured as gener
 | `AZD_SERVER` | The address (e.g., `localhost:12345`) of the azd extension server for gRPC communication. Injected and consumed by the extension framework; not typically set by users directly. |
 | `AZD_ACCESS_TOKEN` | A JWT used to authenticate gRPC calls to the azd extension server. Injected and consumed by the extension framework; not typically set by users directly. |
 
-## Alpha Features
+## Alpha features
 
 | Variable | Description |
 | --- | --- |
-| `AZD_ALPHA_ENABLE_ALL` | Enables all alpha features at once. |
+| `AZD_ALPHA_ENABLE_ALL` | Not supported. Setting it doesn't enable alpha features. To enable all alpha features, run `azd config set alpha.all on`, or set the per-feature variables below. |
 | `AZD_ALPHA_ENABLE_<name>` | Enables or disables an alpha feature. `<name>` is the upper-cased name of the feature, with dot `.` characters replaced by underscore `_` characters. |
 
-## External Authentication
+## External authentication
 
 Variables for [External Authentication](../integrations/external-authentication.md) integration.
 
@@ -183,7 +184,7 @@ Variables for [External Authentication](../integrations/external-authentication.
 | `AZD_AUTH_KEY` | The [External Authentication](../integrations/external-authentication.md) shared key. Required for all schemes (`https:`, `unix:`, `npipe:`); sent as `Authorization: Bearer`. |
 | `AZD_AUTH_CERT` | The optional [External Authentication](../integrations/external-authentication.md) server certificate, provided as a base64-encoded DER certificate string. When set, `AZD_AUTH_ENDPOINT` must use `https:` and `azd` pins the connection to this certificate. MUST NOT be set when `AZD_AUTH_ENDPOINT` uses `unix:` or `npipe:`. |
 
-## Tool Configuration
+## Tool configuration
 
 For tools that are auto-acquired by `azd`, the following environment variables configure the path to a
 specific version of the tool installed on the machine.
@@ -195,7 +196,7 @@ specific version of the tool installed on the machine.
 | `AZD_PACK_TOOL_PATH` | The `pack` tool override path. The direct path to `pack` or `pack.exe`. |
 | `AZD_COPILOT_CLI_PATH` | The Copilot CLI tool override path. When set, skips automatic download and uses the specified path. |
 
-### GitHub Repository Access
+### GitHub repository access
 
 These GitHub-compatible variables are used when `azd init --template` checks repository metadata before cloning.
 Metadata requests are unauthenticated when no matching token is set.
@@ -209,15 +210,15 @@ Metadata requests are unauthenticated when no matching token is set.
 | `GH_ENTERPRISE_TOKEN` | Token used to request repository metadata from a recognized GitHub Enterprise Server host. Takes precedence over `GITHUB_ENTERPRISE_TOKEN`. |
 | `GITHUB_ENTERPRISE_TOKEN` | Token used for a recognized GitHub Enterprise Server host when `GH_ENTERPRISE_TOKEN` is not set. |
 
-## Extension Configuration
+## Extension configuration
 
 | Variable | Description |
 | --- | --- |
-| `AZD_EXT_TIMEOUT` | Timeout for extension operations, parsed as an integer number of seconds (for example, `10`). Defaults to `5` seconds; this is not a duration string, so values like `10m` are not valid. |
+| `AZD_EXT_TIMEOUT` | How long azd waits for an extension to become ready at startup, parsed as an integer number of seconds (for example, `30`). Defaults to `15` seconds; this is not a duration string, so values like `10m` are not valid. An extension that isn't ready in time is stopped, and what happens next depends on how it was started. Commands such as `azd provision`, `azd deploy`, and `azd up` automatically start every installed extension that handles lifecycle events or provides services such as provisioning or deployment targets, whether or not the project uses it. If one of these extensions times out, the command continues without it. Some other commands start only the extensions that provide what they need, such as an infrastructure generator for `azd infra generate` or a provisioning provider for `azd env refresh`. If one of these extensions times out, the command fails. |
 | `AZD_EXT_DEBUG` | If true, enables debug output for extensions: azd drops the extension startup timeout so a paused process is not cancelled, and the extension host logs gRPC broker traffic to stderr, falling back to `AZD_DEBUG` when this is unset. Extensions served by `azdext.ExtensionHost`, or that call `azdext.WaitForDebugger` themselves, additionally prompt to attach a debugger before running. |
 | `AZD_EXTENSION_CACHE_TTL` | Time-to-live for extension cache entries, parsed with Go's `time.ParseDuration` format (for example, `30m`, `4h`). Defaults to `4h`. |
 
-## Extension-Specific Variables
+## Extension-specific variables
 
 > **Note**: These variables are defined and consumed by individual azd extensions. As the extension
 > ecosystem grows, extension-specific variables may move to each extension's own documentation.
@@ -262,7 +263,7 @@ and [compatibility with existing generated projects](../../extensions/azure.ai.c
 | --- | --- |
 | `AZURE_AI_ROUTINES_HTTP_TIMEOUT` | Overrides the `azure.ai.routines` HTTP request timeout when no `--timeout` flag is provided. Parsed with Go's `time.ParseDuration` format (for example, `90s`, `2m`, or `1m30s`) and must be a positive duration. |
 
-## UI Prompt Integration
+## UI prompt integration
 
 | Variable | Description |
 | --- | --- |
@@ -270,7 +271,7 @@ and [compatibility with existing generated projects](../../extensions/azure.ai.c
 | `AZD_UI_PROMPT_KEY` | The authentication key for the external UI prompt service. |
 | `AZD_UI_NO_PROMPT_DIALOG` | Set to any non-empty value to disable prompt dialog UI. |
 
-## Telemetry & Tracing
+## Telemetry & tracing
 
 | Variable | Description |
 | --- | --- |
@@ -286,9 +287,16 @@ Output from OpenTelemetry resource detector settings, including `OTEL_GO_X_RESOU
 exported to the telemetry queue, `--trace-log-file`, or `--trace-log-url`. This restriction applies to resource
 attributes; declared span attributes are unchanged.
 
-## CI/CD Variables
+## CI/CD variables
 
 These variables are read by `azd` to detect and integrate with CI/CD systems.
+
+### Pipeline Configuration
+
+| Variable | Description |
+| --- | --- |
+| `AZURE_PIPELINE_AUTH_TYPE` | The saved service-principal authentication method for `azd pipeline config`: `federated` or `client-credentials`. Read only from the selected environment's `.env` file (shell and CI process environment variables are ignored). `--auth-type` takes precedence over this value; other non-empty values fail on rerun until overridden with `--auth-type`. Cleared when configuring a managed identity. |
+| `AZD_INITIAL_ENVIRONMENT_CONFIG` | Deprecated. JSON used to seed a new environment's `config.json` in CI/CD. Supported for backward compatibility; use individual pipeline variables or secrets instead. |
 
 ### Azure Pipelines
 
@@ -329,7 +337,7 @@ These variables are read by `azd` to detect and integrate with CI/CD systems.
 | --- | --- |
 | `CI` | Set to `true` when running in a generic CI environment. |
 
-## Terraform Provider Variables
+## Terraform provider variables
 
 These variables are used by the Terraform provider integration to authenticate with Azure.
 
@@ -340,7 +348,7 @@ These variables are used by the Terraform provider integration to authenticate w
 | `ARM_CLIENT_SECRET` | The Azure client secret for Terraform Azure provider. |
 | `ARM_SUBSCRIPTION_ID` | The Azure subscription ID for Terraform Azure provider. |
 
-## Console & Terminal
+## Console & terminal
 
 | Variable | Description |
 | --- | --- |
@@ -350,7 +358,7 @@ These variables are used by the Terraform provider integration to authenticate w
 | `TERM` | The terminal type. Used to detect terminal capabilities. |
 | `BROWSER` | The browser command to use for opening URLs (e.g., during `azd auth login`). |
 
-## Debug Variables
+## Debug variables
 
 > **Warning**: Debug variables are unsupported and may change or be removed without notice.
 
@@ -372,7 +380,7 @@ These variables are used by the Terraform provider integration to authenticate w
 | `AZD_SUBSCRIPTIONS_FETCH_MAX_CONCURRENCY` | Limits the maximum concurrency when fetching subscriptions. |
 | `DEPLOYMENT_STACKS_BYPASS_STACK_OUT_OF_SYNC_ERROR` | If true, bypasses Deployment Stacks out-of-sync errors. |
 
-## Test Variables
+## Test variables
 
 > **Warning**: Test variables are used by the `azd` test suite only and are not intended for end users.
 >

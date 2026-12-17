@@ -9,9 +9,11 @@ The Azure Developer CLI provides the command `azd pipeline config` to automatica
 1. Configuring the git repo to use the created `Service Principal` to authenticate to Azure.
 1. Creating a pipeline definition.
 
-When `azd pipeline config` generates a GitHub Actions workflow, its Azure login step uses the authentication method you selected in the prompt or with `--auth-type`. If you change methods, update the login step in your existing workflow; `azd` does not rewrite it. For Terraform with client credentials, pass the `ARM_CLIENT_SECRET` repository secret to the provision step as `ARM_CLIENT_SECRET`.
+When `azd pipeline config` generates a GitHub Actions workflow, its Azure login step uses the authentication method you selected in the prompt or with `--auth-type`. If you change methods, update the login step and `permissions` (include `id-token: write` and `contents: read` at the effective workflow or job level for federated credentials while keeping other required permissions, or remove `id-token: write` for client credentials if no other step needs OIDC) in your existing workflow; `azd` does not rewrite it. For GitHub workflows using Terraform, switching to client credentials also requires removing `ARM_USE_OIDC` from the job `env` and passing the `ARM_CLIENT_SECRET` repository secret as `ARM_CLIENT_SECRET` to both the provision and deploy steps; switching back to federated credentials reverses those changes by adding `ARM_USE_OIDC: "true"` to the job `env` and removing `ARM_CLIENT_SECRET` from those steps. For Azure DevOps, the pipeline signs in through the service connection, but if you switch an existing pipeline to client credentials, remove `keepAzSessionActive: true` from its `AzureCLI@2` tasks, because it only works with workload identity federation. If you switch back to federated credentials, add it again; without it, runs longer than about 10 minutes can fail with `AADSTS700024`.
 
-Each time you configure client credentials, `azd` adds a new client secret to the app registration. It does not revoke existing secrets, which other pipelines or workloads may still use.
+`azd` saves the method (`federated` or `client-credentials`) in the selected environment's `.env` file as `AZURE_PIPELINE_AUTH_TYPE` and reads it only from `.env` (shell or CI process environment variables do not override it). Rerunning `azd pipeline config` without `--auth-type` keeps the saved method, including after a run that failed partway; passing `--auth-type` takes precedence. Environments configured before `azd` saved this value are asked once which method the pipeline uses, and the answer is saved; passing `--auth-type` skips that question and prints pipeline update guidance if a pipeline definition already exists. On a new environment, choosing `client-credentials` when a pipeline definition already exists also prints update guidance, since templates default to OIDC. If you aren't sure, check the Azure login step in your GitHub workflow (`--federated-credential-provider` means federated, and `AZURE_CREDENTIALS` means client credentials) or, for Azure DevOps, **Project settings** > **Service connections** > **azconnection** ("Workload identity federation" means federated, and "Service principal (secret)" means client credentials).
+
+Each time you configure client credentials, `azd` adds a new client secret to the app registration, including on reruns. It does not revoke existing secrets, which other pipelines or workloads may still use.
 
 When the project requires azd extensions, the generated pipeline installs each required extension by ID and exact
 version. The generated definition does not reproduce the extension source used on the development machine. If CI must
@@ -74,7 +76,7 @@ At this point, you local git repository has the right remote (named `origin`), a
 
 The sample pipelines included within the `todo` templates provide support for using a service principal with a federated credential (GitHub only) or with client secrets. Depending on `secrets` you set, the pipeline will use one or the other.
 
-#### Federated Credential with GitHub
+#### Federated credential with GitHub
 
 You need to set `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` secret for GitHub to use a federated credential.
 You can use the [github cli](https://cli.github.com) to set secrets for your GitHub repository.
@@ -83,7 +85,7 @@ The `client id` and `tenant id` are the ones from a `Service Principal` which ha
 
 If the workflow's Azure login fails with [AADSTS7002381](https://login.microsoftonline.com/error?code=7002381), the tenant requires the GitHub Actions token to identify an approved GitHub enterprise. Ask your Microsoft Entra administrator which repositories qualify and run the workflow from one of them. Signing in again on your machine does not change the workflow's token.
 
-#### Client Secret with GitHub
+#### Client secret with GitHub
 
 You need to set the secret `AZURE_CREDENTIALS` which is a json file that includes:
 
@@ -97,7 +99,7 @@ You need to set the secret `AZURE_CREDENTIALS` which is a json file that include
 
 You can follow [these steps](https://github.com/marketplace/actions/azure-login#configure-a-service-principal-with-a-secret) to set a secret value for your service principal. Or you might receive this values for an `existing service principal` which you want to use for the pipeline.
 
-#### Client Secret with Azure DevOps
+#### Client secret with Azure DevOps
 
 The Azure DevOps pipelines from the `azd` samples depend on the task `AzureCLI@2` which uses the Azure CLI to provide authentication. This requires the creation of an `azure service connection` within the Azure DevOps project where the pipeline will be also hosted. The name you use for this service connection must be used with the pipeline definition. For example, the `azd` pipeline samples use the name `azconnection` because `azd` automatically creates a service connection using that name.
 

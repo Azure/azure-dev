@@ -8,7 +8,7 @@ Substitution runs on the parsed parameter values, not on the raw JSON text. A re
 literal text, so quotes, backslashes, and newlines in a variable can never break or change the structure of the
 parameters. There are three cases.
 
-## 1. Entire value: the variable holds a complete JSON value
+## 1. Entire value: The variable holds a complete JSON value
 
 For a parameter declared as `object` or `array` (including typed arrays such as `string[]`), a `value` that is a single
 string is resolved and then parsed as JSON. Use this when the variable holds the whole object or array.
@@ -30,7 +30,7 @@ azd env set REGIONS '["eastus","westus"]'
 The variable must contain valid JSON, otherwise `azd` fails with an error naming the parameter. A parameter mapped to
 an unset variable is omitted.
 
-## 2. Internal placeholders: literal text inside strings
+## 2. Internal placeholders: Literal text inside strings
 
 When an object or array is written in the parameters file, placeholders inside its strings (including nested objects and
 arrays) are replaced with the variable's text as is.

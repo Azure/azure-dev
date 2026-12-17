@@ -14,7 +14,8 @@ docs/
 ├── concepts/          — Core mental models, terminology, feature lifecycle
 ├── guides/            — Task-oriented how-tos for contributors
 ├── reference/         — Schemas, flags, environment variables, feature status
-└── architecture/      — System overviews, design context, ADRs
+├── architecture/      — System overviews, design context, ADRs
+└── specs/             — Detailed feature specifications and audits
 ```
 
 ## When to update documentation
@@ -37,6 +38,7 @@ docs/
 | Contributor how-to | `docs/guides/` |
 | Configuration reference | `docs/reference/` |
 | System design or ADR | `docs/architecture/` |
+| Detailed feature specification or audit | `docs/specs/` |
 | Authentication and networking implementation | `cli/azd/docs/auth-and-networking/` |
 | IDE and host integration protocols | `cli/azd/docs/integrations/` |
 | Environment variables and secrets | `cli/azd/docs/environment/` |
@@ -50,9 +52,12 @@ docs/
 | Extension development details | `cli/azd/docs/extensions/` |
 | Code style standards | `cli/azd/docs/style-guidelines/` |
 
+Link each new page from its folder's `README.md` so readers can reach it from the
+[documentation hub](../../docs/README.md).
 Add implementation pages to an existing topic directory rather than the `cli/azd/docs/` root.
 Keep old root paths as descriptive pointers when moving pages, and update repository-wide inbound references
-and each moved page's relative links. The root pointer pages are not the owning documentation.
+and each moved page's relative links. If a known inbound link targets a section, keep that anchor on the
+pointer page and link directly to the new section. The root pointer pages are not the owning documentation.
 
 Style guide remains a top-level concept in the documentation hub, linking directly to the existing
 `cli/azd/docs/style-guidelines/azd-style-guide.md` entry point. Keep the style guide files in place.
@@ -60,6 +65,9 @@ Style guide remains a top-level concept in the documentation hub, linking direct
 ## Documentation standards
 
 - Use clear, concise language
+- Use [Microsoft sentence-style capitalization](https://learn.microsoft.com/en-us/style-guide/capitalization#sentence-style-capitalization-in-titles-and-headings)
+  for titles and headings. Capitalize the first word and the first word after a colon, and preserve the casing of
+  proper nouns, acronyms, and code identifiers.
 - Link to detailed implementation docs in `cli/azd/docs/` rather than duplicating content
 - Keep tables and lists scannable
 - Include code examples where they aid understanding

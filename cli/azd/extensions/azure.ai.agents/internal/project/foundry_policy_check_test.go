@@ -799,7 +799,7 @@ func TestCheckHostedContainerImagePolicyAndViolationsError(t *testing.T) {
 				},
 			},
 			&agent_yaml.PromptAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{Name: "support-bot"},
+				Name: "support-bot",
 			},
 			"customer-support-svc",
 			testPolicyProjectID,

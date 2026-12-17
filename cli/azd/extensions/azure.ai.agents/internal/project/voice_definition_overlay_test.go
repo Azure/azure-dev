@@ -19,7 +19,7 @@ import (
 func TestVoiceDefinitionOverlayServicePropertiesRoundTrip(t *testing.T) {
 	overlay := map[string]any{"new_field": map[string]any{"enabled": true}}
 	props, err := VoiceAgentDefinitionToServiceProperties(agent_yaml.VoiceAgent{
-		AgentDefinition:   agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindVoice, Name: "voice"},
+		Kind: agent_yaml.AgentKindVoice, Name: "voice",
 		Model:             &agent_yaml.Model{Id: "gpt-realtime"},
 		DefinitionOverlay: overlay,
 	}, nil)

@@ -38,11 +38,11 @@ func TestPrettyTableFormatterBasic(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 3},
-			{Column: Column{Heading: "VERSION", ValueTemplate: "{{.Version}}"}, Priority: 1},
-			{Column: Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"}, Priority: 1},
-			{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 1},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 3},
+			{Heading: "VERSION", ValueTemplate: "{{.Version}}", Priority: 1},
+			{Heading: "STATUS", ValueTemplate: "{{.Status}}", Priority: 1},
+			{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 1},
 		},
 	})
 
@@ -95,11 +95,10 @@ func TestPrettyTableFormatterTransformer(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{
+			{
 				Heading:       "ID",
 				ValueTemplate: "{{.Id}}",
-				Transformer:   strings.ToLower,
-			}, Priority: 1},
+				Transformer:   strings.ToLower, Priority: 1},
 		},
 	})
 
@@ -121,7 +120,7 @@ func TestPrettyTableFormatterColorFunc(t *testing.T) {
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
 			{
-				Column: Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+				Heading: "STATUS", ValueTemplate: "{{.Status}}",
 				ColorFunc: func(s string) string {
 					colorApplied = true
 					return "[" + s + "]"
@@ -146,7 +145,7 @@ func TestPrettyTableFormatterScalar(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(row, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
 		},
 	})
 
@@ -164,7 +163,7 @@ func TestPrettyTableFormatterNonexistentField(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(row, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "Bad", ValueTemplate: "{{.NoSuchField}}"}, Priority: 1},
+			{Heading: "Bad", ValueTemplate: "{{.NoSuchField}}", Priority: 1},
 		},
 	})
 	require.Error(t, err)
@@ -182,8 +181,8 @@ func TestPrettyNoColumnSeparators(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-			{Column: Column{Heading: "VERSION", ValueTemplate: "{{.Version}}"}, Priority: 1},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+			{Heading: "VERSION", ValueTemplate: "{{.Version}}", Priority: 1},
 		},
 	})
 
@@ -208,8 +207,8 @@ func TestPrettyHeaderUnderline(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-			{Column: Column{Heading: "VERSION", ValueTemplate: "{{.Version}}"}, Priority: 1},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+			{Heading: "VERSION", ValueTemplate: "{{.Version}}", Priority: 1},
 		},
 	})
 
@@ -336,8 +335,8 @@ func TestPrettyCardGroupingOrder(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
-			{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 4},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
+			{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 4},
 		},
 		CardGroupColumn: "SOURCE",
 	})
@@ -370,9 +369,9 @@ func TestPrettyColorFuncAtCompactWidth(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
 			{
-				Column:   Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+				Heading: "STATUS", ValueTemplate: "{{.Status}}",
 				Priority: 1,
 				ColorFunc: func(s string) string {
 					colorApplied = true
@@ -458,16 +457,16 @@ func TestPrettyCardColorFunc(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
 			{
-				Column: Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+				Heading: "STATUS", ValueTemplate: "{{.Status}}",
 				ColorFunc: func(s string) string {
 					colorApplied = true
 					return "«" + s + "»"
 				},
 				Priority: 2,
 			},
-			{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 4},
+			{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 4},
 		},
 		CardGroupColumn: "SOURCE",
 	})
@@ -490,8 +489,8 @@ func TestPrettyUngroupedCards(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
-			{Column: Column{Heading: "VERSION", ValueTemplate: "{{.Version}}"}, Priority: 1},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
+			{Heading: "VERSION", ValueTemplate: "{{.Version}}", Priority: 1},
 		},
 	})
 
@@ -513,8 +512,8 @@ func TestPrettyEmptyData(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format([]prettyInput{}, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
 		},
 	})
 
@@ -541,9 +540,9 @@ func TestPrettySingleGroupCards(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
-			{Column: Column{Heading: "VERSION", ValueTemplate: "{{.Version}}"}, Priority: 1},
-			{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 4},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
+			{Heading: "VERSION", ValueTemplate: "{{.Version}}", Priority: 1},
+			{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 4},
 		},
 		CardGroupColumn: "SOURCE",
 	})
@@ -589,9 +588,9 @@ func TestPrettyCardGroupHeaderIncludesLabelAndUsesGrayDivider(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
-			{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 4},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
+			{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 4},
 		},
 		CardGroupColumn: "SOURCE",
 	})
@@ -615,9 +614,9 @@ func TestPrettyCardGroupHeaderPreservesPercentLiterals(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
-			{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 4},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
+			{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 4},
 		},
 		CardGroupColumn: "SOURCE",
 	})
@@ -641,15 +640,14 @@ func TestPrettyCardGroupHeaderStripsHyperlinkEscapes(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
-			{Column: Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, Priority: 1},
-			{Column: Column{
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
+			{Heading: "NAME", ValueTemplate: "{{.Name}}", Priority: 1},
+			{
 				Heading:       "SOURCE",
 				ValueTemplate: "{{.Source}}",
 				Transformer: func(s string) string {
 					return "\033]8;;https://example.com\007" + s + "\033]8;;\007"
-				},
-			}, Priority: 4},
+				}, Priority: 4},
 		},
 		CardGroupColumn: "SOURCE",
 	})
@@ -682,12 +680,10 @@ func TestPrettyColumnTransformerCanUseLinkFormat(t *testing.T) {
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
 			{
-				Column: Column{
-					Heading:       "LOCATION",
-					ValueTemplate: "{{.Location}}",
-					Transformer: func(s string) string {
-						return WithLinkFormat("%s", s)
-					},
+				Heading:       "LOCATION",
+				ValueTemplate: "{{.Location}}",
+				Transformer: func(s string) string {
+					return WithLinkFormat("%s", s)
 				},
 				Priority: 1,
 			},
@@ -717,9 +713,9 @@ func TestPrettyTableANSIAlignment(t *testing.T) {
 	buf := &bytes.Buffer{}
 	err := formatter.Format(rows, buf, PrettyTableFormatterOptions{
 		Columns: []PrettyColumn{
-			{Column: Column{Heading: "ID", ValueTemplate: "{{.Id}}"}, Priority: 1},
+			{Heading: "ID", ValueTemplate: "{{.Id}}", Priority: 1},
 			{
-				Column:   Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+				Heading: "STATUS", ValueTemplate: "{{.Status}}",
 				Priority: 1,
 				ColorFunc: func(s string) string {
 					if s == "-" {
@@ -728,7 +724,7 @@ func TestPrettyTableANSIAlignment(t *testing.T) {
 					return green(s)
 				},
 			},
-			{Column: Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"}, Priority: 1},
+			{Heading: "SOURCE", ValueTemplate: "{{.Source}}", Priority: 1},
 		},
 	})
 
@@ -800,23 +796,23 @@ func TestDisplayWidth(t *testing.T) {
 func extListTestColumns() []PrettyColumn {
 	return []PrettyColumn{
 		{
-			Column:   Column{Heading: "ID", ValueTemplate: "{{.Id}}"},
+			Heading: "ID", ValueTemplate: "{{.Id}}",
 			Priority: 1,
 		},
 		{
-			Column:   Column{Heading: "NAME", ValueTemplate: "{{.Name}}"},
+			Heading: "NAME", ValueTemplate: "{{.Name}}",
 			Priority: 3,
 		},
 		{
-			Column:   Column{Heading: "VERSION", ValueTemplate: "{{.Version}}"},
+			Heading: "VERSION", ValueTemplate: "{{.Version}}",
 			Priority: 1,
 		},
 		{
-			Column:   Column{Heading: "STATUS", ValueTemplate: "{{.Status}}"},
+			Heading: "STATUS", ValueTemplate: "{{.Status}}",
 			Priority: 2,
 		},
 		{
-			Column:   Column{Heading: "SOURCE", ValueTemplate: "{{.Source}}"},
+			Heading: "SOURCE", ValueTemplate: "{{.Source}}",
 			Priority: 1,
 		},
 	}

@@ -1,4 +1,4 @@
-# Code Coverage Guide
+# Code coverage guide
 
 ## Overview
 
@@ -14,7 +14,7 @@ Combining both produces the true coverage picture. Running only unit tests
 typically underestimates coverage by roughly 9 percentage points compared to
 the combined CI result.
 
-## Coverage Architecture
+## Coverage architecture
 
 The CI pipeline collects coverage in several stages:
 
@@ -44,17 +44,17 @@ The CI pipeline collects coverage in several stages:
    on either a per-package decrease > 0.5 pp or overall coverage below the
    floor. Release/main builds skip this step and only publish artifacts.
 
-## Developer Modes
+## Developer modes
 
 Four modes are available for measuring coverage locally:
 
-### A. Unit Only (recommended for iteration)
+### A. Unit only (recommended for iteration)
 
 ```powershell
 ./eng/scripts/Get-LocalCoverageReport.ps1 -ShowReport -UnitOnly
 ```
 
-- **Prerequisites**: Go 1.26
+- **Prerequisites**: Go 1.27.5
 - **Speed**: ~5-10 minutes
 - **What it does**: Runs `go test -short -cover` and collects unit coverage.
 - **When to use**: During active development for fast feedback on your changes.
@@ -65,7 +65,7 @@ Four modes are available for measuring coverage locally:
 ./eng/scripts/Get-LocalCoverageReport.ps1 -ShowReport -MergeWithCI
 ```
 
-- **Prerequisites**: Go 1.26, `az login` (Azure CLI authenticated to azure-sdk org)
+- **Prerequisites**: Go 1.27.5, `az login` (Azure CLI authenticated to azure-sdk org)
 - **Speed**: ~6-11 minutes (unit tests + ~1 min download)
 - **What it does**: Runs unit tests locally, downloads the integration coverage
   from the latest successful CI build, and merges both.
@@ -77,13 +77,13 @@ Options:
   instead of latest main.
 - `-BuildId <N>`: Use a specific Azure DevOps build ID.
 
-### C. Full Local (unit + integration)
+### C. Full local (unit + integration)
 
 ```powershell
 ./eng/scripts/Get-LocalCoverageReport.ps1 -ShowReport
 ```
 
-- **Prerequisites**: Go 1.26, Azure subscription, service principal credentials
+- **Prerequisites**: Go 1.27.5, Azure subscription, service principal credentials
   (see Prerequisites section below)
 - **Speed**: ~30-60 minutes
 - **What it does**: Builds azd with `-cover`, runs both unit and integration
@@ -91,7 +91,7 @@ Options:
 - **When to use**: When you need fully self-contained coverage with no CI
   dependency, or when testing integration changes that haven't been pushed yet.
 
-### D. CI Baseline (latest main)
+### D. CI baseline (latest main)
 
 ```powershell
 ./eng/scripts/Get-CICoverageReport.ps1 -ShowReport
@@ -109,7 +109,7 @@ Options:
 - `-BuildId <N>`: Use a specific build ID.
 - `-MinCoverage <N>`: Filter the report to packages below a threshold.
 
-### Common Options
+### Common options
 
 All local modes (`Get-LocalCoverageReport.ps1`) support:
 - `-Html`: Generate an HTML report and open it in your browser.
@@ -118,14 +118,14 @@ All local modes (`Get-LocalCoverageReport.ps1`) support:
 
 ## Prerequisites
 
-### Unit Only
+### Unit only
 
-- [Go](https://go.dev/dl/) 1.26
+- [Go](https://go.dev/dl/) 1.27.5
 - Set `$env:GOWORK="off"` (required for this monorepo layout)
 
-### Hybrid (-MergeWithCI) and CI Baseline
+### Hybrid (-MergeWithCI) and CI baseline
 
-- Go 1.26
+- Go 1.27.5
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
   authenticated to the azure-sdk organization:
   ```powershell
@@ -134,9 +134,9 @@ All local modes (`Get-LocalCoverageReport.ps1`) support:
   The scripts use `az account get-access-token` to authenticate with
   the Azure DevOps API for downloading pipeline artifacts.
 
-### Full Local
+### Full local
 
-- Go 1.26
+- Go 1.27.5
 - Azure subscription with a service principal configured for integration tests.
   Set these environment variables:
   ```powershell
@@ -146,7 +146,7 @@ All local modes (`Get-LocalCoverageReport.ps1`) support:
   $env:AZD_TEST_AZURE_LOCATION = "eastus2"  # or your preferred region
   ```
 
-## Generated Code Filtering
+## Generated code filtering
 
 `Filter-GeneratedCoverage.ps1` removes coverage entries for auto-generated
 files so that percentages reflect only hand-written source code. Currently,
@@ -159,7 +159,7 @@ would otherwise drag down the average.
 Custom patterns can be added via the `-ExcludePatterns` parameter if
 additional code generators are introduced.
 
-## CI Gate
+## CI gate
 
 The CI pipeline enforces a two-gate coverage check on **PR builds only**
 using `Get-CoverageDiff.ps1` (invoked from
@@ -178,7 +178,7 @@ using `Get-CoverageDiff.ps1` (invoked from
 - **Ratchet policy**: see the *Adjusting the absolute floor* runbook
   below.
 
-## Scripts Reference
+## Scripts reference
 
 | Script | Location | Purpose |
 |--------|----------|---------|
@@ -191,21 +191,21 @@ using `Get-CoverageDiff.ps1` (invoked from
 | `ci-build.ps1` | `eng/scripts/` | CI: builds azd binary with `-cover` instrumentation |
 | `ci-test.ps1` | `eng/scripts/` | CI: runs unit and integration tests with coverage collection |
 
-## Mage Targets
+## Mage targets
 
 All modes are also available as `mage` targets (from `cli/azd/`):
 
 | Target | Mode | Prerequisites |
 |--------|------|---------------|
-| `mage coverage:unit` | Unit only + report | Go 1.26 |
-| `mage coverage:full` | Full local (unit + integration) + report | Go 1.26, Azure resources |
-| `mage coverage:hybrid` | Hybrid (local unit + CI integration) + report | Go 1.26, `az login` |
+| `mage coverage:unit` | Unit only + report | Go 1.27.5 |
+| `mage coverage:full` | Full local (unit + integration) + report | Go 1.27.5, Azure resources |
+| `mage coverage:hybrid` | Hybrid (local unit + CI integration) + report | Go 1.27.5, `az login` |
 | `mage coverage:ci` | CI baseline report | `az login` |
-| `mage coverage:html` | HTML report (unit only by default) | Go 1.26 |
-| `mage coverage:check` | Enforce the local 50% unit-only threshold; see the separate [CI gate](#ci-gate) for combined coverage | Go 1.26 |
-| `mage coverage:diff` | Compare current branch coverage vs main baseline (advisory; honors `COVERAGE_MAX_PACKAGE_DECREASE` / `COVERAGE_MIN_OVERALL` / `COVERAGE_FAIL_ON_DECREASE`) | Go 1.26 |
-| `mage coverage:pr` | Preview the CI PR coverage gate locally (fail-loud on either: per-package regression > 0.5 pp, or overall < 69%) | Go 1.26 |
-| `mage coverage:report` | Merge raw covdata input directories into a single `cover.out` (used by CI; honors `COVERAGE_REPORT_*` env vars) | Go 1.26 |
+| `mage coverage:html` | HTML report (unit only by default) | Go 1.27.5 |
+| `mage coverage:check` | Enforce the local 50% unit-only threshold; see the separate [CI gate](#ci-gate) for combined coverage | Go 1.27.5 |
+| `mage coverage:diff` | Compare current branch coverage vs main baseline (advisory; honors `COVERAGE_MAX_PACKAGE_DECREASE` / `COVERAGE_MIN_OVERALL` / `COVERAGE_FAIL_ON_DECREASE`) | Go 1.27.5 |
+| `mage coverage:pr` | Preview the CI PR coverage gate locally (fail-loud on either: per-package regression > 0.5 pp, or overall < 69%) | Go 1.27.5 |
+| `mage coverage:report` | Merge raw covdata input directories into a single `cover.out` (used by CI; honors `COVERAGE_REPORT_*` env vars) | Go 1.27.5 |
 
 Environment variables for optional overrides:
 
@@ -225,7 +225,7 @@ Environment variables for optional overrides:
 | `COVERAGE_REPORT_OUTPUT` | `report` | Output `cover.out` path (textfmt). |
 | `COVERAGE_REPORT_MERGED_DIR` | `report` | Optional intermediate merged covdata directory. Created if absent. |
 
-## PR Coverage Check (Fail-Loud)
+## PR coverage check (fail-loud)
 
 PRs run a **two-gate** coverage check as part of the
 `code-coverage-upload.yml` Azure DevOps stage. After unit + integration

@@ -28,6 +28,12 @@ var canonicalUUIDPattern = regexp.MustCompile(
 // ValidateAgentDefinition validates a direct agent definition.
 func ValidateAgentDefinition(templateBytes []byte) error {
 	var errors []string
+	var raw map[string]any
+	if err := yaml.Unmarshal(templateBytes, &raw); err == nil {
+		if err := ValidateEgressProperties(raw); err != nil {
+			errors = append(errors, err.Error())
+		}
+	}
 
 	var agentDef AgentDefinition
 	if err := yaml.Unmarshal(templateBytes, &agentDef); err != nil {
@@ -90,6 +96,9 @@ func ValidateAgentDefinition(templateBytes []byte) error {
 			case AgentKindHosted:
 				var agent ContainerAgent
 				if err := yaml.Unmarshal(templateBytes, &agent); err == nil {
+					if err := validateEgressPolicy(agent.EgressPolicy, agent.Protocols); err != nil {
+						errors = append(errors, err.Error())
+					}
 					raiPolicyCount := 0
 					for i, policy := range agent.Policies {
 						switch policy.Type {

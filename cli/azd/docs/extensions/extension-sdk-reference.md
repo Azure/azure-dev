@@ -1,4 +1,4 @@
-# Extension SDK Reference
+# Extension SDK reference
 
 This document is the API reference for the `azdext` SDK helpers introduced in [PR #6856](https://github.com/Azure/azure-dev/pull/6856). These helpers eliminate boilerplate that every azd extension must otherwise implement manually, covering command scaffolding, MCP server construction, typed argument parsing, security policy, and service-target base implementations.
 
@@ -6,7 +6,7 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
 
 ---
 
-## Table of Contents
+## Table of contents
 
 - [Entry Point & Lifecycle](#entry-point--lifecycle)
   - [Run](#run)
@@ -44,6 +44,8 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
 - [Extension Host](#extension-host)
   - [NewExtensionHost](#newextensionhost)
   - [ExtensionHost Methods](#extensionhost-methods)
+- [Infrastructure generation (beta)](#infrastructure-generation-beta)
+- [Add providers (beta)](#add-providers-beta)
 - [Client & Utilities](#client--utilities)
   - [AzdClient](#azdclient)
   - [ConfigHelper](#confighelper)
@@ -63,7 +65,7 @@ This document is the API reference for the `azdext` SDK helpers introduced in [P
 
 ---
 
-## Entry Point & Lifecycle
+## Entry point & lifecycle
 
 ### Run
 
@@ -173,7 +175,7 @@ func main() {
 
 ---
 
-## Command Scaffolding
+## Command scaffolding
 
 ### NewExtensionRootCommand
 
@@ -378,7 +380,7 @@ string so JSON output is supported when `--output json` is used.
 
 ---
 
-## MCP Server Builder
+## MCP server builder
 
 ### NewMCPServerBuilder
 
@@ -390,7 +392,7 @@ Creates a new builder for an MCP (Model Context Protocol) server. The builder
 provides a fluent API to configure tools, resources, rate limiting, security
 policies, and instructions.
 
-### MCPServerBuilder Methods
+### MCPServerBuilder methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -457,7 +459,7 @@ type MCPToolOptions struct {
 
 ---
 
-## Typed Argument Parsing
+## Typed argument parsing
 
 ### ToolArgs
 
@@ -503,7 +505,7 @@ func listHandler(ctx context.Context, args azdext.ToolArgs) (*mcp.CallToolResult
 
 ---
 
-## MCP Result Helpers
+## MCP result helpers
 
 ### MCPTextResult
 
@@ -532,7 +534,7 @@ Creates an error `CallToolResult` with `IsError` set to `true`.
 
 ---
 
-## MCP Security Policy
+## MCP security policy
 
 The `MCPSecurityPolicy` validates URLs and file paths used by MCP tool calls to
 help mitigate SSRF, directory traversal, and data exfiltration. Handlers must
@@ -561,7 +563,7 @@ Returns a policy with recommended defaults:
 - Common sensitive header names marked for callers to block or redact
   (`Authorization`, `Cookie`, `X-Api-Key`, etc.); the policy does not modify requests.
 
-### MCPSecurityPolicy Methods
+### MCPSecurityPolicy methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -629,9 +631,9 @@ transport boundary described above, including on every redirect.
 
 ---
 
-## Service Target Providers
+## Service target providers
 
-### ServiceTargetProvider Interface
+### ServiceTargetProvider interface
 
 ```go
 type ServiceTargetProvider interface {
@@ -674,7 +676,7 @@ func (p *MyProvider) Package(ctx context.Context, sc *azdext.ServiceConfig,
 
 ---
 
-## Extension Host
+## Extension host
 
 ### NewExtensionHost
 
@@ -686,7 +688,7 @@ Creates an `ExtensionHost` that manages service targets, framework services,
 and event handlers. The host starts a gRPC listener and blocks until azd shuts
 down the connection.
 
-### ExtensionHost Methods
+### ExtensionHost methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
@@ -695,13 +697,113 @@ down the connection.
 | `WithServiceTargetPreview` | `(host string, factory ServiceTargetFactory) *ExtensionHost` | Register a deployment target and stable read-only preview; provider also implements `ServiceTargetPreviewProvider`. Targets azd 1.37.0. |
 | `WithBetaServiceTargetPreview` | `(host string, factory ServiceTargetFactory) *ExtensionHost` | Deprecated beta preview registration; retained with the `preview.ServiceTargetPreviewProvider` interface. |
 | `WithFrameworkService` | `(language string, factory FrameworkServiceFactory) *ExtensionHost` | Register a custom language/framework build service. |
+| `WithBetaInfraGenerationProvider` | `(name string, provider BetaInfraGenerationProvider) *ExtensionHost` | Register a beta source generator that writes files and returns a replacement infrastructure entry. |
 | `WithProjectEventHandler` | `(eventName string, handler ProjectEventHandler) *ExtensionHost` | Register a project-level lifecycle event handler. |
 | `WithServiceEventHandler` | `(eventName string, handler ServiceEventHandler, options *ServiceEventOptions) *ExtensionHost` | Register a service-level lifecycle event handler (with optional filtering). |
 | `Run` | `(ctx context.Context) error` | Start the host and block until shutdown. |
 
 ---
 
-## Client & Utilities
+## Infrastructure generation (beta)
+
+`InfraGenerationService` exists only in `contracts/v1beta` and is exposed by
+`AzdClient.InfraGenerationBeta()`. Go extensions
+register an `azdext.BetaInfraGenerationProvider` with
+`host.WithBetaInfraGenerationProvider("resources", generator)` and declare both
+the `infra-generation-provider` capability and a provider of that type and name
+in their manifest. Generation does not require the provisioning capability.
+
+```go
+type BetaInfraGenerationProvider interface {
+    Generate(context.Context, *v1beta.InfraGenerateRequest) (*v1beta.InfraGenerateResponse, error)
+}
+```
+
+The request includes the project directory, infrastructure entry, planned
+project-relative output directory, and an explicit `*v1beta.InfraGenerateOptions`.
+Core uses `infra/<name>` (or `infra` for an unnamed entry) and ignores the
+input entry's `path` when choosing the export destination. Extensions should
+use the request's `output_path` as the destination. The directory name replaces
+control characters and `<>:"/\|?*` with underscores and removes trailing periods and spaces.
+On Windows, reserved device names are prefixed with `_` using Go's `filepath.IsLocal` check.
+A name reduced to empty becomes `_`. The YAML entry name is unchanged.
+Options are required, and the SDK rejects `nil`. Before invoking generators,
+`azd infra generate` resolves providers and validates all extension entries.
+Planned output directories must be distinct when compared case-insensitively,
+regardless of the operating system.
+For non-empty planned output folders, it then asks before overwriting. With
+`--no-prompt`, those folders cause an error unless `--force` is set.
+`options.force` is true if the user passed `--force` or approved the overwrite.
+Extensions own file writes, path safety, and overwrite handling. They must not
+silently overwrite existing files when `force` is false.
+The resources extension refuses existing destinations with guidance to use
+`--force`; it does not prompt. Built-in generation retains core's overwrite prompts.
+
+`Generate` writes all sources before returning a required `entry`
+(`v1beta.ProvisioningOptions`) describing the replacement `provider`, `path`,
+`module`, and provider-specific `config`. The provider need not be Bicep.
+An optional `name` must match the original entry. Runtime fields and returned
+deployment-stack settings are rejected. Core preserves the original identity,
+hooks, dependencies, and deployment stacks and applies the returned provider
+fields after all generators succeed. Extensions must leave project configuration
+unchanged and must not authenticate or initialize a provisioning provider.
+
+Core validates replacement paths and project configuration, detects changes to
+the original entries, and saves the replacements together while preserving
+unrelated edits and YAML comments. On generation failure it does not replace
+entries. Files already written by extensions are not rolled back if generation
+or configuration saving fails. The response carries no file contents, and
+there is no completion callback.
+
+The SDK's host starts the stream before registration, registers handlers, and
+waits for registration acknowledgment before signaling readiness. Core enforces
+the installed extension's capability and declared provider ownership.
+
+## Add providers (beta)
+
+These excerpts use the beta SDK and protocol.
+
+**`extension.yaml`** — no `providers` entry is required.
+
+```yaml
+capabilities:
+  - add-provider
+```
+
+**`listen.go`** — register an interactive item with a handler of type `func(context.Context, string) error`.
+
+```go
+import (
+    "context"
+
+    "github.com/azure/azure-dev/cli/azd/pkg/azdext"
+    "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
+)
+
+func listen(ctx context.Context, host *azdext.ExtensionHost) error {
+    items := []*v1beta.AddItem{
+        {Id: "storage", DisplayName: "Storage account"},
+    }
+    host.WithBetaAddProvider("Data", items, addStorage)
+    return host.Run(ctx)
+}
+```
+
+`host.Run` registers the Add provider once on its stream. After azd acknowledges
+registration, the listener serves Add items on that same stream alongside its
+other configured capabilities, such as lifecycle event handlers or deployment
+targets. For example, a request for `storage` calls `addStorage(ctx, "storage")`.
+
+If azd returns gRPC `Unimplemented`, for example because the azd version does
+not support the Add provider protocol, `host.Run` skips Add and continues with
+its other configured capabilities. Any other registration error stops the listener.
+
+An Add handler should return promptly when its context is canceled. If azd
+does not receive an acknowledgment within the cancellation grace period, it
+stops invoking that provider's Add items. The stream closes through normal RPC
+teardown.
+
+## Client & utilities
 
 ### AzdClient
 
@@ -724,6 +826,7 @@ gRPC client connecting to the azd framework. Auto-discovers the socket via
 | `EventsBeta()` | `v1beta.EventServiceClient` (preview) |
 | `CommandResult()` | `v1beta.CommandResultServiceClient` (preview) |
 | `Compose()` | `v1beta.ComposeServiceClient` (preview) |
+| `InfraGenerationBeta()` | `v1beta.InfraGenerationServiceClient` (preview) |
 | `Workflow()` | `WorkflowServiceClient` |
 | `ServiceTarget()` | `ServiceTargetServiceClient` |
 | `BetaServiceTarget()` | `v1beta.ServiceTargetServiceClient` (deprecated for deployment preview; use `ServiceTarget()`) |
@@ -737,6 +840,20 @@ gRPC client connecting to the azd framework. Auto-discovers the socket via
 | `Telemetry()` | `TelemetryServiceClient` (stable since azd 1.36.0) |
 
 Always call `defer client.Close()` after creation.
+
+`ProjectBeta().Get()` can return a `google.rpc.ErrorInfo` status detail in the
+`azd.project` domain. Extract it from the returned error with
+`azdext.ProjectErrorReason(status.Convert(err))`:
+
+- `PROJECT_NOT_FOUND`: project discovery found no project.
+- `PROJECT_READ_FAILED`: project loading or conversion failed. Use the existing
+  status message to diagnose the underlying failure.
+
+The beta route is the opt-in; no request metadata is required. Stable
+`Project().Get()` behavior is unchanged. The beta detail preserves the RPC
+status code, message, and existing details. Older hosts may omit the detail.
+A missing or unrecognized reason
+is inconclusive; do not treat it as `PROJECT_NOT_FOUND`.
 
 #### Service configuration persistence
 
@@ -975,11 +1092,11 @@ Format-aware output (text or JSON):
 | `JSON(data)` | Marshal and print JSON. |
 | `Table(headers, rows)` | Print a formatted table. |
 
-### Runtime Utilities
+### Runtime utilities
 
 These helpers are intended to remove common extension boilerplate for shell execution, tool checks, TTY detection, and safe file writes.
 
-#### Shell Helpers
+#### Shell helpers
 
 | API | Description |
 |-----|-------------|
@@ -988,7 +1105,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `ShellCommandWith(ctx, info, script)` | Same as `ShellCommand` but uses explicit `ShellInfo` for deterministic behavior/testing. |
 | `IsInteractiveTerminal(f)` / `IsStdinTerminal()` / `IsStdoutTerminal()` | Terminal detection helpers. |
 
-#### Tool Discovery Helpers
+#### Tool discovery helpers
 
 | API | Description |
 |-----|-------------|
@@ -997,7 +1114,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `RequireTools(names...)` | Returns a typed error when required tools are missing. |
 | `PrependPATH` / `AppendPATH` / `PATHContains` | Cross-platform `PATH` mutation and detection helpers. |
 
-#### Interactive/TUI Helpers
+#### Interactive/TUI helpers
 
 | API | Description |
 |-----|-------------|
@@ -1005,7 +1122,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 | `InteractiveInfo.CanPrompt()` | Safe prompt gate (`stdin/stdout tty`, not no-prompt, not CI). Agent detection is informational and does not disable prompts in an interactive terminal. |
 | `InteractiveInfo.CanColorize()` | Color output gate honoring `FORCE_COLOR` and `NO_COLOR`. |
 
-#### Atomic File Helpers
+#### Atomic file helpers
 
 | API | Description |
 |-----|-------------|
@@ -1016,7 +1133,7 @@ These helpers are intended to remove common extension boilerplate for shell exec
 
 ---
 
-## Error Handling
+## Error handling
 
 ### LocalError
 
@@ -1114,7 +1231,7 @@ guidance. Use `WrapError(err)` to convert a `LocalError`, `ServiceError`, or
 
 ---
 
-## See Also
+## See also
 
 - [Extension Framework](./extension-framework.md) — Landing page for focused extension guides.
 - [gRPC Services Reference](./extension-grpc-services.md) — Host service operations, messages, and examples.

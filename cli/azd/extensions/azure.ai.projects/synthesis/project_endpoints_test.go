@@ -100,7 +100,7 @@ func TestLookupFoundryProjectEndpoints(t *testing.T) {
 			id, err := arm.ParseResourceID(projectID)
 			require.NoError(t, err)
 			var paths []string
-			options := &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			options := &arm.ClientOptions{
 				Transport: endpointTestTransport(func(request *http.Request) (*http.Response, error) {
 					require.Equal(t, "management.azure.com", request.URL.Host)
 					paths = append(paths, request.URL.Path)
@@ -112,8 +112,7 @@ func TestLookupFoundryProjectEndpoints(t *testing.T) {
 						StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 						Body: io.NopCloser(strings.NewReader(`{"properties":` + properties + `}`)), Request: request,
 					}, nil
-				}),
-			}}
+				})}
 			metadata, err := LookupFoundryProject(t.Context(), id, endpointTestCredential{}, options)
 			require.NoError(t, err)
 			require.Equal(t, []string{id.String(), id.Parent.String()}, paths)
@@ -153,7 +152,7 @@ func TestLookupFoundryProjectDoesNotHideFailures(t *testing.T) {
 			t.Parallel()
 			id, err := arm.ParseResourceID(testProjectID)
 			require.NoError(t, err)
-			options := &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			options := &arm.ClientOptions{
 				Retry: policy.RetryOptions{MaxRetries: -1},
 				Transport: endpointTestTransport(func(request *http.Request) (*http.Response, error) {
 					account := request.URL.Path == id.Parent.String()
@@ -176,8 +175,7 @@ func TestLookupFoundryProjectDoesNotHideFailures(t *testing.T) {
 						StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 						Body: io.NopCloser(strings.NewReader(body)), Request: request,
 					}, nil
-				}),
-			}}
+				})}
 			metadata, err := LookupFoundryProject(t.Context(), id, endpointTestCredential{}, options)
 			require.Error(t, err)
 			require.Nil(t, metadata)
@@ -266,7 +264,7 @@ func TestLookupFoundryProjectAccountForbiddenCompatibility(t *testing.T) {
 			t.Parallel()
 			id, err := arm.ParseResourceID(projectID)
 			require.NoError(t, err)
-			options := &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			options := &arm.ClientOptions{
 				Retry: policy.RetryOptions{MaxRetries: -1},
 				Transport: endpointTestTransport(func(request *http.Request) (*http.Response, error) {
 					account := request.URL.Path == id.Parent.String()
@@ -293,8 +291,7 @@ func TestLookupFoundryProjectAccountForbiddenCompatibility(t *testing.T) {
 						StatusCode: statusCode, Header: http.Header{"Content-Type": {"application/json"}},
 						Body: io.NopCloser(strings.NewReader(body)), Request: request,
 					}, nil
-				}),
-			}}
+				})}
 			metadata, err := LookupFoundryProject(t.Context(), id, endpointTestCredential{}, options)
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)

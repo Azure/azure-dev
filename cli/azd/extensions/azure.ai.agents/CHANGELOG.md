@@ -2,6 +2,32 @@
 
 <!-- cspell:ignore Deeksharma JerryYangKai kseager vebudumu yiliuTo Yimin -->
 
+## 1.4.0 (2026-12-17)
+
+### Features Added
+
+- [[#11147]](https://github.com/Azure/azure-dev/pull/11147) Add hosted agent identity token protection via `egressPolicy.credentialRules` inline in `azure.yaml` or via a service-root `$ref` definition, sending `egress_policy` with the `EgressCredentialRules=V1Preview` header, validating policy settings, and surfacing redacted policy changes in deployment previews.
+
+### Bugs Fixed
+
+- [[#11047]](https://github.com/Azure/azure-dev/pull/11047) Fix `azd ai agent init` to avoid scaffolding or falling back to an ancestor project when a local `azure.yaml` or `azure.yml` cannot be read, returning a structured compatibility error when an older azd host omits project error reasons.
+- [[#11128]](https://github.com/Azure/azure-dev/pull/11128) Fix `azd ai agent init` to stay scoped to the current working directory, reject running beneath an ancestor `azure.yaml` or `azure.yml` with recovery guidance instead of mutating or reusing the parent project, and require a local manifest or explicit init flags in `--no-prompt` mode before authentication.
+
+### Other Changes
+
+- [[#11181]](https://github.com/Azure/azure-dev/pull/11181) Update Go to v1.27.5, which honors `SSL_CERT_FILE` and `SSL_CERT_DIR` instead of the OS certificate store on Windows and macOS when set.
+
+## 1.3.1 (2026-12-10)
+
+### Bugs Fixed
+
+- [[#11119]](https://github.com/Azure/azure-dev/pull/11119) Fix `azd ai agent add` for hosted source-container agents to default `language: docker` and `docker.remoteBuild: true` in `azure.yaml`, omitting `remoteBuild` when the Foundry project uses private networking (including via local `$ref` includes).
+- [[#11097]](https://github.com/Azure/azure-dev/pull/11097) Fix copyable shell command hints across agent commands to quote arguments safely across POSIX shells, PowerShell, and `cmd.exe`, label POSIX-only fallbacks, and suppress commands containing control or invisible format characters.
+
+### Other Changes
+
+- [[#11075]](https://github.com/Azure/azure-dev/pull/11075) Add the `ext.agent.memory.snapshot` telemetry marker on `agent.phase.completed` events for hosted agent deployments with memory snapshots enabled.
+
 ## 1.3.0 (2026-12-03)
 
 ### Features Added

@@ -6,6 +6,7 @@ package mockhttp
 import (
 	"fmt"
 	"net/http"
+	"slices"
 )
 
 type MockHttpClient struct {
@@ -32,9 +33,9 @@ func NewMockHttpUtil() *MockHttpClient {
 func (c *MockHttpClient) Do(req *http.Request) (*http.Response, error) {
 	var match *HttpExpression
 
-	for i := len(c.expressions) - 1; i >= 0; i-- {
-		if c.expressions[i].predicateFn(req) {
-			match = c.expressions[i]
+	for _, v := range slices.Backward(c.expressions) {
+		if v.predicateFn(req) {
+			match = v
 			break
 		}
 	}

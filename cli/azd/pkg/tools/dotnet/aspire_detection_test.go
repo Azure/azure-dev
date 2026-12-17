@@ -225,6 +225,101 @@ builder.Build().Run();`
 	}
 }
 
+func TestIsSingleFileAspireHost_PackageDirective(t *testing.T) {
+	const program = `
+using Aspire.Hosting;
+
+var builder = DistributedApplication.CreateBuilder(args);
+builder.Build().Run();`
+
+	tests := []struct {
+		name          string
+		directives    string
+		expectedValid bool
+	}{
+		{
+			name:          "PackageWithVersion",
+			directives:    "#:package Aspire.Hosting.AppHost@13.1.0\n#:package Aspire.Hosting.Dotnet@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageWithoutVersion",
+			directives:    "#:package Aspire.Hosting.AppHost",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageIDCaseInsensitive",
+			directives:    "#:package aspire.hosting.apphost@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageAfterOtherDirectives",
+			directives:    "#:property PublishAot=false\r\n  #:package Aspire.Hosting.AppHost@13.1.0\r\n",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageAfterUTF8BOM",
+			directives:    "\uFEFF#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageAfterShebangAndLineComment",
+			directives:    "#!/usr/bin/env dotnet\n// AppHost\n#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "OtherAspirePackageOnly",
+			directives:    "#:package Aspire.Hosting.Dotnet@13.1.0",
+			expectedValid: false,
+		},
+		{
+			name:          "PackageWithLongerID",
+			directives:    "#:package Aspire.Hosting.AppHost.Testing@13.1.0",
+			expectedValid: false,
+		},
+		{
+			name:          "PackageInComment",
+			directives:    "// #:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: false,
+		},
+		{
+			name:          "PackageInBlockComment",
+			directives:    "/*\n#:package Aspire.Hosting.AppHost@13.1.0\n*/",
+			expectedValid: false,
+		},
+		{
+			name:          "PackageAfterSingleLineBlockComment",
+			directives:    "/* AppHost */\n#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageAfterMultiLineBlockComment",
+			directives:    "/*\n * AppHost\n */\n#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: true,
+		},
+		{
+			name:          "PackageAfterCode",
+			directives:    "var x = 1;\n#:package Aspire.Hosting.AppHost@13.1.0",
+			expectedValid: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			apphostPath := filepath.Join(t.TempDir(), SingleFileAspireHostName)
+			err := os.WriteFile(apphostPath, []byte(tt.directives+program), osutil.PermissionFile)
+			require.NoError(t, err)
+
+			mockCtx := mocks.NewMockContext(t.Context())
+			cli := NewCli(mockCtx.CommandRunner)
+
+			isValid, err := cli.IsSingleFileAspireHost(apphostPath)
+			require.NoError(t, err)
+			require.Equal(t, tt.expectedValid, isValid)
+		})
+	}
+}
+
 func TestIsAspireHostProject(t *testing.T) {
 	tests := []struct {
 		name          string

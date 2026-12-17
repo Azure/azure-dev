@@ -32,12 +32,10 @@ func RegisterGetModel(mockContext *mocks.MockContext, workspaceName string, mode
 		}
 
 		response := armmachinelearning.ModelContainersClientGetResponse{
-			ModelContainer: armmachinelearning.ModelContainer{
-				Name: &modelName,
-				Properties: &armmachinelearning.ModelContainerProperties{
-					LatestVersion: new("2"),
-					NextVersion:   new("3"),
-				},
+			Name: &modelName,
+			Properties: &armmachinelearning.ModelContainerProperties{
+				LatestVersion: new("2"),
+				NextVersion:   new("3"),
 			},
 		}
 
@@ -69,9 +67,7 @@ func RegisterGetModelVersion(
 		*mockRequest = *request
 
 		response := armmachinelearning.ModelVersionsClientGetResponse{
-			ModelVersion: armmachinelearning.ModelVersion{
-				Name: new(fmt.Sprint(version)),
-			},
+			Name: new(fmt.Sprint(version)),
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)

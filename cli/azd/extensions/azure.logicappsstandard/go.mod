@@ -1,6 +1,6 @@
 module azurelogicappsstandard
 
-go 1.26.4
+go 1.27.5
 
 require (
 	github.com/azure/azure-dev/cli/azd v1.28.1

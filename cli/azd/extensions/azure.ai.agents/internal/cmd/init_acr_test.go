@@ -43,11 +43,10 @@ func TestInitACRTemplateUsesTargetScope(t *testing.T) {
 					"      provider: microsoft.foundry\nservices:\n  foundry:\n    host: azure.ai.project\n" +
 					"  agent:\n    host: azure.ai.agent\n    kind: hosted\n    name: agent\n")
 				require.NoError(t, os.WriteFile(filepath.Join(staging, "azure.yaml"), content, 0o600))
-				server := &initACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+				server := &initACREnvironmentServer{
 					values: map[string]map[string]string{"test": {
 						"AZURE_SUBSCRIPTION_ID": "other", "AZURE_FOUNDRY_RESOURCE_GROUP": "rg-old-foundry",
-					}},
-				}}
+					}}}
 				group := "rg-old-foundry"
 				if conflict {
 					group = "rg-child-dev-foundry"
@@ -293,11 +292,10 @@ func TestInitACRSavedSourceSubscriptionRejectsBeforeWrites(t *testing.T) {
 			require.NoError(t, os.WriteFile("azure.yaml", content, 0o600))
 			require.NoError(t, os.WriteFile("main.py", []byte("print('hello')\n"), 0o600))
 			values := map[string]string{"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID}
-			server := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			server := &reuseInitACREnvironmentServer{
 				environments: map[string]*azdext.Environment{"test": {Name: "test"}},
 				current:      &azdext.Environment{Name: "test"}, values: map[string]map[string]string{"test": values},
-				config: map[string][]byte{},
-			}}
+				config: map[string][]byte{}}
 			if canonical {
 				binding, err := json.Marshal(synthesis.ACRBinding{
 					Version: 1, Mode: "reuse-connect", RegistryResourceID: testInitACRID,
@@ -310,9 +308,8 @@ func TestInitACRSavedSourceSubscriptionRejectsBeforeWrites(t *testing.T) {
 				delete(values, "AZURE_CONTAINER_REGISTRY_RESOURCE_ID")
 			}
 			before := maps.Clone(values)
-			prompts := &sourceInitACRPromptServer{initACRPromptServer: initACRPromptServer{
-				subscription: &azdext.Subscription{Id: "other", UserTenantId: "user-tenant"},
-			}}
+			prompts := &sourceInitACRPromptServer{
+				subscription: &azdext.Subscription{Id: "other", UserTenantId: "user-tenant"}}
 			workflow := &recordingProjectWorkflowServer{}
 			projects := &recordingProjectServer{projectPath: root}
 			err := executeReuseInitACR(t, server, workflow, prompts, projects, &sourceInitACRAccountServer{},
@@ -373,9 +370,8 @@ func TestInitACRPlannedEnvironmentDoesNotReadBinding(t *testing.T) {
 			if tt.existingProject {
 				require.NoError(t, os.WriteFile("azure.yaml", []byte("name: test\n"), 0o600))
 			}
-			server := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
-				configErr: errors.New("unexpected binding read for a missing environment"),
-			}}
+			server := &reuseInitACREnvironmentServer{
+				configErr: errors.New("unexpected binding read for a missing environment")}
 			client := newTestAzdClient(t, server, &testWorkflowServiceServer{})
 			flags := &initFlags{
 				env: tt.explicit, resolvedEnvironmentName: tt.planned,
@@ -411,9 +407,7 @@ func TestInitACRSelectionSpecificGuidance(t *testing.T) {
 			content := []byte("name: test\n" + tt.manifest)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), content, 0o600))
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {"AZURE_SUBSCRIPTION_ID": "sub"}},
-				},
+				values: map[string]map[string]string{"test": {"AZURE_SUBSCRIPTION_ID": "sub"}},
 			}
 			client := newTestAzdClient(t, server, &recordingProjectWorkflowServer{})
 			err := validateInitACRProject(t.Context(), client, &initFlags{
@@ -583,10 +577,9 @@ func TestInitACRManifestValidatesPlannedEnvironmentBeforeScaffolding(t *testing.
 						"infra:\n  layers:\n    - name: foundry\n      provider: microsoft.foundry\n")...)
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(templateDir, "azure.yaml"), content, 0o600))
-				environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+				environments := &reuseInitACREnvironmentServer{
 					environments: map[string]*azdext.Environment{},
-					values:       map[string]map[string]string{},
-				}}
+					values:       map[string]map[string]string{}}
 				existingContent := []byte("name: existing\n")
 				if tt.existing {
 					require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), existingContent, 0o600))
@@ -943,9 +936,7 @@ func TestInitACRTemplateIgnoresCallerReuseState(t *testing.T) {
 					"AZD_FOUNDRY_ACR_MODE":                 "reuse-connect",
 				}
 				environments := &initACREnvironmentServer{
-					testEnvironmentServiceServer: testEnvironmentServiceServer{
-						values: map[string]map[string]string{"test": values},
-					},
+					values: map[string]map[string]string{"test": values},
 				}
 				if tt.binding {
 					binding, err := json.Marshal(synthesis.ACRBinding{
@@ -1097,11 +1088,9 @@ func TestPlanInitACRSubscriptionUsesConfiguredSubscription(t *testing.T) {
 			t.Chdir(root)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte("name: test\n"), 0o600))
 			environments := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {
-						"AZURE_SUBSCRIPTION_ID": subscription, "AZURE_TENANT_ID": "user-tenant",
-					}},
-				},
+				values: map[string]map[string]string{"test": {
+					"AZURE_SUBSCRIPTION_ID": subscription, "AZURE_TENANT_ID": "user-tenant",
+				}},
 			}
 			prompts := &initACRPromptServer{}
 			client := newTestAzdClient(t, environments, &testWorkflowServiceServer{}, prompts)
@@ -1154,12 +1143,10 @@ func TestInitACRBindingPreflight(t *testing.T) {
 			})
 			require.NoError(t, err)
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {
-						"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
-						"AZD_FOUNDRY_ACR_MODE":                 tt.mode,
-					}},
-				},
+				values: map[string]map[string]string{"test": {
+					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
+					"AZD_FOUNDRY_ACR_MODE":                 tt.mode,
+				}},
 				binding: binding,
 			}
 
@@ -1243,12 +1230,11 @@ func TestInitACRExplicitSelectionChecksDeployedStateBeforeWrites(t *testing.T) {
 						"AZD_FOUNDRY_ACR_PULL_ASSIGNED":        "true",
 					}[tt.output]
 				}
-				environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+				environments := &reuseInitACREnvironmentServer{
 					environments: map[string]*azdext.Environment{"test": {Name: "test"}},
 					current:      &azdext.Environment{Name: "test"},
 					values:       map[string]map[string]string{"test": values},
-					config:       map[string][]byte{"preserved": []byte(`{"keep":true}`)},
-				}}
+					config:       map[string][]byte{"preserved": []byte(`{"keep":true}`)}}
 				if tt.canonical {
 					binding, err := json.Marshal(synthesis.ACRBinding{
 						Version: 1, Mode: tt.mode, RegistryResourceID: testInitACRID,
@@ -1393,9 +1379,7 @@ func TestInitACRBindingFallbackPreflight(t *testing.T) {
 			maps.Copy(values, tt.values)
 			before := maps.Clone(values)
 			environments := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": values},
-				},
+				values:  map[string]map[string]string{"test": values},
 				binding: binding,
 			}
 			workflow := &recordingProjectWorkflowServer{}
@@ -1437,12 +1421,10 @@ func TestInitACRRejectsCrossSubscriptionBeforeWrites(t *testing.T) {
 				"    host: azure.ai.project\n  agent:\n    host: azure.ai.agent\n    kind: hosted\n")
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), content, 0o600))
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {
-						"AZURE_SUBSCRIPTION_ID": "other-subscription",
-						"AZURE_RESOURCE_GROUP":  "foundry-rg",
-					}},
-				},
+				values: map[string]map[string]string{"test": {
+					"AZURE_SUBSCRIPTION_ID": "other-subscription",
+					"AZURE_RESOURCE_GROUP":  "foundry-rg",
+				}},
 			}
 			client := newTestAzdClient(t, server, &recordingProjectWorkflowServer{})
 			err := validateInitACRProject(t.Context(), client, &initFlags{
@@ -1486,13 +1468,11 @@ func TestInitACRRejectsTeardownScopeBeforeWrites(t *testing.T) {
 				"    host: azure.ai.project\n  agent:\n    host: azure.ai.agent\n    kind: hosted\n")
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), content, 0o600))
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {
-						"AZURE_SUBSCRIPTION_ID":        "sub",
-						"AZURE_RESOURCE_GROUP":         tt.rootGroup,
-						"AZURE_FOUNDRY_RESOURCE_GROUP": tt.layerGroup,
-					}},
-				},
+				values: map[string]map[string]string{"test": {
+					"AZURE_SUBSCRIPTION_ID":        "sub",
+					"AZURE_RESOURCE_GROUP":         tt.rootGroup,
+					"AZURE_FOUNDRY_RESOURCE_GROUP": tt.layerGroup,
+				}},
 			}
 
 			client := newTestAzdClient(t, server, &recordingProjectWorkflowServer{})
@@ -1561,16 +1541,14 @@ func TestInitACREnvironmentSelectorPreflight(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(content), 0o600))
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {
-						"AZURE_SUBSCRIPTION_ID":                "sub",
-						"AZURE_LOCATION":                       "eastus2",
-						"AZURE_RESOURCE_GROUP":                 tt.rootGroup,
-						"AZURE_FOUNDRY_RESOURCE_GROUP":         tt.layerGroup,
-						"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": tt.registry,
-						"AZD_FOUNDRY_ACR_MODE":                 "reuse-connect",
-					}},
-				},
+				values: map[string]map[string]string{"test": {
+					"AZURE_SUBSCRIPTION_ID":                "sub",
+					"AZURE_LOCATION":                       "eastus2",
+					"AZURE_RESOURCE_GROUP":                 tt.rootGroup,
+					"AZURE_FOUNDRY_RESOURCE_GROUP":         tt.layerGroup,
+					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": tt.registry,
+					"AZD_FOUNDRY_ACR_MODE":                 "reuse-connect",
+				}},
 			}
 			if tt.binding {
 				binding, err := json.Marshal(synthesis.ACRBinding{
@@ -1617,15 +1595,13 @@ func TestInitACRStagedEnvironmentSelectorPreflight(t *testing.T) {
 				"  agent:\n    host: azure.ai.agent\n    kind: hosted\n    name: agent\n")...)
 			require.NoError(t, os.WriteFile(filepath.Join(stagingDir, "azure.yaml"), stagedContent, 0o600))
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {
-						"AZURE_SUBSCRIPTION_ID":                "sub",
-						"AZURE_RESOURCE_GROUP":                 "application-rg",
-						"AZURE_FOUNDRY_RESOURCE_GROUP":         "registry-rg",
-						"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
-						"AZD_FOUNDRY_ACR_MODE":                 "reuse-connect",
-					}},
-				},
+				values: map[string]map[string]string{"test": {
+					"AZURE_SUBSCRIPTION_ID":                "sub",
+					"AZURE_RESOURCE_GROUP":                 "application-rg",
+					"AZURE_FOUNDRY_RESOURCE_GROUP":         "registry-rg",
+					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
+					"AZD_FOUNDRY_ACR_MODE":                 "reuse-connect",
+				}},
 			}
 			if canonical {
 				binding, err := json.Marshal(synthesis.ACRBinding{
@@ -1696,14 +1672,12 @@ func TestInitACREnvironmentSelectorRejectsBeforeSourceInit(t *testing.T) {
 			source := filepath.Join(root, "src")
 			require.NoError(t, os.Mkdir(source, 0o750))
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": {
-						"AZURE_SUBSCRIPTION_ID":                "sub",
-						"AZURE_LOCATION":                       "eastus2",
-						"AZURE_RESOURCE_GROUP":                 "registry-rg",
-						"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
-					}},
-				},
+				values: map[string]map[string]string{"test": {
+					"AZURE_SUBSCRIPTION_ID":                "sub",
+					"AZURE_LOCATION":                       "eastus2",
+					"AZURE_RESOURCE_GROUP":                 "registry-rg",
+					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
+				}},
 			}
 			if canonical {
 				binding, err := json.Marshal(synthesis.ACRBinding{
@@ -1774,9 +1748,7 @@ func TestInitACREnvironmentSelectorPreservesOtherProjectFlows(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(content), 0o600))
 			server := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					values: map[string]map[string]string{"test": values},
-				},
+				values: map[string]map[string]string{"test": values},
 			}
 			if strings.HasPrefix(flow, "canonical") {
 				binding, err := json.Marshal(synthesis.ACRBinding{
@@ -1877,12 +1849,11 @@ func TestInitACREffectiveSelectionManifestPreflight(t *testing.T) {
 					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
 					"AZD_FOUNDRY_ACR_MODE":                 "reuse-connect",
 				}
-				environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+				environments := &reuseInitACREnvironmentServer{
 					environments: map[string]*azdext.Environment{"test": {Name: "test"}},
 					current:      &azdext.Environment{Name: "test"},
 					values:       map[string]map[string]string{"test": values},
-					config:       map[string][]byte{},
-				}}
+					config:       map[string][]byte{}}
 				if canonical {
 					binding, err := json.Marshal(synthesis.ACRBinding{
 						Version: 1, Mode: "reuse-connect", RegistryResourceID: testInitACRID,

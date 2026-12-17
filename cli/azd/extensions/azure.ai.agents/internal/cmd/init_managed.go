@@ -81,9 +81,8 @@ func runInitManaged(
 	// --model-deployment, --model) instead of prompting.
 	settings := project.DefaultPromptAgentSettings()
 
-	// Decide where the project lives and where the agent definition goes within
-	// it. Project().Get resolves a parent project when init runs in a subfolder.
-	projectResponse, projectErr := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
+	// Decide where the project lives and where the agent definition goes within it.
+	projectResponse, _ := getInitProject(ctx, azdClient)
 	folderName := sanitizeAgentName(agentName)
 	if folderName == "" || folderName == "." || folderName == ".." || strings.ContainsAny(folderName, `/\`) {
 		return exterrors.Validation(
@@ -98,7 +97,7 @@ func runInitManaged(
 		return fmt.Errorf("resolving current directory: %w", err)
 	}
 	existingProject, projectTargetDir, serviceRelPath, serviceSourceDir, err := promptProjectLayout(
-		projectResponse.GetProject(), projectErr, cwd, folderName,
+		projectResponse.GetProject(), cwd, folderName,
 	)
 	if err != nil {
 		return err
@@ -253,26 +252,24 @@ func runInitManaged(
 
 func promptProjectLayout(
 	projectConfig *azdext.ProjectConfig,
-	projectErr error,
 	cwd string,
 	folderName string,
 ) (bool, string, string, string, error) {
-	if projectErr != nil || projectConfig == nil {
+	if projectConfig == nil {
 		return false, folderName, ".", ".", nil
 	}
 	projectRoot, err := filepath.Abs(projectConfig.GetPath())
 	if err != nil {
 		return false, "", "", "", fmt.Errorf("resolving project root: %w", err)
 	}
-	relativeCwd, err := filepath.Rel(projectRoot, cwd)
-	if err != nil || relativeCwd == ".." || strings.HasPrefix(relativeCwd, ".."+string(filepath.Separator)) {
+	if !sameInitSourceDirectory(projectRoot, cwd) {
 		return false, "", "", "", exterrors.Validation(
 			exterrors.CodeInvalidParameter,
 			"current directory is outside the resolved azd project",
-			"run the command from the project directory or one of its subdirectories",
+			"run the command from the project directory",
 		)
 	}
-	serviceRelPath := filepath.ToSlash(filepath.Join(relativeCwd, folderName))
+	serviceRelPath := filepath.ToSlash(folderName)
 	serviceSourceDir := filepath.Join(projectRoot, filepath.FromSlash(serviceRelPath))
 	return true, ".", serviceRelPath, serviceSourceDir, nil
 }
@@ -280,13 +277,13 @@ func promptProjectLayout(
 func promptAgentForScaffold(
 	agentName, description, model, instructions, harness string,
 ) agent_yaml.PromptAgent {
-	promptAgent := agent_yaml.PromptAgent{}
-	promptAgent.Kind = agent_yaml.AgentKindPrompt
-	promptAgent.Name = agentName
-	promptAgent.Model = model
-	promptAgent.Instructions = promptScaffoldInstructions(instructions)
-	promptAgent.Harness = promptScaffoldHarness(harness)
-	promptAgent.Description = nil
+	promptAgent := agent_yaml.PromptAgent{
+		Kind:         agent_yaml.AgentKindPrompt,
+		Name:         agentName,
+		Model:        model,
+		Instructions: promptScaffoldInstructions(instructions),
+		Harness:      promptScaffoldHarness(harness),
+		Description:  nil}
 	if description = strings.TrimSpace(description); description != "" {
 		promptAgent.Description = new(description)
 	}

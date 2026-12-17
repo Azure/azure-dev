@@ -1,6 +1,7 @@
 aaronpowell
 adam-lavrik
 adamra
+akshat-lakhera
 AlecAivazis
 alexandair
 amitbhave
@@ -39,6 +40,7 @@ jessiezhu-m
 joho
 karolz
 kitsiosk
+klauspost
 kristenwomack
 lc48t
 LianwMS
@@ -86,4 +88,5 @@ yiliuTo
 Yionse
 YoYoJa
 yungshinlintw
+yuvasreexgit
 Zyysurely

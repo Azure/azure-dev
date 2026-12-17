@@ -845,18 +845,16 @@ func prepareDestroyMocks(mockContext *mocks.MockContext) {
 			strings.Contains(request.URL.Path, "/subscriptions/SUBSCRIPTION_ID/providers/Microsoft.Resources/deployments/")
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		result := &armdeployments.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse{
-			DeploymentExtended: armdeployments.DeploymentExtended{
-				ID:       new("DEPLOYMENT_ID"),
-				Name:     new("test-env"),
-				Location: new("eastus2"),
-				Tags: map[string]*string{
-					"azd-env-name": new("test-env"),
-				},
-				Type: new("Microsoft.Resources/deployments"),
-				Properties: &armdeployments.DeploymentPropertiesExtended{
-					ProvisioningState: to.Ptr(armdeployments.ProvisioningStateSucceeded),
-					Timestamp:         new(time.Now()),
-				},
+			ID:       new("DEPLOYMENT_ID"),
+			Name:     new("test-env"),
+			Location: new("eastus2"),
+			Tags: map[string]*string{
+				"azd-env-name": new("test-env"),
+			},
+			Type: new("Microsoft.Resources/deployments"),
+			Properties: &armdeployments.DeploymentPropertiesExtended{
+				ProvisioningState: to.Ptr(armdeployments.ProvisioningStateSucceeded),
+				Timestamp:         new(time.Now()),
 			},
 		}
 
@@ -869,16 +867,14 @@ func getKeyVaultMock(mockContext *mocks.MockContext, keyVaultString string, name
 		return request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, keyVaultString)
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		keyVaultResponse := armkeyvault.VaultsClientGetResponse{
-			Vault: armkeyvault.Vault{
-				ID: new(
-					fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
-						string(azapi.AzureResourceTypeKeyVault), name)),
-				Name:     new(name),
-				Location: new(location),
-				Properties: &armkeyvault.VaultProperties{
-					EnableSoftDelete:      new(true),
-					EnablePurgeProtection: new(false),
-				},
+			ID: new(
+				fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
+					string(azapi.AzureResourceTypeKeyVault), name)),
+			Name:     new(name),
+			Location: new(location),
+			Properties: &armkeyvault.VaultProperties{
+				EnableSoftDelete:      new(true),
+				EnablePurgeProtection: new(false),
 			},
 		}
 
@@ -896,16 +892,14 @@ func getManagedHSMMock(mockContext *mocks.MockContext, managedHSMString string, 
 		return request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, managedHSMString)
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		managedHSMResponse := armkeyvault.ManagedHsmsClientGetResponse{
-			ManagedHsm: armkeyvault.ManagedHsm{
-				ID: new(
-					fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
-						string(azapi.AzureResourceTypeManagedHSM), name)),
-				Name:     new(name),
-				Location: new(location),
-				Properties: &armkeyvault.ManagedHsmProperties{
-					EnableSoftDelete:      new(true),
-					EnablePurgeProtection: new(false),
-				},
+			ID: new(
+				fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
+					string(azapi.AzureResourceTypeManagedHSM), name)),
+			Name:     new(name),
+			Location: new(location),
+			Properties: &armkeyvault.ManagedHsmProperties{
+				EnableSoftDelete:      new(true),
+				EnablePurgeProtection: new(false),
 			},
 		}
 
@@ -923,16 +917,14 @@ func getAppConfigMock(mockContext *mocks.MockContext, appConfigString string, na
 		return request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, appConfigString)
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		appConfigResponse := armappconfiguration.ConfigurationStoresClientGetResponse{
-			ConfigurationStore: armappconfiguration.ConfigurationStore{
-				ID: new(
-					fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
-						string(azapi.AzureResourceTypeAppConfig), name)),
+			ID: new(
+				fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
+					string(azapi.AzureResourceTypeAppConfig), name)),
 
-				Name:     new(name),
-				Location: new(location),
-				Properties: &armappconfiguration.ConfigurationStoreProperties{
-					EnablePurgeProtection: new(false),
-				},
+			Name:     new(name),
+			Location: new(location),
+			Properties: &armappconfiguration.ConfigurationStoreProperties{
+				EnablePurgeProtection: new(false),
 			},
 		}
 
@@ -950,14 +942,12 @@ func getAPIMMock(mockContext *mocks.MockContext, apimString string, name string,
 		return request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, apimString)
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		apimResponse := armapimanagement.ServiceClientGetResponse{
-			ServiceResource: armapimanagement.ServiceResource{
-				ID: new(
-					fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
-						string(azapi.AzureResourceTypeApim), name)),
+			ID: new(
+				fmt.Sprintf("/subscriptions/SUBSCRIPTION_ID/resourceGroups/RESOURCE_GROUP/%s/%s",
+					string(azapi.AzureResourceTypeApim), name)),
 
-				Name:     new(name),
-				Location: new(location),
-			},
+			Name:     new(name),
+			Location: new(location),
 		}
 
 		apimBytes, _ := json.Marshal(apimResponse)
@@ -1071,18 +1061,16 @@ func prepareLogAnalyticsDestroyMocks(mockContext *mocks.MockContext) {
 			strings.Contains(request.URL.Path, "/subscriptions/SUBSCRIPTION_ID/providers/Microsoft.Resources/deployments/")
 	}).RespondFn(func(request *http.Request) (*http.Response, error) {
 		result := &armdeployments.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse{
-			DeploymentExtended: armdeployments.DeploymentExtended{
-				ID:       new("DEPLOYMENT_ID"),
-				Name:     new("test-env"),
-				Location: new("eastus2"),
-				Tags: map[string]*string{
-					"azd-env-name": new("test-env"),
-				},
-				Type: new("Microsoft.Resources/deployments"),
-				Properties: &armdeployments.DeploymentPropertiesExtended{
-					ProvisioningState: to.Ptr(armdeployments.ProvisioningStateSucceeded),
-					Timestamp:         new(time.Now()),
-				},
+			ID:       new("DEPLOYMENT_ID"),
+			Name:     new("test-env"),
+			Location: new("eastus2"),
+			Tags: map[string]*string{
+				"azd-env-name": new("test-env"),
+			},
+			Type: new("Microsoft.Resources/deployments"),
+			Properties: &armdeployments.DeploymentPropertiesExtended{
+				ProvisioningState: to.Ptr(armdeployments.ProvisioningStateSucceeded),
+				Timestamp:         new(time.Now()),
 			},
 		}
 

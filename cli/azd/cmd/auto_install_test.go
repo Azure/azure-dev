@@ -154,11 +154,9 @@ func (m *fakeExtensionAutoInstallManager) ResolveDependency(
 	}
 	for _, source := range sources {
 		matches, err := m.FindInstallableExtensions(ctx, &extensions.InstallResolutionOptions{
-			FilterOptions: extensions.FilterOptions{
-				Id:      dependency.Id,
-				Version: dependency.Version,
-				Source:  source,
-			},
+			Id:      dependency.Id,
+			Version: dependency.Version,
+			Source:  source,
 		})
 		if err != nil {
 			return nil, err
@@ -1003,7 +1001,7 @@ func TestFindInstallableExtensionsReportsCompatibilityMismatch(t *testing.T) {
 	matches, err := manager.FindInstallableExtensions(
 		t.Context(),
 		&extensions.InstallResolutionOptions{
-			FilterOptions: extensions.FilterOptions{Id: "test.extension"},
+			Id: "test.extension",
 		},
 	)
 

@@ -406,10 +406,8 @@ func Test_appServiceContainerConfiguration(t *testing.T) {
 			}
 
 			configuration := appServiceContainerConfiguration(&armappservice.WebAppsClientGetResponse{
-				Site: armappservice.Site{
-					Kind:       tt.kind,
-					Properties: properties,
-				},
+				Kind:       tt.kind,
+				Properties: properties,
 			})
 
 			assert.Equal(t, tt.expectLinux, configuration.IsLinux)

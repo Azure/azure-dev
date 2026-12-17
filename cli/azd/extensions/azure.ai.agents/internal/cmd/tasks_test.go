@@ -1041,8 +1041,8 @@ func TestTasksEnvironmentFailuresDoNotBecomeRawTargets(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			env := &tasksEnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{current: &azdext.Environment{Name: "dev"}},
-				currentErr:                   tt.currentErr, valuesErr: tt.valuesErr, emptyCurrent: tt.empty,
+				current:    &azdext.Environment{Name: "dev"},
+				currentErr: tt.currentErr, valuesErr: tt.valuesErr, emptyCurrent: tt.empty,
 			}
 			host := newHelpersTestAzdClient(t, &helpersProjectServer{err: errors.New("must not discover project")},
 				&helpersPromptServer{}, env)

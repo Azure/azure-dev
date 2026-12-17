@@ -91,6 +91,8 @@ func TestLegacyInitSourceError(t *testing.T) {
 func TestValidateExplicitInitSource(t *testing.T) {
 	t.Run("matching valid service allows stale legacy file", func(t *testing.T) {
 		root := t.TempDir()
+		t.Chdir(root)
+		writeReuseTestFile(t, root, "azure.yaml", "name: test\n")
 		source := filepath.Join(root, "src", "chat")
 		require.NoError(t, os.MkdirAll(source, 0o750))
 		writeReuseTestFile(t, source, "agent.yaml", "not: [valid")
@@ -111,6 +113,8 @@ func TestValidateExplicitInitSource(t *testing.T) {
 
 	t.Run("unmatched legacy subdirectory is rejected", func(t *testing.T) {
 		root := t.TempDir()
+		t.Chdir(root)
+		writeReuseTestFile(t, root, "azure.yaml", "name: test\n")
 		source := filepath.Join(root, "src", "other")
 		require.NoError(t, os.MkdirAll(source, 0o750))
 		writeReuseTestFile(t, source, "agent.manifest.yaml", "not: [valid")
@@ -132,6 +136,8 @@ func TestValidateExplicitInitSource(t *testing.T) {
 
 	t.Run("project without agent service can add clean source", func(t *testing.T) {
 		source := t.TempDir()
+		t.Chdir(source)
+		writeReuseTestFile(t, source, "azure.yaml", "name: test\n")
 		client := newHelpersTestAzdClient(t,
 			&helpersProjectServer{project: &azdext.ProjectConfig{
 				Path: source,
@@ -147,6 +153,8 @@ func TestValidateExplicitInitSource(t *testing.T) {
 
 	t.Run("invalid configured service blocks clean source", func(t *testing.T) {
 		root := t.TempDir()
+		t.Chdir(root)
+		writeReuseTestFile(t, root, "azure.yaml", "name: test\n")
 		client := newHelpersTestAzdClient(t,
 			&helpersProjectServer{project: &azdext.ProjectConfig{
 				Path: root,

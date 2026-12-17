@@ -24,12 +24,10 @@ import (
 // unified inline shape must round-trip.
 func sampleContainerAgent() agent_yaml.ContainerAgent {
 	return agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind:        agent_yaml.AgentKindHosted,
-			Name:        "basic-agent",
-			Description: new("A basic agent hosted by Foundry."),
-		},
-		Language: "python",
+		Kind:        agent_yaml.AgentKindHosted,
+		Name:        "basic-agent",
+		Description: new("A basic agent hosted by Foundry."),
+		Language:    "python",
 		Protocols: []agent_yaml.ProtocolVersionRecord{
 			{Protocol: "responses", Version: "2.0.0"},
 		},

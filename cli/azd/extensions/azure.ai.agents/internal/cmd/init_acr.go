@@ -239,7 +239,7 @@ func readInitACREnvironment(
 	}
 	if flags.templatePointer != "" || flags.acrTemplateTarget {
 		flags.resolvedEnvironmentName = deriveEnvName(flags, targetDir)
-		root, projectErr := azdext.GetProjectDir()
+		root, projectErr := initProjectRoot()
 		target, err := filepath.Abs(targetDir)
 		if err != nil {
 			return "", nil, err
@@ -252,7 +252,7 @@ func readInitACREnvironment(
 			return readInitACRTargetEnvironment(flags, targetDir)
 		}
 	}
-	if _, err := azdext.GetProjectDir(); errors.Is(err, azdext.ErrProjectNotFound) {
+	if _, err := initProjectRoot(); errors.Is(err, azdext.ErrProjectNotFound) {
 		return readInitACRTargetEnvironment(flags, targetDir)
 	} else if err != nil {
 		return "", nil, fmt.Errorf("resolve project before selecting a registry: %w", err)
@@ -390,7 +390,7 @@ func planInitACRSubscription(
 	}
 	input := synthesis.Input{Env: plannedInitACREnvironment(flags, values)}
 	if flags.templatePointer == "" && !flags.acrTemplateTarget {
-		root, err := azdext.GetProjectDir()
+		root, err := initProjectRoot()
 		if err != nil && !errors.Is(err, azdext.ErrProjectNotFound) {
 			return nil, fmt.Errorf("resolve project before selecting a registry: %w", err)
 		}
@@ -453,7 +453,7 @@ func validateInitACRProjectContent(
 	}
 	if !staged {
 		var err error
-		root, err = azdext.GetProjectDir()
+		root, err = initProjectRoot()
 		if errors.Is(err, azdext.ErrProjectNotFound) {
 			projectMissing = true
 			root, err = filepath.Abs(targetDir)

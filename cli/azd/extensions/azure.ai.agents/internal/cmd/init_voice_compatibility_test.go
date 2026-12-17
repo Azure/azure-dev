@@ -20,7 +20,7 @@ func TestHostedVoiceStandaloneInitRejected(t *testing.T) {
 			t.Run(string(kind)+"/"+shape, func(t *testing.T) {
 				t.Parallel()
 				voice := agent_yaml.VoiceAgent{
-					AgentDefinition: agent_yaml.AgentDefinition{Kind: kind, Name: "wrapper"},
+					Kind: kind, Name: "wrapper",
 				}
 				if shape == "conversation-engine" {
 					voice.ConversationEngine = &agent_yaml.VoiceConversationEngine{

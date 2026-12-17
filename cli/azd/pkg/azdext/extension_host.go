@@ -122,6 +122,8 @@ type ExtensionHost struct {
 	serviceResponses      []serviceEventResponseRegistration
 	betaServiceHandlers   []betaServiceEventRegistration
 	provisioningProviders []ProvisioningProviderRegistration
+	infraGenerators       []BetaInfraGenerationProviderRegistration
+	addProvider           *addProviderRegistration
 	validationChecks      []ValidationCheckRegistration
 
 	serviceTargetManager            serviceTargetRegistrar
@@ -131,6 +133,7 @@ type ExtensionHost struct {
 	eventManager                    extensionEventManager
 	betaServiceEventManager         betaServiceEventRegistrar
 	provisioningManager             provisioningRegistrar
+	infraGenerationManager          infraGenerationRegistrar
 	validationManager               *ValidationManager
 }
 
@@ -166,6 +169,17 @@ func (er *ExtensionHost) ProvisioningProviders() []ProvisioningProviderRegistrat
 	return slices.Clone(er.provisioningProviders)
 }
 
+// BetaInfraGenerationProviders returns the registered beta infrastructure generators.
+func (er *ExtensionHost) BetaInfraGenerationProviders() []BetaInfraGenerationProviderRegistration {
+	return slices.Clone(er.infraGenerators)
+}
+
+// WithBetaInfraGenerationProvider registers a beta source generator that writes its own files.
+func (er *ExtensionHost) WithBetaInfraGenerationProvider(name string, provider BetaInfraGenerationProvider) *ExtensionHost {
+	er.infraGenerators = append(er.infraGenerators, BetaInfraGenerationProviderRegistration{Name: name, Provider: provider})
+	return er
+}
+
 func (er *ExtensionHost) initManagers(extensionId string, brokerLogger *log.Logger) {
 	if er.serviceTargetManager == nil {
 		er.serviceTargetManager = NewServiceTargetManager(extensionId, er.client, brokerLogger)
@@ -191,6 +205,9 @@ func (er *ExtensionHost) initManagers(extensionId string, brokerLogger *log.Logg
 	}
 	if er.provisioningManager == nil {
 		er.provisioningManager = NewProvisioningManager(extensionId, er.client, brokerLogger)
+	}
+	if er.infraGenerationManager == nil {
+		er.infraGenerationManager = newInfraGenerationManager(extensionId, er.client, brokerLogger)
 	}
 	if er.validationManager == nil {
 		er.validationManager = NewValidationManager(extensionId, er.client, brokerLogger)
@@ -315,7 +332,8 @@ func (er *ExtensionHost) WithValidationCheck(
 	return er
 }
 
-// Run wires the configured service targets and event handlers, signals readiness, and blocks until shutdown.
+// Run registers the capabilities for the current azd command, signals readiness, and blocks until shutdown.
+// It returns receiver failures but treats clean receiver shutdown and ordinary context cancellation as success.
 func (er *ExtensionHost) Run(ctx context.Context) error {
 	if err := er.validateServiceEventResponseRegistrations(); err != nil {
 		return err
@@ -344,6 +362,7 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 	} else if isDebug, err := strconv.ParseBool(os.Getenv("AZD_DEBUG")); err == nil && isDebug {
 		brokerLogger = log.New(os.Stderr, "", log.LstdFlags)
 	}
+
 	er.initManagers(extensionId, brokerLogger)
 
 	// Determine which managers will be active
@@ -360,6 +379,7 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 	hasEventHandlers := len(er.projectHandlers) > 0 || len(er.serviceHandlers) > 0 || len(er.serviceResponses) > 0
 	hasBetaServiceEventHandlers := len(er.betaServiceHandlers) > 0
 	hasProvisioningProviders := len(er.provisioningProviders) > 0
+	hasInfraGenerators := len(er.infraGenerators) > 0
 	hasValidationChecks := len(er.validationChecks) > 0
 
 	// Set up defer for cleanup
@@ -384,6 +404,9 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 		}
 		if hasProvisioningProviders {
 			_ = er.provisioningManager.Close()
+		}
+		if hasInfraGenerators {
+			_ = er.infraGenerationManager.Close()
 		}
 		if hasValidationChecks {
 			_ = er.validationManager.Close()
@@ -414,22 +437,37 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 	if hasProvisioningProviders {
 		receivers = append(receivers, er.provisioningManager)
 	}
+	if hasInfraGenerators {
+		receivers = append(receivers, er.infraGenerationManager)
+	}
 	if hasValidationChecks {
 		receivers = append(receivers, er.validationManager)
 	}
 
-	// Start receiving messages from active managers in separate goroutines
-	// CRITICAL: This must happen BEFORE any Register() calls that use broker.Send()
-	var receiveWaitGroup sync.WaitGroup
-	receiverErrors := make(chan error, len(receivers))
+	if er.addProvider != nil {
+		manager := &betaAddProviderManager{
+			client: er.client.AddProviderBeta(), extensionID: extensionId, logger: brokerLogger,
+		}
+		// Probe Add support before including its receiver in the host's lifecycle.
+		err := manager.Register(ctx, er.addProvider)
+		switch status.Code(err) {
+		case codes.OK:
+			receivers = append(receivers, manager)
+			defer func() { _ = manager.Close() }()
+		case codes.Unimplemented:
+			// Not every azd host supports Add.
+		default:
+			return fmt.Errorf("registering add provider: %w", err)
+		}
+	}
+
+	// Start each receiver before the remaining registrations call SendAndWait.
+	receiverResults := make(chan error, len(receivers))
 
 	for _, receiver := range receivers {
-		r := receiver
-		receiveWaitGroup.Go(func() {
-			if err := r.Receive(ctx); err != nil {
-				receiverErrors <- fmt.Errorf("receiver error: %w", err)
-			}
-		})
+		go func() {
+			receiverResults <- receiver.Receive(ctx)
+		}()
 	}
 
 	// Wait for all active receivers' brokers to signal readiness before starting registrations
@@ -452,7 +490,7 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 	var registrationsWaitGroup sync.WaitGroup
 	totalCount := len(er.serviceTargets) + len(er.frameworkServices) +
 		len(er.projectHandlers) + len(er.serviceHandlers) + len(er.serviceResponses) + len(er.betaServiceHandlers) +
-		len(er.provisioningProviders) + len(er.validationChecks)
+		len(er.provisioningProviders) + len(er.validationChecks) + len(er.infraGenerators)
 	registrationErrChan := make(chan error, totalCount)
 
 	// Register service targets in parallel
@@ -577,6 +615,15 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 		})
 	}
 
+	for _, reg := range er.infraGenerators {
+		r := reg
+		registrationsWaitGroup.Go(func() {
+			if err := er.infraGenerationManager.Register(ctx, r.Name, r.Provider); err != nil {
+				registrationErrChan <- fmt.Errorf("registering infrastructure generator %q: %w", r.Name, err)
+			}
+		})
+	}
+
 	// Register validation checks in parallel
 	for _, reg := range er.validationChecks {
 		if reg.Factory == nil {
@@ -622,38 +669,24 @@ func (er *ExtensionHost) Run(ctx context.Context) error {
 		return err
 	}
 
-	// If no receivers, just return after signaling ready
-	if len(receivers) == 0 {
-		return nil
-	}
-
-	// Wait for all receivers to complete and monitor for errors
-	receiversDone := make(chan struct{})
-	go func() {
-		receiveWaitGroup.Wait()
-		close(receiverErrors)
-		close(receiversDone)
-	}()
-
-	// Block until context cancellation, receiver error, or receivers complete
-	select {
-	case <-ctx.Done():
-		log.Println("Extension host context cancelled, shutting down")
-		return nil // Context cancellation is expected, not an error
-	case err := <-receiverErrors:
-		if err != nil {
+	// Count clean exits on the same channel as errors so completion cannot bypass a queued failure.
+	for range len(receivers) {
+		select {
+		case <-ctx.Done():
+			log.Println("Extension host context cancelled, shutting down")
+			return nil
+		case err := <-receiverResults:
+			if err == nil {
+				continue
+			}
 			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 				log.Println("Extension host context cancelled, shutting down")
 				return nil
 			}
-			return err
+			return fmt.Errorf("receiver error: %w", err)
 		}
-		// Continue waiting for more errors or completion
-		return nil
-	case <-receiversDone:
-		// All receivers completed normally
-		return nil
 	}
+	return nil
 }
 
 func (er *ExtensionHost) validateServiceEventResponseRegistrations() error {

@@ -121,7 +121,7 @@ func TestApplyDeployModeToAdoptedProjectSavedACRWithoutDocker(t *testing.T) {
 		path: root, services: map[string]*azdext.ServiceConfig{"agent": agentServiceConfig(t, "agent", nil)},
 	}
 	client := newProjectRecorderClient(t, server)
-	needsACR, err := applyDeployModeToAdoptedProject(t.Context(),
+	needsACR, _, err := applyDeployModeToAdoptedProjectWithSources(t.Context(),
 		&initFlags{effectiveACRResourceID: testInitACRID}, client)
 	require.NoError(t, err)
 	require.True(t, needsACR)
@@ -344,7 +344,7 @@ func TestApplyDeployModeToAdoptedProject(t *testing.T) {
 			}
 			client := newProjectRecorderClient(t, server)
 
-			needsACR, err := applyDeployModeToAdoptedProject(t.Context(), tc.flags, client)
+			needsACR, _, err := applyDeployModeToAdoptedProjectWithSources(t.Context(), tc.flags, client)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				assert.Empty(t, server.sets[svcName])
@@ -474,7 +474,7 @@ func TestApplyDeployModeToAdoptedProject_ValidatesRegistryConnection(t *testing.
 			}
 			client := newProjectRecorderClient(t, server)
 
-			_, err := applyDeployModeToAdoptedProject(t.Context(), &initFlags{
+			_, _, err := applyDeployModeToAdoptedProjectWithSources(t.Context(), &initFlags{
 				registryConnection: "private-registry",
 			}, client)
 			require.ErrorContains(t, err, test.wantContain)
@@ -495,7 +495,7 @@ func TestApplyDeployModeToAdoptedProject_NoAgentServices(t *testing.T) {
 	}
 	client := newProjectRecorderClient(t, server)
 
-	usesContainer, err := applyDeployModeToAdoptedProject(t.Context(), &initFlags{}, client)
+	usesContainer, _, err := applyDeployModeToAdoptedProjectWithSources(t.Context(), &initFlags{}, client)
 	require.NoError(t, err)
 	assert.False(t, usesContainer)
 }
@@ -542,7 +542,7 @@ func TestApplyDeployModeToAdoptedProject_SkipsPromptAgents(t *testing.T) {
 			}
 			client := newProjectRecorderClient(t, server)
 
-			usesContainer, err := applyDeployModeToAdoptedProject(
+			usesContainer, _, err := applyDeployModeToAdoptedProjectWithSources(
 				t.Context(),
 				&initFlags{deployMode: "container"},
 				client,
@@ -573,7 +573,7 @@ func TestApplyDeployModeToAdoptedProject_ResolvesServicePath(t *testing.T) {
 	}
 	client := newProjectRecorderClient(t, server)
 
-	usesContainer, err := applyDeployModeToAdoptedProject(
+	usesContainer, _, err := applyDeployModeToAdoptedProjectWithSources(
 		t.Context(),
 		&initFlags{noPrompt: true},
 		client,
@@ -643,7 +643,7 @@ func TestApplyDeployModeToAdoptedProject_LegacyDefinitions(t *testing.T) {
 			}
 			client := newProjectRecorderClient(t, server)
 
-			usesContainer, err := applyDeployModeToAdoptedProject(
+			usesContainer, _, err := applyDeployModeToAdoptedProjectWithSources(
 				t.Context(),
 				&initFlags{},
 				client,

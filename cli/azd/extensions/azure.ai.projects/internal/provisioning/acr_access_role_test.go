@@ -17,7 +17,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -216,7 +215,7 @@ func TestACRModeChangeDuringDeploymentRetainsExactOwnership(t *testing.T) {
 						return &azcore.ResponseError{StatusCode: http.StatusNotFound}
 					}
 				}
-				p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+				p.armClientOptions = &arm.ClientOptions{
 					Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 						require.Equal(t, http.MethodPut, request.Method)
 						var deployment struct {
@@ -242,8 +241,7 @@ func TestACRModeChangeDuringDeploymentRetainsExactOwnership(t *testing.T) {
 								"AZURE_AI_PROJECT_ID":                  map[string]any{"type": "string", "value": testACRProject},
 							},
 						}})
-					}),
-				}}
+					})}
 				var progress []string
 				result, err := p.Deploy(t.Context(), func(message string) { progress = append(progress, message) })
 				if administrator {
@@ -336,7 +334,7 @@ func TestACRModeChangeBeforeAssignmentKeepsRecoverableProof(t *testing.T) {
 					return &azcore.ResponseError{StatusCode: http.StatusNotFound}
 				}
 			}
-			p.armClientOptions = &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+			p.armClientOptions = &arm.ClientOptions{
 				Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
 					require.Equal(t, http.MethodPut, request.Method)
 					require.NotNil(t, p.acrPending)
@@ -347,8 +345,7 @@ func TestACRModeChangeBeforeAssignmentKeepsRecoverableProof(t *testing.T) {
 						"provisioningState": "Failed",
 						"error":             map[string]any{"code": "DeploymentFailed", "message": "failed before assignment"},
 					}})
-				}),
-			}}
+				})}
 			result, err := p.Deploy(t.Context(), func(string) {})
 			require.Error(t, err)
 			assert.Nil(t, result)

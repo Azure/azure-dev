@@ -84,7 +84,7 @@ Logs for each run are published as the `tier2-live-logs-<BuildId>` artifact.
    `eng/pipelines/ext-azure-ai-agents-live.yml`, named `ext-azure-ai-agents-live`
    (the name used by `/azp run`).
 2. **Service connection** — the `serviceConnection` parameter (default
-   `azure-sdk-tests`) must map to the shared **TME test subscription** via OIDC /
+   `azure-sdk-tests-public`) must map to the shared **TME test subscription** via OIDC /
    workload-identity federation. The federated identity needs enough RBAC to
    create Foundry projects and deploy models (Contributor + Azure AI Developer +
    Cognitive Services Contributor, or equivalent).

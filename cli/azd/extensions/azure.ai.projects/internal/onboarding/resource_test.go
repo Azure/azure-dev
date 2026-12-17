@@ -94,9 +94,8 @@ func (f *readFake) Do(request *http.Request) (*http.Response, error) {
 }
 
 func (f *readFake) options() *arm.ClientOptions {
-	return &arm.ClientOptions{ClientOptions: policy.ClientOptions{
-		Transport: f, Retry: policy.RetryOptions{MaxRetries: -1},
-	}}
+	return &arm.ClientOptions{
+		Transport: f, Retry: policy.RetryOptions{MaxRetries: -1}}
 }
 
 func (f *readFake) count(path string) int {

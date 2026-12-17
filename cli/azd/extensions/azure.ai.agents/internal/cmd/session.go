@@ -16,6 +16,7 @@ import (
 
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -810,11 +811,14 @@ func printSessionListTable(result *agent_api.SessionListResult) error {
 	}
 
 	if result.PaginationToken != nil && *result.PaginationToken != "" {
-		fmt.Printf(
-			"\nMore results available. "+
-				"Use --pagination-token %q to fetch the next page.\n",
-			*result.PaginationToken,
-		)
+		nextPage := shellcmd.Render("--pagination-token", *result.PaginationToken)
+		if nextPage.Line == "" {
+			fmt.Println("\nMore results available. Use --output json to read pagination_token " +
+				"and pass it as one argument to --pagination-token.")
+		} else {
+			fmt.Printf("\nMore results available. Use %s%s to fetch the next page.\n",
+				nextPage.Line, nextPage.ShellSuffix())
+		}
 	}
 
 	return nil

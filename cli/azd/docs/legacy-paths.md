@@ -1,11 +1,11 @@
 # Legacy implementation doc paths
 
-These pages used to live at the root of `cli/azd/docs/`. Each old path now holds a short pointer so existing links keep working.
+These pages were moved or renamed. Each old path under `cli/azd/docs/` now holds a short pointer so existing links keep working.
 Link to the new location in new content.
 
 | Old path | New location |
 |---|---|
-| [alpha-features.md](alpha-features.md) | [Alpha features](../../../docs/concepts/alpha-features.md) and the [alpha feature toggle design](design/alpha-feature-toggle.md) |
+| [alpha-features.md](alpha-features.md) | [Alpha features](../../../docs/concepts/alpha-features.md) and [alpha feature toggle design](design/alpha-features.md) |
 | [authentication.md](authentication.md) | [Authentication](auth-and-networking/authentication.md) |
 | [azdignore.md](azdignore.md) | [.azdignore](project/azdignore.md) |
 | [bicep-parameter-substitution.md](bicep-parameter-substitution.md) | [Bicep parameter substitution](deployment/bicep-parameter-substitution.md) |

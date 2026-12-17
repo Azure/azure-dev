@@ -1,4 +1,4 @@
-# Go Module Versioning
+# Go module versioning
 
 The `github.com/azure/azure-dev/cli/azd` Go module is tagged with semantic version tags that mirror the CLI release version.
 
@@ -7,7 +7,7 @@ The `github.com/azure/azure-dev/cli/azd` Go module is tagged with semantic versi
 | `azure-dev-cli_1.23.13` | `cli/azd/v1.23.13` | `github.com/azure/azure-dev/cli/azd v1.23.13` |
 | `azure-dev-cli_1.24.0-beta.1` | `cli/azd/v1.24.0-beta.1` | `github.com/azure/azure-dev/cli/azd v1.24.0-beta.1` |
 
-## For Extension Developers
+## For extension developers
 
 Use standard semver references in your `go.mod` instead of pseudo-versions:
 
@@ -26,7 +26,7 @@ go get github.com/azure/azure-dev/cli/azd@v1.24.0
 go mod tidy
 ```
 
-### Environment Variable Constants
+### Environment variable constants
 
 Use `github.com/azure/azure-dev/cli/azd/pkg/environment/constants` when you only
 need environment variable names, such as `constants.TenantIdEnvVarName`. This
@@ -38,7 +38,7 @@ For local development before an SDK release includes this package, use the
 local `replace` directive described below. Before publishing an extension, pin
 an SDK release containing the package and remove the local override.
 
-### Local Development
+### Local development
 
 For development within the monorepo, add a `replace` directive to use the local copy:
 
@@ -58,7 +58,7 @@ The environment-state validation update is an intentional source-incompatible ex
 See [Environment-state API migration](environment-state-api-migration.md) for affected APIs
 and migration guidance.
 
-## Version Synchronization
+## Version synchronization
 
 The SDK version in `pkg/azdext/version.go` mirrors the CLI version in `cli/version.txt`. Both are updated automatically by `eng/scripts/Update-CliVersion.ps1` during the release process.
 

@@ -202,7 +202,7 @@ func (e *AuthorizationEvidence) ExistingRoleAssignmentKeys(
 	keys := []string{}
 	var skipped Report
 	var conditional []*armauthorization.RoleAssignment
-	if plan.Hosting.Supplied && plan.Workload.Supplied && plan.Storage.Supplied {
+	if !plan.NeedsRoleAssignmentKeys() {
 		return keys, skipped, nil
 	}
 	for _, resource := range []Resource{plan.Cluster, plan.Workload, plan.Storage} {

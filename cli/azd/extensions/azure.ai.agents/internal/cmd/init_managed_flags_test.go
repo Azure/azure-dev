@@ -40,10 +40,3 @@ func TestValidateInitKindHarness(t *testing.T) {
 		})
 	}
 }
-
-func TestValidateInitInstructions(t *testing.T) {
-	require.NoError(t, validateInitInstructions(AgentKindChoicePrompt, "prompt", "Be concise.", false))
-	require.ErrorContains(t,
-		validateInitInstructions(AgentKindChoiceHosted, "hosted", "Be concise.", false),
-		"only supported for prompt agents")
-}

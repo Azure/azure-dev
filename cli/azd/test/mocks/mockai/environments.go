@@ -37,12 +37,10 @@ func RegisterGetEnvironment(
 		}
 
 		response := armmachinelearning.EnvironmentContainersClientGetResponse{
-			EnvironmentContainer: armmachinelearning.EnvironmentContainer{
-				Name: &environmentName,
-				Properties: &armmachinelearning.EnvironmentContainerProperties{
-					LatestVersion: new("2"),
-					NextVersion:   new("3"),
-				},
+			Name: &environmentName,
+			Properties: &armmachinelearning.EnvironmentContainerProperties{
+				LatestVersion: new("2"),
+				NextVersion:   new("3"),
 			},
 		}
 
@@ -74,9 +72,7 @@ func RegisterGetEnvironmentVersion(
 		*mockRequest = *request
 
 		response := armmachinelearning.EnvironmentVersionsClientGetResponse{
-			EnvironmentVersion: armmachinelearning.EnvironmentVersion{
-				Name: new(fmt.Sprint(version)),
-			},
+			Name: new(fmt.Sprint(version)),
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)

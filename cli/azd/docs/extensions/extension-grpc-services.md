@@ -1,8 +1,10 @@
-# Extension gRPC Services Reference
+# Extension gRPC services reference
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-## gRPC Services
+Extensions call back into `azd` through a set of gRPC services for projects, environments, prompts, deployments, and more. This page lists each service with its operations, request and response messages, and examples. For Go helpers that wrap these services, see the [SDK reference](extension-sdk-reference.md).
+
+## gRPC services
 
 The following are a list of available gRPC services for extension developer to integrate with `azd` core.
 
@@ -23,7 +25,7 @@ literal dollar is intended; and when editing templates, read them through the co
 writing values taken from `ServiceConfig.environment` back through a config RPC would persist
 the expanded results in place of the original `${VAR}` references.
 
-### Table of Contents
+### Table of contents
 
 - [Project Service](#project-service)
 - [Environment Service](#environment-service)
@@ -42,7 +44,7 @@ the expanded results in place of the original `${VAR}` references.
 
 ---
 
-### Project Service
+### Project service
 
 This service manages project configuration retrieval and related operations, including project and service-level configuration management.
 
@@ -174,7 +176,7 @@ Removes a service configuration value or section at the specified path from serv
 
 ---
 
-### Environment Service
+### Environment service
 
 This service handles environment management including retrieval, selection, and key-value operations.
 
@@ -227,7 +229,7 @@ Retrieves all key-value pairs in the specified environment.
 Retrieves the value of a specific key.
 
 - **Request:** _GetEnvRequest_
-  - `env_name` (string)\
+  - `env_name` (string)
   - `key` (string)
 - **Response:** _KeyValueResponse_
   - Contains:
@@ -296,7 +298,7 @@ Removes a config value at a given path.
 
 ---
 
-### User Config Service
+### User config service
 
 This service manages user-specific configuration retrieval and updates.
 
@@ -358,7 +360,7 @@ Removes a user configuration value.
 
 ---
 
-### Deployment Service
+### Deployment service
 
 This service provides operations for deployment retrieval and context management.
 
@@ -396,7 +398,7 @@ Retrieves the current deployment context.
 
 ---
 
-### Prompt Service
+### Prompt service
 
 This service manages user prompt interactions for subscriptions, locations, resources, and confirmations.
 
@@ -623,7 +625,7 @@ Prompts the user to select a location for a specific model and shows quota avail
 
 ---
 
-### AI Model Service
+### AI model service
 
 This service provides non-interactive AI catalog, deployment resolution, and quota usage primitives.
 
@@ -710,7 +712,7 @@ Returns locations where a model has sufficient quota, with per-location availabl
   - `locations` (repeated _ModelLocationQuota_)
     - each entry includes `location` (_Location_) and `max_remaining_quota` (double, maximum quota available)
 
-#### AI Error Reasons
+#### AI error reasons
 
 AI model and AI prompt APIs return structured gRPC errors with `ErrorInfo`:
 
@@ -780,7 +782,7 @@ fmt.Printf("Selected deployment: %s %s %s\n",
 
 ---
 
-### Event Service
+### Event service
 
 This service defines methods for event subscription, invocation, and status updates.\
 Clients can subscribe to events and receive notifications via a bidirectional stream.
@@ -801,7 +803,7 @@ acknowledgements. Its `InvokeProjectHandler` includes an `invocation_id`
 used with the beta
 [CommandResultService](../../grpc/proto/azd/extensions/v1beta/command_result.proto).
 
-#### Message Types
+#### Message types
 
 - **EventMessage**
   Encapsulates a single event payload among several possible types.
@@ -878,7 +880,7 @@ See [contract versioning](contract-versioning.md#november-2026-third-graduation-
 for the graduation record and the [SDK reference](extension-sdk-reference.md#structured-deploy-messages)
 for registration details.
 
-#### ServiceContext and Service Event Arguments
+#### ServiceContext and service event arguments
 
 When service events are invoked, extensions receive a `ServiceEventArgs` structure that includes:
 
@@ -948,7 +950,7 @@ host := azdext.NewExtensionHost(azdClient).
 
 ---
 
-### Container Service
+### Container service
 
 This service provides container build, package, and publish operations for extensions that need to work with containers but don't want to implement the full complexity of Docker CLI integration, registry authentication, etc.
 
@@ -1062,13 +1064,13 @@ fmt.Printf("Container published successfully with %d artifacts\n", len(publishRe
 
 ---
 
-### Framework Service
+### Framework service
 
 This service handles language and framework-specific operations like restore, build, and package for services. Extensions can register framework service providers to handle custom languages or override default behavior.
 
 > See [framework_service.proto](../../grpc/proto/azd/extensions/v1/framework_service.proto) for more details.
 
-#### Provider Interface
+#### Provider interface
 
 Framework service providers implement the `FrameworkServiceProvider` interface:
 
@@ -1184,26 +1186,15 @@ func main() {
 
 ---
 
-### Service Target Service
+### Service target service
 
 This service handles the full deployment lifecycle for services, including packaging, publishing, and deploying to Azure resources. Extensions can register service target providers for custom deployment scenarios.
 
 > See [service_target.proto](../../grpc/proto/azd/extensions/v1/service_target.proto) for more details.
 
-#### Provider Interface
+#### Provider interface
 
-Service target providers implement the `ServiceTargetProvider` interface:
-
-```go
-type ServiceTargetProvider interface {
-    Initialize(ctx context.Context, serviceConfig *ServiceConfig) error
-    GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *ServiceConfig) (*TargetResource, error)
-    Package(ctx context.Context, serviceConfig *ServiceConfig, frameworkPackage *ServicePackageResult, progress ProgressReporter) (*ServicePackageResult, error)
-    Publish(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, targetResource *TargetResource, progress ProgressReporter) (*ServicePublishResult, error)
-    Deploy(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, servicePublish *ServicePublishResult, targetResource *TargetResource, progress ProgressReporter) (*ServiceDeployResult, error)
-    Endpoints(ctx context.Context, serviceConfig *ServiceConfig, targetResource *TargetResource) ([]string, error)
-}
-```
+Service target providers implement the `azdext.ServiceTargetProvider` interface. See [ServiceTargetProvider Interface](extension-sdk-reference.md#servicetargetprovider-interface) for the current method signatures and [Service Target Providers](extension-capabilities.md#service-target-providers) for registration with `ExtensionHost`.
 
 #### Stream
 
@@ -1219,88 +1210,12 @@ The service target service uses a bidirectional stream for communication between
     - `ServiceTargetDeployRequest/Response`: Deploy the service
     - `ServiceTargetEndpointsRequest/Response`: Get service endpoints
 
-**Example: Custom Service Target Provider (Go):**
-
-```go
-// Custom VM service target provider
-type VMServiceTargetProvider struct{}
-
-func (v *VMServiceTargetProvider) Initialize(ctx context.Context, serviceConfig *azdext.ServiceConfig) error {
-    // Initialize VM-specific settings
-    return nil
-}
-
-func (v *VMServiceTargetProvider) GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *azdext.ServiceConfig) (*azdext.TargetResource, error) {
-    return &azdext.TargetResource{
-        ResourceId: fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/virtualMachines/%s",
-            subscriptionId, serviceConfig.ResourceGroupName, serviceConfig.ResourceName),
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Package(ctx context.Context, serviceConfig *azdext.ServiceConfig, frameworkPackage *azdext.ServicePackageResult, progress azdext.ProgressReporter) (*azdext.ServicePackageResult, error) {
-    // Create deployment package for VM
-    return &azdext.ServicePackageResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_ARCHIVE,
-                Path: "vm-deploy.zip",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Publish(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServicePublishResult, error) {
-    // Upload package to storage or registry
-    return &azdext.ServicePublishResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_ENDPOINT,
-                Path: "https://storage.azure.com/packages/vm-deploy.zip",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Deploy(ctx context.Context, serviceConfig *azdext.ServiceConfig, servicePackage *azdext.ServicePackageResult, servicePublish *azdext.ServicePublishResult, targetResource *azdext.TargetResource, progress azdext.ProgressReporter) (*azdext.ServiceDeployResult, error) {
-    // Deploy to VM using scripts or ARM templates
-    return &azdext.ServiceDeployResult{
-        Artifacts: []*azdext.Artifact{
-            {
-                Kind: azdext.ARTIFACT_KIND_DEPLOYMENT,
-                Path: "deployment-12345",
-            },
-        },
-    }, nil
-}
-
-func (v *VMServiceTargetProvider) Endpoints(ctx context.Context, serviceConfig *azdext.ServiceConfig, targetResource *azdext.TargetResource) ([]string, error) {
-    // Return VM endpoints
-    return []string{"https://myvm.azure.com:8080"}, nil
-}
-
-// Register the service target provider
-func main() {
-    ctx := azdext.WithAccessToken(azdext.NewContext())
-    azdClient, err := azdext.NewAzdClient()
-    if err != nil {
-        log.Fatal(err)
-    }
-    defer azdClient.Close()
-
-    host := azdext.NewExtensionHost(azdClient).
-        WithServiceTarget("vm", func() azdext.ServiceTargetProvider {
-            return &VMServiceTargetProvider{}
-        })
-
-    if err := host.Run(ctx); err != nil {
-        log.Fatalf("failed to run extension: %v", err)
-    }
-}
-```
+For a complete Go example, see the demo extension's [service target provider](../../extensions/microsoft.azd.demo/internal/project/service_target_demo.go)
+and [factory registration](../../extensions/microsoft.azd.demo/internal/cmd/listen.go).
 
 ---
 
-### Compose Service
+### Compose service
 
 This service manages composability resources in an azd project.
 
@@ -1357,7 +1272,7 @@ Adds a new composability resource to the project.
 
 ---
 
-### Workflow Service
+### Workflow service
 
 This service executes workflows defined within the project.
 
@@ -1382,7 +1297,7 @@ step error.
 
 ---
 
-### Account Service
+### Account service
 
 This service provides information about the currently logged-in user or identity.
 
@@ -1555,7 +1470,7 @@ This method and its request, response, and enum types are available in [`v1`](..
 
 ---
 
-### Copilot Service
+### Copilot service
 
 This service provides Copilot agent capabilities to extensions. Sessions are created lazily on the first `SendMessage` call and can be reused across multiple calls. Sessions run in headless/autopilot mode by default when invoked via gRPC, suppressing all console output.
 

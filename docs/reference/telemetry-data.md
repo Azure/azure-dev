@@ -1,6 +1,6 @@
 # Telemetry Data Reference — Understanding azd Telemetry
 
-> Schema reference for all azd telemetry events, fields, and data shapes.
+> Consumer reference for emitted azd telemetry, its data shape, feature mappings, and analysis nuances.
 > Use this to understand what data azd emits and how to work with it.
 
 > [!NOTE]
@@ -19,9 +19,10 @@ azd has two telemetry reference pages with distinct roles:
 - The [telemetry schema](../specs/metrics-audit/telemetry-schema.md) is the contributor reference and source of truth
   for event and field definitions, data classifications, purposes, hashing rules, and declaration contracts.
 
-Where event or field information overlaps, the telemetry schema is authoritative. Its definitions come from
-`cli/azd/internal/tracing/events` and `cli/azd/internal/tracing/fields`. Update the schema first when you add or
-change an event or field, then update this page if the change affects how data is consumed.
+Where event or field information overlaps, the telemetry schema is authoritative. Its core definitions come from
+`cli/azd/internal/tracing/events` and `cli/azd/internal/tracing/fields`; first-party extension `ext.*` field
+definitions come from `cli/azd/extensions/telemetry/fields.go`. Update the schema first when you add or change an event
+or field, then update this page so both pages stay in sync.
 
 ## Data Shape
 
@@ -183,7 +184,7 @@ attributes are separate and are not removed by this resource policy.
 | `os.type` | string | Operating system | `linux`, `windows`, `darwin` |
 | `os.version` | string | OS version | `10.0.22621`, `14.5` |
 | `host.arch` | string | CPU architecture | `amd64`, `arm64` |
-| `process.runtime.version` | string | Go runtime version | `go1.26.0` |
+| `process.runtime.version` | string | Go runtime version | `go1.27.5` |
 | `machine.id` | string | Cached pseudonymous machine ID, initially derived from a MAC address hash or a random UUID fallback | SHA-256 hash or UUID string |
 | `machine.devdeviceid` | string | SQM device ID | UUID string |
 | `execution.environment` | string | Where azd is running | See [Execution Environments](#execution-environments) |
@@ -228,6 +229,7 @@ Valid values for `project.service.hosts` and `project.service.targets`:
 | `containerapp-dotnet` | Azure Container Apps (Aspire) |
 | `function` | Azure Functions |
 | `staticwebapp` | Azure Static Web Apps |
+| `storage` | Azure Storage static website |
 | `springapp` | Azure Spring Apps |
 | `aks` | Azure Kubernetes Service |
 | `ai.endpoint` | Azure AI endpoint |

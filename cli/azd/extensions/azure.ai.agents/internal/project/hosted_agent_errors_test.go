@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -39,10 +40,8 @@ const resourceTierErrorMessage = "CPU and Memory must be specified as a valid re
 
 func hostedResourceRequest(cpu, memory string) *agent_api.CreateAgentRequest {
 	return &agent_api.CreateAgentRequest{
-		Name: "foundry-agent",
-		CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-			Definition: agent_api.HostedAgentDefinition{CPU: cpu, Memory: memory},
-		},
+		Name:       "foundry-agent",
+		Definition: agent_api.HostedAgentDefinition{CPU: cpu, Memory: memory},
 	}
 }
 
@@ -106,7 +105,7 @@ func TestHostedAgentCreateErrorResourceValidation(t *testing.T) {
 			require.Contains(t, serviceErr.Suggestion, "container.resources.cpu")
 			require.Contains(t, serviceErr.Suggestion, "container.resources.memory")
 			require.Contains(t, serviceErr.Suggestion, "$ref")
-			require.Contains(t, serviceErr.Suggestion, `azd deploy "my-service"`)
+			require.Contains(t, serviceErr.Suggestion, "azd deploy my-service")
 
 			relayed := azdext.UnwrapError(azdext.WrapError(result))
 			require.Equal(t, serviceErr.Message, azdext.ErrorMessage(relayed))
@@ -122,7 +121,7 @@ func TestHostedAgentCreateErrorResourceValidation(t *testing.T) {
 			require.Contains(t, display, `Foundry rejected the resource configuration for service "my-service"`)
 			require.Contains(t, display, tt.message)
 			require.Contains(t, display, "Suggestion:")
-			require.Contains(t, display, `azd deploy "my-service"`)
+			require.Contains(t, display, "azd deploy my-service")
 		})
 	}
 }
@@ -201,20 +200,20 @@ func TestHostedAgentCreateErrorTopLevelAndMultipleResourceMessages(t *testing.T)
 func TestHostedAgentCreateErrorRetryCommandSafety(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name       string
-		service    string
-		safeToCopy bool
+		name        string
+		service     string
+		expectedCmd string
 	}{
-		{"ordinary service", "my-service", true},
-		{"space in service", "my service", true},
-		{"command substitution", "$(Invoke-Expression evil)", false},
-		{"backtick substitution", "`evil`", false},
-		{"environment expansion", "%PATH%", false},
-		{"double quote", `my"service`, false},
-		{"single quote", "my'service", false},
-		{"leading option", "--all", false},
-		{"line break", "my\nservice", false},
-		{"empty name", "", false},
+		{"ordinary service", "my-service", "azd deploy my-service"},
+		{"space in service", "my service", `azd deploy "my service"`},
+		{"command substitution", "$(Invoke-Expression evil)", ""},
+		{"backtick substitution", "`evil`", ""},
+		{"environment expansion", "%PATH%", ""},
+		{"double quote", `my"service`, ""},
+		{"single quote", "my'service", ""},
+		{"leading option", "--all", ""},
+		{"line break", "my\nservice", ""},
+		{"empty name", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -223,9 +222,18 @@ func TestHostedAgentCreateErrorRetryCommandSafety(t *testing.T) {
 			)
 			result := hostedAgentCreateError(original, tt.service, hostedResourceRequest("4", "4Gi"))
 			suggestion := azdext.ErrorSuggestion(azdext.UnwrapError(azdext.WrapError(result)))
-			if tt.safeToCopy {
-				require.Contains(t, suggestion, `retry 'azd deploy "`+tt.service+`"'.`)
+			if tt.expectedCmd != "" {
+				require.Contains(t, suggestion, "retry `"+tt.expectedCmd+"`.")
+				if shPath, err := exec.LookPath("sh"); err == nil {
+					script := `azd() { printf '%s\n' "$@"; }; ` + tt.expectedCmd
+					// #nosec G204 -- test invokes system sh to verify retry hint parses literally.
+					out, err := exec.CommandContext(t.Context(), shPath, "-c", script).Output()
+					require.NoError(t, err)
+					lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+					require.Equal(t, []string{"deploy", tt.service}, lines)
+				}
 			} else {
+				require.NotContains(t, suggestion, "retry `azd deploy")
 				require.NotContains(t, suggestion, "retry 'azd deploy")
 				require.Contains(t, suggestion, "shell-escaped argument to azd deploy")
 			}
@@ -261,9 +269,8 @@ func TestHostedAgentCreateErrorPreservesNonHostedAndMissingRequests(t *testing.T
 	expected := exterrors.ServiceFromAzure(original, exterrors.OpCreateAgent)
 	for _, request := range []*agent_api.CreateAgentRequest{
 		nil,
-		{CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-			Definition: agent_api.AgentDefinition{Kind: agent_api.AgentKindPrompt},
-		}},
+		{
+			Definition: agent_api.AgentDefinition{Kind: agent_api.AgentKindPrompt}},
 	} {
 		require.Equal(t, expected, hostedAgentCreateError(original, "my-service", request))
 	}
@@ -418,7 +425,7 @@ func TestHostedAgentResourceErrorsAcrossDeploymentModes(t *testing.T) {
 					}}},
 					func(string) {},
 					agent_yaml.ContainerAgent{
-						AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent"},
+						Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent",
 						CodeConfiguration: &agent_yaml.CodeConfiguration{
 							Runtime: "python_3_13", EntryPoint: "agent.py",
 						},
@@ -470,7 +477,7 @@ func TestPreflightGetAgentErrorsUseGetAgentOperation(t *testing.T) {
 			}}},
 			func(string) {},
 			agent_yaml.ContainerAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent"},
+				Kind: agent_yaml.AgentKindHosted, Name: "foundry-agent",
 				CodeConfiguration: &agent_yaml.CodeConfiguration{
 					Runtime:    "python_3_13",
 					EntryPoint: "agent.py",
@@ -669,10 +676,8 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 	provider := &AgentServiceTargetProvider{}
 	serviceConfig := &azdext.ServiceConfig{Name: "my-agent"}
 	agentDef := agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Name: "my-agent",
-			Kind: agent_yaml.AgentKindHosted,
-		},
+		Name: "my-agent",
+		Kind: agent_yaml.AgentKindHosted,
 	}
 
 	//nolint:gosec // Synthetic URL credentials.
@@ -830,10 +835,8 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 
 			instructions := "Be helpful."
 			va := agent_yaml.VoiceAgent{
-				AgentDefinition: agent_yaml.AgentDefinition{
-					Name: "my-voice-agent",
-					Kind: agent_yaml.AgentKindPromptVoice,
-				},
+				Name:         "my-voice-agent",
+				Kind:         agent_yaml.AgentKindPromptVoice,
 				Model:        &agent_yaml.Model{Id: "gpt-realtime"},
 				Instructions: &instructions,
 			}
@@ -1003,12 +1006,8 @@ func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
 			agent.AdditionalProperties = props
 
 			envServer := &promptEndpointEnvServer{
-				promptMemoryEnvServer: promptMemoryEnvServer{
-					stubEnvServer: stubEnvServer{
-						values: map[string]string{
-							"FOUNDRY_PROJECT_ENDPOINT": tt.endpoint,
-						},
-					},
+				values: map[string]string{
+					"FOUNDRY_PROJECT_ENDPOINT": tt.endpoint,
 				},
 			}
 			cred := &failingProjectCredential{err: errors.New("credential should not be invoked")}
@@ -1060,14 +1059,10 @@ func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
 		//nolint:gosec // Synthetic URL credentials.
 		rawEndpoint := "  HTTPS://svc-user:fake-cred@Demo.Services.AI.Azure.Com/api/projects/demo/?sig=fake-sig#frag-token  "
 		envServer := &promptEndpointEnvServer{
-			promptMemoryEnvServer: promptMemoryEnvServer{
-				stubEnvServer: stubEnvServer{
-					values: map[string]string{
-						"AZURE_SUBSCRIPTION_ID":    "sub-1",
-						"AZURE_RESOURCE_GROUP":     "rg-1",
-						"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint,
-					},
-				},
+			values: map[string]string{
+				"AZURE_SUBSCRIPTION_ID":    "sub-1",
+				"AZURE_RESOURCE_GROUP":     "rg-1",
+				"FOUNDRY_PROJECT_ENDPOINT": rawEndpoint,
 			},
 		}
 

@@ -12,8 +12,8 @@ The extension wire contracts have two public channels:
 The beta channel is a superset of stable. New additive contract fields,
 methods, and beta-only services can incubate there and graduate additively
 into stable after they have been validated. `ComposeService`,
-`CommandResultService` and `CopilotService` are currently
-beta-only. Removing or renumbering fields, changing field types, and reusing
+`CommandResultService`, `CopilotService`, `InfraGenerationService`, and
+`AddProviderService` are currently beta-only. Removing or renumbering fields, changing field types, and reusing
 reserved names or numbers remain breaking changes in either channel.
 
 `TelemetryService.ReportUsage` and `AccountService.GetCurrentPrincipal`
@@ -45,6 +45,18 @@ send structured messages. See the extension contract versioning guide for host
 routing and compatibility behavior.
 
 ## Generate contracts
+
+`AddProviderService.Stream` registers one list of add items per extension.
+The host invokes an item by ID on the stream that advertised it and can cancel
+the invocation without unregistering a responsive provider.
+
+`InfraGenerationService.Stream` is beta-only. It carries generation provider
+registration and generation requests/results. Extensions write their own files
+and return a replacement provider entry for core to validate and save.
+`InfraGenerateOptions` is explicitly present and carries `force` for overwrite
+handling. There is no completion callback, stable service, or frozen legacy
+route for generation.
+See [the SDK reference](../docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta).
 
 Run generation from `cli/azd`:
 

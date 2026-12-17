@@ -133,7 +133,7 @@ func TestDeploymentBindsEachSpringServiceToItsOwnApplication(t *testing.T) {
 		binding.Resources[strings.ToLower(id)] = true
 	}
 	client, err := armappcontainers.NewContainerAppsClient("sub", bindingTestCredential{}, &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{Transport: bindingTestTransport(func(
+		Transport: bindingTestTransport(func(
 			request *http.Request,
 		) (*http.Response, error) {
 			parts := strings.Split(request.URL.Path, "/")
@@ -142,7 +142,7 @@ func TestDeploymentBindsEachSpringServiceToItsOwnApplication(t *testing.T) {
 				"id": request.URL.Path, "tags": map[string]string{AzdServiceNameTag: name, AzdEnvironmentTag: "test"},
 				"properties": map[string]any{"environmentId": "environment"},
 			}), nil
-		})},
+		}),
 	})
 	require.NoError(t, err)
 	require.NoError(t, bindApplicationsWithClient(t.Context(), client, project, binding))
@@ -268,7 +268,7 @@ func TestDeploymentMembershipTraversesNestedOperationsAndRejectsForeignScope(t *
 				}), nil
 			})
 			client, err := armresources.NewDeploymentOperationsClient("sub", bindingTestCredential{}, &arm.ClientOptions{
-				ClientOptions: azcore.ClientOptions{Transport: transport},
+				Transport: transport,
 			})
 			require.NoError(t, err)
 			root, err := arm.ParseResourceID("/subscriptions/sub/providers/Microsoft.Resources/deployments/root")

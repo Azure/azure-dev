@@ -48,13 +48,11 @@ func (f *fakeRoleDefTransport) Do(req *http.Request) (*http.Response, error) {
 			}
 
 			resp := armauthorization.RoleDefinitionsClientGetByIDResponse{
-				RoleDefinition: armauthorization.RoleDefinition{
-					Properties: &armauthorization.RoleDefinitionProperties{
-						Permissions: []*armauthorization.Permission{{
-							Actions:    actions,
-							NotActions: notActions,
-						}},
-					},
+				Properties: &armauthorization.RoleDefinitionProperties{
+					Permissions: []*armauthorization.Permission{{
+						Actions:    actions,
+						NotActions: notActions,
+					}},
 				},
 			}
 
@@ -81,9 +79,7 @@ func newFakeRoleDefinitionsClient(
 	client, err := armauthorization.NewRoleDefinitionsClient(
 		&fakeCredential{},
 		&arm.ClientOptions{
-			ClientOptions: azcore.ClientOptions{
-				Transport: transport,
-			},
+			Transport: transport,
 		},
 	)
 	require.NoError(t, err)

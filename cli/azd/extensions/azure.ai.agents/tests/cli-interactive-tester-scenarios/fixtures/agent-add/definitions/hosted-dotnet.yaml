@@ -1,0 +1,5 @@
+kind: hosted
+name: hosted-dotnet
+codeConfiguration:
+  runtime: dotnet_10
+  entryPoint: app.dll

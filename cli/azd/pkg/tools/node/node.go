@@ -27,18 +27,18 @@ type Cli interface {
 
 // NewCli creates a CLI using the default package manager (npm).
 func NewCli(commandRunner exec.CommandRunner) Cli {
-	return &npmCli{baseCli: baseCli{commandRunner: commandRunner}}
+	return &npmCli{commandRunner: commandRunner}
 }
 
 // NewCliWithPackageManager creates a CLI for the specified package manager.
 func NewCliWithPackageManager(commandRunner exec.CommandRunner, pm PackageManagerKind) Cli {
 	switch pm {
 	case PackageManagerPnpm:
-		return &pnpmCli{baseCli: baseCli{commandRunner: commandRunner}}
+		return &pnpmCli{commandRunner: commandRunner}
 	case PackageManagerYarn:
-		return &yarnCli{baseCli: baseCli{commandRunner: commandRunner}}
+		return &yarnCli{commandRunner: commandRunner}
 	default:
-		return &npmCli{baseCli: baseCli{commandRunner: commandRunner}}
+		return &npmCli{commandRunner: commandRunner}
 	}
 }
 

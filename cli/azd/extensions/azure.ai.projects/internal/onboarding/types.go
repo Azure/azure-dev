@@ -174,6 +174,11 @@ type Plan struct {
 	Workload            Resource
 }
 
+// NeedsRoleAssignmentKeys reports whether preparation must check deployment grants for duplicates.
+func (p Plan) NeedsRoleAssignmentKeys() bool {
+	return !p.Hosting.Supplied || !p.Workload.Supplied || !p.Storage.Supplied
+}
+
 // Facts contains current read-only identity evidence for authorization and deployment bindings.
 type Facts struct {
 	KubeletObjectID  string

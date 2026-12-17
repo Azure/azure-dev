@@ -16,7 +16,7 @@ All `azd` commands automatically create a **root command event** with a namespac
 
 ---
 
-## Background Concepts
+## Background concepts
 
 - **Trace** – Represents an entire operation or command (e.g., running `azd up`).
 - **Span** (also **Event**) – Represents a single unit of work within that operation (e.g., deploying resources).
@@ -27,9 +27,9 @@ For general OpenTelemetry background, see the official [Traces documentation](ht
 
 ---
 
-## How to Add New Attributes or Events
+## How to add new attributes or events
 
-### 1. Identify What You Want to Add
+### 1. Identify what you want to add
 
 Decide whether you are adding:
 
@@ -41,7 +41,7 @@ Decide whether you are adding:
 | **Attribute** | [`fields.go`](../../internal/tracing/fields/fields.go) | Defines standardized attribute keys. |
 | **Event**     | [`events.go`](../../internal/tracing/events/events.go) | Defines standardized event names.    |
 
-### 2. Recording a New Event
+### 2. Recording a new event
 
 Use the `tracing.Start` helper to start a new span:
 
@@ -60,7 +60,7 @@ The Application Insights exporter records that description as the response code.
 
 > Note: Traces are automatically exported and uploaded asynchronously. Simply logging the span will be sufficient.
 
-### 3. Adding Attributes
+### 3. Adding attributes
 
 You can set attributes in different ways depending on scope:
 
@@ -87,7 +87,7 @@ including first-party extension `ext.*` usage attributes.
 
 ---
 
-## Existing Event Taxonomy
+## Existing event taxonomy
 
 The following events already exist in [`events.go`](../../internal/tracing/events/events.go). Use them instead of
 adding new events for extension and hook lifecycle telemetry.
@@ -103,7 +103,7 @@ adding new events for extension and hook lifecycle telemetry.
 
 `ext.uninstall` combines requested removals and automatic dependency cleanup without a field that distinguishes them. Internal removals during updates do not emit this event.
 
-### Extension Attributes
+### Extension attributes
 
 Extension telemetry attributes are defined in [`fields.go`](../../internal/tracing/fields/fields.go).
 
@@ -121,7 +121,7 @@ Extension telemetry attributes are defined in [`fields.go`](../../internal/traci
 | `extension.update.duration_ms` | Update duration in milliseconds. | `1532` |
 | `extension.update.outcome` | Update result status. | `upgraded` |
 
-### Hook Attributes
+### Hook attributes
 
 `hooks.exec` spans should include the hook name and scope as soon as they are known, then add the executor kind after hook
 validation succeeds.
@@ -132,7 +132,7 @@ validation succeeds.
 | `hooks.type` | Hook run scope. | `project`, `layer`, or `service` |
 | `hooks.kind` | Executor kind used to run the hook. | `sh`, `pwsh`, `python`, `js`, `ts`, or `dotnet` |
 
-### Error Attribute Conventions
+### Error attribute conventions
 
 Use `MapError` from [`internal/cmd/errors.go`](../../internal/cmd/errors.go) for command, extension, JSON-RPC, MCP, and
 agent spans so that error status and attributes stay consistent.
@@ -165,9 +165,9 @@ reported under the `error.` namespace.
 
 ---
 
-## 🧪 Observing New Traces
+## 🧪 Observing new traces
 
-### 1. Local Observation
+### 1. Local observation
 
 You can log traces to a file during local development:
 
@@ -180,7 +180,7 @@ Then open the file in your favorite text editor.
 The file contains azd's filtered exported resource, so it can be used to verify which resource fields azd exports.
 Its stdouttrace JSON format is not byte-identical to the Application Insights envelope format.
 
-### 2. Remote Observation (Released Builds)
+### 2. Remote observation (released builds)
 
 When using a released (`daily` or `official`) build of `azd`, traces are automatically uploaded to the shared **DevCli Kusto cluster**.
 
@@ -188,7 +188,7 @@ When using a released (`daily` or `official`) build of `azd`, traces are automat
 
 ---
 
-## Examples - Previous Work
+## Examples - previous work
 
 These example PRs include adding both new spans and events and can be used as reference.
 
@@ -197,7 +197,7 @@ These example PRs include adding both new spans and events and can be used as re
 
 ---
 
-## Quick Reference
+## Quick reference
 
 | Task                  | API                           | Notes                                   |
 | --------------------- | ------------------------------------ | --------------------------------------- |
@@ -210,7 +210,7 @@ These example PRs include adding both new spans and events and can be used as re
 
 ---
 
-## General Tips
+## General tips
 
 * Keep attribute names **consistent and descriptive**. Follow OpenTelemetry naming best practices. Use constants from `fields.go`.
 * Always **end spans** and **set status** for the ones you start; otherwise, they appear as incomplete traces.
@@ -226,11 +226,11 @@ These example PRs include adding both new spans and events and can be used as re
 
 ---
 
-## Tool Command Telemetry
+## Tool command telemetry
 
 The `azd tool` command group emits telemetry that captures **per-operation outcomes** for install, update, check, and show. The first-run telemetry contract remains defined for a possible future experience but is not currently emitted. All active attributes are attached as **usage attributes** via `tracing.SetUsageAttributes`, which means they appear on the user's actual command span (e.g. `cmd.tool.install`) rather than on a separate child span.
 
-### Dormant First-Run Experience
+### Dormant first-run experience
 
 The first-run middleware (`cmd/middleware/tool_first_run.go`) is not registered in the command middleware chain, so the following reserved attributes are not currently emitted. The definitions remain documented to support a future redesign without changing the telemetry contract.
 
@@ -249,7 +249,7 @@ The first-run middleware (`cmd/middleware/tool_first_run.go`) is not registered 
 | `tool.firstrun.install_failed_ids` | string | First-run had at least one failure | Comma-separated **sorted** tool IDs whose first-run install failed. |
 | `tool.firstrun.install_duration_ms` | int | First-run installed tools | Wall-clock duration of the first-run install batch in milliseconds. |
 
-### Per-Operation Attributes
+### Per-operation attributes
 
 The `tool install` / `tool update` / `tool check` / `tool show` actions emit:
 
@@ -270,6 +270,6 @@ The `tool install` / `tool update` / `tool check` / `tool show` actions emit:
 
 > **PII rule:** Never include free-form error strings, file paths, or user input in tool telemetry.  Stick to built-in tool IDs and semver-style version strings.  Error messages are already captured by the global error middleware on the same span.
 
-### Coverage Test
+### Coverage test
 
 Every new `tool` subcommand must be classified in `cmd/telemetry_test.go` (either `commandsWithSpecificTelemetry` or `commandsWithOnlyGlobalTelemetry`), and any new field constant added to `internal/tracing/fields/fields.go` should have a sub-assertion in `TestTelemetryFieldConstants`.

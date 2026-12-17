@@ -1,4 +1,4 @@
-# External Prompting
+# External prompting
 
 ## Problem
 
@@ -36,7 +36,7 @@ Setting the following headers:
 
 The use of `AZD_UI_PROMPT_KEY` allows the host to block requests coming from other clients on the same machine (since the it is expected the host runs a ephemeral HTTP server listing on `127.0.0.1` on a random port). It is expected that the host will generate a random string and use this as a shared key for the lifetime of an `azd` invocation.
 
-## Simple Prompt API
+## Simple prompt API
 
 The body of the request contains a JSON object with all the information about the prompt that `azd` needs a response for:
 
@@ -93,13 +93,13 @@ Some error happened during prompting - the status is `error` and the `message` p
 
 Note that an error prompting leads to a successful result at the HTTP layer (200 OK) but with a special error object. `azd` treats other responses as if the server has an internal bug.
 
-## Prompt Dialog API
+## Prompt dialog API
 
 In addition to the simple prompt API, `azd` supports a **Prompt Dialog API** that allows collecting multiple parameter values in a single request. This is primarily used by Visual Studio to present all required parameters in a single dialog.
 
 When external prompting is enabled, `azd` checks `console.SupportsPromptDialog()` to determine whether to use the dialog API. By default, this returns `true` when external prompting is configured.
 
-### Dialog Request Format
+### Dialog request format
 
 ```typescript
 interface PromptDialogRequest {
@@ -124,7 +124,7 @@ interface PromptDialogChoice {
 }
 ```
 
-### Dialog Response Format
+### Dialog response format
 
 ```typescript
 interface PromptDialogResponse {
@@ -139,7 +139,7 @@ interface PromptDialogResponseInput {
 }
 ```
 
-### How Visual Studio Uses Prompt Dialog
+### How Visual Studio uses prompt dialog
 
 Visual Studio uses the Prompt Dialog API to collect all deployment parameters at once. When a user runs `azd provision`, VS:
 
@@ -149,7 +149,7 @@ Visual Studio uses the Prompt Dialog API to collect all deployment parameters at
 
 This provides a better UX for GUI environments where presenting multiple sequential prompts would be jarring.
 
-### Trade-offs of Prompt Dialog
+### Trade-offs of prompt dialog
 
 **Advantages:**
 - Single unified UI for collecting multiple values
@@ -163,7 +163,7 @@ This provides a better UX for GUI environments where presenting multiple sequent
 - **No rich metadata**: Parameters with special `azd.type` metadata (like `location`) are converted to basic string inputs
 - **Host complexity**: The host must handle the dialog format and potentially fetch additional data
 
-### Disabling Prompt Dialog
+### Disabling prompt dialog
 
 For hosts that want external prompting but prefer individual prompts with full options (including location lists), set:
 
@@ -178,11 +178,11 @@ When this environment variable is set (to any non-empty value), `azd` will:
 
 This is the recommended approach for terminal-based UIs or custom TUIs that can handle sequential prompts.
 
-## Example Implementation: ConcurX Extension
+## Example implementation: ConcurX extension
 
 The `microsoft.azd.concurx` extension demonstrates how to implement external prompting in a Bubble Tea TUI. Here's the key implementation pattern:
 
-### 1. Create a Prompt Server
+### 1. Create a prompt server
 
 ```go
 // prompt_server.go - HTTP server to receive prompts from azd subprocesses
@@ -260,7 +260,7 @@ func (ps *PromptServer) handlePrompt(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-### 2. Pass Environment Variables to Subprocesses
+### 2. Pass environment variables to subprocesses
 
 ```go
 // concurrent_deployer.go - Running azd commands with prompt support
@@ -277,7 +277,7 @@ func (d *ConcurrentDeployer) runProvision(ctx context.Context, project *Deployme
 }
 ```
 
-### 3. Handle Prompts in the TUI
+### 3. Handle prompts in the TUI
 
 ```go
 // deployment_model.go - Bubble Tea model handling prompts
@@ -308,7 +308,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 ```
 
-### 4. Render Prompt UI
+### 4. Render prompt UI
 
 ```go
 // prompt_model.go - UI for displaying prompts
@@ -348,7 +348,7 @@ This pattern allows the extension to:
 - Get full location lists by using `AZD_UI_NO_PROMPT_DIALOG=1`
 - Provide filtering, scrolling, and keyboard navigation for long lists
 
-## Open Issues
+## Open issues
 
 - [x] ~~Some hosts, such as VS, may want to collect a set of prompts up front and present them all on a single page as part of an end to end - how would we support this?~~ **Resolved**: The Prompt Dialog API supports this use case.
 - [ ] Consider adding a way for the dialog API to request location lists from azd, so hosts using dialog mode don't have to fetch locations independently.

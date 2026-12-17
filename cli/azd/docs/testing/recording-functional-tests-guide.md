@@ -1,15 +1,15 @@
-# Recording Framework for Azure Developer CLI Functional Tests
+# Recording framework for Azure Developer CLI functional tests
 
-## Table of Contents
+## Table of contents
 - [Overview](#overview)
-- [How Recording Works](#how-recording-works)
-- [Recording Capabilities](#recording-capabilities)
-- [Creating a New Functional Test with Recording](#creating-a-new-functional-test-with-recording)
-- [Re-recording an Existing Test](#re-recording-an-existing-test)
-- [Building azd with Recording Support](#building-azd-with-recording-support)
-- [Using Recordings in CI](#using-recordings-in-ci)
-- [Recording for Extensions](#recording-for-extensions)
-- [Best Practices and Tips](#best-practices-and-tips)
+- [How recording works](#how-recording-works)
+- [Recording capabilities](#recording-capabilities)
+- [Creating a new functional test with recording](#creating-a-new-functional-test-with-recording)
+- [Re-recording an existing test](#re-recording-an-existing-test)
+- [Building azd with recording support](#building-azd-with-recording-support)
+- [Using recordings in CI](#using-recordings-in-ci)
+- [Recording for extensions](#recording-for-extensions)
+- [Best practices and tips](#best-practices-and-tips)
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -30,7 +30,7 @@ The recording framework is based on [go-vcr](https://github.com/dnaeon/go-vcr) b
 
 ---
 
-## How Recording Works
+## How recording works
 
 ### Architecture
 
@@ -58,7 +58,7 @@ The recording system consists of several components:
          └──► Command Calls ──► cmdrecord proxies ──► YAML cassettes
 ```
 
-### Recording Modes
+### Recording modes
 
 The framework supports four modes (controlled by `AZURE_RECORD_MODE` env var):
 
@@ -69,20 +69,20 @@ The framework supports four modes (controlled by `AZURE_RECORD_MODE` env var):
 
 In CI environments, the default is determined by whether recordings exist.
 
-### What Gets Recorded
+### What gets recorded
 
-#### HTTP/HTTPS Traffic
+#### HTTP/HTTPS traffic
 - All Azure Resource Manager API calls
 - Azure Storage operations
 - Container Registry interactions
 - Most Azure service APIs
 
-#### Command Invocations
+#### Command invocations
 The framework can record specific command invocations:
 - **Docker**: `docker login`, `docker push`
 - **Dotnet**: `dotnet publish` with ContainerRegistry parameter
 
-#### Variables Stored
+#### Variables stored
 Session variables are stored separately from interactions:
 - `env_name` - Azure environment name
 - `subscription_id` - Azure subscription ID
@@ -90,11 +90,11 @@ Session variables are stored separately from interactions:
 
 ---
 
-## Recording Capabilities
+## Recording capabilities
 
-### HTTP Recording Features
+### HTTP recording features
 
-#### Automatic Sanitization
+#### Automatic sanitization
 The framework automatically sanitizes sensitive data:
 - Authorization headers → `SANITIZED`
 - Container registry tokens
@@ -102,23 +102,23 @@ The framework automatically sanitizes sensitive data:
 - Key Vault secrets
 - Container app secrets
 
-#### Smart Matching
+#### Smart matching
 Custom matchers handle dynamic Azure resources:
 - Role assignment GUIDs are ignored in matching
 - Container app operation result query parameters are ignored
 - Host mapping for `httptest.NewServer` URLs
 
-#### Passthrough for Personal Data
+#### Passthrough for personal data
 Certain endpoints bypass recording to avoid storing personal information:
 - `login.microsoftonline.com`
 - `graph.microsoft.com`
 - `applicationinsights.azure.com`
 - azd release/update endpoints
 
-#### Fast-Forward Polling
+#### Fast-forward polling
 Long-running operations are automatically fast-forwarded during recording to avoid storing hundreds of polling requests.
 
-### Command Recording Features
+### Command recording features
 
 The `cmdrecord` package intercepts specific command invocations:
 
@@ -141,11 +141,11 @@ This creates a proxy executable that:
 
 ---
 
-## Creating a New Functional Test with Recording
+## Creating a new functional test with recording
 
-### Step-by-Step Guide
+### Step-by-step guide
 
-#### 1. Create Your Test Function
+#### 1. Create your test function
 
 ```go
 func Test_CLI_MyNewFeature(t *testing.T) {
@@ -178,7 +178,7 @@ func Test_CLI_MyNewFeature(t *testing.T) {
 }
 ```
 
-#### 2. Use Session-Aware HTTP Clients
+#### 2. Use session-aware HTTP clients
 
 For Azure SDK clients, use the session's ProxyClient:
 
@@ -206,7 +206,7 @@ rgClient, err := armresources.NewResourceGroupsClient(subscriptionId, cred, &arm
 })
 ```
 
-#### 3. Store and Retrieve Variables
+#### 3. Store and retrieve variables
 
 For values that change between recording and playback:
 
@@ -230,7 +230,7 @@ Use `randomOrStoredEnvName()` helper for environment names:
 envName := randomOrStoredEnvName(session)
 ```
 
-#### 4. Handle Time-Dependent Operations
+#### 4. Handle time-dependent operations
 
 For operations that validate timing or poll:
 
@@ -250,7 +250,7 @@ if session == nil {
 }
 ```
 
-#### 5. Add Cleanup Logic
+#### 5. Add cleanup logic
 
 ```go
 defer cleanupDeployments(ctx, t, cli, session, envName)
@@ -260,11 +260,11 @@ This helper (from `test/functional/aspire_test.go`) deletes subscription deploym
 
 ---
 
-## Re-recording an Existing Test
+## Re-recording an existing test
 
 > **Note**: Re-recording is typically a core-maintainer workflow. External contributors generally do not need to re-record cassettes; the default playback mode replays stored interactions and requires no Azure access. Open an issue if a cassette appears stale.
 
-### Using `mage record` (Recommended)
+### Using `mage record` (recommended)
 
 The easiest way to re-record tests is the `mage record` target:
 
@@ -276,7 +276,7 @@ mage record                                  # re-record all playback tests
 
 `mage record` handles building the `azd-record` binary, setting `AZURE_RECORD_MODE=record`, and running the test with a 30-minute timeout.
 
-#### Configuring the Test Subscription
+#### Configuring the test subscription
 
 Tests need an Azure subscription and tenant. Any subscription you have access to works — the `defaults.test.*` keys are a separate namespace so test configuration does not affect regular `azd` defaults. Configure them once with `azd config` (persists across sessions):
 
@@ -295,7 +295,7 @@ Config fallbacks are only consulted when the `CI` environment variable is unset.
 | Tenant | `AZD_TEST_TENANT_ID` | `defaults.test.tenant` |
 | Location | `AZD_TEST_AZURE_LOCATION` | `defaults.test.location` |
 
-#### Recommended Local Recording Environment
+#### Recommended local recording environment
 
 Set the test-specific variables before recording so the functional harness does not depend on your regular azd defaults. If your login can access subscriptions in multiple tenants, also set `AZURE_TENANT_ID` to the same tenant. `AZD_TEST_TENANT_ID` configures the test harness, while `AZURE_TENANT_ID` filters azd's own tenant and subscription prompts.
 
@@ -319,7 +319,7 @@ export AZURE_TENANT_ID="$AZD_TEST_TENANT_ID"
 export AZURE_RECORD_MODE="record"
 ```
 
-#### Provision Validation Prompts
+#### Provision validation prompts
 
 Provision-validation warnings can vary with the recording principal's permissions. There is no environment variable that disables local provision validation; use the user-config switch:
 
@@ -329,7 +329,7 @@ azd config set validation.provision off
 
 Keep this setting consistent between recording and playback.
 
-### Manual Re-recording
+### Manual re-recording
 
 If you prefer manual control:
 
@@ -360,7 +360,7 @@ If you prefer manual control:
    ls -lh test/functional/testdata/recordings/Test_CLI_MyNewFeature*
    ```
 
-### What Happens During Recording
+### What happens during recording
 
 1. **azd binary Built with Record Tag**: The test automatically builds `azd-record` with the `record` build tag
 2. **Recording Proxy Starts**: An HTTPS proxy starts at a random port
@@ -372,7 +372,7 @@ If you prefer manual control:
 5. **Test Executes**: All HTTP calls and command invocations go through proxies
 6. **Cassettes Saved**: On test success, interactions are saved to YAML files
 
-### Recording File Structure
+### Recording file structure
 
 After recording, you'll see files like:
 
@@ -409,9 +409,9 @@ time: "1744738873"
 
 ---
 
-## Building azd with Recording Support
+## Building azd with recording support
 
-### Build Tags
+### Build tags
 
 azd has two build configurations relevant to testing:
 
@@ -430,7 +430,7 @@ azd has two build configurations relevant to testing:
    - Uses `deps_record.go` (accepts recording proxy settings, can use fixed clock)
    - Required for recording new tests or re-recording
 
-### What the `record` Build Tag Enables
+### What the `record` build tag enables
 
 When built with `-tags=record`, azd:
 
@@ -458,7 +458,7 @@ When built with `-tags=record`, azd:
    }
    ```
 
-### Automatic Build Behavior
+### Automatic build behavior
 
 The test framework automatically builds the correct binary:
 
@@ -487,9 +487,9 @@ export CLI_TEST_AZD_PATH=/path/to/my/azd-record
 
 ---
 
-## Using Recordings in CI
+## Using recordings in CI
 
-### CI Configuration
+### CI configuration
 
 In CI environments (detected via `CI` environment variable), the framework:
 
@@ -501,7 +501,7 @@ In CI environments (detected via `CI` environment variable), the framework:
    to record this test, re-run the test with AZURE_RECORD_MODE='record'
    ```
 
-### CI Build Process
+### CI build process
 
 The `ci-build.ps1` script has a `-BuildRecordMode` flag:
 
@@ -531,7 +531,7 @@ if ($BuildRecordMode) {
 ./ci-build.ps1 -BuildRecordMode
 ```
 
-### CI Test Execution
+### CI test execution
 
 ```powershell
 # ci-test.ps1 runs tests in two phases:
@@ -548,7 +548,7 @@ The functional tests automatically:
 - Skip automatic build (binaries pre-built)
 - Use `CLI_TEST_AZD_PATH` if set
 
-### Recommended CI Setup
+### Recommended CI setup
 
 ```yaml
 # Pseudo CI configuration
@@ -568,9 +568,9 @@ steps:
 
 ---
 
-## Recording for Extensions
+## Recording for extensions
 
-### Extension Testing with Recording
+### Extension testing with recording
 
 Extensions present unique challenges for recording because:
 1. Extensions make gRPC callbacks to the main azd process
@@ -606,15 +606,15 @@ func Test_CLI_Extension_Capabilities(t *testing.T) {
 }
 ```
 
-### Why Extensions Are Challenging
+### Why extensions are challenging
 
 1. **gRPC Callbacks**: Extensions communicate with azd via gRPC, which isn't captured by HTTP recording
 2. **Nested Operations**: Extension calls trigger azd commands, creating complex recording chains
 3. **Build Dependencies**: Extensions need to be built before tests, outside recording context
 
-### Strategies for Extension Testing
+### Strategies for extension testing
 
-#### Option 1: Live-Only Tests (Current Approach)
+#### Option 1: Live-only tests (current approach)
 ```go
 if session != nil && session.Playback {
     t.Skip("Skipping test in playback mode. This test is live only.")
@@ -624,7 +624,7 @@ if session != nil && session.Playback {
 **Pros**: Simple, reliable
 **Cons**: Slow in CI, requires Azure credentials
 
-#### Option 2: Partial Recording
+#### Option 2: Partial recording
 ```go
 // Install extension without recording
 cliNoSession := azdcli.NewCLI(t)
@@ -638,7 +638,7 @@ _, err = cli.RunCommand(ctx, "up")
 **Pros**: Records Azure interactions
 **Cons**: Still requires extension installation in CI
 
-#### Option 3: Mock Extension Services
+#### Option 3: Mock extension services
 For unit tests of extension framework:
 ```go
 // Use mock gRPC services
@@ -649,7 +649,7 @@ mockExtension := &mockExtensionService{...}
 **Pros**: Fast, deterministic
 **Cons**: Doesn't test real extension integration
 
-### Extension CI Builds
+### Extension CI builds
 
 Extensions also use recording build tags:
 
@@ -665,9 +665,9 @@ This allows extensions themselves to be tested with recordings if needed.
 
 ---
 
-## Best Practices and Tips
+## Best practices and tips
 
-### 1. Use `randomOrStoredEnvName()` Helper
+### 1. Use `randomOrStoredEnvName()` helper
 
 **DO**:
 ```go
@@ -679,7 +679,7 @@ envName := randomOrStoredEnvName(session)
 envName := randomEnvName()  // Same name won't be used in playback!
 ```
 
-### 2. Always Check Session Mode for Live Operations
+### 2. Always check session mode for live operations
 
 **DO**:
 ```go
@@ -697,7 +697,7 @@ client.DeleteResourceGroup(...)
 client.DeleteResourceGroup(...)  // Will fail in playback mode!
 ```
 
-### 3. Use Session's ProxyClient for HTTP Operations
+### 3. Use session's `ProxyClient` for HTTP operations
 
 **DO**:
 ```go
@@ -712,7 +712,7 @@ azureClient, err := armresources.NewResourceGroupsClient(subId, cred, &arm.Clien
 })
 ```
 
-### 4. Minimize Live Test Dependencies
+### 4. Minimize live test dependencies
 
 **DO**:
 ```go
@@ -729,7 +729,7 @@ _, err = cli.RunCommand(ctx, "init")
 exec.Command("git", "clone", "https://github.com/...").Run()
 ```
 
-### 5. Store Dynamic Values in Session Variables
+### 5. Store dynamic values in session variables
 
 **DO**:
 ```go
@@ -739,7 +739,7 @@ if session != nil {
 }
 ```
 
-### 6. Use Appropriate Timeouts
+### 6. Use appropriate timeouts
 
 **DO**:
 ```go
@@ -752,7 +752,7 @@ if session == nil {
 }
 ```
 
-### 7. Isolate State and Use Shared Cleanup
+### 7. Isolate state and use shared cleanup
 
 Use a private `AZD_CONFIG_DIR` when a test changes user-level state so parallel tests do not share `~/.azd`. Set it on the test CLI before the first `azd` invocation rather than using `t.Setenv`, which changes process-wide state:
 
@@ -776,7 +776,7 @@ subscriptionID, ok := envValues["AZURE_SUBSCRIPTION_ID"].(string)
 require.True(t, ok, "AZURE_SUBSCRIPTION_ID should be a string")
 ```
 
-### 8. Add Debug Logging
+### 8. Add debug logging
 
 ```go
 t.Logf("Recording mode: playback=%v", session != nil && session.Playback)
@@ -784,7 +784,7 @@ t.Logf("Environment name: %s", envName)
 t.Logf("Subscription ID: %s", subscriptionId)
 ```
 
-### 9. Handle Skipped Tests Gracefully
+### 9. Handle skipped tests gracefully
 
 **DO**:
 ```go
@@ -804,7 +804,7 @@ func Test_CLI_ComplexFeature(t *testing.T) {
 
 ## Troubleshooting
 
-### Problem: Recording Not Found
+### Problem: Recording not found
 
 **Error**:
 ```
@@ -819,7 +819,7 @@ to record this test, re-run the test with AZURE_RECORD_MODE='record'
 
 ---
 
-### Problem: Test Fails During Playback But Passes Live
+### Problem: Test fails during playback but passes live
 
 **Symptoms**:
 - Test passes with `AZURE_RECORD_MODE=live`
@@ -861,7 +861,7 @@ to record this test, re-run the test with AZURE_RECORD_MODE='record'
 
 ---
 
-### Problem: Request Not Matching Recorded Interaction
+### Problem: Request not matching recorded interaction
 
 **Error**:
 ```
@@ -890,7 +890,7 @@ could not find matching request
 
 ---
 
-### Problem: Sensitive Data in Recordings
+### Problem: Sensitive data in recordings
 
 **Issue**: Authorization tokens, SAS signatures, or secrets appearing in recordings
 
@@ -919,7 +919,7 @@ could not find matching request
 
 ---
 
-### Problem: Command Not Being Recorded
+### Problem: Command not being recorded
 
 **Symptoms**: Docker or dotnet commands execute but aren't recorded
 
@@ -964,7 +964,7 @@ could not find matching request
 
 ---
 
-### Problem: Recordings Are Too Large
+### Problem: Recordings are too large
 
 **Issue**: Recording files over 1MB, causing git/review issues
 
@@ -988,7 +988,7 @@ could not find matching request
 
 ---
 
-### Problem: Test Timing Out
+### Problem: Test timing out
 
 **Symptoms**: Test runs forever in recording mode
 
@@ -1009,7 +1009,7 @@ could not find matching request
 
 ---
 
-### Problem: Recording Proxy Fails to Start
+### Problem: Recording proxy fails to start
 
 **Error**:
 ```
@@ -1028,9 +1028,9 @@ failed to create proxy client: ...
 
 ---
 
-## Advanced Topics
+## Advanced topics
 
-### Custom Matchers
+### Custom matchers
 
 Add custom request matching logic:
 
@@ -1048,7 +1048,7 @@ vcr.SetMatcher(func(r *http.Request, i cassette.Request) bool {
 })
 ```
 
-### Host Mapping for Test Servers
+### Host mapping for test servers
 
 When using `httptest.NewServer`:
 
@@ -1062,7 +1062,7 @@ session := recording.Start(t,
         "localhost:8080"))
 ```
 
-### Fixed Clock for Time-Dependent Tests
+### Fixed clock for time-dependent tests
 
 ```go
 // Set environment variable
@@ -1074,9 +1074,9 @@ os.Setenv("AZD_TEST_FIXED_CLOCK_UNIX_TIME", "1744738873")
 
 ---
 
-## Summary Checklist
+## Summary checklist
 
-### Creating a New Test ✓
+### Creating a new test ✓
 - [ ] Start with `recording.Start(t)`
 - [ ] Use `randomOrStoredEnvName(session)`
 - [ ] Create CLI with `azdcli.WithSession(session)`
@@ -1087,21 +1087,21 @@ os.Setenv("AZD_TEST_FIXED_CLOCK_UNIX_TIME", "1744738873")
 - [ ] Use appropriate timeouts for recording/playback
 - [ ] Guard fixture type assertions so malformed data fails the test without panicking
 
-### Recording a Test ✓
+### Recording a test ✓
 - [ ] Set `AZURE_RECORD_MODE=record`
 - [ ] Ensure Azure authentication is configured
 - [ ] Run test: `go test -v -run ^TestName$ ./test/functional -timeout 30m`
 - [ ] Verify recordings created in `testdata/recordings/`
 - [ ] Commit recordings to git
 
-### Debugging Recording Issues ✓
+### Debugging recording issues ✓
 - [ ] Enable debug logging: `RECORDER_PROXY_DEBUG=1`
 - [ ] Check session mode: `t.Logf("Playback: %v", session.Playback)`
 - [ ] Verify HTTP client usage
 - [ ] Check session variable storage
 - [ ] Review sanitization for sensitive data
 
-### CI Integration ✓
+### CI integration ✓
 - [ ] Build with `-BuildRecordMode` for test binaries
 - [ ] Commit recordings to repository
 - [ ] Set `AZURE_RECORD_MODE=playback` in CI (optional)

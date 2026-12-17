@@ -1,12 +1,14 @@
-# Extension Capabilities and Providers
+# Extension capabilities and providers
 
 [Extension documentation](extension-framework.md) | [Architecture overview](../../../../docs/architecture/extension-framework.md)
 
-### Capabilities
+Capabilities define what an extension can do in `azd`, such as handling lifecycle events, deploying services, or generating infrastructure. This page explains how to implement each capability, register it with the extension host, and declare it in `extension.yaml`.
+
+## Capabilities
 
 Extensions can provide different types of capabilities:
 
-#### Event Handlers
+### Event handlers
 
 Extensions can register handlers for project and service lifecycle events (e.g., `preprovision`, `prepackage`, `predeploy`). These handlers execute custom logic at specific points in the `azd` workflow. The `ExtensionHost` is the preferred way to wire handlers and manage the long-lived connection.
 
@@ -34,7 +36,7 @@ if err := host.Run(ctx); err != nil {
 }
 ```
 
-##### Command-level follow-up text
+#### Command-level follow-up text
 
 Successful beta project `post*` handlers may provide command-level guidance
 by calling `CommandResult().SetFollowUp` with the invocation ID from
@@ -47,16 +49,17 @@ line. See [Project lifecycle follow-up](extension-sdk-reference.md#project-lifec
 for beta stream subscription and host compatibility requirements, clearing contributions,
 and how multiple handlers and workflow steps are resolved.
 
-#### Service Target Providers
+### Service target providers
 
 Extensions can implement custom service targets that handle the full deployment lifecycle (package, publish, deploy) for specialized Azure services or custom deployment patterns. `ExtensionHost` handles registration and readiness by default.
 
 **Recommended:**
 ```go
-// Create a service target provider and register it using the extension host
-provider := project.NewCustomServiceTargetProvider(azdClient)
+// Register a factory; the extension host creates a provider instance when needed
 host := azdext.NewExtensionHost(azdClient).
-  WithServiceTarget("customtype", provider)
+  WithServiceTarget("customtype", func() azdext.ServiceTargetProvider {
+    return project.NewCustomServiceTargetProvider(azdClient)
+  })
 
 // Run blocks until the azd server shuts down the connection
 if err := host.Run(ctx); err != nil {
@@ -64,25 +67,50 @@ if err := host.Run(ctx); err != nil {
 }
 ```
 
+`WithServiceTarget` takes an `azdext.ServiceTargetFactory`, a `func() azdext.ServiceTargetProvider`, rather than a provider instance.
+
 A service target provider must implement the `azdext.ServiceTargetProvider` interface:
 
 ```go
 type ServiceTargetProvider interface {
     Initialize(ctx context.Context, serviceConfig *ServiceConfig) error
-    GetTargetResource(ctx context.Context, subscriptionId string, serviceConfig *ServiceConfig) (*TargetResource, error)
-    Package(ctx context.Context, serviceConfig *ServiceConfig, frameworkPackage *ServicePackageResult, progress ProgressReporter) (*ServicePackageResult, error)
-    Publish(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, targetResource *TargetResource, progress ProgressReporter) (*ServicePublishResult, error)
-    Deploy(ctx context.Context, serviceConfig *ServiceConfig, servicePackage *ServicePackageResult, servicePublish *ServicePublishResult, targetResource *TargetResource, progress ProgressReporter) (*ServiceDeployResult, error)
     Endpoints(ctx context.Context, serviceConfig *ServiceConfig, targetResource *TargetResource) ([]string, error)
+    GetTargetResource(
+        ctx context.Context,
+        subscriptionId string,
+        serviceConfig *ServiceConfig,
+        defaultResolver func() (*TargetResource, error),
+    ) (*TargetResource, error)
+    Package(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        progress ProgressReporter,
+    ) (*ServicePackageResult, error)
+    Publish(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        targetResource *TargetResource,
+        publishOptions *PublishOptions,
+        progress ProgressReporter,
+    ) (*ServicePublishResult, error)
+    Deploy(
+        ctx context.Context,
+        serviceConfig *ServiceConfig,
+        serviceContext *ServiceContext,
+        targetResource *TargetResource,
+        progress ProgressReporter,
+    ) (*ServiceDeployResult, error)
 }
 ```
 
-#### Metadata
+### Metadata
 
 Extensions with the `metadata` capability provide comprehensive metadata about their commands and configuration schemas. This enables:
 
 - **CLI Help Integration**: Rich help text and usage information for extension commands
-- **IntelliSense Support**: IDE autocompletion for extension flags and arguments\
+- **IntelliSense Support**: IDE autocompletion for extension flags and arguments
 - **Configuration Validation**: JSON Schema-based validation for extension configuration
 - **Environment Variable Documentation**: Clear documentation of environment variables used by the extension
 
@@ -212,7 +240,7 @@ Extensions can include a pre-packaged `metadata.json` file in their distribution
 - Extensions in languages that have slower startup times
 - Ensuring consistent metadata across installations
 
-#### Complete Extension Host Builder Pattern
+### Complete extension host builder pattern
 
 The `ExtensionHost` provides a fluent builder API that allows you to register all extension capabilities in a single, unified pattern. This is the **recommended approach** for extension development as it handles all service registration, readiness signaling, and lifecycle management automatically.
 
@@ -323,20 +351,22 @@ WithServiceEventHandler("prepackage", handler, &azdext.ServiceEventOptions{
 })
 ```
 
-### Capabilities
+<a id="capabilities-1"></a>
 
-#### Current Capabilities
+## Capability reference
+
+### Current capabilities
 
 The following lists the current capabilities available to `azd` extensions:
 
-##### Extension Commands (`custom-commands`)
+#### Extension commands (`custom-commands`)
 
 > Extensions must declare the `custom-commands` capability in their `extension.yaml` file.
 
 Extensions can register commands under a namespace or command group within `azd`.
 For example, installing the AI extension adds a new `ai` command group.
 
-##### Lifecycle Events (`lifecycle-events`)
+#### Lifecycle events (`lifecycle-events`)
 
 > Extensions must declare the `lifecycle-events` capability in their `extension.yaml` file.
 
@@ -354,7 +384,7 @@ Your extension _**must**_ include a `listen` command to subscribe to these event
 > [!NOTE]
 > Provision lifecycle events (`preprovision`, `postprovision`) are **not** fired when running `azd provision --preview`.
 
-##### Service Target Providers (`service-target-provider`)
+#### Service target providers (`service-target-provider`)
 
 > Extensions must declare the `service-target-provider` capability in their `extension.yaml` file.
 
@@ -365,7 +395,7 @@ Extensions can provide custom service targets that handle the full deployment li
 - Edge computing platforms
 - Custom cloud providers
 
-##### Framework Service Providers (`framework-service-provider`)
+#### Framework service providers (`framework-service-provider`)
 
 > Extensions must declare the `framework-service-provider` capability in their `extension.yaml` file.
 
@@ -376,7 +406,7 @@ Extensions can provide custom language and framework support for build, restore,
 - Custom package managers
 - Specialized build toolchains
 
-##### Provisioning Providers (`provisioning-provider`)
+#### Provisioning providers (`provisioning-provider`)
 
 > Extensions must declare the `provisioning-provider` capability in their `extension.yaml` file.
 
@@ -394,7 +424,46 @@ A provisioning provider implements the full lifecycle (`Initialize`, `State`, `D
 > [!NOTE]
 > Commands such as `azd env refresh` do not run the full extension lifecycle. When a project's `infra.provider` names an extension-provided provider, `azd` starts only that extension on demand to resolve the provider, then stops it once the operation completes.
 
-##### Model Context Protocol Server (`mcp-server`)
+#### Infrastructure generation providers (`infra-generation-provider`, beta)
+
+Extensions can independently opt into `azd infra generate` by declaring the
+`infra-generation-provider` capability and a `providers` entry with the same
+type and provider name. Register an `azdext.BetaInfraGenerationProvider` through
+`ExtensionHost.WithBetaInfraGenerationProvider`.
+
+For `azd infra generate`, core starts only installed extensions declaring a
+generation provider used by the project's infrastructure entries. This capability
+alone does not start an extension for other commands. Already registered
+generators are reused, and listeners started by generation remain running until
+generation finishes.
+
+The native beta-only `InfraGenerationService.Stream` carries registration and
+generation requests/results. Generation takes an explicitly present
+`InfraGenerateOptions` message containing `force`, matching `--force`. The
+extension writes its sources within the project and returns a replacement
+provider entry with its provider, path, module, and configuration. It does not
+initialize provisioning, authenticate, or modify project configuration. Core
+validates and saves the replacement entries after all generators succeed,
+preserving their identity, hooks, and dependency edges. Extensions own overwrite
+handling. The resources extension requires `--force` for existing destinations,
+while built-in generation retains core's overwrite prompts. Failures are reported
+explicitly, and files already written remain available. No completion callback is
+sent.
+
+See [Infrastructure generation](extension-sdk-reference.md#infrastructure-generation-beta)
+for the SDK interface and host/version requirements.
+
+#### Add providers (`add-provider`, beta)
+
+Declare `add-provider` in `extension.yaml` to advertise add items through
+`AddProviderService.Stream` in the `v1beta` contract. No `providers` entry is
+required. The protocol is available in beta, but `azd add` does not route to
+extension providers yet.
+
+See [Add providers](extension-sdk-reference.md#add-providers-beta) for Go
+registration examples.
+
+#### Model Context Protocol server (`mcp-server`)
 
 > Extensions must declare the `mcp-server` capability in their `extension.yaml` file.
 
@@ -405,7 +474,7 @@ Extensions can provide AI agent tools through the Model Context Protocol, enabli
 - Azure service automation for AI agents
 - Custom development workflows for AI-assisted development
 
-##### Validation Provider (`validation-provider`)
+#### Validation provider (`validation-provider`)
 
 > Extensions must declare the `validation-provider` capability in their `extension.yaml` file.
 
@@ -441,7 +510,7 @@ host := azdext.NewExtensionHost(azdClient).
 See [`provision-validation.md`](../design/provision-validation.md#extension-provided-checks)
 for full details on the check interface and context keys.
 
-#### Future Considerations
+### Future considerations
 
 Future ideas include:
 
@@ -451,7 +520,7 @@ Future ideas include:
   - Pipeline providers (e.g., TeamCity)
 ---
 
-## Deployment Preview
+## Deployment preview
 
 `azd deploy --preview` asks each selected service's target to describe the
 changes a deployment would make. Nothing is packaged, published, or deployed,

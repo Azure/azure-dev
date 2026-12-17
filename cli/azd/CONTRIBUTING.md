@@ -21,7 +21,7 @@ In general, to make contributions a smooth and easy experience, we encourage the
 
 Prerequisites:
 
-- [Go](https://go.dev/dl/) 1.26.1
+- [Go](https://go.dev/dl/) 1.27.5
 
 Build:
 

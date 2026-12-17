@@ -155,10 +155,10 @@ func TestProjectACRStateErrorsDoNotSuggestRegistrySelection(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := &acrPreflightEnvironmentServer{
-				transactionEnvironmentServer: transactionEnvironmentServer{values: map[string]string{
+				values: map[string]string{
 					"AZURE_AI_PROJECT_ID": tt.projectID, "AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testExternalRegistryID,
 					"AZD_FOUNDRY_ACR_MODE": "reuse-connect",
-				}},
+				},
 				binding: tt.binding,
 			}
 			action := &ProjectAddAction{
@@ -600,12 +600,10 @@ func TestProjectAddACRPlansSubscriptionBeforeEmptyDirectorySetup(t *testing.T) {
 			t.Setenv("AZD_EXEC_PROJECT_DIR", root)
 			prompt := &projectACRPlanningPromptServer{
 				root: root,
-				azureContextPromptServer: azureContextPromptServer{
-					subscription: &azdext.Subscription{
-						Id: tt.subscription, TenantId: "resource-tenant", UserTenantId: "access-tenant",
-					},
-					location: &azdext.Location{Name: "eastus2"},
+				subscription: &azdext.Subscription{
+					Id: tt.subscription, TenantId: "resource-tenant", UserTenantId: "access-tenant",
 				},
+				location: &azdext.Location{Name: "eastus2"},
 			}
 			if tt.cancelled {
 				prompt.subscriptionError = status.Error(codes.Canceled, "subscription selection cancelled")
@@ -1197,10 +1195,10 @@ func TestProjectACRBindingPreflight(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := &acrPreflightEnvironmentServer{
-				transactionEnvironmentServer: transactionEnvironmentServer{values: map[string]string{
+				values: map[string]string{
 					"AZURE_AI_PROJECT_ID": projectID, "AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testExternalRegistryID,
 					"AZD_FOUNDRY_ACR_MODE": "reuse-connect",
-				}},
+				},
 				binding: tt.binding, readErr: tt.readErr,
 			}
 			if tt.envID != "" {
@@ -1245,11 +1243,11 @@ func TestProjectACRLegacyOutputsPreserveIdentity(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := &acrPreflightEnvironmentServer{
-				transactionEnvironmentServer: transactionEnvironmentServer{values: map[string]string{
+				values: map[string]string{
 					"AZURE_AI_PROJECT_ID": projectID, "AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testExternalRegistryID,
 					"AZURE_CONTAINER_REGISTRY_ENDPOINT": "shared.azurecr.io", "AZD_FOUNDRY_ACR_MODE": tt.mode,
 					"AZD_FOUNDRY_ACR_PULL_ASSIGNED": "true", "USE_EXISTING_AI_PROJECT": "false",
-				}},
+				},
 			}
 			before := maps.Clone(server.values)
 			action := &ProjectAddAction{
@@ -1330,7 +1328,7 @@ func TestProjectAddACRManifestValidationBeforeMutation(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(body), 0600))
 			old := map[string]string{"AZD_FOUNDRY_ACR_MODE": "create"}
 			server := &acrPreflightEnvironmentServer{
-				transactionEnvironmentServer: transactionEnvironmentServer{values: maps.Clone(old)},
+				values: maps.Clone(old),
 			}
 			action := &ProjectAddAction{
 				client: newProjectEnvironmentClient(t, server),

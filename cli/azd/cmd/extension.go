@@ -408,53 +408,41 @@ func (a *extensionListAction) Run(ctx context.Context) (*actions.ActionResult, e
 		prettyFormatter := &output.PrettyTableFormatter{}
 		columns := []output.PrettyColumn{
 			{
-				Column: output.Column{
-					Heading:       "ID",
-					ValueTemplate: "{{.Id}}",
-				},
-				Priority: 1,
+				Heading:       "ID",
+				ValueTemplate: "{{.Id}}",
+				Priority:      1,
 			},
 			{
-				Column: output.Column{
-					Heading:       "NAME",
-					ValueTemplate: "{{.Name}}",
-				},
-				Priority:    3,
-				CardTitle:   true,
-				Truncatable: true,
+				Heading:       "NAME",
+				ValueTemplate: "{{.Name}}",
+				Priority:      3,
+				CardTitle:     true,
+				Truncatable:   true,
 			},
 			{
-				Column: output.Column{
-					Heading:       "STATUS",
-					ValueTemplate: "{{.Status}}",
-				},
-				Priority:    1,
-				Truncatable: true,
-				ColorFunc:   extensionStatusColor,
+				Heading:       "STATUS",
+				ValueTemplate: "{{.Status}}",
+				Priority:      1,
+				Truncatable:   true,
+				ColorFunc:     extensionStatusColor,
 			},
 			{
-				Column: output.Column{
-					Heading:       "INSTALLED",
-					ValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
-				},
+				Heading:           "INSTALLED",
+				ValueTemplate:     `{{if .InstalledVersion}}{{.InstalledVersion}}{{else}}-{{end}}`,
 				CardValueTemplate: `{{if .InstalledVersion}}{{.InstalledVersion}}{{end}}`,
 				Priority:          1,
 			},
 			{
-				Column: output.Column{
-					Heading:       "LATEST",
-					ValueTemplate: "{{.Version}}",
-				},
+				Heading:           "LATEST",
+				ValueTemplate:     "{{.Version}}",
 				CardValueTemplate: `{{if or .UpdateAvailable (not .InstalledVersion)}}{{.Version}}{{end}}`,
 				Priority:          3,
 				Truncatable:       true,
 			},
 			{
-				Column: output.Column{
-					Heading:       "SOURCE",
-					ValueTemplate: "{{.Source}}",
-				},
-				Priority: 1,
+				Heading:       "SOURCE",
+				ValueTemplate: "{{.Source}}",
+				Priority:      1,
 			},
 		}
 
@@ -1247,11 +1235,10 @@ func (a *extensionInstallAction) Run(ctx context.Context) (*actions.ActionResult
 		}
 
 		// Find the extension metadata first
-		filterOptions := &extensions.InstallResolutionOptions{FilterOptions: extensions.FilterOptions{
+		filterOptions := &extensions.InstallResolutionOptions{
 			Source:  a.flags.source,
 			Version: a.flags.version,
-			Id:      extensionId,
-		}}
+			Id:      extensionId}
 
 		resolution, err := a.extensionManager.ResolveExtensions(ctx, filterOptions)
 		if err != nil {
@@ -2948,10 +2935,9 @@ func (a *extensionUpgradeAction) upgradeOneExtension(
 	}
 
 	// Resolve which registry source to use.
-	allMatchOptions := &extensions.InstallResolutionOptions{FilterOptions: extensions.FilterOptions{
+	allMatchOptions := &extensions.InstallResolutionOptions{
 		Id:      extensionId,
-		Version: a.flags.version,
-	}}
+		Version: a.flags.version}
 	if a.flags.source != "" {
 		allMatchOptions.Source = a.flags.source
 	}
@@ -3617,23 +3603,21 @@ func (a *extensionSourceListAction) Run(ctx context.Context) (*actions.ActionRes
 		prettyFormatter := &output.PrettyTableFormatter{}
 		columns := []output.PrettyColumn{
 			{
-				Column:   output.Column{Heading: "NAME", ValueTemplate: "{{.Name}}"},
+				Heading: "NAME", ValueTemplate: "{{.Name}}",
 				Priority: 1,
 			},
 			{
-				Column:   output.Column{Heading: "TYPE", ValueTemplate: "{{.Type}}"},
+				Heading: "TYPE", ValueTemplate: "{{.Type}}",
 				Priority: 1,
 			},
 			{
-				Column: output.Column{
-					Heading:       "LOCATION",
-					ValueTemplate: "{{.Location}}",
-					Transformer: func(s string) string {
-						if s == "" {
-							return s
-						}
-						return output.WithLinkFormat("%s", s)
-					},
+				Heading:       "LOCATION",
+				ValueTemplate: "{{.Location}}",
+				Transformer: func(s string) string {
+					if s == "" {
+						return s
+					}
+					return output.WithLinkFormat("%s", s)
 				},
 				Priority: 2,
 			},

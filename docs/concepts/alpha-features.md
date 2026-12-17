@@ -1,6 +1,7 @@
 # Alpha Features
 
-Alpha features are experimental capabilities under active development. They are gated behind feature flags and carry no stability guarantees.
+This page covers how to turn alpha features on and off, find them, and add new ones. For what alpha features promise,
+see the [alpha feature toggle design](../../cli/azd/docs/design/alpha-features.md).
 
 ## Enabling Alpha Features
 
@@ -25,10 +26,11 @@ azd config unset alpha.all
 
 ### In CI/CD
 
-Set an environment variable for each feature. Both dot notation and underscore notation are supported — dots `.` in feature names can be kept as-is or replaced with underscores `_`:
+Set an environment variable for each feature. Uppercase the entire feature ID and replace dots with underscores.
 
 ```bash
-export AZD_ALPHA_ENABLE_<FEATURE_NAME>=true
+# For the feature ID aks.helm:
+export AZD_ALPHA_ENABLE_AKS_HELM=true
 ```
 
 ## Discovering Available Features
@@ -39,18 +41,13 @@ azd config list-alpha
 
 This lists all currently available experimental features and their enabled/disabled status.
 
-## What to Expect
-
-- **No stability guarantees** — APIs, behavior, and configuration may change without notice
-- **Possible removal** — Features may be pulled entirely if the approach doesn't work out
-- **Feedback welcome** — Alpha features exist to collect signal; report issues and share impressions
-
 ## Adding a New Alpha Feature
 
 When implementing a new alpha feature:
 
 1. Register the feature ID and description in [`cli/azd/resources/alpha_features.yaml`](../../cli/azd/resources/alpha_features.yaml); `azd config list-alpha` reads this list
-2. Guard all feature codepaths behind the flag check (see [`cli/azd/pkg/alpha`](../../cli/azd/pkg/alpha/alpha_feature_manager.go))
-3. Document the flag in help text or docs so interested users can discover it
+2. Add a matching `alpha.<feature-id>` entry to [`cli/azd/resources/config_options.yaml`](../../cli/azd/resources/config_options.yaml) so the flag appears in `azd config options`
+3. Guard all feature codepaths behind the flag check (see [`cli/azd/pkg/alpha`](../../cli/azd/pkg/alpha/alpha_feature_manager.go))
+4. Document the flag in help text or docs so interested users can discover it
 
-For stage definitions and graduation criteria, see [Feature Stages](feature-stages.md). For the original toggle design, see the [alpha feature toggle design](../../cli/azd/docs/design/alpha-feature-toggle.md).
+For stage definitions and graduation criteria, see [Feature Stages](feature-stages.md).

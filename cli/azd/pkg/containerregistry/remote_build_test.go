@@ -37,11 +37,9 @@ const (
 // and disable retries so error-path tests fail fast.
 func armOptionsNoRetry(transport policy.Transporter) *arm.ClientOptions {
 	return &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: transport,
-			Retry: policy.RetryOptions{
-				MaxRetries: -1,
-			},
+		Transport: transport,
+		Retry: policy.RetryOptions{
+			MaxRetries: -1,
 		},
 	}
 }
@@ -172,11 +170,9 @@ func TestUploadBuildSource_Success(t *testing.T) {
 	}
 
 	armOpts := &arm.ClientOptions{
-		ClientOptions: azcore.ClientOptions{
-			Transport: transport,
-			Retry: policy.RetryOptions{
-				MaxRetries: -1,
-			},
+		Transport: transport,
+		Retry: policy.RetryOptions{
+			MaxRetries: -1,
 		},
 	}
 
@@ -328,9 +324,7 @@ func TestRunDockerBuildRequestWithLogs_TerminalStatus(t *testing.T) {
 				case strings.Contains(r.URL.Path, "scheduleRun"):
 					scheduleCalls.Add(1)
 					response := armcontainerregistrytasks.RegistriesClientScheduleRunResponse{
-						Run: armcontainerregistrytasks.Run{
-							Properties: &armcontainerregistrytasks.RunProperties{RunID: new("run-id")},
-						},
+						Properties: &armcontainerregistrytasks.RunProperties{RunID: new("run-id")},
 					}
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusOK)

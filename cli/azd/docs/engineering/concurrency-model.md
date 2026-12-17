@@ -1,4 +1,4 @@
-# Concurrency Model
+# Concurrency model
 
 This document describes the concurrency contracts that the azd parallel execution
 engine ([exegraph](../../pkg/exegraph)) places on long-lived service types.
@@ -49,7 +49,7 @@ occurs only when the higher-precedence variable is unset.
 
 ---
 
-## Service Deploy Ordering
+## Service deploy ordering
 
 Service deployment uses a **sequential-by-default** model to preserve
 backward compatibility with existing templates:
@@ -349,7 +349,7 @@ created/modified/deleted grouping and sorts paths within each group.
 
 ---
 
-## Lock Acquisition Order
+## Lock acquisition order
 
 Consistent lock ordering prevents deadlocks. The environment persistence path
 uses a three-level hierarchy:

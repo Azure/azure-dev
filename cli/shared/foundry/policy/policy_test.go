@@ -1870,25 +1870,23 @@ func TestNewARMPipeline(t *testing.T) {
 				callerPerRetry := callerPerRetryBacking[:1:4]
 
 				opts := &arm.ClientOptions{
-					ClientOptions: azpolicy.ClientOptions{
-						Cloud: tc.cloudCfg,
-						Retry: azpolicy.RetryOptions{MaxRetries: -1},
-						Transport: &http.Client{
-							Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-								transportCalled = true
-								assert.Equal(t, "Bearer sovereign-token", req.Header.Get("Authorization"))
-								assert.Equal(t, "applied", req.Header.Get("X-Custom-PerCall"))
-								assert.Equal(t, "applied", req.Header.Get("X-Custom-PerRetry"))
-								return &http.Response{
-									StatusCode: http.StatusOK,
-									Body:       io.NopCloser(strings.NewReader(`{}`)),
-									Request:    req,
-								}, nil
-							}),
-						},
-						PerCallPolicies:  callerPerCall,
-						PerRetryPolicies: callerPerRetry,
+					Cloud: tc.cloudCfg,
+					Retry: azpolicy.RetryOptions{MaxRetries: -1},
+					Transport: &http.Client{
+						Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+							transportCalled = true
+							assert.Equal(t, "Bearer sovereign-token", req.Header.Get("Authorization"))
+							assert.Equal(t, "applied", req.Header.Get("X-Custom-PerCall"))
+							assert.Equal(t, "applied", req.Header.Get("X-Custom-PerRetry"))
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Body:       io.NopCloser(strings.NewReader(`{}`)),
+								Request:    req,
+							}, nil
+						}),
 					},
+					PerCallPolicies:  callerPerCall,
+					PerRetryPolicies: callerPerRetry,
 				}
 
 				pipeline := NewARMPipeline(cred, "test-mod", "v0.2.0", opts)

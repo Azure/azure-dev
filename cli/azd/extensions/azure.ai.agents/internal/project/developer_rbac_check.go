@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -242,12 +243,8 @@ func checkDeveloperRBAC(
 					"Your identity (%s) does not have the 'Foundry User' role on the Foundry Project %s/%s "+
 						"and auto-assign was denied.",
 					principalID, info.AccountName, info.ProjectName,
-				), fmt.Sprintf(
-					"Ask a subscription Owner or User Access Administrator to assign the role:\n"+
-						"az role assignment create --assignee %s --role "+roleAzureAIUser+
-						" --scope %q  # Foundry User (formerly Azure AI User)",
-					principalID, info.ProjectScope,
-				))
+				), "Ask a subscription Owner or User Access Administrator to assign the Foundry User role:\n"+
+					developerRoleAssignmentGuidance(principalID, roleAzureAIUser, info.ProjectScope))
 			} else {
 				warn("Foundry User auto-assign failed (non-auth error): "+
 					developerRBACErrorSummary(assignErr)+"; continuing.",
@@ -290,7 +287,7 @@ func checkDeveloperRBAC(
 		warn(fmt.Sprintf(
 			"Role assignment write not available on Foundry Project %s/%s.",
 			info.AccountName, info.ProjectName,
-		), fmt.Sprintf(
+		),
 			"The postdeploy step will attempt to assign 'Foundry User' to agent service principals,\n"+
 				"    but may fail with a 403. To grant this permission, assign one of these roles:\n"+
 				"      • Owner\n"+
@@ -298,11 +295,8 @@ func checkDeveloperRBAC(
 				"      • Role Based Access Control Administrator\n"+
 				"      • Foundry Project Manager\n"+
 				"      • Foundry Account Owner\n"+
-				"      az role assignment create --assignee %s "+
-				"--role \"Role Based Access Control Administrator\" --scope %q\n"+
-				"    Or, if roles are managed externally: AZD_AGENT_SKIP_ROLE_ASSIGNMENTS=true",
-			principalID, info.ProjectScope,
-		))
+				developerRoleAssignmentGuidance(principalID, "Role Based Access Control Administrator", info.ProjectScope)+
+				"\n    Or, if roles are managed externally: AZD_AGENT_SKIP_ROLE_ASSIGNMENTS=true")
 	} else {
 		fmt.Println("  ✓ Role assignment write on Foundry Project")
 	}
@@ -358,29 +352,24 @@ func checkDeveloperRBAC(
 				"Your identity (%s) does not have the required role on the ABAC-mode Container Registry '%s' "+
 					"to push container images.",
 				principalID, acrName,
-			), fmt.Sprintf(
+			),
 				"Ask a subscription Owner or User Access Administrator to assign one of these roles:\n"+
 					"      • Owner (broad access)\n"+
 					"      • Container Registry Repository Writer (ABAC push)\n"+
 					"      • Container Registry Repository Contributor (superset of Writer)\n\n"+
-					"      az role assignment create --assignee %s "+
-					"--role \"Container Registry Repository Writer\" --scope %q",
-				principalID, acrResourceID,
-			))
+					developerRoleAssignmentGuidance(principalID, "Container Registry Repository Writer", acrResourceID))
 		} else {
 			warn(fmt.Sprintf(
 				"Your identity (%s) does not have the required role on the Container Registry '%s' "+
 					"to build and push container images.",
 				principalID, acrName,
-			), fmt.Sprintf(
+			),
 				"Ask a subscription Owner or User Access Administrator to assign one of these roles:\n"+
 					"      • Owner or Contributor (broad access)\n"+
 					"      • AcrPush (push and pull images)\n"+
 					"      • Container Registry Tasks Contributor (remote build)\n"+
 					"      • Container Registry Repository Contributor (repository operations)\n\n"+
-					"      az role assignment create --assignee %s --role \"AcrPush\" --scope %q",
-				principalID, acrResourceID,
-			))
+					developerRoleAssignmentGuidance(principalID, "AcrPush", acrResourceID))
 		}
 		return messages, nil
 	}
@@ -392,6 +381,15 @@ func checkDeveloperRBAC(
 	}
 	fmt.Println()
 	return messages, nil
+}
+
+func developerRoleAssignmentGuidance(principal, role, scope string) string {
+	assignment := shellcmd.Render("az", "role", "assignment", "create", "--assignee", principal,
+		"--role", role, "--scope", scope)
+	if assignment.Line == "" {
+		return "Use the Azure portal to assign the role to the intended identity and scope."
+	}
+	return fmt.Sprintf("Run%s:\n      %s", assignment.ShellSuffix(), assignment.Line)
 }
 
 func developerRBACProjectEndpoint(

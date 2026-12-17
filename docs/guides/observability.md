@@ -20,7 +20,7 @@ All commands automatically create a root command event with a `cmd.` namespace p
 
 azd can write the spans for a command execution to a file or send them to an OpenTelemetry-compatible endpoint:
 
-- `--trace-log-file` writes a JSON file containing the spans for the command.
+- `--trace-log-file` writes the command's spans as newline-delimited JSON, one span object per line.
 - `--trace-log-url` sends spans to an endpoint using the OTLP HTTP protocol.
 
 The file and OTLP outputs use the same resource policy as azd's Application Insights telemetry. azd exports only its
@@ -29,6 +29,10 @@ including `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`, and values from other
 in the exported resource. This does not remove declared span attributes or first-party extension `ext.*` usage
 attributes. The trace-file JSON is useful for inspecting this policy, but it is an exporter-specific representation and
 is not byte-identical to the Application Insights payload.
+
+These diagnostic exporters require telemetry initialization. If `AZURE_DEV_COLLECT_TELEMETRY=no`, azd does not
+configure either exporter, so these options produce no trace output. Leaving telemetry enabled also permits normal
+Application Insights upload; use the diagnostic options only when that collection is appropriate.
 
 ### Write to file
 

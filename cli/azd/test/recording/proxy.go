@@ -258,7 +258,7 @@ func (p *connectHandler) serveDirect(conn net.Conn, buffered *bufio.Reader, req 
 		// The request was read off the hijacked connection, so net/http does not answer an
 		// Expect: 100-continue for it the way it does for the first request. Without the interim
 		// response a client that waits for it stalls before sending its body.
-		if strings.EqualFold(next.Header.Get("Expect"), "100-continue") {
+		if wantsContinue(next) {
 			if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
 				p.Log.Error("connectHandler failed to write 100-continue", "error", err.Error())
 				return
@@ -267,6 +267,15 @@ func (p *connectHandler) serveDirect(conn net.Conn, buffered *bufio.Reader, req 
 
 		req = next
 	}
+}
+
+// wantsContinue reports whether the proxy should answer the request with an interim
+// 100 Continue. It mirrors the condition net/http applies to the first request: the
+// expectation only exists in HTTP/1.1, and a request with no body has nothing to wait for.
+func wantsContinue(req *http.Request) bool {
+	return req.ProtoAtLeast(1, 1) &&
+		req.ContentLength != 0 &&
+		strings.EqualFold(req.Header.Get("Expect"), "100-continue")
 }
 
 // isClientClosed reports whether err indicates the client closed the connection.

@@ -169,15 +169,16 @@ func TestSnapshotRootSecureDefaultsAndOverrides(t *testing.T) {
 	require.JSONEq(t, `{}`, string(schema.Parameters["o"].Default))
 }
 
-func TestSnapshotRedactsOnlyRecognizedScaffoldBindings(t *testing.T) {
+func TestSnapshotDoesNotRewriteNestedSecureLists(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, metadata, entries string
 		accepted                bool
 	}{
-		{"computed values", "Container Apps", `[{"name":"db-url","value":"[parameters('p')]"}]`, true},
+		{"computed values", "Container Apps", `[{"name":"db-url","value":"[parameters('p')]"}]`, false},
 		{"key vault references", "Container Apps",
-			`[{"name":"db-url","identity":"[parameters('identity')]","keyVaultUrl":"[parameters('uri')]"}]`, true},
+			`[{"name":"db-url","identity":"[parameters('identity')]","keyVaultUrl":"[parameters('uri')]"}]`, false},
+		{"genuinely empty list", "Container Apps", `[]`, true},
 		{"literal rejected", "Container Apps", `[{"name":"db-url","value":"synthetic"}]`, false},
 		{"unknown module rejected", "Custom module", `[{"name":"db-url","value":"[parameters('p')]"}]`, false},
 	} {
@@ -194,13 +195,11 @@ func TestSnapshotRedactsOnlyRecognizedScaffoldBindings(t *testing.T) {
 				staged, _, _, err := prepareSnapshotInputs(raw, nil)
 				if !tc.accepted {
 					require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+					require.Nil(t, staged)
 					continue
 				}
 				require.NoError(t, err)
-				require.Contains(t, string(staged), `"secureList":[]`)
-				require.Contains(t, string(staged), `"location":"eastus"`)
-				require.NotContains(t, string(staged), "[parameters")
-				require.Contains(t, string(raw), "[parameters")
+				require.Equal(t, raw, staged)
 			}
 		})
 	}

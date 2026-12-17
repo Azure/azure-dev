@@ -365,17 +365,15 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 			module = normalizeProjectInfraEjectModule(declaration.foundryLayer.module)
 		}
 	} else {
-		provider, rawPath := effectiveProjectRootInfra(project, declaration)
+		provider, rawPath, rawModule := effectiveProjectRootInfra(project, declaration)
 		if provider != "" && provider != provisioning.FoundryProviderName {
 			return true, nil
 		}
 		if rawPath != "" {
 			path = rawPath
 		}
-		if declaration.rootModule != "" {
-			module = normalizeProjectInfraEjectModule(declaration.rootModule)
-		} else if project.GetInfra() != nil && strings.TrimSpace(project.GetInfra().GetModule()) != "" {
-			module = normalizeProjectInfraEjectModule(strings.TrimSpace(project.GetInfra().GetModule()))
+		if rawModule != "" {
+			module = normalizeProjectInfraEjectModule(rawModule)
 		}
 	}
 	if err := validateProjectInfraEjectModule(module); err != nil {

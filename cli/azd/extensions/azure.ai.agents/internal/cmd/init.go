@@ -1736,9 +1736,7 @@ func ensureProject(
 			"Found existing azd project at %q. Adding agent to it.", projectResponse.Project.Path,
 		))
 
-		// Skip the warning when the project already configures infrastructure
-		// (for example microsoft.foundry, terraform, bicep, layers, or valid
-		// on-disk entrypoints at a custom infra.path).
+		// Skip the warning when the project already configures infrastructure.
 		if !hasConfiguredInfrastructure(projectResponse.Project) {
 			infraDir := filepath.Join(projectResponse.Project.Path, "infra")
 			if _, statErr := os.Stat(infraDir); os.IsNotExist(statErr) {
@@ -1939,10 +1937,8 @@ func hasFoundryProviderDeclared(proj *azdext.ProjectConfig) bool {
 	return false
 }
 
-// hasConfiguredInfrastructure reports whether the project already declares
-// user- or extension-managed infrastructure (at the root or under
-// infra.layers), or has valid on-disk Bicep/Terraform entrypoints at its
-// configured project-contained path.
+// hasConfiguredInfrastructure reports whether the project declares infrastructure
+// in azure.yaml or has valid Bicep/Terraform entrypoints on disk.
 func hasConfiguredInfrastructure(proj *azdext.ProjectConfig) bool {
 	if proj == nil {
 		return false
@@ -2004,15 +2000,12 @@ func checkConfiguredInfraTarget(
 		return true, true
 	}
 
-	isExtensionProvider := provider != "" &&
-		provider != project.BicepProviderName &&
-		provider != project.TerraformProviderName
 	if rawPath == "" {
-		if isLayer {
-			return isExtensionProvider, isExtensionProvider
-		}
-		if isExtensionProvider {
+		if provider != "" && provider != project.BicepProviderName && provider != project.TerraformProviderName {
 			return true, true
+		}
+		if isLayer {
+			return false, false
 		}
 	}
 

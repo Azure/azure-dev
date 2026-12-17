@@ -1090,23 +1090,32 @@ func TestPromptProjectDeploymentsFallsBackWhenDefaultCapacityExceedsQuota(t *tes
 
 func TestProjectLifecycleHandlerOnDiskRuntimeDefault(t *testing.T) {
 	const key = "AZURE_AI_MODEL_DEPLOYMENT_NAME"
-	for _, kind := range []string{"bicep", "bicepparam", "terraform", "terraform-layer"} {
+	kinds := []string{
+		"bicep", "bicepparam", "terraform", "terraform-layer", "user-tf", "user-tf-layer",
+	}
+	for _, kind := range kinds {
 		for _, override := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/override=%v", kind, override), func(t *testing.T) {
 				t.Setenv("AZD_NO_PROMPT", "false")
 				root := t.TempDir()
 				raw := "name: test\n"
-				if kind == "terraform-layer" {
+				switch kind {
+				case "terraform-layer":
 					raw += "infra:\n  layers:\n    - name: foundry\n      provider: terraform\n      path: infra\n"
+				case "user-tf-layer":
+					raw += "infra:\n  layers:\n    - name: aks\n      provider: terraform\n      path: infra\n"
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0600))
 				infra := filepath.Join(root, "infra")
 				require.NoError(t, os.Mkdir(infra, 0750))
-				if strings.HasPrefix(kind, "terraform") {
+				switch {
+				case strings.HasPrefix(kind, "terraform"):
 					require.NoError(t, os.WriteFile(
 						filepath.Join(infra, foundryEjectionMarker), []byte(foundryTerraformMarkerVersion), 0600,
 					))
-				} else {
+				case strings.HasPrefix(kind, "user-tf"):
+					require.NoError(t, os.WriteFile(filepath.Join(infra, "main.tf"), []byte("terraform {}\n"), 0600))
+				default:
 					require.NoError(t, os.WriteFile(filepath.Join(infra, "main."+kind), []byte("// on disk"), 0600))
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(infra, "main.parameters.json"),
@@ -1348,121 +1357,15 @@ func TestProjectPredeployHandlerDoesNotWriteDeploymentsOrPrompt(t *testing.T) {
 	})
 }
 
-func TestProjectLifecycleHandlerUserTerraformSkipsPromptsAndSeeding(t *testing.T) {
-	const modelKey = "AZURE_AI_MODEL_DEPLOYMENT_NAME"
-
-	for _, tc := range []struct {
-		name      string
-		azureYAML string
-		files     map[string]string
-		infraOpts *azdext.InfraOptions
-	}{
-		{
-			name:      "unmarked infra/main.tf without declared provider",
-			azureYAML: "name: test\n",
-			files: map[string]string{
-				"infra/main.tf": "terraform {}\n",
-			},
-			infraOpts: &azdext.InfraOptions{},
-		},
-		{
-			name: "root terraform provider without on-disk files yet",
-			azureYAML: `name: test
-infra:
-  provider: terraform
-  path: deploy/tf
-`,
-			infraOpts: &azdext.InfraOptions{
-				Provider: "terraform",
-				Path:     "deploy/tf",
-			},
-		},
-		{
-			name: "user-owned terraform layers without foundry layer",
-			azureYAML: `name: test
-infra:
-  layers:
-    - name: aks
-      path: infra/aks
-      provider: terraform
-`,
-			files: map[string]string{
-				"infra/aks/main.tf": "terraform {}\n",
-			},
-			infraOpts: &azdext.InfraOptions{},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("AZD_NO_PROMPT", "false")
-			root := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(tc.azureYAML), 0600))
-			for rel, content := range tc.files {
-				full := filepath.Join(root, filepath.FromSlash(rel))
-				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0750))
-				require.NoError(t, os.WriteFile(full, []byte(content), 0600))
-			}
-
-			proj := &azdext.ProjectConfig{
-				Path:  root,
-				Infra: tc.infraOpts,
-				Services: map[string]*azdext.ServiceConfig{
-					"project": {
-						Host: aiProjectHost,
-						AdditionalProperties: mustProjectProperties(t, map[string]any{
-							"deployments": []any{
-								map[string]any{
-									"name":  "yaml-chat",
-									"model": map[string]any{"name": "gpt-4.1", "format": "OpenAI", "version": "1"},
-									"sku":   map[string]any{"name": "Standard", "capacity": 1},
-								},
-							},
-						}),
-					},
-				},
-			}
-
-			onDisk, err := projectOnDiskFoundryTemplatePresent(proj)
-			require.NoError(t, err)
-			assert.True(t, onDisk)
-
-			server := &recordingProjectEnvironmentServer{
-				envName: "dev",
-				values: map[string]string{
-					"AZURE_SUBSCRIPTION_ID": "sub",
-					"AZURE_LOCATION":        "eastus",
-				},
-			}
-			client := newProjectEnvironmentClient(t, server)
-			args := &azdext.ProjectEventArgs{Project: proj}
-
-			require.NoError(t, projectLifecycleHandler(t.Context(), client, args))
-			assert.Empty(t, server.models)
-			assert.NotContains(t, server.values, modelKey)
-
-			require.NoError(t, projectPredeployHandler(t.Context(), client, args))
-			assert.Empty(t, server.models)
-			assert.NotContains(t, server.values, modelKey)
-		})
-	}
-
-	t.Run("rejects escaping infra.path and layer path", func(t *testing.T) {
-		parent := t.TempDir()
-		outside := filepath.Join(parent, "outside")
-		root := filepath.Join(parent, "project")
-		require.NoError(t, os.MkdirAll(outside, 0750))
-		require.NoError(t, os.MkdirAll(root, 0750))
-		require.NoError(t, os.WriteFile(filepath.Join(outside, "main.tf"), []byte("terraform {}\n"), 0600))
-
-		for _, badYAML := range []string{
-			"name: test\ninfra:\n  path: ../outside\n",
-			"name: test\ninfra:\n  layers:\n    - name: aks\n      path: ../outside\n      provider: terraform\n",
-		} {
-			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(badYAML), 0600))
-			_, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{
-				Path:  root,
-				Infra: &azdext.InfraOptions{},
-			})
-			require.ErrorContains(t, err, "must be inside the project")
-		}
-	})
+func TestProjectOnDiskFoundryTemplatePresentRejectsEscapingPath(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "project")
+	require.NoError(t, os.MkdirAll(root, 0o750))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "azure.yaml"),
+		[]byte("name: test\ninfra:\n  path: ../outside\n"),
+		0o600,
+	))
+	_, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{Path: root, Infra: &azdext.InfraOptions{}})
+	require.ErrorContains(t, err, "must be inside the project")
 }

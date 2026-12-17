@@ -107,13 +107,8 @@ func discoverBicepOutputs(projectPath string) []string {
 	return sortedKeys(seen)
 }
 
-// discoverInfraOutputs returns the sorted, deduplicated set of top-level
-// infrastructure output names across root `infra` (`path`, `module`) or
-// `infra.layers[]` (`path`, `module`) declared in azure.yaml / azure.yml.
-//
-// Each resolved project-contained directory is inspected for `<module>.bicep`
-// and root-module `*.tf` files (excluding subdirectories and `.tf.json`).
-// Missing or unreadable files degrade best-effort to an empty slice.
+// discoverInfraOutputs returns top-level Bicep and Terraform output names across
+// root `infra` or `infra.layers[]` in azure.yaml / azure.yml.
 func discoverInfraOutputs(projectPath string) []string {
 	return discoverInfraOutputsWithFallback(projectPath, nil)
 }
@@ -271,11 +266,8 @@ func isValidOutputModuleName(module string) bool {
 		!strings.ContainsAny(module, `/\:`)
 }
 
-// parseTerraformOutputs walks a Terraform `.tf` reader line-by-line, mirroring
-// parseBicepOutputs: it strips `#`, `//`, and `/* ... */` comments, skips
-// `<<EOF` / `<<-EOF` heredoc bodies, and matches `output "<NAME>"` headers.
-// Like parseBicepOutputs, this is a best-effort heuristic for local UX hints
-// rather than a full HCL parser (brace nesting is not tracked).
+// parseTerraformOutputs walks a `.tf` reader line-by-line, stripping comments,
+// skipping heredoc bodies, and matching `output "<NAME>"` headers.
 func parseTerraformOutputs(r io.Reader) []string {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -305,7 +297,7 @@ func parseTerraformOutputs(r io.Reader) []string {
 			continue
 		}
 
-		stripped, stillInBlock := stripTerraformComments(line, inBlockComment)
+		stripped, stillInBlock := stripInfraComments(line, inBlockComment, true)
 		inBlockComment = stillInBlock
 		if strings.TrimSpace(stripped) == "" {
 			continue
@@ -323,57 +315,6 @@ func parseTerraformOutputs(r io.Reader) []string {
 	}
 
 	return sortedKeys(seen)
-}
-
-// stripTerraformComments removes `#`, `//`, and `/* ... */` comments outside
-// single-line double-quoted string literals, preserving URLs like "https://..."
-// while carrying multi-line `/* ... */` state across lines.
-func stripTerraformComments(line string, inBlock bool) (string, bool) {
-	var b strings.Builder
-	inQuotes := false
-	for i := 0; i < len(line); {
-		if inBlock {
-			end := strings.Index(line[i:], "*/")
-			if end < 0 {
-				return b.String(), true
-			}
-			i += end + 2
-			inBlock = false
-			continue
-		}
-		if inQuotes {
-			b.WriteByte(line[i])
-			if line[i] == '\\' && i+1 < len(line) {
-				b.WriteByte(line[i+1])
-				i += 2
-				continue
-			}
-			if line[i] == '"' {
-				inQuotes = false
-			}
-			i++
-			continue
-		}
-		if line[i] == '#' {
-			return b.String(), false
-		}
-		if i+1 < len(line) {
-			switch line[i : i+2] {
-			case "/*":
-				inBlock = true
-				i += 2
-				continue
-			case "//":
-				return b.String(), false
-			}
-		}
-		if line[i] == '"' {
-			inQuotes = true
-		}
-		b.WriteByte(line[i])
-		i++
-	}
-	return b.String(), inBlock
 }
 
 // parseBicepOutputs walks the given reader line-by-line, stripping comments
@@ -441,6 +382,10 @@ func sortedKeys(set map[string]struct{}) []string {
 // `output` keyword that cannot appear inside a string literal context
 // before the `=` anyway.
 func stripBicepComments(line string, inBlock bool) (string, bool) {
+	return stripInfraComments(line, inBlock, false)
+}
+
+func stripInfraComments(line string, inBlock, allowHash bool) (string, bool) {
 	var b strings.Builder
 	i := 0
 	for i < len(line) {
@@ -454,6 +399,9 @@ func stripBicepComments(line string, inBlock bool) (string, bool) {
 			i += end + 2
 			inBlock = false
 			continue
+		}
+		if allowHash && line[i] == '#' {
+			return b.String(), false
 		}
 		// Not in a block comment: look for the next comment opener.
 		if i+1 < len(line) {

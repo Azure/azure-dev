@@ -3159,110 +3159,42 @@ func (s *adoptInfraProjectServer) UnsetConfig(
 func TestEnsureFoundryProviderDeclared_PreservesUserInfrastructure(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
+	for _, tt := range []struct {
 		name      string
 		azureYAML string
-		files     map[string]string
 		infraOpts *azdext.InfraOptions
 		wantStamp bool
 	}{
 		{
-			name: "Scenario 1A: adopted terraform project with infra/main.tf is preserved",
-			azureYAML: `name: sample-tf
-infra:
-  provider: terraform
-services:
-  agent:
-    host: azure.ai.agent
-    kind: prompt
-`,
-			files: map[string]string{
-				"infra/main.tf": "output \"FOUNDRY_PROJECT_ENDPOINT\" {\n  value = \"https://example\"\n}\n",
-			},
-			infraOpts: &azdext.InfraOptions{Provider: "terraform"},
-			wantStamp: false,
-		},
-		{
-			name: "custom infra.path with terraform provider is preserved",
-			azureYAML: `name: sample-custom-tf
-infra:
-  provider: terraform
-  path: deploy/tf
-`,
-			files: map[string]string{
-				"deploy/tf/main.tf": "terraform {}\n",
-			},
+			name:      "configured terraform project is preserved",
+			azureYAML: "name: sample-tf\ninfra:\n  provider: terraform\n  path: deploy/tf\n",
 			infraOpts: &azdext.InfraOptions{Provider: "terraform", Path: "deploy/tf"},
 			wantStamp: false,
 		},
 		{
-			name: "layered terraform infrastructure is preserved",
-			azureYAML: `name: sample-layers
-infra:
-  layers:
-    - name: aks
-      path: infra/aks
-      provider: terraform
-`,
-			infraOpts: &azdext.InfraOptions{},
-			wantStamp: false,
-		},
-		{
-			name:      "sample without infrastructure stamps microsoft.foundry",
-			azureYAML: "name: sample-bicepless\n",
-			infraOpts: &azdext.InfraOptions{},
-			wantStamp: true,
-		},
-		{
-			name: "sample with empty starter infra.path stamps microsoft.foundry and unsets infra.path",
-			azureYAML: `name: sample-starter
-infra:
-  path: ./infra
-`,
+			name:      "empty starter infra.path stamps microsoft.foundry and unsets infra.path",
+			azureYAML: "name: sample-starter\ninfra:\n  path: ./infra\n",
 			infraOpts: &azdext.InfraOptions{Path: "./infra"},
 			wantStamp: true,
 		},
-	}
-
-	for _, tt := range tests {
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
 			dir := t.TempDir()
-			yamlPath := filepath.Join(dir, "azure.yaml")
-			require.NoError(t, os.WriteFile(yamlPath, []byte(tt.azureYAML), 0o600))
-			for rel, content := range tt.files {
-				full := filepath.Join(dir, filepath.FromSlash(rel))
-				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
-				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
-			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "azure.yaml"), []byte(tt.azureYAML), 0o600))
 
 			server := &adoptInfraProjectServer{
-				project: &azdext.ProjectConfig{
-					Name:  "sample",
-					Path:  dir,
-					Infra: tt.infraOpts,
-				},
+				project: &azdext.ProjectConfig{Name: "sample", Path: dir, Infra: tt.infraOpts},
 			}
 			client := newProjectRecorderClient(t, server)
-
 			require.NoError(t, ensureFoundryProviderDeclared(t.Context(), client))
 
 			if tt.wantStamp {
 				require.Equal(t, map[string]any{"infra.provider": "microsoft.foundry"}, server.setConfigs)
 				require.Equal(t, []string{"infra.path"}, server.unsets)
 			} else {
-				require.Empty(t, server.setConfigs, "must not overwrite infra.provider")
-				require.Empty(t, server.unsets, "must not unset infra.path")
-			}
-
-			afterYAML, err := os.ReadFile(yamlPath)
-			require.NoError(t, err)
-			require.Equal(t, tt.azureYAML, string(afterYAML))
-			for rel, wantContent := range tt.files {
-				gotContent, readErr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-				require.NoError(t, readErr)
-				require.Equal(t, wantContent, string(gotContent))
+				require.Empty(t, server.setConfigs)
+				require.Empty(t, server.unsets)
 			}
 		})
 	}

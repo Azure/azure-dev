@@ -1518,7 +1518,7 @@ func validateProjectInfraForAdd(project *azdext.ProjectConfig) error {
 		return nil
 	}
 
-	provider, infraPath := effectiveProjectRootInfra(project, infraDeclaration)
+	provider, infraPath, _ := effectiveProjectRootInfra(project, infraDeclaration)
 	if infraPath != "" && provider == provisioning.FoundryProviderName && !isDefaultProjectInfraPath(infraPath) {
 		return exterrors.Validation(
 			"infra_provider_conflict",
@@ -1549,7 +1549,7 @@ func validateProjectInfraPathsContained(
 		}
 		return nil
 	}
-	_, rawPath := effectiveProjectRootInfra(project, declaration)
+	_, rawPath, _ := effectiveProjectRootInfra(project, declaration)
 	if rawPath != "" {
 		_, err := resolveContainedProjectInfraPath(projectRoot, rawPath)
 		return err
@@ -1564,15 +1564,10 @@ func hasConfiguredProjectInfra(
 	if declaration.layerCount > 0 {
 		return true, nil
 	}
-	provider, infraPath := effectiveProjectRootInfra(project, declaration)
-	if provider != "" || (infraPath != "" && !isDefaultProjectInfraPath(infraPath)) {
-		return true, nil
-	}
-	module := declaration.rootModule
-	if project != nil && project.GetInfra() != nil && strings.TrimSpace(project.GetInfra().GetModule()) != "" {
-		module = strings.TrimSpace(project.GetInfra().GetModule())
-	}
-	if module != "" && normalizeProjectInfraEjectModule(module) != "main" {
+	provider, infraPath, module := effectiveProjectRootInfra(project, declaration)
+	if provider != "" ||
+		(infraPath != "" && !isDefaultProjectInfraPath(infraPath)) ||
+		(module != "" && normalizeProjectInfraEjectModule(module) != "main") {
 		return true, nil
 	}
 	if project != nil && project.GetPath() != "" {
@@ -1588,21 +1583,35 @@ func hasConfiguredProjectInfra(
 func effectiveProjectRootInfra(
 	project *azdext.ProjectConfig,
 	declaration projectInfraDeclaration,
-) (provider, path string) {
+) (provider, path, module string) {
 	provider, path = projectInfraConfig(project)
 	provider = strings.TrimSpace(provider)
 	path = strings.TrimSpace(path)
+	if project != nil && project.GetInfra() != nil {
+		module = strings.TrimSpace(project.GetInfra().GetModule())
+	}
 	if provider == "" {
 		provider = declaration.rootProvider
 	}
 	if path == "" {
 		path = declaration.rootPath
 	}
-	return provider, path
+	if module == "" {
+		module = declaration.rootModule
+	}
+	return provider, path, module
 }
 
 func isDefaultProjectInfraPath(path string) bool {
 	return filepath.Clean(filepath.FromSlash(path)) == filepath.Clean(filepath.FromSlash("infra"))
+}
+
+func invalidProjectInfraPathError(rawPath string) error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidAzureYaml,
+		fmt.Sprintf("infrastructure path %q must be inside the project", rawPath),
+		"set the infrastructure path to a directory inside the project",
+	)
 }
 
 func resolveContainedProjectInfraPath(projectRoot, rawPath string) (string, error) {
@@ -1611,11 +1620,7 @@ func resolveContainedProjectInfraPath(projectRoot, rawPath string) (string, erro
 	if trimmed == "" || filepath.IsAbs(filepath.FromSlash(trimmed)) ||
 		strings.HasPrefix(normalized, "/") || strings.Contains(normalized, ":") ||
 		slices.Contains(strings.Split(normalized, "/"), "..") {
-		return "", exterrors.Validation(
-			exterrors.CodeInvalidAzureYaml,
-			fmt.Sprintf("infrastructure path %q must be inside the project", rawPath),
-			"set the infrastructure path to a directory inside the project",
-		)
+		return "", invalidProjectInfraPathError(rawPath)
 	}
 	cleanPath := filepath.Clean(filepath.FromSlash(trimmed))
 	if strings.TrimSpace(projectRoot) == "" {
@@ -1627,11 +1632,7 @@ func resolveContainedProjectInfraPath(projectRoot, rawPath string) (string, erro
 	}
 	absTarget := filepath.Join(absRoot, cleanPath)
 	if !osutil.IsPathContained(absRoot, absTarget) {
-		return "", exterrors.Validation(
-			exterrors.CodeInvalidAzureYaml,
-			fmt.Sprintf("infrastructure path %q must be inside the project", rawPath),
-			"set the infrastructure path to a directory inside the project",
-		)
+		return "", invalidProjectInfraPathError(rawPath)
 	}
 	rootReal, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {

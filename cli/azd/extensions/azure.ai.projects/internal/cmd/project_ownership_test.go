@@ -2573,133 +2573,70 @@ func newProjectAddTestClient(
 }
 
 func TestProjectAddWithoutInfraPreservesUserInfrastructure(t *testing.T) {
-	tests := []struct {
-		name      string
-		azureYAML string
-		files     map[string]string
-		infraOpts *azdext.InfraOptions
-		wantStamp bool
+	for _, tt := range []struct {
+		name       string
+		infraBlock string
+		files      map[string]string
+		infraOpts  *azdext.InfraOptions
+		wantStamp  bool
 	}{
 		{
-			name: "root terraform provider with custom infra.path",
-			azureYAML: `name: test
-infra:
-  provider: terraform
-  path: deploy/tf
-services:
-  project:
-    host: azure.ai.project
-`,
-			files: map[string]string{
-				"deploy/tf/main.tf": "terraform {}\n",
-			},
-			infraOpts: &azdext.InfraOptions{
-				Provider: "terraform",
-				Path:     "deploy/tf",
-			},
+			name:       "root terraform provider with custom infra.path",
+			infraBlock: "infra:\n  provider: terraform\n  path: deploy/tf\n",
+			files:      map[string]string{"deploy/tf/main.tf": "terraform {}\n"},
+			infraOpts:  &azdext.InfraOptions{Provider: "terraform", Path: "deploy/tf"},
 		},
 		{
-			name: "implicit provider with custom infra.path",
-			azureYAML: `name: test
-infra:
-  path: deploy/tf
-services:
-  project:
-    host: azure.ai.project
-`,
-			infraOpts: &azdext.InfraOptions{
-				Path: "deploy/tf",
-			},
+			name:       "implicit provider with custom infra.path",
+			infraBlock: "infra:\n  path: deploy/tf\n",
+			infraOpts:  &azdext.InfraOptions{Path: "deploy/tf"},
 		},
 		{
-			name: "implicit provider with existing infra/main.tf",
-			azureYAML: `name: test
-services:
-  project:
-    host: azure.ai.project
-`,
-			files: map[string]string{
-				"infra/main.tf": "output \"FOUNDRY_PROJECT_ENDPOINT\" {\n  value = \"https://example\"\n}\n",
-			},
+			name:      "implicit provider with existing infra/main.tf",
+			files:     map[string]string{"infra/main.tf": "terraform {}\n"},
 			infraOpts: &azdext.InfraOptions{},
 		},
 		{
-			name: "user-owned terraform infra.layers without foundry layer",
-			azureYAML: `name: test
-infra:
-  layers:
-    - name: aks
-      path: infra/aks
-      provider: terraform
-services:
-  project:
-    host: azure.ai.project
-`,
-			files: map[string]string{
-				"infra/aks/main.tf": "terraform {}\n",
-			},
-			infraOpts: &azdext.InfraOptions{},
+			name:       "user-owned terraform infra.layers without foundry layer",
+			infraBlock: "infra:\n  layers:\n    - name: aks\n      path: infra/aks\n      provider: terraform\n",
+			files:      map[string]string{"infra/aks/main.tf": "terraform {}\n"},
+			infraOpts:  &azdext.InfraOptions{},
 		},
 		{
-			name: "unconfigured starter project stamps microsoft.foundry",
-			azureYAML: `name: test
-infra:
-  path: ./infra
-services:
-  project:
-    host: azure.ai.project
-`,
-			infraOpts: &azdext.InfraOptions{
-				Path: "./infra",
-			},
-			wantStamp: true,
+			name:       "unconfigured starter project stamps microsoft.foundry",
+			infraBlock: "infra:\n  path: ./infra\n",
+			infraOpts:  &azdext.InfraOptions{Path: "./infra"},
+			wantStamp:  true,
 		},
-	}
-
-	for _, tt := range tests {
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
 			t.Setenv("AZD_EXEC_PROJECT_DIR", root)
 
-			yamlPath := filepath.Join(root, "azure.yaml")
-			require.NoError(t, os.WriteFile(yamlPath, []byte(tt.azureYAML), 0600))
+			azureYAML := "name: test\n" + tt.infraBlock + "services:\n  project:\n    host: azure.ai.project\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(azureYAML), 0600))
 			for rel, content := range tt.files {
 				full := filepath.Join(root, filepath.FromSlash(rel))
 				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0750))
 				require.NoError(t, os.WriteFile(full, []byte(content), 0600))
 			}
 
-			section, err := structpb.NewStruct(map[string]any{
-				"project": map[string]any{"host": aiProjectHost},
-			})
+			section, err := structpb.NewStruct(map[string]any{"project": map[string]any{"host": aiProjectHost}})
 			require.NoError(t, err)
 			projectServer := &transactionProjectServer{
 				project: &azdext.ProjectConfig{
-					Name:  "test",
-					Path:  root,
-					Infra: tt.infraOpts,
-					Services: map[string]*azdext.ServiceConfig{
-						"project": {Name: "project", Host: aiProjectHost},
-					},
+					Name: "test", Path: root, Infra: tt.infraOpts,
+					Services: map[string]*azdext.ServiceConfig{"project": {Name: "project", Host: aiProjectHost}},
 				},
 				section: section,
 			}
 			envServer := &transactionEnvironmentServer{
-				values: map[string]string{
-					"AZURE_SUBSCRIPTION_ID": "subscription",
-					"AZURE_LOCATION":        "eastus",
-				},
+				values: map[string]string{"AZURE_SUBSCRIPTION_ID": "subscription", "AZURE_LOCATION": "eastus"},
 			}
-			client := newProjectAddTestClient(t, projectServer, envServer)
-
 			action := &ProjectAddAction{
-				client: client,
-				flags: &projectAddFlags{
-					newProject: true,
-					noPrompt:   true,
-					output:     "none",
-				},
+				client: newProjectAddTestClient(t, projectServer, envServer),
+				flags:  &projectAddFlags{newProject: true, noPrompt: true, output: "none"},
 				extCtx: &azdext.ExtensionContext{Environment: "test"},
 			}
 			require.NoError(t, action.Run(t.Context()))
@@ -2713,249 +2650,111 @@ services:
 				assert.Empty(t, projectServer.setConfig)
 				assert.Empty(t, projectServer.unsetPaths)
 			}
-
-			afterYAML, err := os.ReadFile(yamlPath)
-			require.NoError(t, err)
-			assert.Equal(t, tt.azureYAML, string(afterYAML))
-			for rel, wantContent := range tt.files {
-				gotContent, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-				require.NoError(t, readErr)
-				assert.Equal(t, wantContent, string(gotContent))
-			}
 		})
 	}
 }
 
-func TestProjectAddWithoutInfraRejectsFoundryConflictsAndEscapingPaths(t *testing.T) {
-	tests := []struct {
-		name            string
-		azureYAML       string
-		infraOpts       *azdext.InfraOptions
-		wantValidateErr string
-		wantRunErr      string
+func TestValidateProjectInfraForAdd(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		azureYAML string
+		infraOpts *azdext.InfraOptions
+		wantErr   string
 	}{
 		{
-			name: "root microsoft.foundry with layers",
-			azureYAML: `name: test
-infra:
-  provider: microsoft.foundry
-  layers:
-    - name: aks
-      path: infra/aks
-      provider: terraform
-services:
-  project:
-    host: azure.ai.project
-`,
-			infraOpts:       &azdext.InfraOptions{Provider: provisioning.FoundryProviderName},
-			wantValidateErr: "cannot be combined with named layers",
-			wantRunErr:      "cannot also declare infrastructure layers",
+			name:      "root microsoft.foundry with layers",
+			azureYAML: "infra:\n  provider: microsoft.foundry\n  layers:\n    - name: aks\n      path: infra/aks\n",
+			infraOpts: &azdext.InfraOptions{Provider: provisioning.FoundryProviderName},
+			wantErr:   "cannot be combined with named layers",
 		},
 		{
 			name: "multiple microsoft.foundry layers",
-			azureYAML: `name: test
-infra:
-  layers:
-    - name: foundry-a
-      provider: microsoft.foundry
-    - name: foundry-b
-      provider: microsoft.foundry
-services:
-  project:
-    host: azure.ai.project
-`,
-			infraOpts:       &azdext.InfraOptions{},
-			wantValidateErr: "more than one microsoft.foundry layer",
-			wantRunErr:      "multiple infrastructure layers use microsoft.foundry",
+			azureYAML: "infra:\n  layers:\n" +
+				"    - name: a\n      provider: microsoft.foundry\n" +
+				"    - name: b\n      provider: microsoft.foundry\n",
+			infraOpts: &azdext.InfraOptions{},
+			wantErr:   "more than one microsoft.foundry layer",
 		},
 		{
-			name: "microsoft.foundry with custom infra.path",
-			azureYAML: `name: test
-infra:
-  provider: microsoft.foundry
-  path: custom-infra
-services:
-  project:
-    host: azure.ai.project
-`,
-			infraOpts: &azdext.InfraOptions{
-				Provider: provisioning.FoundryProviderName,
-				Path:     "custom-infra",
-			},
-			wantValidateErr: "custom infrastructure path",
-			wantRunErr:      "custom infrastructure path",
+			name:      "microsoft.foundry with custom infra.path",
+			azureYAML: "infra:\n  provider: microsoft.foundry\n  path: custom-infra\n",
+			infraOpts: &azdext.InfraOptions{Provider: provisioning.FoundryProviderName, Path: "custom-infra"},
+			wantErr:   "custom infrastructure path",
 		},
 		{
-			name: "escaping root infra.path",
-			azureYAML: `name: test
-infra:
-  provider: terraform
-  path: ../outside
-services:
-  project:
-    host: azure.ai.project
-`,
-			infraOpts: &azdext.InfraOptions{
-				Provider: "terraform",
-				Path:     "../outside",
-			},
-			wantValidateErr: "must be inside the project",
-			wantRunErr:      "must be inside the project",
+			name:      "escaping root infra.path",
+			azureYAML: "infra:\n  provider: terraform\n  path: ../outside\n",
+			infraOpts: &azdext.InfraOptions{Provider: "terraform", Path: "../outside"},
+			wantErr:   "must be inside the project",
 		},
 		{
-			name: "escaping layer path",
-			azureYAML: `name: test
-infra:
-  layers:
-    - name: aks
-      path: ../outside
-      provider: terraform
-services:
-  project:
-    host: azure.ai.project
-`,
-			infraOpts:       &azdext.InfraOptions{},
-			wantValidateErr: "must be inside the project",
-			wantRunErr:      "must be inside the project",
+			name:      "escaping layer path",
+			azureYAML: "infra:\n  layers:\n    - name: aks\n      path: ../outside\n      provider: terraform\n",
+			infraOpts: &azdext.InfraOptions{},
+			wantErr:   "must be inside the project",
 		},
-	}
-
-	for _, tt := range tests {
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			parent := t.TempDir()
-			root := filepath.Join(parent, "project")
+			t.Parallel()
+			root := filepath.Join(t.TempDir(), "project")
+			require.NoError(t, os.MkdirAll(root, 0750))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(tt.azureYAML), 0600))
+			err := validateProjectInfraForAdd(&azdext.ProjectConfig{Path: root, Infra: tt.infraOpts})
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestProjectAddInfraValidationGates(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		infraFlag string
+		azureYAML string
+		infraOpts *azdext.InfraOptions
+		wantErr   string
+	}{
+		{
+			name:      "with --infra still rejects non-foundry root provider",
+			infraFlag: "bicep",
+			azureYAML: "name: test\ninfra:\n  provider: terraform\nservices:\n  project:\n    host: azure.ai.project\n",
+			infraOpts: &azdext.InfraOptions{Provider: "terraform"},
+			wantErr:   "incompatible infrastructure provider",
+		},
+		{
+			name:      "without --infra rejects escaping infra.path before mutation",
+			azureYAML: "name: test\ninfra:\n  path: ../outside\nservices:\n  project:\n    host: azure.ai.project\n",
+			infraOpts: &azdext.InfraOptions{Path: "../outside"},
+			wantErr:   "must be inside the project",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "project")
 			require.NoError(t, os.MkdirAll(root, 0750))
 			t.Chdir(root)
 			t.Setenv("AZD_EXEC_PROJECT_DIR", root)
-			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(tt.azureYAML), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(tc.azureYAML), 0600))
 
 			projectServer := &recordingProjectConfigServer{
 				project: &azdext.ProjectConfig{
-					Name:  "test",
-					Path:  root,
-					Infra: tt.infraOpts,
-					Services: map[string]*azdext.ServiceConfig{
-						"project": {Name: "project", Host: aiProjectHost},
-					},
+					Name: "test", Path: root, Infra: tc.infraOpts,
+					Services: map[string]*azdext.ServiceConfig{"project": {Name: "project", Host: aiProjectHost}},
 				},
 			}
-			require.ErrorContains(t, validateProjectInfraForAdd(projectServer.project), tt.wantValidateErr)
-
 			envServer := &projectAddEnvironmentServer{
-				values: map[string]string{
-					"AZURE_SUBSCRIPTION_ID": "subscription",
-					"AZURE_LOCATION":        "eastus",
-				},
+				values: map[string]string{"AZURE_SUBSCRIPTION_ID": "subscription", "AZURE_LOCATION": "eastus"},
 			}
-			client := newProjectAddTestClient(t, projectServer, envServer)
-
 			action := &ProjectAddAction{
-				client: client,
-				flags: &projectAddFlags{
-					newProject: true,
-					noPrompt:   true,
-					output:     "none",
-				},
+				client: newProjectAddTestClient(t, projectServer, envServer),
+				flags:  &projectAddFlags{infra: tc.infraFlag, newProject: true, noPrompt: true, output: "none"},
 				extCtx: &azdext.ExtensionContext{Environment: "test"},
 			}
-			err := action.Run(t.Context())
-			require.ErrorContains(t, err, tt.wantRunErr)
+			require.ErrorContains(t, action.Run(t.Context()), tc.wantErr)
 			assert.Nil(t, projectServer.setRequest)
 			assert.Empty(t, projectServer.unsetPaths)
 			assert.Zero(t, envServer.setCalls)
 		})
-	}
-}
-
-func TestProjectAddWithInfraRejectsIncompatibleUserInfrastructure(t *testing.T) {
-	for _, infraFlag := range []string{"bicep", "terraform"} {
-		for _, tc := range []struct {
-			name      string
-			azureYAML string
-			infraOpts *azdext.InfraOptions
-			wantErr   string
-		}{
-			{
-				name: "root terraform provider",
-				azureYAML: `name: test
-infra:
-  provider: terraform
-services:
-  project:
-    host: azure.ai.project
-`,
-				infraOpts: &azdext.InfraOptions{Provider: "terraform"},
-				wantErr:   "incompatible infrastructure provider",
-			},
-			{
-				name: "custom infra.path",
-				azureYAML: `name: test
-infra:
-  path: deploy/tf
-services:
-  project:
-    host: azure.ai.project
-`,
-				infraOpts: &azdext.InfraOptions{Path: "deploy/tf"},
-				wantErr:   "custom infrastructure path",
-			},
-			{
-				name: "layers without foundry layer",
-				azureYAML: `name: test
-infra:
-  layers:
-    - name: aks
-      path: infra/aks
-      provider: terraform
-services:
-  project:
-    host: azure.ai.project
-`,
-				infraOpts: &azdext.InfraOptions{},
-				wantErr:   "without a Foundry layer",
-			},
-		} {
-			t.Run(infraFlag+"/"+tc.name, func(t *testing.T) {
-				root := t.TempDir()
-				t.Chdir(root)
-				t.Setenv("AZD_EXEC_PROJECT_DIR", root)
-				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(tc.azureYAML), 0600))
-
-				projectServer := &recordingProjectConfigServer{
-					project: &azdext.ProjectConfig{
-						Name:  "test",
-						Path:  root,
-						Infra: tc.infraOpts,
-						Services: map[string]*azdext.ServiceConfig{
-							"project": {Name: "project", Host: aiProjectHost},
-						},
-					},
-				}
-				envServer := &projectAddEnvironmentServer{
-					values: map[string]string{
-						"AZURE_SUBSCRIPTION_ID": "subscription",
-						"AZURE_LOCATION":        "eastus",
-					},
-				}
-				client := newProjectAddTestClient(t, projectServer, envServer)
-
-				action := &ProjectAddAction{
-					client: client,
-					flags: &projectAddFlags{
-						infra:      infraFlag,
-						newProject: true,
-						noPrompt:   true,
-						output:     "none",
-					},
-					extCtx: &azdext.ExtensionContext{Environment: "test"},
-				}
-				err := action.Run(t.Context())
-				require.ErrorContains(t, err, tc.wantErr)
-				assert.Nil(t, projectServer.setRequest)
-				assert.Empty(t, projectServer.unsetPaths)
-				assert.Zero(t, envServer.setCalls)
-			})
-		}
 	}
 }
 

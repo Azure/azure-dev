@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/foundryendpoint"
 )
 
 // EndpointSource identifies where the resolved project endpoint came from.
@@ -28,32 +29,18 @@ const (
 	SourceFoundryEnv EndpointSource = "foundryEnv"
 )
 
-// foundryHostSuffixes is the authoritative list of accepted Foundry host suffixes.
-// isFoundryHost checks this list; both validateProjectEndpoint and parseAgentEndpoint
-// (agent_endpoint.go) call isFoundryHost, so all validators stay in sync automatically.
-var foundryHostSuffixes = []string{
-	".services.ai.azure.com",
-}
-
 // projectEndpointPathPrefix is the expected path prefix for Foundry project endpoints.
 const projectEndpointPathPrefix = "/api/projects/"
 
-// isFoundryHost reports whether the hostname ends with one of the recognized
-// Foundry host suffixes.
+// isFoundryHost shares the Foundry hostname policy with the doctor probes.
 func isFoundryHost(hostname string) bool {
-	h := strings.ToLower(hostname)
-	for _, suffix := range foundryHostSuffixes {
-		if strings.HasSuffix(h, suffix) {
-			return true
-		}
-	}
-	return false
+	return foundryendpoint.IsHost(hostname)
 }
 
 // validateProjectEndpoint validates and normalizes a Foundry project endpoint URL.
 //
 // The URL must be an absolute https:// URL whose host ends with a recognized
-// Foundry suffix (see [foundryHostSuffixes]). Whitespace is trimmed, trailing
+// Foundry suffix (see [foundryendpoint.HostSuffix]). Whitespace is trimmed, trailing
 // slashes are stripped, and the result is returned in normalized form.
 //
 // The second return value is true when the path does not look like
@@ -100,9 +87,9 @@ func validateProjectEndpoint(raw string) (normalized string, pathWarning bool, e
 			exterrors.CodeInvalidParameter,
 			fmt.Sprintf(
 				"project endpoint host %q is not a recognized Foundry host (*%s)",
-				host, foundryHostSuffixes[0],
+				host, foundryendpoint.HostSuffix,
 			),
-			"the host must end with "+foundryHostSuffixes[0],
+			"the host must end with "+foundryendpoint.HostSuffix,
 		)
 	}
 

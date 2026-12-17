@@ -6,11 +6,14 @@ package doctor
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -804,23 +807,105 @@ func TestReadAgentServices_WrongTypeReturnsNil(t *testing.T) {
 
 // ---- Real-probe shape ----
 
-func TestMakeRealProbeAgentStatus_ReturnsNonNilCloser(t *testing.T) {
+func TestProbeAgentStatus_RejectsInvalidEndpointBeforeCredentialCreation(t *testing.T) {
 	t.Parallel()
-	// We can't easily test the real probe without an Azure subscription,
-	// but we can pin the factory: it must return a non-nil closure that
-	// surfaces a credential-creation error or a network error rather
-	// than panicking when called.
-	probe := makeRealProbeAgentStatus("v1")
-	require.NotNil(t, probe)
-	// Invoking with an obviously-invalid endpoint should still
-	// produce a structured result (not a panic). We pass a very
-	// short context to avoid waiting on real network.
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	res := probe(ctx, "https://localhost:1/", "no-agent", "1")
-	// We don't assert on the specific error because behavior varies
-	// by environment; the contract is "returns without panic".
-	_ = res
+
+	httpClient := newFoundryProbeHTTPClient()
+	httpClient.Transport = agentStatusRoundTripper(func(*http.Request) (*http.Response, error) {
+		t.Fatal("an invalid endpoint must not reach the transport")
+		return nil, nil
+	})
+	probe := makeProbeAgentStatus("v1", func() (azcore.TokenCredential, error) {
+		t.Fatal("an invalid endpoint must not create a credential")
+		return nil, nil
+	}, httpClient)
+
+	const endpoint = "https://synthetic-user:synthetic-secret@account.services.ai.azure.com/api/projects/proj"
+	res := probe(t.Context(), endpoint, "echo", "1")
+	require.Error(t, res.err)
+	require.NotContains(t, res.err.Error(), "synthetic-user")
+	require.NotContains(t, res.err.Error(), "synthetic-secret")
+	require.Zero(t, res.statusCode)
+	require.Empty(t, res.status)
+}
+
+type agentStatusRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f agentStatusRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type agentStatusCredentialFunc func(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error)
+
+func (f agentStatusCredentialFunc) GetToken(
+	ctx context.Context, opts policy.TokenRequestOptions,
+) (azcore.AccessToken, error) {
+	return f(ctx, opts)
+}
+
+func TestProbeAgentStatus_AuthenticatedRequestDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+
+	const endpoint = "https://account.services.ai.azure.com/api/projects/proj"
+	for _, tc := range []struct {
+		name       string
+		statusCode int
+		location   string
+		body       string
+		wantStatus string
+	}{
+		{
+			name: "active version", statusCode: http.StatusOK,
+			body: `{"status":"Active"}`, wantStatus: "Active",
+		},
+		{
+			name: "redirect", statusCode: http.StatusFound,
+			location: "/unexpected",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			httpClient := newFoundryProbeHTTPClient()
+			requests := 0
+			httpClient.Transport = agentStatusRoundTripper(func(req *http.Request) (*http.Response, error) {
+				requests++
+				require.Equal(t, 1, requests, "must not send a redirected request")
+				require.Equal(t, http.MethodGet, req.Method)
+				require.Equal(t, endpoint+"/agents/echo/versions/1?api-version=v1", req.URL.String())
+				require.Equal(t, "Bearer synthetic-token", req.Header.Get("Authorization"))
+				header := http.Header{"Content-Type": {"application/json"}}
+				if tc.location != "" {
+					header.Set("Location", tc.location)
+				}
+				return &http.Response{
+					StatusCode: tc.statusCode,
+					Header:     header,
+					Body:       io.NopCloser(strings.NewReader(tc.body)),
+					Request:    req,
+				}, nil
+			})
+			credential := agentStatusCredentialFunc(func(
+				_ context.Context, opts policy.TokenRequestOptions,
+			) (azcore.AccessToken, error) {
+				require.Equal(t, []string{"https://ai.azure.com/.default"}, opts.Scopes)
+				return azcore.AccessToken{Token: "synthetic-token", ExpiresOn: time.Now().Add(time.Hour)}, nil
+			})
+			probe := makeProbeAgentStatus("v1", func() (azcore.TokenCredential, error) {
+				return credential, nil
+			}, httpClient)
+
+			res := probe(t.Context(), endpoint, "echo", "1")
+			require.Equal(t, 1, requests)
+			require.Equal(t, tc.wantStatus, res.status)
+			require.Equal(t, tc.statusCode, res.statusCode)
+			if tc.statusCode == http.StatusOK {
+				require.NoError(t, res.err)
+			} else {
+				require.Error(t, res.err)
+			}
+		})
+	}
 }
 
 // ---- azcore.ResponseError unwrap path ----

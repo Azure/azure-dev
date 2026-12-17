@@ -807,20 +807,32 @@ func doctorServiceKey(serviceName string) string {
 func makeRealProbeAgentStatus(
 	apiVersion string,
 ) func(context.Context, string, string, string) agentStatusProbeResult {
+	return makeProbeAgentStatus(apiVersion, func() (azcore.TokenCredential, error) {
+		return azidentity.NewAzureDeveloperCLICredential(&azidentity.AzureDeveloperCLICredentialOptions{})
+	}, newFoundryProbeHTTPClient())
+}
+
+func makeProbeAgentStatus(
+	apiVersion string,
+	newCredential func() (azcore.TokenCredential, error),
+	httpClient *http.Client,
+) func(context.Context, string, string, string) agentStatusProbeResult {
 	return func(
 		ctx context.Context,
 		endpoint, agentName, agentVersion string,
 	) agentStatusProbeResult {
-		cred, err := azidentity.NewAzureDeveloperCLICredential(
-			&azidentity.AzureDeveloperCLICredentialOptions{},
-		)
+		if err := validateFoundryEndpoint(endpoint); err != nil {
+			return agentStatusProbeResult{err: err}
+		}
+
+		cred, err := newCredential()
 		if err != nil {
 			return agentStatusProbeResult{
 				err: fmt.Errorf("create credential: %w", err),
 			}
 		}
 
-		client := agent_api.NewAgentClient(endpoint, cred)
+		client := agent_api.NewAgentClientWithHTTPClient(endpoint, cred, httpClient)
 		v, err := client.GetAgentVersion(
 			ctx, agentName, agentVersion, apiVersion, false)
 		if err != nil {

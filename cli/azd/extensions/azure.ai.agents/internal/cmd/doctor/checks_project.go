@@ -106,9 +106,8 @@ func newCheckAgentServiceDetected(deps Dependencies) Check {
 // not need to re-resolve the environment name itself.
 //
 // Skips when the gRPC client is unavailable or when
-// `local.environment-selected` failed. Fails when the value is missing
-// or empty, telling users to run `azd provision` (the production path)
-// or `azd env set` (for pointing at an existing project).
+// `local.environment-selected` failed. Fails when the value is missing,
+// empty, or not a trusted HTTPS Foundry URL.
 func newCheckProjectEndpointSet(deps Dependencies) Check {
 	return Check{
 		ID:   "local.project-endpoint-set",
@@ -146,11 +145,23 @@ func newCheckProjectEndpointSet(deps Dependencies) Check {
 						projectEndpointVar),
 				}
 			}
+			endpoint, err := parseFoundryProbeEndpoint(resp.Value)
+			if err != nil {
+				return Result{
+					Status:     StatusFail,
+					Message:    fmt.Sprintf("%s is invalid: %s", projectEndpointVar, err),
+					Suggestion: "Set FOUNDRY_PROJECT_ENDPOINT to a valid HTTPS Foundry project endpoint.",
+				}
+			}
+			// Details are both displayed and consumed by the remote checks.
+			// The project endpoint does not need caller-supplied query or fragment data.
+			endpoint.RawQuery, endpoint.Fragment, endpoint.RawFragment = "", "", ""
+			endpoint.ForceQuery = false
 			return Result{
 				Status:  StatusPass,
-				Message: fmt.Sprintf("%s = %s", projectEndpointVar, resp.Value),
+				Message: fmt.Sprintf("%s = %s", projectEndpointVar, endpoint),
 				Details: map[string]any{
-					"projectEndpoint": resp.Value,
+					"projectEndpoint": endpoint.String(),
 				},
 			}
 		},

@@ -138,6 +138,10 @@ azd ai models validate --target managed-compute --weight-type FullWeight \
 Validation uses the Foundry project in your azd environment if you omit `--project-endpoint`.
 By default, the command prints a text report with package and metadata sizes, a check table,
 and any findings grouped by outcome. Use `--output json` for machine-readable results.
+When Compare returns an artifact profile, the report also shows the server's artifact
+classification and any signals, independently of the compatibility result. JSON output
+includes it as the optional top-level `artifactProfile` object. An absent profile is omitted,
+not classified as `Unknown`. `DataOnly` is not a compatibility pass or a deployment guarantee.
 For unattended runs, add `--no-prompt` so the command fails instead of prompting when the
 project cannot be resolved. Supply the endpoint if it is not configured.
 You can give `--base-model` a registry version or a label such as `labels/latest`. For upload

@@ -165,6 +165,118 @@ Next: use the same project and source folder with the resolved base version abov
 	}
 }
 
+func TestValidateArtifactProfile(t *testing.T) {
+	dir := t.TempDir()
+	pkg, err := preflight.OpenPackage(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pkg.Close()
+	for _, tc := range []struct {
+		name, status, profile, classification string
+		signals                               []string
+		exitCode                              int
+		notAssessed                           bool
+	}{
+		{
+			name: "runtime dependent mismatch", status: "mismatch", exitCode: 3,
+			profile:        `{"category":"RuntimeDependent","signals":["CustomPythonCode"]}`,
+			classification: "RuntimeDependent", signals: []string{"CustomPythonCode"},
+		},
+		{
+			name: "runtime dependent unverified", status: "unverified", exitCode: 4,
+			profile:        `{"category":"RuntimeDependent","signals":["CustomPythonCode"]}`,
+			classification: "RuntimeDependent", signals: []string{"CustomPythonCode"},
+		},
+		{
+			name: "data only", status: "validated", exitCode: 0,
+			profile: `{"category":"DataOnly","signals":[]}`, classification: "DataOnly",
+		},
+		{
+			name: "data only mismatch", status: "mismatch", exitCode: 3,
+			profile: `{"category":"DataOnly","signals":[]}`, classification: "DataOnly",
+		},
+		{
+			name: "server category preserved", status: "unverified", exitCode: 4,
+			profile:        `{"category":"FutureCategory","signals":["FutureSignal"]}`,
+			classification: "FutureCategory", signals: []string{"FutureSignal"},
+		},
+		{name: "absent profile", status: "mismatch", exitCode: 3},
+		{name: "not assessed", status: "unverified", exitCode: 4, notAssessed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := `{"assessed":true,"result":{"status":"` + tc.status + `","resolvedBase":"` + baseFixture +
+				`","checks":{"package":"pass","configuration":"pass","weightStructure":"pass","tokenizer":"pass"}}`
+			if tc.notAssessed {
+				response = `{"assessed":false,"reason":"BaseExcluded"`
+			}
+			if tc.profile != "" {
+				response += `,"artifactProfile":` + tc.profile
+			}
+			response += `}`
+			var assessed preflight.AssessResponse
+			if err := json.Unmarshal([]byte(response), &assessed); err != nil {
+				t.Fatal(err)
+			}
+			for _, format := range []string{"text", "json"} {
+				t.Run(format, func(t *testing.T) {
+					api := &fakeValidationAPI{
+						prepared: preflight.PrepareResponse{Ready: new(true), ResolvedBase: baseFixture},
+						assessed: assessed,
+					}
+					var out bytes.Buffer
+					err := runValidation(t.Context(), &out, io.Discard, api, pkg, validationFlags{
+						target: preflight.Target, weightType: preflight.WeightType, baseModel: baseFixture,
+						source: dir, output: format,
+					}, "")
+					code, outcome := ValidationExitCode(err)
+					if code != tc.exitCode || outcome != (tc.exitCode != 0) || (tc.exitCode == 0 && err != nil) {
+						t.Fatalf("want exit %d, got %v", tc.exitCode, err)
+					}
+					if format == "json" {
+						var report struct {
+							ArtifactProfile json.RawMessage `json:"artifactProfile"`
+						}
+						if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+							t.Fatal(err)
+						}
+						if tc.profile == "" {
+							if report.ArtifactProfile != nil {
+								t.Fatalf("absent profile must be omitted: %s", out.String())
+							}
+						} else if string(report.ArtifactProfile) != tc.profile {
+							t.Fatalf("profile changed: %s", out.String())
+						}
+						return
+					}
+					wantStatus := strings.ToUpper(tc.status)
+					if tc.notAssessed {
+						wantStatus = "NOT ASSESSED"
+					}
+					if !strings.Contains(out.String(), "Result: "+wantStatus+"\n") {
+						t.Fatalf("missing compatibility result: %s", out.String())
+					}
+					if tc.profile == "" {
+						if strings.Contains(out.String(), "Artifact classification:") {
+							t.Fatalf("absent profile must not be classified: %s", out.String())
+						}
+					} else if !strings.Contains(out.String(), "Artifact classification: "+tc.classification+"\n") {
+						t.Fatalf("missing artifact classification: %s", out.String())
+					}
+					if len(tc.signals) == 0 && strings.Contains(out.String(), "Signals:") {
+						t.Fatalf("empty signals should not add a section: %s", out.String())
+					}
+					for _, signal := range tc.signals {
+						if !strings.Contains(out.String(), "Signals:\n  "+signal+"\n") {
+							t.Fatalf("missing signal: %s", out.String())
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestValidateTextDoesNotSuggestUploadForNonPassingResults(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

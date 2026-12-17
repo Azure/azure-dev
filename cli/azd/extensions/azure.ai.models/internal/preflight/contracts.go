@@ -49,9 +49,16 @@ type EvidenceInstruction struct {
 
 // AssessResponse reports the assessment or why it could not be made.
 type AssessResponse struct {
-	Assessed *bool           `json:"assessed"`
-	Reason   string          `json:"reason"`
-	Result   json.RawMessage `json:"result"`
+	Assessed        *bool            `json:"assessed"`
+	Reason          string           `json:"reason"`
+	Result          json.RawMessage  `json:"result"`
+	ArtifactProfile *ArtifactProfile `json:"artifactProfile,omitempty"`
+}
+
+// ArtifactProfile describes the artifact classification returned by the service.
+type ArtifactProfile struct {
+	Category string   `json:"category"`
+	Signals  []string `json:"signals"`
 }
 
 type inventoryItem struct {

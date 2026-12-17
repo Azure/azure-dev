@@ -130,12 +130,13 @@ type validationSource struct {
 }
 
 type validationOutput struct {
-	Assessed      bool             `json:"assessed"`
-	ExitCode      int              `json:"exitCode"`
-	Source        validationSource `json:"source"`
-	RequestedBase string           `json:"requestedBase"`
-	Reason        string           `json:"reason,omitempty"`
-	Result        json.RawMessage  `json:"result,omitempty"`
+	Assessed        bool                       `json:"assessed"`
+	ExitCode        int                        `json:"exitCode"`
+	Source          validationSource           `json:"source"`
+	RequestedBase   string                     `json:"requestedBase"`
+	Reason          string                     `json:"reason,omitempty"`
+	Result          json.RawMessage            `json:"result,omitempty"`
+	ArtifactProfile *preflight.ArtifactProfile `json:"artifactProfile,omitempty"`
 }
 
 type assessmentSummary struct {
@@ -214,6 +215,7 @@ func runValidation(
 	}
 	result.Assessed = true
 	result.Result = assessed.Result
+	result.ArtifactProfile = assessed.ArtifactProfile
 	return writeValidationResult(out, flags.output, result, summary)
 }
 
@@ -296,6 +298,15 @@ func formatValidationReport(result validationOutput, summary assessmentSummary) 
 		fmt.Fprintf(&text, "Resolved base:  %s\n", terminalText(summary.ResolvedBase))
 	}
 	if result.Assessed {
+		if profile := result.ArtifactProfile; profile != nil {
+			fmt.Fprintf(&text, "Artifact classification: %s\n", terminalText(profile.Category))
+			if len(profile.Signals) > 0 {
+				fmt.Fprintln(&text, "Signals:")
+				for _, signal := range profile.Signals {
+					fmt.Fprintf(&text, "  %s\n", terminalText(signal))
+				}
+			}
+		}
 		table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(table, "\n  Check\tResult")
 		for _, name := range []string{"package", "configuration", "weightStructure", "tokenizer"} {

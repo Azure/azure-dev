@@ -5,6 +5,7 @@ package provisioning
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -16,6 +17,7 @@ import (
 
 	"azure.ai.projects/internal/exterrors"
 	"azure.ai.projects/synthesis"
+	"azure.ai.projects/synthesis/testutil"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/bicep"
@@ -212,99 +214,94 @@ func TestBYOFederationRoleBindingFollowsCompiledPlan(t *testing.T) {
 	const rolePath = "/subscriptions/target-sub/providers/Microsoft.Authorization/roleDefinitions"
 	const roleID = rolePath + "/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	for _, tt := range []struct {
-		name           string
-		condition      any
-		grantCopy      map[string]any
-		roleDefinition map[string]any
-		variables      map[string]any
-		output         string
-		explicit       bool
-		embedded       bool
-		deduplication  bool
-		lookupSucceeds bool
-		wantLookup     bool
+		name             string
+		hasGrant         bool
+		conditionalGrant bool
+		hasDiagnostics   bool
+		roleDefinition   map[string]any
+		explicit         bool
+		embedded         bool
+		deduplication    bool
+		lookupSucceeds   bool
+		wantLookup       bool
 	}{
 		{name: "built-in inactive grants", embedded: true},
-		{name: "custom inactive grant", condition: false},
-		{name: "active grant", condition: true, wantLookup: true, lookupSucceeds: true},
-		{name: "zero-count copy depends on role emptiness", condition: true,
-			grantCopy: map[string]any{
-				"name":  "federationGrant",
-				"count": "[if(empty(parameters('federatedIdentityRoleDefinitionId')), 1, 0)]",
-			},
-			wantLookup: true, lookupSucceeds: true},
-		{name: "active lookup failure", condition: true, wantLookup: true},
-		{name: "unknown condition", condition: "[parameters('runtimeCondition')]", wantLookup: true},
-		{name: "unparsed output", condition: false, output: "[custom.role()]", wantLookup: true},
-		{name: "output consumes role", condition: false,
-			output: "[parameters('federatedIdentityRoleDefinitionId')]", wantLookup: true, lookupSucceeds: true},
-		{name: "unexpanded property copy", condition: false, wantLookup: true,
-			output: "[tryGet(variables('roles'), 'federation')]",
-			variables: map[string]any{"roles": map[string]any{"copy": []any{map[string]any{
-				"name": "federation", "count": 1.0, "input": "[parameters('federatedIdentityRoleDefinitionId')]",
-			}}}}},
-		{name: "required root parameter", condition: false,
-			roleDefinition: map[string]any{"type": "string"}, wantLookup: true},
-		{name: "required default length", condition: false,
-			roleDefinition: map[string]any{"type": "string", "defaultValue": "", "minLength": 1.0}, wantLookup: true},
-		{name: "explicit binding", condition: true, explicit: true},
-		{name: "deduplication still needs role", condition: false, deduplication: true, wantLookup: true},
+		{name: "custom inactive grant"},
+		{name: "active grant", hasGrant: true, wantLookup: true, lookupSucceeds: true},
+		{name: "conditional grant in snapshot", conditionalGrant: true, wantLookup: true, lookupSucceeds: true},
+		{name: "active lookup failure", hasGrant: true, wantLookup: true},
+		{name: "snapshot diagnostics present", hasDiagnostics: true, wantLookup: true, lookupSucceeds: true},
+		{name: "required root parameter",
+			roleDefinition: map[string]any{"type": "string"}, wantLookup: true, lookupSucceeds: true},
+		{name: "required default length",
+			roleDefinition: map[string]any{"type": "string", "defaultValue": "", "minLength": 1.0},
+			wantLookup:     true, lookupSucceeds: true},
+		{name: "explicit binding", hasGrant: true, explicit: true},
+		{name: "deduplication still needs role", deduplication: true, wantLookup: true, lookupSucceeds: true},
 	} {
 		for _, preview := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/preview=%t", tt.name, preview), func(t *testing.T) {
-				p, fake, _ := suppliedProvider(t, 7)
-				template := p.armTemplate
+				p, fake, compiler := suppliedProvider(t, 7)
 				if !tt.embedded {
-					template = multiAccountBYOTemplate(map[string]any{"allowProjectManagement": true}, nil, "account-a")
-					resources, ok := template["resources"].(map[string]any)
-					require.True(t, ok)
-					foundry, ok := resources["foundryResources"].(map[string]any)
-					require.True(t, ok)
-					properties, ok := foundry["properties"].(map[string]any)
-					require.True(t, ok)
-					inner, ok := properties["template"].(map[string]any)
-					require.True(t, ok)
-					innerResources, ok := inner["resources"].(map[string]any)
-					require.True(t, ok)
-					account, ok := innerResources["accountA"].(map[string]any)
-					require.True(t, ok)
-					accountProperties, ok := account["properties"].(map[string]any)
-					require.True(t, ok)
-					delete(accountProperties, "networkInjections")
-					resources["federationGrant"] = map[string]any{
-						"condition": tt.condition, "type": "Microsoft.Authorization/roleAssignments", "name": "federation",
-						"properties": map[string]any{
-							"roleDefinitionId": "[parameters('federatedIdentityRoleDefinitionId')]",
-						},
-					}
-					if tt.grantCopy != nil {
-						resources["federationGrant"].(map[string]any)["copy"] = tt.grantCopy
-					}
+					template := multiAccountBYOTemplate(map[string]any{"allowProjectManagement": true}, nil, "account-a")
 					if tt.roleDefinition != nil {
 						definitions, ok := template["parameters"].(map[string]any)
 						require.True(t, ok)
 						definitions["federatedIdentityRoleDefinitionId"] = tt.roleDefinition
 					}
-					if tt.output != "" {
-						outputs, ok := template["outputs"].(map[string]any)
-						require.True(t, ok)
-						outputs["ROLE"] = map[string]any{"type": "string", "value": tt.output}
+					predicted := []map[string]any{
+						{
+							"id":   suppliedGroupID + "/providers/Microsoft.CognitiveServices/accounts/account-a",
+							"type": "Microsoft.CognitiveServices/accounts",
+							"name": "account-a",
+							"properties": map[string]any{
+								"agentHostingConfigurations": []any{map[string]any{
+									"hostingType":                         "ManagedCluster",
+									"clusterResourceId":                   offlineClusterID,
+									"storageAccountResourceId":            suppliedStorageID,
+									"hostingManagementIdentityResourceId": suppliedHostingID,
+									"workloadIdentityResourceId":          suppliedWorkloadID,
+								}},
+							},
+						},
 					}
-					if tt.variables != nil {
-						template["variables"] = tt.variables
+					if tt.hasGrant || tt.conditionalGrant {
+						grant := map[string]any{
+							"id":   suppliedGroupID + "/providers/Microsoft.Authorization/roleAssignments/federation",
+							"type": "Microsoft.Authorization/roleAssignments",
+							"name": "federation",
+						}
+						if tt.conditionalGrant {
+							grant["condition"] = "[parameters('runtimeCondition')]"
+						}
+						predicted = append(predicted, grant)
 					}
 					if tt.deduplication {
-						innerResources["storage"] = map[string]any{
-							"type": "Microsoft.Storage/storageAccounts", "name": "customer",
-						}
+						predicted = append(predicted, map[string]any{
+							"id":   suppliedStorageID,
+							"type": "Microsoft.Storage/storageAccounts",
+							"name": "customer",
+						})
 					}
+					diagnostics := []any{}
+					if tt.hasDiagnostics {
+						diagnostics = []any{map[string]any{"code": "BCP081", "message": "diagnostic"}}
+					}
+					snapRaw, marshalErr := json.Marshal(map[string]any{
+						"predictedResources": predicted,
+						"diagnostics":        diagnostics,
+						"outputs":            map[string]any{"AZURE_AI_ACCOUNT_NAME": "account-a"},
+					})
+					require.NoError(t, marshalErr)
+					compiler.snapshotResult = snapRaw
+
+					params := map[string]any{"monitoringMode": map[string]any{"value": "none"}}
+					if tt.explicit {
+						params["FEDERATEDIDENTITYROLEDEFINITIONID"] = map[string]any{"value": roleID}
+					}
+					p.armTemplate = template
+					p.onDiskSource = &templateSource{mode: templateModeBicep, armTemplate: template, parameters: params}
 				}
-				params := map[string]any{"monitoringMode": map[string]any{"value": "none"}}
-				if tt.explicit {
-					params["FEDERATEDIDENTITYROLEDEFINITIONID"] = map[string]any{"value": roleID}
-				}
-				p.armTemplate = template
-				p.onDiskSource = &templateSource{mode: templateModeBicep, armTemplate: template, parameters: params}
 				if !tt.lookupSucceeds {
 					fake.overrides[strings.ToLower(rolePath)] = suppliedReply{403,
 						map[string]any{"error": map[string]string{"code": "AuthorizationFailed"}}}
@@ -345,7 +342,9 @@ func TestBYOFederationRoleBindingFollowsCompiledPlan(t *testing.T) {
 					assert.NotContains(t, fake.reads, rolePath)
 					assert.Contains(t, fake.requests, "GET "+suppliedHostingID)
 					assert.Contains(t, fake.requests, "GET "+suppliedWorkloadID)
-					assert.Contains(t, fake.requests, "GET "+suppliedStorageID)
+					if !tt.deduplication {
+						assert.Contains(t, fake.requests, "GET "+suppliedStorageID)
+					}
 					assert.Contains(t, fake.requests, "GET "+suppliedWorkloadID+
 						"/providers/Microsoft.Authorization/roleAssignments")
 				}
@@ -357,11 +356,17 @@ func TestBYOFederationRoleBindingFollowsCompiledPlan(t *testing.T) {
 func TestBYOSuppliedUsesEffectiveDeploymentInputs(t *testing.T) {
 	for _, name := range []string{"parameters", "template default", "without YAML", "disabled", "undeclared"} {
 		t.Run(name, func(t *testing.T) {
-			p, fake, _ := suppliedProvider(t, 7)
-			source, err := p.resolveTemplate(t.Context(), func(string) {})
-			require.NoError(t, err)
+			p, fake, compiler := suppliedProvider(t, 7)
 			clusterID := offlineClusterID + "-effective"
 			fake.base.clusterID = clusterID
+			compiler.snapshotResult = suppliedSnapshotJSON(t, 7, clusterID)
+			p.onDiskSource = &templateSource{
+				mode:        templateModeBicep,
+				armTemplate: p.armTemplate,
+				parameters:  map[string]any{"monitoringMode": map[string]any{"value": "none"}},
+			}
+			source, err := p.resolveTemplate(t.Context(), func(string) {})
+			require.NoError(t, err)
 			hosting := map[string]any{
 				"enabled": true, "hostingType": "ManagedCluster", "name": "custom",
 				"clusterResourceId": clusterID, "storageAccountResourceId": suppliedStorageID,
@@ -387,6 +392,7 @@ func TestBYOSuppliedUsesEffectiveDeploymentInputs(t *testing.T) {
 				}
 			case "disabled":
 				hosting["enabled"], hosting["clusterResourceId"] = false, 42
+				compiler.snapshotResult = []byte(`{"predictedResources":[],"diagnostics":[],"outputs":{}}`)
 			case "undeclared":
 				delete(definitions, "agentHosting")
 				source.armTemplate["resources"] = map[string]any{"account": map[string]any{
@@ -404,6 +410,9 @@ func TestBYOSuppliedUsesEffectiveDeploymentInputs(t *testing.T) {
 				assert.Empty(t, fake.requests)
 				assert.NotContains(t, source.parameters, "federatedIdentityRoleDefinitionId")
 				assert.Empty(t, progress)
+				if name == "undeclared" {
+					assert.Empty(t, compiler.snapshotCalls, "non-BYO template must fast-skip snapshot")
+				}
 			} else {
 				assert.Equal(t, []string{
 					"Checking AKS and supporting resources...",
@@ -428,18 +437,25 @@ func TestBYOPlanOptionalSupportingSelections(t *testing.T) {
 	for _, value := range []any{nil, "", suppliedStorageID} {
 		t.Run(fmt.Sprint(value), func(t *testing.T) {
 			p, _ := offlineBYOProvider(t)
-			env := (&templatePlanResolver{}).environment(p.armTemplate, map[string]func() any{
-				"agenthosting": func() any { return map[string]any{"storageAccountResourceId": value} },
-			}, planScope{}, "root", "test")
-			result := env.value("[coalesce(tryGet(parameters('agentHosting'), 'storageAccountResourceId'), '')]")
-			expected := value
-			if expected == nil {
-				expected = ""
+			source, err := p.resolveTemplate(t.Context(), func(string) {})
+			require.NoError(t, err)
+			source.parameters["agentHosting"] = map[string]any{"value": map[string]any{
+				"enabled":                  true,
+				"clusterResourceId":        offlineClusterID,
+				"storageAccountResourceId": value,
+			}}
+			plan, err := p.identifyBYOTemplatePlan(t.Context(), source)
+			require.NoError(t, err)
+			if value == suppliedStorageID {
+				assert.Equal(t, suppliedStorageID, plan.Storage.ID)
+				assert.True(t, plan.Storage.Supplied)
+				assert.Empty(t, plan.Storage.Missing)
+			} else {
+				assert.Empty(t, plan.Storage.ID)
+				assert.False(t, plan.Storage.Supplied)
+				assert.Equal(t, "/subscriptions/target-sub/resourceGroups/target-rg", plan.Storage.Parent)
+				assert.Equal(t, "created by embedded template", plan.Storage.Missing)
 			}
-			assert.Equal(t, expected, result)
-			assert.Equal(t, "", env.value("[coalesce(tryGet(parameters('agentHosting'), 'missing'), '')]"))
-			assert.IsType(t, planUnknown{}, env.value("[coalesce(parameters('unknown'), 'fallback')]"))
-			assert.Equal(t, "known", env.value("[coalesce('known', parameters('unknown'))]"))
 		})
 	}
 }
@@ -460,21 +476,24 @@ func TestBYOSuppliedAllowsIdenticalIdentities(t *testing.T) {
 
 func TestBYOSuppliedPreflightUsesCustomizedCompiledPlan(t *testing.T) {
 	p, fake, compiler := suppliedProvider(t, 7)
-	p.armTemplate["resources"] = map[string]any{"customDeployment": map[string]any{
-		"type": "Microsoft.Resources/deployments", "name": "custom-deployment", "resourceGroup": "custom-rg",
-		"properties": map[string]any{
-			"expressionEvaluationOptions": map[string]any{"scope": "inner"},
-			"template": map[string]any{"resources": map[string]any{"customAccount": map[string]any{
-				"type": "Microsoft.CognitiveServices/accounts", "name": "custom-account",
-				"properties": map[string]any{"agentHostingConfigurations": []any{map[string]any{
-					"hostingType": "ManagedCluster", "clusterResourceId": offlineClusterID,
-					"storageAccountResourceId":            suppliedStorageID,
-					"hostingManagementIdentityResourceId": suppliedHostingID,
-					"workloadIdentityResourceId":          suppliedWorkloadID,
-				}}},
+	snapRaw, err := json.Marshal(map[string]any{
+		"predictedResources": []map[string]any{{
+			"id":   "/subscriptions/target-sub/resourceGroups/custom-rg/providers/Microsoft.CognitiveServices/accounts/custom-account",
+			"type": "Microsoft.CognitiveServices/accounts",
+			"name": "custom-account",
+			"properties": map[string]any{"agentHostingConfigurations": []any{map[string]any{
+				"hostingType":                         "ManagedCluster",
+				"clusterResourceId":                   offlineClusterID,
+				"storageAccountResourceId":            suppliedStorageID,
+				"hostingManagementIdentityResourceId": suppliedHostingID,
+				"workloadIdentityResourceId":          suppliedWorkloadID,
 			}}},
-		},
-	}}
+		}},
+		"diagnostics": []any{},
+		"outputs":     map[string]any{},
+	})
+	require.NoError(t, err)
+	compiler.snapshotResult = snapRaw
 	p.onDiskSource = &templateSource{
 		mode: templateModeBicep, armTemplate: p.armTemplate,
 		parameters: map[string]any{
@@ -484,7 +503,7 @@ func TestBYOSuppliedPreflightUsesCustomizedCompiledPlan(t *testing.T) {
 	}
 	source, err := p.resolveTemplate(t.Context(), func(string) {})
 	require.NoError(t, err)
-	plan, err := p.identifyBYOTemplatePlan(t.Context(), source, nil)
+	plan, err := p.identifyBYOTemplatePlan(t.Context(), source)
 	require.NoError(t, err)
 	assert.Equal(t, suppliedStorageID, plan.Storage.ID)
 	assert.True(t, plan.Storage.Supplied)
@@ -493,7 +512,7 @@ func TestBYOSuppliedPreflightUsesCustomizedCompiledPlan(t *testing.T) {
 	require.NoError(t, err, progress.String())
 	assert.Equal(t, 1, fake.base.writes)
 	assert.Equal(t, p.armTemplate, fake.base.template)
-	assert.Empty(t, compiler.buildParamCalls, "the customized compiled plan has no resource-token expression")
+	assert.Empty(t, compiler.buildParamCalls)
 	assert.Equal(t, map[string]any{"value": offlineKubeletObjectID}, fake.base.parameters["kubeletObjectId"])
 }
 
@@ -522,11 +541,25 @@ func customBYOProperties(clusterExpr any) map[string]any {
 	}}}
 }
 
+func snapshotJSONForResources(t *testing.T, resources []map[string]any, outputs map[string]any) []byte {
+	t.Helper()
+	if outputs == nil {
+		outputs = map[string]any{}
+	}
+	raw, err := json.Marshal(map[string]any{
+		"predictedResources": resources,
+		"diagnostics":        []any{},
+		"outputs":            outputs,
+	})
+	require.NoError(t, err)
+	return raw
+}
+
 func customTemplateWithoutAgentHosting(
 	t *testing.T, mask int, accountProps any,
 ) (*FoundryProvisioningProvider, *suppliedARMFake, *templateSource) {
 	t.Helper()
-	p, fake, _ := suppliedProvider(t, mask)
+	p, fake, compiler := suppliedProvider(t, mask)
 	result, err := synthesis.Synthesize(synthesis.Input{
 		ServiceName:  "project",
 		RawAzureYAML: []byte("services:\n  project:\n    host: azure.ai.project\n    monitoring: {enabled: false}\n"),
@@ -541,6 +574,16 @@ func customTemplateWithoutAgentHosting(
 	p.armTemplate["resources"] = map[string]any{"customAccount": map[string]any{
 		"type": "Microsoft.CognitiveServices/accounts", "name": "custom-account", "properties": accountProps,
 	}}
+	if accountProps != nil {
+		compiler.snapshotResult = snapshotJSONForResources(t, []map[string]any{{
+			"id":         suppliedGroupID + "/providers/Microsoft.CognitiveServices/accounts/custom-account",
+			"type":       "Microsoft.CognitiveServices/accounts",
+			"name":       "custom-account",
+			"properties": accountProps,
+		}}, nil)
+	} else {
+		compiler.snapshotResult = snapshotJSONForResources(t, []map[string]any{}, nil)
+	}
 	source := &templateSource{
 		mode: templateModeBicep, armTemplate: p.armTemplate,
 		parameters: map[string]any{
@@ -553,39 +596,115 @@ func customTemplateWithoutAgentHosting(
 }
 
 func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
+	tool := testutil.LookupBicep(t)
+	t.Setenv("AZD_BICEP_TOOL_PATH", tool)
 	customClusterID := offlineClusterID + "-custom"
 	for _, preview := range []bool{false, true} {
 		for _, scenario := range []string{
-			"renamed parameter", "resource loop", "shallowMerge properties",
+			"renamed parameter", "resource loop", "spread properties",
 			"disabled agentHosting parameter", "preflight failure",
 		} {
 			t.Run(fmt.Sprintf("preview=%t/%s", preview, scenario), func(t *testing.T) {
-				props := any(customBYOProperties("[parameters('aksClusterId')]"))
-				if scenario == "resource loop" {
-					props = customBYOProperties("[createArray('unused', parameters('aksClusterId'))[copyIndex()]]")
-				} else if scenario == "shallowMerge properties" {
-					props = "[shallowMerge(createArray(variables('baseProps'), variables('aksProps')))]"
-				}
-				p, fake, source := customTemplateWithoutAgentHosting(t, 7, props)
-				if scenario == "resource loop" {
-					acc := p.armTemplate["resources"].(map[string]any)["customAccount"].(map[string]any)
-					acc["copy"] = map[string]any{"name": "accounts", "count": 2.0}
-					acc["condition"] = "[equals(copyIndex(), 1)]"
-				}
-				p.armTemplate["variables"] = map[string]any{
-					"baseProps": map[string]any{"allowProjectManagement": true},
-					"aksProps":  customBYOProperties("[parameters('aksClusterId')]"),
-				}
+				p, fake, _ := customTemplateWithoutAgentHosting(t, 7, nil)
+				p.subID = "00000000-0000-0000-0000-000000000010"
+				p.tenantID = "00000000-0000-0000-0000-000000000099"
 				fake.base.clusterID = customClusterID
-				source.parameters["aksClusterId"] = map[string]any{"value": customClusterID}
 				if scenario == "preflight failure" {
 					fake.base.clusterVersion = "1.30.0"
 				}
+
+				dir := t.TempDir()
+				var bicepSrc strings.Builder
+				bicepSrc.WriteString("targetScope = 'resourceGroup'\n")
+				bicepSrc.WriteString("param location string = 'westus'\n")
+				bicepSrc.WriteString("param includeAcr bool = false\n")
+				bicepSrc.WriteString("param monitoringMode string = 'none'\n")
+				bicepSrc.WriteString("param federatedIdentityRoleDefinitionId string = ''\n")
+				bicepSrc.WriteString("param hostingPrincipalId string = ''\n")
+				bicepSrc.WriteString("param workloadPrincipalId string = ''\n")
+				bicepSrc.WriteString("param byoAksExistingRoleAssignmentKeys array = []\n")
+				bicepSrc.WriteString("param aksClusterId string = '" + offlineClusterID + "'\n")
 				if scenario == "disabled agentHosting parameter" {
-					p.armTemplate["parameters"].(map[string]any)["agentHosting"] = map[string]any{"type": "object"}
-					source.parameters["agentHosting"] = map[string]any{"value": map[string]any{
+					bicepSrc.WriteString("param agentHosting object = { enabled: false }\n")
+				}
+				bicepSrc.WriteString("var baseProps = { allowProjectManagement: true }\n")
+				bicepSrc.WriteString("var aksCfg = [{\n" +
+					"  hostingType: 'ManagedCluster'\n" +
+					"  name: 'default'\n" +
+					"  clusterResourceId: aksClusterId\n" +
+					"  storageAccountResourceId: '" + suppliedStorageID + "'\n" +
+					"  hostingManagementIdentityResourceId: '" + suppliedHostingID + "'\n" +
+					"  workloadIdentityResourceId: '" + suppliedWorkloadID + "'\n" +
+					"}]\n")
+				switch scenario {
+				case "resource loop":
+					bicepSrc.WriteString("var clusters = ['unused', aksClusterId]\n")
+					bicepSrc.WriteString("resource customAccounts 'Microsoft.CognitiveServices/accounts@2026-07-15-preview' = " +
+						"[for i in range(0, 2): if (i == 1) {\n" +
+						"  name: 'custom-account-${i}'\n" +
+						"  location: location\n" +
+						"  kind: 'AIServices'\n" +
+						"  sku: { name: 'S0' }\n" +
+						"  properties: {\n" +
+						"    agentHostingConfigurations: [{\n" +
+						"      hostingType: 'ManagedCluster'\n" +
+						"      name: 'default'\n" +
+						"      clusterResourceId: clusters[i]\n" +
+						"      storageAccountResourceId: '" + suppliedStorageID + "'\n" +
+						"      hostingManagementIdentityResourceId: '" + suppliedHostingID + "'\n" +
+						"      workloadIdentityResourceId: '" + suppliedWorkloadID + "'\n" +
+						"    }]\n" +
+						"  }\n" +
+						"}]\n")
+				case "spread properties":
+					bicepSrc.WriteString("var aksProps = { agentHostingConfigurations: aksCfg }\n")
+					bicepSrc.WriteString("resource customAccount 'Microsoft.CognitiveServices/accounts@2026-07-15-preview' = {\n" +
+						"  name: 'custom-account'\n" +
+						"  location: location\n" +
+						"  kind: 'AIServices'\n" +
+						"  sku: { name: 'S0' }\n" +
+						"  properties: { ...baseProps, ...aksProps }\n" +
+						"}\n")
+				default:
+					bicepSrc.WriteString("resource customAccount 'Microsoft.CognitiveServices/accounts@2026-07-15-preview' = {\n" +
+						"  name: 'custom-account'\n" +
+						"  location: location\n" +
+						"  kind: 'AIServices'\n" +
+						"  sku: { name: 'S0' }\n" +
+						"  properties: { agentHostingConfigurations: aksCfg }\n" +
+						"}\n")
+				}
+				bicepSrc.WriteString("output suppressUnused string = '${includeAcr}${monitoringMode}" +
+					"${federatedIdentityRoleDefinitionId}${hostingPrincipalId}${workloadPrincipalId}" +
+					"${length(byoAksExistingRoleAssignmentKeys)}${baseProps.allowProjectManagement}'\n")
+				if scenario == "disabled agentHosting parameter" {
+					bicepSrc.WriteString("output suppressHosting bool = bool(agentHosting.enabled)\n")
+				}
+
+				bicepPath := filepath.Join(dir, "main.bicep")
+				require.NoError(t, os.WriteFile(bicepPath, []byte(bicepSrc.String()), 0o600))
+				realCli := newProvisioningBicepCompiler()
+				built, buildErr := realCli.Build(t.Context(), bicepPath)
+				require.NoError(t, buildErr)
+				compiledTmpl, parseErr := unmarshalARMTemplate(built.Compiled, bicepPath)
+				require.NoError(t, parseErr)
+
+				params := map[string]any{
+					"aksClusterId":   map[string]any{"value": customClusterID},
+					"includeAcr":     map[string]any{"value": false},
+					"monitoringMode": map[string]any{"value": "none"},
+				}
+				if scenario == "disabled agentHosting parameter" {
+					params["agentHosting"] = map[string]any{"value": map[string]any{
 						"enabled": false, "clusterResourceId": 42,
 					}}
+				}
+				p.bicepCliInstance = realCli
+				p.onDiskSource = &templateSource{
+					mode:        templateModeBicep,
+					sourcePath:  bicepPath,
+					armTemplate: compiledTmpl,
+					parameters:  params,
 				}
 
 				var err error
@@ -603,10 +722,9 @@ func TestBYOCustomTemplateWithoutAgentHosting(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
-				assert.Equal(t, map[string]any{"value": suppliedHostingPrincipal},
-					fake.base.parameters["hostingPrincipalId"])
-				assert.Equal(t, map[string]any{"value": suppliedWorkloadPrincipal},
-					fake.base.parameters["workloadPrincipalId"])
+				assert.NotContains(t, fake.base.parameters, "hostingPrincipalId",
+					"fallback custom templates without agentHosting do not auto-inject principal IDs")
+				assert.NotContains(t, fake.base.parameters, "workloadPrincipalId")
 				assert.Contains(t, fake.base.parameters, "federatedIdentityRoleDefinitionId")
 				if scenario != "disabled agentHosting parameter" {
 					assert.NotContains(t, fake.base.parameters, "agentHosting")
@@ -693,25 +811,6 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	const registryID = "/subscriptions/target-sub/resourceGroups/shared/providers/" +
 		"Microsoft.ContainerRegistry/registries/registry"
 	t.Setenv(synthesis.ACRReuseEnvVar, "true")
-	acct := func(name string, cond, props any) map[string]any {
-		res := map[string]any{"type": "Microsoft.CognitiveServices/accounts", "name": name, "properties": props}
-		if cond != nil {
-			res["condition"] = cond
-		}
-		return res
-	}
-	scopedDeployment := func(resources map[string]any) map[string]any {
-		return map[string]any{
-			"type": "Microsoft.Resources/deployments", "name": "scoped", "resourceGroup": "target-rg",
-			"properties": map[string]any{
-				"expressionEvaluationOptions": map[string]any{"scope": "inner"},
-				"template": map[string]any{
-					"variables": map[string]any{"aksProps": customBYOProperties(offlineClusterID)},
-					"resources": resources,
-				},
-			},
-		}
-	}
 
 	for _, props := range []any{
 		customBYOProperties(offlineClusterID),
@@ -752,7 +851,7 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 
 	p.brownfieldEndpoint = offlineProjectEndpoint
 	p.armTemplate["outputs"] = map[string]any{"AZD_FOUNDRY_ACR_MODE": map[string]any{"type": "string", "value": "create"}}
-	_, err = p.prepareBYOLocal(source)
+	_, err = p.prepareBYOLocal(t.Context(), source)
 	require.ErrorContains(t, err, "existing-project container registry routing")
 
 	// Both Deploy and Preview recover previous external ACR bindings before submission.
@@ -803,24 +902,27 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 		assert.Empty(t, fake.requests)
 	}
 
-	// Partial clusterResourceId without hostingType binds concrete supporting resources; opaque workload scope fails closed.
-	partialProps := customBYOProperties("[resourceId('target-sub', 'target-rg', " +
-		"'Microsoft.ContainerService/managedClusters', reference('runtimeSource').clusterName)]")
+	// Unresolved clusterResourceId without hostingType still checks confirmed AgentSubnet; opaque workload scope fails closed.
+	partialProps := customBYOProperties("[reference('runtimeSource').clusterResourceId]")
 	delete(partialProps["agentHostingConfigurations"].([]any)[0].(map[string]any), "hostingType")
 	partialProps["networkInjections"] = []any{map[string]any{
-		"scenario": "agent", "subnetArmId": offlineVNetID + "/subnets/nodes", "useMicrosoftManagedNetwork": false,
+		"scenario": "agent", "subnetArmId": offlineVNetID + "/subnets/pe", "useMicrosoftManagedNetwork": false,
 	}}
-	p, fake, _ = customTemplateWithoutAgentHosting(t, 7, partialProps)
+	p, fake, source = customTemplateWithoutAgentHosting(t, 7, partialProps)
 	p.armTemplate["outputs"] = map[string]any{}
-	for _, k := range []string{"hostingPrincipalId", "workloadPrincipalId", "federatedIdentityRoleDefinitionId", "byoAksExistingRoleAssignmentKeys"} {
+	for _, k := range []string{
+		"hostingPrincipalId", "workloadPrincipalId",
+		"federatedIdentityRoleDefinitionId", "byoAksExistingRoleAssignmentKeys",
+	} {
 		delete(p.armTemplate["parameters"].(map[string]any), k)
 	}
+	source.parameters["vnetId"] = map[string]any{"value": offlineVNetID}
+	source.parameters["agentSubnetName"] = map[string]any{"value": "pe"}
+	source.parameters["createAgentSubnet"] = map[string]any{"value": false}
 	t.Setenv(synthesis.BYOAKSEnvVar, "true")
-	fake.missingGrant = suppliedWorkloadID
 	_, err = p.Deploy(t.Context(), func(string) {})
-	require.Error(t, err)
-	assert.Contains(t, fake.requests, "GET "+suppliedStorageID)
-	assert.Contains(t, fake.requests, "GET "+offlineVNetID+"/subnets/nodes")
+	require.ErrorContains(t, err, "Agent subnet is not delegated to Microsoft.App/environments")
+	assert.Contains(t, fake.requests, "GET "+offlineVNetID+"/subnets/pe")
 	assert.Zero(t, fake.base.writes)
 
 	opaqueWorkloadProps := customBYOProperties(offlineClusterID)
@@ -832,89 +934,62 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	require.ErrorContains(t, err, "federatedIdentityRoleDefinitionId deployment binding requires a resolved workload identity scope")
 	assert.Zero(t, fake.base.writes)
 
-	// Conditional and multi-candidate resolution across Deploy and Preview (including linked modules and RG 403).
+	// Conditional and multi-candidate resolution across Deploy and Preview.
+	snapAcct := func(name string, cond, props any) map[string]any {
+		res := map[string]any{
+			"id":         suppliedGroupID + "/providers/Microsoft.CognitiveServices/accounts/" + name,
+			"type":       "Microsoft.CognitiveServices/accounts",
+			"name":       name,
+			"properties": props,
+		}
+		if cond != nil {
+			res["condition"] = cond
+		}
+		return res
+	}
 	for _, tc := range []struct {
 		name          string
-		resources     map[string]any
+		predicted     []map[string]any
 		offlineReject bool
-		linked        bool
-		rg403         bool
 		wantErr       string
 		wantGet       bool
 	}{
 		{
 			name: "offline multiple confirmed candidates rejected before auth", offlineReject: true,
 			wantErr: "multiple active agentHostingConfigurations",
-			resources: map[string]any{
-				"west":  acct("west-cog", true, customBYOProperties(offlineClusterID)),
-				"other": acct("other-cog", true, customBYOProperties(offlineClusterID+"-2")),
+			predicted: []map[string]any{
+				snapAcct("west-cog", nil, customBYOProperties(offlineClusterID)),
+				snapAcct("other-cog", nil, customBYOProperties(offlineClusterID+"-2")),
 			},
 		},
 		{
-			name: "complementary location selects single active cluster", wantGet: true,
-			resources: map[string]any{
-				"west":  acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
-				"other": acct("other-cog", "[not(equals(resourceGroup().location, 'westus'))]", customBYOProperties(offlineClusterID+"-2")),
+			name: "single active candidate in snapshot selects cluster", wantGet: true,
+			predicted: []map[string]any{
+				snapAcct("west-cog", nil, customBYOProperties(offlineClusterID)),
 			},
 		},
 		{
-			name: "both location conditions active online rejected", wantErr: "multiple active agentHostingConfigurations",
-			resources: map[string]any{
-				"west":  acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
-				"other": acct("other-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID+"-2")),
+			name: "unresolved runtime condition rejected before auth", offlineReject: true,
+			wantErr: "cannot verify a unique active agentHostingConfigurations target",
+			predicted: []map[string]any{
+				snapAcct("west-cog", nil, customBYOProperties(offlineClusterID)),
+				snapAcct("other-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID+"-2")),
 			},
 		},
 		{
-			name: "unresolved runtime condition rejected", wantErr: "cannot verify a unique active agentHostingConfigurations target",
-			resources: map[string]any{
-				"west":  acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
-				"other": acct("other-cog", "[equals(reference('runtimeSource', '2023-05-01').tier, 'aks')]", customBYOProperties(offlineClusterID+"-2")),
-			},
-		},
-		{
-			name: "all conditional candidates excluded with linked deployment", linked: true,
-			resources: map[string]any{
-				"east": acct("east-cog", "[equals(resourceGroup().location, 'eastus')]", customBYOProperties(offlineClusterID)),
-			},
-		},
-		{
-			name: "rg 403 single candidate", rg403: true, wantErr: "read actual template resource-group scope",
-			resources: map[string]any{"acc": acct("west-cog", nil,
-				"[if(equals(resourceGroup().location, 'westus'), variables('aksProps'), createObject('allowProjectManagement', true()))]")},
-		},
-		{
-			name: "rg 403 complementary candidates", rg403: true, wantErr: "read actual template resource-group scope",
-			resources: map[string]any{
-				"west": acct("west-cog", "[equals(resourceGroup().location, 'westus')]", customBYOProperties(offlineClusterID)),
-				"east": acct("east-cog", "[not(equals(resourceGroup().location, 'westus'))]", customBYOProperties(offlineClusterID+"-2")),
+			name: "all conditional candidates pruned in snapshot skips BYO",
+			predicted: []map[string]any{
+				snapAcct("cog-standard", nil, map[string]any{"allowProjectManagement": true}),
 			},
 		},
 	} {
 		for _, preview := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/preview=%t", tc.name, preview), func(t *testing.T) {
-				p, fake, source := customTemplateWithoutAgentHosting(t, 7, nil)
-				p.armTemplate["outputs"] = map[string]any{"AZURE_AI_ACCOUNT_NAME": map[string]any{"type": "string", "value": "west-cog"}}
-				rootRes := map[string]any{"scoped": scopedDeployment(tc.resources)}
-				if tc.offlineReject {
-					rootRes = tc.resources
-				}
-				if tc.linked {
-					rootRes["linked"] = map[string]any{
-						"type": "Microsoft.Resources/deployments", "name": "linked",
-						"properties": map[string]any{"templateLink": map[string]any{"uri": "https://example.com/linked.json"}},
-					}
-					if preview {
-						source.parameters["includeAcr"] = map[string]any{"value": true}
-					}
-				}
-				if tc.rg403 {
-					rootRes["rg"] = map[string]any{"type": "Microsoft.Resources/resourceGroups", "name": "target-rg", "location": "westus"}
-					fake.overrides["/subscriptions/target-sub/resourcegroups/target-rg"] = suppliedReply{
-						status: http.StatusForbidden, body: map[string]any{"error": map[string]any{"code": "AuthorizationFailed"}},
-					}
-				}
-				p.armTemplate["resources"] = rootRes
-				if !tc.rg403 && !preview {
+				p, fake, _ := customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
+				p.bicepCliInstance.(*stubCompiler).snapshotResult = snapshotJSONForResources(
+					t, tc.predicted, map[string]any{"AZURE_AI_ACCOUNT_NAME": "west-cog"},
+				)
+				if len(tc.predicted) > 0 && tc.name != "all conditional candidates pruned in snapshot skips BYO" && !preview {
 					t.Setenv(synthesis.BYOAKSEnvVar, "false")
 					savedCred := p.credential
 					p.credential = nil
@@ -923,7 +998,11 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 					assert.Empty(t, fake.requests)
 					p.credential = savedCred
 				}
-				t.Setenv(synthesis.BYOAKSEnvVar, "true")
+				if tc.name == "all conditional candidates pruned in snapshot skips BYO" {
+					t.Setenv(synthesis.BYOAKSEnvVar, "false")
+				} else {
+					t.Setenv(synthesis.BYOAKSEnvVar, "true")
+				}
 				if tc.offlineReject {
 					p.credential = nil
 				}
@@ -935,10 +1014,6 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 				}
 				if tc.wantErr != "" {
 					require.ErrorContains(t, err, tc.wantErr)
-					if tc.rg403 {
-						_, isLocal := errors.AsType[*azdext.LocalError](err)
-						assert.False(t, isLocal)
-					}
 					if tc.offlineReject {
 						assert.Nil(t, p.credential)
 						assert.Empty(t, fake.requests)
@@ -964,18 +1039,17 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 		}
 	}
 
-	p, fake, source = customTemplateWithoutAgentHosting(t, 0, nil)
+	p, fake, source = customTemplateWithoutAgentHosting(t, 0, customBYOProperties(offlineClusterID))
 	t.Setenv(synthesis.BYOAKSEnvVar, "false")
 	p.credential = nil
-	p.armTemplate["resources"] = map[string]any{
-		"inactiveBYO":    acct("aks-cog", false, customBYOProperties(offlineClusterID)),
-		"activeStandard": acct("cog", nil, map[string]any{"allowProjectManagement": true}),
-		"emptyConfigs":   acct("cog-empty", nil, map[string]any{"agentHostingConfigurations": []any{}}),
-		"zeroCopy": acct("cog-zero-copy", nil, map[string]any{"copy": []any{map[string]any{
+	p.bicepCliInstance.(*stubCompiler).snapshotResult = snapshotJSONForResources(t, []map[string]any{
+		snapAcct("aks-cog", false, customBYOProperties(offlineClusterID)),
+		snapAcct("cog", nil, map[string]any{"allowProjectManagement": true}),
+		snapAcct("cog-empty", nil, map[string]any{"agentHostingConfigurations": []any{}}),
+		snapAcct("cog-zero-copy", nil, map[string]any{"copy": []any{map[string]any{
 			"name": "agentHostingConfigurations", "count": 0.0,
-			"input": customBYOProperties(offlineClusterID)["agentHostingConfigurations"].([]any)[0],
 		}}}),
-	}
+	}, nil)
 	require.NoError(t, p.prepareBYO(t.Context(), source, func(string) {}))
 	assert.Nil(t, p.credential)
 	assert.Empty(t, fake.requests)
@@ -1039,6 +1113,52 @@ func multiAccountBYOTemplate(
 	}
 }
 
+func multiAccountBYOSnapshot(
+	t *testing.T, accountBProperties any, accountBCond any, extraPredicted []map[string]any, selectedAccount string,
+) []byte {
+	t.Helper()
+	predicted := []map[string]any{
+		{
+			"id":   suppliedGroupID + "/providers/Microsoft.CognitiveServices/accounts/account-a",
+			"type": "Microsoft.CognitiveServices/accounts",
+			"name": "account-a",
+			"properties": map[string]any{
+				"agentHostingConfigurations": []any{map[string]any{
+					"hostingType":                         "ManagedCluster",
+					"clusterResourceId":                   offlineClusterID,
+					"storageAccountResourceId":            suppliedStorageID,
+					"hostingManagementIdentityResourceId": suppliedHostingID,
+					"workloadIdentityResourceId":          suppliedWorkloadID,
+				}},
+				"networkInjections": []any{map[string]any{
+					"scenario": "agent", "subnetArmId": offlineVNetID + "/subnets/nodes",
+					"useMicrosoftManagedNetwork": false,
+				}},
+			},
+		},
+	}
+	accB := map[string]any{
+		"id":         suppliedGroupID + "/providers/Microsoft.CognitiveServices/accounts/account-b",
+		"type":       "Microsoft.CognitiveServices/accounts",
+		"name":       "account-b",
+		"properties": accountBProperties,
+	}
+	if accountBCond != nil {
+		accB["condition"] = accountBCond
+	}
+	predicted = append(predicted, accB)
+	predicted = append(predicted, extraPredicted...)
+	outputs := map[string]any{
+		"AZURE_AI_PROJECT_ID":                  offlineProjectID,
+		"FOUNDRY_PROJECT_ENDPOINT":             offlineProjectEndpoint,
+		"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": "",
+	}
+	if selectedAccount != "" {
+		outputs["AZURE_AI_ACCOUNT_NAME"] = selectedAccount
+	}
+	return snapshotJSONForResources(t, predicted, outputs)
+}
+
 func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 	const (
 		clusterB         = offlineClusterGroupID + "/providers/Microsoft.ContainerService/managedClusters/aks-b"
@@ -1078,22 +1198,20 @@ func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 			for _, tc := range []struct {
 				name, wantErr, wantTarget, selected string
 				bProperties, params                 map[string]any
-				outputs                             map[string]any
-				bExisting                           bool
 				mask                                int
 			}{
 				{
 					name: "acrAutoKubelet", mask: 7, selected: "account-b",
 					bProperties: map[string]any{"agentHostingConfigurations": unresolvedConfig},
 					wantErr:     "kubelet principal object ID from preflight",
-					wantTarget:  "foundryResources/accountB/properties.agentHostingConfigurations",
+					wantTarget:  "account account-b",
 					params:      acrParams,
 				},
 				{
 					name: "acrExplicitKubelet", mask: 7, selected: "account-b",
 					bProperties: map[string]any{"agentHostingConfigurations": unresolvedConfig},
 					wantErr:     "kubelet principal object ID from preflight",
-					wantTarget:  "foundryResources/accountB/properties.agentHostingConfigurations",
+					wantTarget:  "account account-b",
 					params: map[string]any{
 						"includeAcr": val(true), "kubeletObjectId": val(kubeletB), "monitoringMode": val("none"),
 					},
@@ -1102,55 +1220,44 @@ func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 					name: "unresolvedSelectorWithNonBYOBystander", mask: 7, selected: runtimeSelector,
 					bProperties: map[string]any{"allowProjectManagement": true},
 					wantErr:     "kubelet principal object ID from preflight",
-					wantTarget:  "AZURE_AI_ACCOUNT_NAME: runtime reference",
+					wantTarget:  "AZURE_AI_ACCOUNT_NAME",
 					params:      acrParams,
-				},
-				{
-					name: "unresolvedSelectorWithDistinctExistingAccount", mask: 7, bExisting: true,
-					selected:   runtimeSelector,
-					wantErr:    "kubelet principal object ID from preflight",
-					wantTarget: "AZURE_AI_ACCOUNT_NAME: runtime reference",
-					params:     acrParams,
-				},
-				{
-					name: "suppliedIdentityBinding", mask: 2, selected: "account-b",
-					bProperties: map[string]any{"agentHostingConfigurations": unresolvedConfig},
-					wantErr:     "hostingManagementIdentityResourceId deployment binding requires matching resource ID",
-					wantTarget:  "foundryResources/accountB/properties.agentHostingConfigurations",
-					outputs: map[string]any{"HOSTING_PRINCIPAL_ID": map[string]any{
-						"type": "string", "value": "[parameters('hostingPrincipalId')]",
-					}},
-					params: map[string]any{
-						"agentHosting": val(map[string]any{
-							"enabled": true, "clusterResourceId": offlineClusterID,
-							"hostingManagementIdentityResourceId": suppliedHostingID,
-						}),
-						"includeAcr": val(false), "monitoringMode": val("none"),
-					},
 				},
 				{
 					name: "unprovenFederationRoleBinding", mask: 0, selected: "account-b",
 					bProperties: map[string]any{"agentHostingConfigurations": unresolvedConfig},
 					wantErr: "federatedIdentityRoleDefinitionId deployment binding " +
 						"requires a resolved workload identity scope",
-					wantTarget: "foundryResources/accountB/properties.agentHostingConfigurations",
+					wantTarget: "account account-b",
+					params:     map[string]any{"includeAcr": val(false), "monitoringMode": val("none")},
+				},
+				{
+					name: "unresolvedWorkloadExpressionInMultiAccountBlocksRoleBinding", mask: 0, selected: "account-b",
+					bProperties: map[string]any{"agentHostingConfigurations": []any{map[string]any{
+						"hostingType": "ManagedCluster", "clusterResourceId": offlineClusterID,
+						"storageAccountResourceId":            suppliedStorageID,
+						"hostingManagementIdentityResourceId": suppliedHostingID,
+						"workloadIdentityResourceId": "[resourceId('sub-b', 'rg-b', " +
+							"'Microsoft.ManagedIdentity/userAssignedIdentities', " +
+							"reference('runtime-id', '2025-04-01').outputs.name.value)]",
+					}}},
+					wantErr: "federatedIdentityRoleDefinitionId deployment binding " +
+						"requires a resolved workload identity scope",
+					wantTarget: "account account-b/properties.agentHostingConfigurations.workloadIdentityResourceId",
 					params:     map[string]any{"includeAcr": val(false), "monitoringMode": val("none")},
 				},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Setenv(synthesis.ACRReuseEnvVar, "true")
-					p, fake, _ := suppliedProvider(t, tc.mask)
+					p, fake, compiler := suppliedProvider(t, tc.mask)
 					env := &resolveEnvStubEnvServer{envName: "test"}
 					p.azdClient = newResolveEnvTestClient(t, env, &resolveEnvStubPromptServer{})
-					var extra map[string]any
-					if tc.bExisting {
-						extra = map[string]any{"accountB": map[string]any{
-							"existing": true, "type": "Microsoft.CognitiveServices/accounts",
-							"apiVersion": "2025-04-01-preview", "name": "account-b",
-						}}
-					}
-					template := multiAccountBYOTemplate(tc.bProperties, extra, tc.selected)
-					maps.Copy(template["outputs"].(map[string]any), tc.outputs)
+					template := multiAccountBYOTemplate(tc.bProperties, nil, tc.selected)
+					compiler.snapshotResult = multiAccountBYOSnapshot(t, tc.bProperties, nil, []map[string]any{{
+						"id":   "[extensionResourceId('" + offlineClusterID + "', 'Microsoft.Authorization/roleAssignments', 'g1')]",
+						"type": "Microsoft.Authorization/roleAssignments",
+						"name": "g1",
+					}}, tc.selected)
 					params := maps.Clone(tc.params)
 					original := maps.Clone(params)
 					p.armTemplate = template
@@ -1164,12 +1271,16 @@ func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 					require.ErrorContains(t, err, tc.wantErr)
 					require.ErrorContains(t, err, tc.wantTarget)
 					assert.NotContains(t, err.Error(), offlineKubeletObjectID)
-					for _, forbidden := range []string{
-						offlineClusterID, suppliedStorageID, suppliedHostingID, suppliedWorkloadID,
+					forbidden := []string{
+						suppliedStorageID, suppliedHostingID, suppliedWorkloadID,
 						offlineVNetID + "/subnets/nodes",
 						"/subscriptions/target-sub/providers/Microsoft.Authorization/roleDefinitions",
-					} {
-						assert.NotContains(t, fake.requests, "GET "+forbidden)
+					}
+					if tc.name != "unresolvedWorkloadExpressionInMultiAccountBlocksRoleBinding" {
+						forbidden = append(forbidden, offlineClusterID)
+					}
+					for _, f := range forbidden {
+						assert.NotContains(t, fake.requests, "GET "+f)
 					}
 					assert.Equal(t, original, p.onDiskSource.parameters)
 					assert.Zero(t, fake.base.writes)
@@ -1183,14 +1294,21 @@ func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 		t.Run(fmt.Sprintf("preservesSubnetChecksWithoutUnprovenBindings/preview=%t", preview), func(t *testing.T) {
 			for _, supplyExplicitRole := range []bool{false, true} {
 				t.Run(fmt.Sprintf("explicitRole=%t", supplyExplicitRole), func(t *testing.T) {
-					p, fake, _ := suppliedProvider(t, 0)
-					template := multiAccountBYOTemplate(map[string]any{
+					p, fake, compiler := suppliedProvider(t, 0)
+					bProps := map[string]any{
 						"agentHostingConfigurations": unresolvedConfig,
 						"networkInjections": []any{map[string]any{
 							"scenario": "agent", "subnetArmId": offlineVNetID + "/subnets/agents",
 							"useMicrosoftManagedNetwork": false,
 						}},
-					}, nil, "account-b")
+					}
+					template := multiAccountBYOTemplate(bProps, nil, "account-b")
+					definitions := template["parameters"].(map[string]any)
+					definitions["vnetId"] = map[string]any{"type": "string", "defaultValue": ""}
+					definitions["agentSubnetName"] = map[string]any{"type": "string", "defaultValue": "agents"}
+					definitions["createAgentSubnet"] = map[string]any{"type": "bool", "defaultValue": false}
+					compiler.snapshotResult = multiAccountBYOSnapshot(t, bProps, nil, nil, "account-b")
+
 					crossSubWorkload := strings.Replace(suppliedWorkloadID, "/target-sub/", "/identity-sub/", 1)
 					params := map[string]any{
 						"agentHosting": val(map[string]any{
@@ -1198,13 +1316,16 @@ func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 							"workloadIdentityResourceId": crossSubWorkload,
 						}),
 						"workloadPrincipalId": val(suppliedWorkloadPrincipal),
+						"vnetId":              val(offlineVNetID),
+						"agentSubnetName":     val("agents"),
+						"createAgentSubnet":   val(false),
 						"includeAcr":          val(false),
 						"monitoringMode":      val("none"),
 					}
 					if supplyExplicitRole {
 						params["federatedIdentityRoleDefinitionId"] = val(explicitRoleID)
 					} else {
-						delete(template["parameters"].(map[string]any), "federatedIdentityRoleDefinitionId")
+						delete(definitions, "federatedIdentityRoleDefinitionId")
 					}
 					p.armTemplate = template
 					p.onDiskSource = &templateSource{mode: templateModeBicep, armTemplate: template, parameters: params}
@@ -1228,19 +1349,16 @@ func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 		})
 
 		t.Run(fmt.Sprintf("conditionalAccountDoesNotElevateSuppliedIdentityGate/preview=%t", preview), func(t *testing.T) {
-			p, fake, _ := suppliedProvider(t, 0)
-			accountB := map[string]any{
-				"condition": "[reference(resourceId(" +
-					"'Microsoft.Resources/deployments', 'runtime-cond'), '2025-04-01').outputs.enabled.value]",
-				"type": "Microsoft.CognitiveServices/accounts", "apiVersion": "2026-07-15-preview", "name": "account-b",
-				"properties": map[string]any{"agentHostingConfigurations": []any{map[string]any{
-					"hostingType": "ManagedCluster", "clusterResourceId": clusterB,
-					"storageAccountResourceId":            suppliedStorageID,
-					"hostingManagementIdentityResourceId": suppliedHostingID,
-					"workloadIdentityResourceId":          suppliedWorkloadID,
-				}}},
-			}
-			template := multiAccountBYOTemplate(nil, map[string]any{"accountB": accountB}, "account-b")
+			p, fake, compiler := suppliedProvider(t, 0)
+			bProps := map[string]any{"agentHostingConfigurations": []any{map[string]any{
+				"hostingType": "ManagedCluster", "clusterResourceId": clusterB,
+				"storageAccountResourceId":            suppliedStorageID,
+				"hostingManagementIdentityResourceId": suppliedHostingID,
+				"workloadIdentityResourceId":          suppliedWorkloadID,
+			}}}
+			cond := "[equals(resourceGroup().location, 'westus')]"
+			template := multiAccountBYOTemplate(bProps, nil, "account-b")
+			compiler.snapshotResult = multiAccountBYOSnapshot(t, bProps, cond, nil, "account-b")
 			p.armTemplate = template
 			p.onDiskSource = &templateSource{
 				mode: templateModeBicep, armTemplate: template,
@@ -1259,34 +1377,46 @@ func TestBYOPreflightSelectedAccountUnresolvedHosting(t *testing.T) {
 		})
 
 		t.Run(fmt.Sprintf("resolvedSelectedAccountUsesTargetClusterAndRoleScope/preview=%t", preview), func(t *testing.T) {
-			p, fake, _ := suppliedProvider(t, 0)
+			p, fake, compiler := suppliedProvider(t, 0)
 			fake.base.clusterID, fake.base.kubeletID = clusterB, kubeletB
 			fake.base.nodeSubnetID = offlineVNetID + "/subnets/pe"
 			const (
-				storageB = suppliedGroupID + "/providers/Microsoft.Storage/storageAccounts/storeb"
-				hostingB = suppliedGroupID + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/host-b"
+				storageB  = suppliedGroupID + "/providers/Microsoft.Storage/storageAccounts/storeb"
+				hostingB  = suppliedGroupID + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/host-b"
+				workloadB = "/subscriptions/sub-b/resourceGroups/rg-b/providers/" +
+					"Microsoft.ManagedIdentity/userAssignedIdentities/work-b"
 			)
-			runtimeWorkload := "[resourceId('sub-b', 'rg-b', " +
-				"'Microsoft.ManagedIdentity/userAssignedIdentities', " +
-				"reference(resourceId('Microsoft.Resources/deployments', 'runtime-id'), '2025-04-01').outputs.name.value)]"
-			template := multiAccountBYOTemplate(map[string]any{
+			bProps := map[string]any{
 				"agentHostingConfigurations": []any{map[string]any{
 					"hostingType": "ManagedCluster", "clusterResourceId": clusterB,
 					"storageAccountResourceId": storageB, "hostingManagementIdentityResourceId": hostingB,
-					"workloadIdentityResourceId": runtimeWorkload,
+					"workloadIdentityResourceId": workloadB,
 				}},
 				"networkInjections": []any{map[string]any{
 					"scenario": "agent", "subnetArmId": offlineVNetID + "/subnets/agents",
 					"useMicrosoftManagedNetwork": false,
 				}},
-			}, map[string]any{
-				"storageB": map[string]any{"type": "Microsoft.Storage/storageAccounts", "name": "storeb"},
-				"hostingB": map[string]any{"type": "Microsoft.ManagedIdentity/userAssignedIdentities", "name": "host-b"},
+			}
+			template := multiAccountBYOTemplate(bProps, nil, "account-b")
+			definitions := template["parameters"].(map[string]any)
+			definitions["vnetId"] = map[string]any{"type": "string", "defaultValue": ""}
+			definitions["agentSubnetName"] = map[string]any{"type": "string", "defaultValue": "agents"}
+			definitions["createAgentSubnet"] = map[string]any{"type": "bool", "defaultValue": false}
+			compiler.snapshotResult = multiAccountBYOSnapshot(t, bProps, nil, []map[string]any{
+				{"id": storageB, "type": "Microsoft.Storage/storageAccounts", "name": "storeb"},
+				{"id": hostingB, "type": "Microsoft.ManagedIdentity/userAssignedIdentities", "name": "host-b"},
+				{"id": workloadB, "type": "Microsoft.ManagedIdentity/userAssignedIdentities", "name": "work-b"},
 			}, "account-b")
 			p.armTemplate = template
 			p.onDiskSource = &templateSource{
 				mode: templateModeBicep, armTemplate: template,
-				parameters: map[string]any{"includeAcr": val(true), "monitoringMode": val("none")},
+				parameters: map[string]any{
+					"includeAcr":        val(true),
+					"monitoringMode":    val("none"),
+					"vnetId":            val(offlineVNetID),
+					"agentSubnetName":   val("agents"),
+					"createAgentSubnet": val(false),
+				},
 			}
 
 			assertOpOK(t, p, &fake.base.writes, &fake.base.previews, preview)
@@ -1438,66 +1568,59 @@ func customBYOIdentityPlanTemplate(
 }
 
 func TestBYOAutomaticPrincipalBindingsFollowCompiledPlan(t *testing.T) {
-	const uamiPrefix = suppliedGroupID + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/"
-	const existingHostingID = uamiPrefix + "existing-hosting"
-	const existingWorkloadID = uamiPrefix + "existing-workload"
-	const createdHostingID = uamiPrefix + "created-hosting"
-	const createdWorkloadID = uamiPrefix + "created-workload"
+	const createdHostingID = suppliedGroupID + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/created-hosting"
+	const createdWorkloadID = suppliedGroupID + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/created-workload"
+	const externalUnselectedHostingID = suppliedGroupID +
+		"/providers/Microsoft.ManagedIdentity/userAssignedIdentities/unselected-hosting"
 	const storageID = suppliedGroupID + "/providers/Microsoft.Storage/storageAccounts/storage"
 
 	tests := []struct {
-		name               string
-		selectorMask       int
-		hostingID          string
-		workloadID         string
-		hostingPrincipal   string
-		workloadPrincipal  string
-		existingIdentities bool
-		fallbackHosting    bool
-		wantErr            string
+		name              string
+		selectorMask      int
+		hostingID         string
+		workloadID        string
+		predictIdentities bool
+		identityExists    bool
+		fallbackHosting   bool
+		expectInject      bool
+		wantErr           string
 	}{
 		{
-			name:               "emptySelectorUpdatesExistingIdentity",
-			selectorMask:       0,
-			hostingID:          existingHostingID,
-			workloadID:         existingWorkloadID,
-			hostingPrincipal:   "[parameters('forwardedHostingPrincipal')]",
-			workloadPrincipal:  "[parameters('forwardedWorkloadPrincipal')]",
-			existingIdentities: true,
+			name:           "suppliedIdentitiesInjectPrincipals",
+			selectorMask:   6,
+			hostingID:      suppliedHostingID,
+			workloadID:     suppliedWorkloadID,
+			identityExists: true,
+			expectInject:   true,
 		},
 		{
-			name:              "nonemptySelectorIgnoredByNewIdentity",
+			name:              "nonemptySelectorOverriddenByPredictedNewIdentity",
 			selectorMask:      6,
 			hostingID:         createdHostingID,
 			workloadID:        createdWorkloadID,
-			hostingPrincipal:  "[reference('customHosting').principalId]",
-			workloadPrincipal: "[reference('customWorkload').principalId]",
+			predictIdentities: true,
 		},
 		{
-			name:              "missingConsumedIdentityBlocksPreflight",
-			selectorMask:      0,
-			hostingID:         createdHostingID,
-			workloadID:        createdWorkloadID,
-			hostingPrincipal:  "[parameters('forwardedHostingPrincipal')]",
-			workloadPrincipal: "[reference('customWorkload').principalId]",
-			wantErr:           "Hosting managed identity does not meet requirements.",
+			name:           "missingSuppliedIdentityBlocksPreflight",
+			selectorMask:   2,
+			hostingID:      suppliedHostingID,
+			workloadID:     createdWorkloadID,
+			identityExists: false,
+			wantErr:        "Hosting managed identity does not meet requirements.",
 		},
 		{
-			name:               "fallbackUpdatesExistingIdentityWithConsumedPrincipal",
-			hostingID:          existingHostingID,
-			workloadID:         existingWorkloadID,
-			hostingPrincipal:   "[parameters('forwardedHostingPrincipal')]",
-			workloadPrincipal:  "[parameters('forwardedWorkloadPrincipal')]",
-			existingIdentities: true,
-			fallbackHosting:    true,
+			name:           "hardcodedExternalIdentityWithoutAgentHostingSelectorSkipsAutoInject",
+			selectorMask:   0,
+			hostingID:      externalUnselectedHostingID,
+			workloadID:     createdWorkloadID,
+			identityExists: true,
 		},
 		{
-			name:              "fallbackNewIdentityUsesARMReference",
-			hostingID:         createdHostingID,
-			workloadID:        createdWorkloadID,
-			hostingPrincipal:  "[reference('customHosting').principalId]",
-			workloadPrincipal: "[reference('customWorkload').principalId]",
-			fallbackHosting:   true,
+			name:            "fallbackHostingSkipsAutoInject",
+			hostingID:       suppliedHostingID,
+			workloadID:      suppliedWorkloadID,
+			identityExists:  true,
+			fallbackHosting: true,
 		},
 	}
 
@@ -1505,30 +1628,51 @@ func TestBYOAutomaticPrincipalBindingsFollowCompiledPlan(t *testing.T) {
 		for _, preview := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/preview=%t", tt.name, preview), func(t *testing.T) {
 				p, fake, compiler := suppliedProvider(t, tt.selectorMask)
-				if tt.existingIdentities {
-					fake.missingGrant = offlineClusterID
-					for _, item := range []struct{ id, principal string }{
-						{tt.hostingID, suppliedHostingPrincipal},
-						{tt.workloadID, suppliedWorkloadPrincipal},
-					} {
-						fake.overrides[strings.ToLower(item.id)] = suppliedReply{
-							status: 200,
-							body: map[string]any{
-								"id": item.id,
-								"properties": map[string]any{
-									"principalId": item.principal, "clientId": item.principal, "tenantId": "tenant",
-								},
-							},
-						}
+				if !tt.identityExists {
+					fake.overrides[strings.ToLower(tt.hostingID)] = suppliedReply{
+						status: 404,
+						body:   map[string]any{"error": map[string]string{"code": "ResourceNotFound"}},
 					}
 				}
 				template := customBYOIdentityPlanTemplate(
-					tt.hostingID, tt.workloadID, storageID, tt.hostingPrincipal, tt.workloadPrincipal,
+					tt.hostingID, tt.workloadID, storageID,
+					"[parameters('forwardedHostingPrincipal')]",
+					"[parameters('forwardedWorkloadPrincipal')]",
 				)
 				if tt.fallbackHosting {
 					p.synthResult.Hosting = nil
 					delete(template["parameters"].(map[string]any), "agentHosting")
 				}
+				predicted := []map[string]any{
+					{"id": storageID, "type": "Microsoft.Storage/storageAccounts", "name": "storage"},
+					{
+						"id":   suppliedGroupID + "/providers/Microsoft.CognitiveServices/accounts/custom-account",
+						"type": "Microsoft.CognitiveServices/accounts",
+						"name": "custom-account",
+						"properties": map[string]any{
+							"agentHostingConfigurations": []any{map[string]any{
+								"hostingType":                         "ManagedCluster",
+								"clusterResourceId":                   offlineClusterID,
+								"storageAccountResourceId":            storageID,
+								"hostingManagementIdentityResourceId": tt.hostingID,
+								"workloadIdentityResourceId":          tt.workloadID,
+							}},
+						},
+					},
+				}
+				if tt.predictIdentities || tt.workloadID == createdWorkloadID {
+					if tt.predictIdentities {
+						predicted = append(predicted, map[string]any{
+							"id": tt.hostingID, "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+							"name": "created-hosting",
+						})
+					}
+					predicted = append(predicted, map[string]any{
+						"id": tt.workloadID, "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+						"name": "created-workload",
+					})
+				}
+				compiler.snapshotResult = snapshotJSONForResources(t, predicted, nil)
 				p.armTemplate = template
 				p.onDiskSource = &templateSource{
 					mode:        templateModeBicep,
@@ -1543,6 +1687,7 @@ func TestBYOAutomaticPrincipalBindingsFollowCompiledPlan(t *testing.T) {
 					_, err = p.Deploy(t.Context(), func(string) {})
 				}
 				assert.Empty(t, compiler.buildParamCalls)
+				assert.Len(t, compiler.snapshotCalls, 1)
 				if tt.wantErr != "" {
 					require.ErrorContains(t, err, tt.wantErr)
 					require.ErrorContains(t, err, "Managed identity does not exist")
@@ -1560,7 +1705,7 @@ func TestBYOAutomaticPrincipalBindingsFollowCompiledPlan(t *testing.T) {
 					assert.Equal(t, 1, fake.base.writes)
 					assert.Zero(t, fake.base.previews)
 				}
-				if tt.existingIdentities {
+				if tt.expectInject {
 					assert.Contains(t, fake.requests, "GET "+tt.hostingID)
 					assert.Contains(t, fake.requests, "GET "+tt.workloadID)
 					assert.Equal(t, map[string]any{"value": suppliedHostingPrincipal},
@@ -1570,8 +1715,6 @@ func TestBYOAutomaticPrincipalBindingsFollowCompiledPlan(t *testing.T) {
 				} else {
 					assert.NotContains(t, fake.requests, "GET "+tt.hostingID)
 					assert.NotContains(t, fake.requests, "GET "+tt.workloadID)
-					assert.NotContains(t, fake.requests, "GET "+suppliedHostingID)
-					assert.NotContains(t, fake.requests, "GET "+suppliedWorkloadID)
 					assert.NotContains(t, fake.base.parameters, "hostingPrincipalId")
 					assert.NotContains(t, fake.base.parameters, "workloadPrincipalId")
 				}

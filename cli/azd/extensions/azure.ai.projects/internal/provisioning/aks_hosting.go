@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -31,6 +32,7 @@ import (
 type byoHostingParameters struct {
 	Enabled                             bool            `json:"enabled"`
 	ClusterResourceID                   json.RawMessage `json:"clusterResourceId"`
+	StorageAccountResourceID            json.RawMessage `json:"storageAccountResourceId"`
 	HostingManagementIdentityResourceID json.RawMessage `json:"hostingManagementIdentityResourceId"`
 	WorkloadIdentityResourceID          json.RawMessage `json:"workloadIdentityResourceId"`
 }
@@ -53,19 +55,19 @@ func (p *FoundryProvisioningProvider) reportAgentHosting(
 
 type byoIdentityBinding struct {
 	field, binding, id string
-	value              json.RawMessage
 	fact               onboarding.Identity
 }
 
 type byoLocalPreparation struct {
-	standardHosting       bool
-	confirmedHosting      bool
-	hostBindings          map[string]any
-	identities            [2]byoIdentityBinding
-	roleSubscription      string
-	resolveFederationRole bool
-	includeAcr            bool
-	explicitKubeletID     string
+	standardHosting             bool
+	plan                        onboarding.Plan
+	accountHostingProven        bool
+	singleAccountHosting        bool
+	canSkipFederationRoleLookup bool
+	hostBindings                map[string]any
+	roleSubscription            string
+	includeAcr                  bool
+	explicitKubeletID           string
 }
 
 func existingProjectACRMode(source *templateSource) (string, bool) {
@@ -86,7 +88,7 @@ func existingProjectACRMode(source *templateSource) (string, bool) {
 		return isLiteral(byoParameterValue(source, "acrMode"))
 	}
 	outputs, _ := source.armTemplate["outputs"].(map[string]any)
-	entry, found := planObjectField(outputs, "AZD_FOUNDRY_ACR_MODE")
+	entry, found := lookupMapCI(outputs, "AZD_FOUNDRY_ACR_MODE")
 	if !found {
 		return "", true
 	}
@@ -94,10 +96,10 @@ func existingProjectACRMode(source *templateSource) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if cond, hasCond := planObjectField(output, "condition"); hasCond && cond != true {
+	if cond, hasCond := lookupMapCI(output, "condition"); hasCond && cond != true {
 		return "", cond == false
 	}
-	value, _ := planObjectField(output, "value")
+	value, _ := lookupMapCI(output, "value")
 	return isLiteral(value)
 }
 
@@ -129,113 +131,218 @@ func (p *FoundryProvisioningProvider) rejectFallbackBYORegistry(source *template
 	)
 }
 
+func multipleActiveBYOError() error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidParameter,
+		"multiple active agentHostingConfigurations in a custom template are not supported",
+		"retain a single active AKS hosting configuration in the Foundry deployment template",
+	)
+}
+
+func setMissingBYOPlan(plan *onboarding.Plan, scopePath, reason string, includeSubnet bool) {
+	for _, entry := range []struct {
+		kind string
+		out  *onboarding.Resource
+	}{
+		{"Microsoft.ContainerService/managedClusters", &plan.Cluster},
+		{"Microsoft.Storage/storageAccounts", &plan.Storage},
+		{"Microsoft.ManagedIdentity/userAssignedIdentities (hosting)", &plan.Hosting},
+		{"Microsoft.ManagedIdentity/userAssignedIdentities (workload)", &plan.Workload},
+	} {
+		*entry.out = onboarding.Resource{Origin: entry.kind + " at " + scopePath, Missing: reason}
+	}
+	if includeSubnet {
+		plan.AgentSubnet = onboarding.Resource{
+			Origin: "Microsoft.Network/virtualNetworks/subnets at " + scopePath, Missing: reason,
+		}
+	}
+}
+
+func requireBYOFeatureEnabled() error {
+	enabled, err := strconv.ParseBool(os.Getenv(synthesis.BYOAKSEnvVar))
+	if err != nil || !enabled {
+		return exterrors.Compatibility(
+			exterrors.CodeFeatureNotEnabled,
+			fmt.Sprintf("preview feature %q is disabled", synthesis.BYOAKSFeatureID),
+			fmt.Sprintf("enable by setting %s=true in your shell or CI before running azd", synthesis.BYOAKSEnvVar),
+		)
+	}
+	return nil
+}
+
+func (p *FoundryProvisioningProvider) identifyBYOTemplatePlan(
+	ctx context.Context, source *templateSource,
+) (onboarding.Plan, error) {
+	if source == nil || source.armTemplate == nil {
+		return onboarding.Plan{}, nil
+	}
+	hosting, err := byoHostingParameter(source)
+	if err != nil {
+		return onboarding.Plan{}, err
+	}
+	if source.mode == templateModeEmbedded {
+		if !hosting.Enabled {
+			return onboarding.Plan{}, nil
+		}
+		selection, err := parseBYOHostingSelection(hosting)
+		if err != nil {
+			return onboarding.Plan{}, err
+		}
+		return p.buildEmbeddedBYOPlan(source, selection)
+	}
+	if hosting.Enabled {
+		selection, err := parseBYOHostingSelection(hosting)
+		if err != nil {
+			return onboarding.Plan{}, err
+		}
+		res, err := p.resolveBYOSnapshotPlan(ctx, source, &selection, false)
+		if err != nil {
+			return onboarding.Plan{}, err
+		}
+		return res.plan, res.validationErr
+	}
+	res, err := p.resolveBYOSnapshotPlan(ctx, source, nil, true)
+	if err != nil {
+		return onboarding.Plan{}, err
+	}
+	return res.plan, res.validationErr
+}
+
 func (p *FoundryProvisioningProvider) prepareBYOLocal(
-	source *templateSource,
+	ctx context.Context, source *templateSource,
 ) (local *byoLocalPreparation, prepareErr error) {
 	p.byoHostingEnabled = false
+	if source == nil || source.armTemplate == nil {
+		return nil, nil
+	}
 	defer func() { prepareErr = redactBYOPreparationError(prepareErr) }()
+
 	hosting, err := byoHostingParameter(source)
 	if err != nil {
 		return nil, err
 	}
-	confirmedCount := 0
-	if !hosting.Enabled {
-		candidateCount, confirmed, planErr := p.localBYOPlan(source)
-		if planErr != nil {
-			return nil, planErr
-		}
-		if candidateCount == 0 {
-			return nil, nil
-		}
-		confirmedCount = confirmed
+	hostBindings := automaticBYOBindings(source)
+	includeAcr, _ := byoParameterValue(source, "includeAcr").(bool)
+	subID := ""
+	if p != nil {
+		subID = p.subID
 	}
+
 	if hosting.Enabled {
 		if include, _ := parameterValue(source, "includeAcr").(bool); include &&
 			!templateDeclaresParameter(source, "acrPullPrincipalId") {
 			return nil, errors.New("the ejected Bicep registry access contract is outdated; " +
 				"re-eject the Foundry Bicep templates for kubelet-only registry access")
 		}
-		var clusterID string
-		if err := json.Unmarshal(hosting.ClusterResourceID, &clusterID); err != nil {
-			return nil, exterrors.Validation(exterrors.CodeInvalidParameter,
-				"agentHosting.clusterResourceId must be a resource ID string for AKS binding lookups",
-				"supply the complete resource ID of the effective AKS cluster")
-		}
-		if _, err := onboarding.ParseID(clusterID, "Microsoft.ContainerService/managedClusters"); err != nil {
-			return nil, err
-		}
-	}
-	hostBindings := automaticBYOBindings(source)
-	_, resolveFederationRole := hostBindings["federatedIdentityRoleDefinitionId"]
-	identities := [2]byoIdentityBinding{
-		{field: "hostingManagementIdentityResourceId", binding: "hostingPrincipalId"},
-		{field: "workloadIdentityResourceId", binding: "workloadPrincipalId"},
-	}
-	if hosting.Enabled {
-		identities[0].value = hosting.HostingManagementIdentityResourceID
-		identities[1].value = hosting.WorkloadIdentityResourceID
-	}
-	roleSubscription := p.subID
-	for i := range identities {
-		identity := &identities[i]
-		if _, needed := hostBindings[identity.binding]; !needed &&
-			!(resolveFederationRole && identity.binding == "workloadPrincipalId") {
-			continue
-		}
-		if len(identity.value) > 0 {
-			if err := json.Unmarshal(identity.value, &identity.id); err != nil {
-				return nil, exterrors.Validation(exterrors.CodeInvalidParameter,
-					fmt.Sprintf("agentHosting.%s must be a resource ID string to resolve deployment bindings",
-						identity.field),
-					"supply a complete managed identity resource ID or provide the required deployment bindings explicitly")
-			}
-		}
-		if identity.id == "" {
-			continue
-		}
-		id, err := onboarding.ParseID(identity.id, "Microsoft.ManagedIdentity/userAssignedIdentities")
+		selection, err := parseBYOHostingSelection(hosting)
 		if err != nil {
 			return nil, err
 		}
-		if identity.binding == "workloadPrincipalId" {
-			roleSubscription = id.SubscriptionID
+		roleSubscription := subID
+		if selection.workloadParsed != nil {
+			roleSubscription = selection.workloadParsed.SubscriptionID
 		}
-	}
-	enabled, err := strconv.ParseBool(os.Getenv(synthesis.BYOAKSEnvVar))
-	if err != nil || !enabled {
-		return nil, exterrors.Compatibility(
-			exterrors.CodeFeatureNotEnabled,
-			fmt.Sprintf("preview feature %q is disabled", synthesis.BYOAKSFeatureID),
-			fmt.Sprintf("enable by setting %s=true in your shell or CI before running azd", synthesis.BYOAKSEnvVar),
-		)
-	}
-	confirmedHosting := hosting.Enabled || confirmedCount > 0
-	if !hosting.Enabled && confirmedHosting {
-		if confirmedCount > 1 {
-			return nil, multipleActiveBYOError()
+
+		if source.mode == templateModeEmbedded {
+			plan, err := p.buildEmbeddedBYOPlan(source, selection)
+			if err != nil {
+				return nil, err
+			}
+			if err := requireBYOFeatureEnabled(); err != nil {
+				return nil, err
+			}
+			explicitKubeletID, err := validateBYOKubeletParameter(source, includeAcr)
+			if err != nil {
+				return nil, err
+			}
+			return &byoLocalPreparation{
+				standardHosting:      true,
+				plan:                 plan,
+				accountHostingProven: true,
+				singleAccountHosting: true,
+				canSkipFederationRoleLookup: !plan.NeedsRoleAssignmentKeys() &&
+					templateParameterHasValidDefault(source.armTemplate, "federatedIdentityRoleDefinitionId"),
+				hostBindings:      hostBindings,
+				roleSubscription:  roleSubscription,
+				includeAcr:        includeAcr,
+				explicitKubeletID: explicitKubeletID,
+			}, nil
 		}
-		if err := p.rejectFallbackBYORegistry(source); err != nil {
+
+		if err := requireBYOFeatureEnabled(); err != nil {
 			return nil, err
 		}
-	}
-	includeAcr, _ := byoParameterValue(source, "includeAcr").(bool)
-	explicitKubeletID := ""
-	if confirmedHosting {
-		var kubeletErr error
-		explicitKubeletID, kubeletErr = validateBYOKubeletParameter(source, includeAcr)
-		if kubeletErr != nil {
-			return nil, kubeletErr
+		explicitKubeletID, err := validateBYOKubeletParameter(source, includeAcr)
+		if err != nil {
+			return nil, err
 		}
+		snapRes, err := p.resolveBYOSnapshotPlan(ctx, source, &selection, false)
+		if err != nil {
+			return nil, err
+		}
+		if snapRes.validationErr != nil {
+			return nil, snapRes.validationErr
+		}
+		return &byoLocalPreparation{
+			standardHosting:             true,
+			plan:                        snapRes.plan,
+			accountHostingProven:        snapRes.accountHostingProven,
+			singleAccountHosting:        snapRes.singleAccountHosting,
+			canSkipFederationRoleLookup: snapRes.canSkipFederationRoleLookup,
+			hostBindings:                hostBindings,
+			roleSubscription:            roleSubscription,
+			includeAcr:                  includeAcr,
+			explicitKubeletID:           explicitKubeletID,
+		}, nil
+	}
+
+	if source.mode == templateModeEmbedded || !templateMayContainBYOHosting(source.armTemplate) {
+		return nil, nil
+	}
+
+	snapRes, err := p.resolveBYOSnapshotPlan(ctx, source, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if snapRes.validationErr != nil && snapRes.candidateCount <= 1 {
+		return nil, snapRes.validationErr
+	}
+	if snapRes.candidateCount == 0 {
+		return nil, nil
+	}
+	if err := requireBYOFeatureEnabled(); err != nil {
+		return nil, err
+	}
+	if snapRes.confirmedCount > 1 {
+		return nil, multipleActiveBYOError()
+	}
+	if snapRes.candidateCount > 1 {
+		return nil, exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"cannot verify a unique active agentHostingConfigurations target in the custom template",
+			"resolve account hosting conditions to a single active configuration in the Foundry deployment template",
+		)
+	}
+	if snapRes.validationErr != nil {
+		return nil, snapRes.validationErr
+	}
+	if err := p.rejectFallbackBYORegistry(source); err != nil {
+		return nil, err
+	}
+	explicitKubeletID, err := validateBYOKubeletParameter(source, includeAcr)
+	if err != nil {
+		return nil, err
 	}
 	return &byoLocalPreparation{
-		standardHosting:       hosting.Enabled,
-		confirmedHosting:      confirmedHosting,
-		hostBindings:          hostBindings,
-		identities:            identities,
-		roleSubscription:      roleSubscription,
-		resolveFederationRole: resolveFederationRole,
-		includeAcr:            includeAcr,
-		explicitKubeletID:     explicitKubeletID,
+		standardHosting:             false,
+		plan:                        snapRes.plan,
+		accountHostingProven:        snapRes.accountHostingProven,
+		singleAccountHosting:        snapRes.singleAccountHosting,
+		canSkipFederationRoleLookup: snapRes.canSkipFederationRoleLookup,
+		hostBindings:                hostBindings,
+		roleSubscription:            subID,
+		includeAcr:                  includeAcr,
+		explicitKubeletID:           explicitKubeletID,
 	}, nil
 }
 
@@ -268,7 +375,7 @@ func validateBYOKubeletParameter(source *templateSource, includeAcr bool) (strin
 func (p *FoundryProvisioningProvider) prepareBYO(
 	ctx context.Context, source *templateSource, progress grpcbroker.ProgressFunc,
 ) error {
-	local, err := p.prepareBYOLocal(source)
+	local, err := p.prepareBYOLocal(ctx, source)
 	if err != nil {
 		return err
 	}
@@ -282,46 +389,29 @@ func (p *FoundryProvisioningProvider) prepareBYOWithLocal(
 		return nil
 	}
 	defer func() { prepareErr = redactBYOPreparationError(prepareErr) }()
-	hostBindings := local.hostBindings
-	identities := local.identities
-	roleSubscription := local.roleSubscription
-	resolveFederationRole := local.resolveFederationRole
-	includeAcr := local.includeAcr
-	explicitKubeletID := local.explicitKubeletID
 	if err := p.ensureCredential(ctx); err != nil {
 		return err
 	}
 	evidence := onboarding.NewAuthorizationEvidence(p.credential, p.armClientOptions)
-	plan, active, accountHostingProven, singleAccountHosting, err := p.identifyBYOPlanWithMode(
-		ctx, source, evidence, hostBindings, !local.standardHosting,
-	)
-	if err != nil {
-		return err
+	plan := local.plan
+	hostBindings := maps.Clone(local.hostBindings)
+	if local.canSkipFederationRoleLookup {
+		delete(hostBindings, "federatedIdentityRoleDefinitionId")
 	}
-	if !active {
-		return nil
+	_, resolveFederationRole := hostBindings["federatedIdentityRoleDefinitionId"]
+	includeAcr := local.includeAcr
+	explicitKubeletID := local.explicitKubeletID
+	roleSubscription := local.roleSubscription
+
+	identities := [2]byoIdentityBinding{
+		{field: "hostingManagementIdentityResourceId", binding: "hostingPrincipalId", id: plan.Hosting.ID},
+		{field: "workloadIdentityResourceId", binding: "workloadPrincipalId", id: plan.Workload.ID},
 	}
-	if !local.confirmedHosting {
-		if err := p.rejectFallbackBYORegistry(source); err != nil {
-			return err
-		}
-		var kubeletErr error
-		explicitKubeletID, kubeletErr = validateBYOKubeletParameter(source, includeAcr)
-		if kubeletErr != nil {
-			return kubeletErr
-		}
-	}
-	_, resolveFederationRole = hostBindings["federatedIdentityRoleDefinitionId"]
-	// Automatic bindings follow the compiled plan's effective selection and binding usage.
 	identityResources := [2]*onboarding.Resource{&plan.Hosting, &plan.Workload}
 	for i, resource := range identityResources {
-		identity := &identities[i]
-		_, automatic := hostBindings[identity.binding]
-		resource.PrincipalRequired = automatic && resource.PrincipalRequired
-		if !resource.PrincipalRequired {
-			delete(hostBindings, identity.binding)
+		if !resource.Supplied {
+			delete(hostBindings, identities[i].binding)
 		}
-		identity.id = resource.ID
 	}
 	resourceProgress := func(detail string) {
 		message := "Checking AKS and supporting resources"
@@ -384,10 +474,10 @@ func (p *FoundryProvisioningProvider) prepareBYOWithLocal(
 		if workloadScope == "" {
 			workloadScope = plan.Workload.Parent
 		}
-		if scope, err := arm.ParseResourceID(workloadScope); accountHostingProven && workloadScope != "" &&
+		if scope, err := arm.ParseResourceID(workloadScope); local.accountHostingProven && workloadScope != "" &&
 			err == nil && scope.SubscriptionID != "" {
 			roleSubscription = scope.SubscriptionID
-		} else if !singleAccountHosting {
+		} else if !local.singleAccountHosting {
 			return withPlanMissing("federatedIdentityRoleDefinitionId deployment binding "+
 				"requires a resolved workload identity scope from preflight; "+
 				"supply federatedIdentityRoleDefinitionId explicitly in deployment parameters "+
@@ -601,28 +691,13 @@ func byoParameterValue(source *templateSource, key string) any {
 
 func automaticBYOBindings(source *templateSource) map[string]any {
 	candidates := map[string]any{
-		"federatedIdentityRoleDefinitionId": planUnknown{
-			reason:   "automatic deployment binding federatedIdentityRoleDefinitionId",
-			bindings: planBindingFederationRole,
-			nonEmpty: true,
-		},
-		"hostingPrincipalId": planUnknown{
-			reason:   "automatic deployment binding hostingPrincipalId",
-			bindings: planBindingHostingPrincipal,
-		},
-		"workloadPrincipalId": planUnknown{
-			reason:   "automatic deployment binding workloadPrincipalId",
-			bindings: planBindingWorkloadPrincipal,
-		},
-		"byoAksExistingRoleAssignmentKeys": planUnknown{
-			reason: "automatic deployment binding byoAksExistingRoleAssignmentKeys",
-		},
+		"federatedIdentityRoleDefinitionId": true,
+		"hostingPrincipalId":                true,
+		"workloadPrincipalId":               true,
+		"byoAksExistingRoleAssignmentKeys":  true,
 	}
 	if includeAcr, _ := byoParameterValue(source, "includeAcr").(bool); includeAcr {
-		candidates["kubeletObjectId"] = planUnknown{
-			reason:   "automatic deployment binding kubeletObjectId",
-			nonEmpty: true,
-		}
+		candidates["kubeletObjectId"] = true
 	}
 	bindings := parametersDeclaredByTemplate(candidates, source.armTemplate)
 	for name := range bindings {

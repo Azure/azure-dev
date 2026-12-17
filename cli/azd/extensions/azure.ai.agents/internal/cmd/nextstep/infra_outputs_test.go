@@ -285,3 +285,267 @@ func TestStripBicepComments(t *testing.T) {
 		})
 	}
 }
+
+func TestParseTerraformOutputs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{
+			name: "empty input returns nil",
+			in:   "",
+			want: nil,
+		},
+		{
+			name: "utf8 BOM before first output is handled",
+			in:   "\uFEFFoutput \"FOUNDRY_PROJECT_ENDPOINT\" {\n  value = \"https://example.services.ai.azure.com\"\n}\n",
+			want: []string{"FOUNDRY_PROJECT_ENDPOINT"},
+		},
+		{
+			name: "standard deployment contract outputs with URL slashes inside strings",
+			in: `output "FOUNDRY_PROJECT_ENDPOINT" {
+  value = "https://${azapi_resource.foundry_account.name}.services.ai.azure.com/api/projects/${azapi_resource.project.name}"
+}
+
+output "AZURE_AI_PROJECT_ID" {
+  value = azapi_resource.project.id
+}
+
+output "AZURE_CONTAINER_REGISTRY_ENDPOINT" {
+  value = azurerm_container_registry.this.login_server
+}
+`,
+			want: []string{
+				"AZURE_AI_PROJECT_ID",
+				"AZURE_CONTAINER_REGISTRY_ENDPOINT",
+				"FOUNDRY_PROJECT_ENDPOINT",
+			},
+		},
+		{
+			name: "hash, double-slash, and block comments are stripped",
+			in: `# output "HASH_COMMENTED" { value = "x" }
+// output "SLASH_COMMENTED" { value = "y" }
+/*
+output "BLOCK_COMMENTED_A" {
+  value = "a"
+}
+output "BLOCK_COMMENTED_B" { value = "b" }
+*/
+/* inline */ output /* mid */ "VISIBLE_ONE" /* brace */ {
+  value = "ok" // trailing comment
+}
+output "VISIBLE_TWO"
+# comment between label and opening brace
+{
+  value = "ok2"
+}
+`,
+			want: []string{"VISIBLE_ONE", "VISIBLE_TWO"},
+		},
+		{
+			name: "strings containing comment markers do not open fake comments",
+			in: `locals {
+  fake_block = "/* not a block comment"
+  fake_line  = "// not a line comment"
+  fake_hash  = "# not a hash comment"
+  escaped    = "quote \" /* still string"
+}
+
+output "AFTER_STRINGS" {
+  value = local.fake_block
+}
+`,
+			want: []string{"AFTER_STRINGS"},
+		},
+		{
+			name: "standard and indented heredocs skip fake outputs",
+			in: "locals {\n" +
+				"  doc1 = <<EOF\n" +
+				"output \"FAKE_HEREDOC_STD\" {\n" +
+				"  value = \"fake\"\n" +
+				"}\n" +
+				"EOF\n" +
+				"  doc2 = <<-EOT\r\n" +
+				"    output \"FAKE_HEREDOC_INDENTED\" {\r\n" +
+				"      value = \"fake\"\r\n" +
+				"    }\r\n" +
+				"  EOT\r\n" +
+				"}\n\n" +
+				"output \"REAL_AFTER_HEREDOC\" {\n" +
+				"  value = local.doc1\n" +
+				"}\n",
+			want: []string{"REAL_AFTER_HEREDOC"},
+		},
+		{
+			name: "output attributes and multi-label blocks are ignored",
+			in: `resource "azapi_resource" "example" {
+  output = "attribute"
+}
+output "two" "labels" {
+  value = "ignored"
+}
+output "TOP_LEVEL_ONLY" {
+  value = {
+    output = "still-ignored"
+  }
+}
+`,
+			want: []string{"TOP_LEVEL_ONLY"},
+		},
+		{
+			name: "invalid or dynamic output labels are ignored",
+			in: `output "" { value = "empty" }
+output "9INVALID" { value = "digit" }
+output "${var.dynamic}" { value = "interp" }
+output "VALID_NAME" { value = "ok" }
+`,
+			want: []string{"VALID_NAME"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := parseTerraformOutputs(strings.NewReader(tc.in))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestDiscoverInfraOutputs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("default infra scans *.tf and ignores .tf.json and child subdirectories", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "azure.yaml"),
+			[]byte("name: demo\ninfra:\n  provider: terraform\n"),
+			0o600,
+		))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "infra", "modules", "sub"), 0o750))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "infra", "outputs.tf"),
+			[]byte("output \"FOUNDRY_PROJECT_ENDPOINT\" {\n  value = \"x\"\n}\n"),
+			0o600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "infra", "main.tf"),
+			[]byte("output \"AZURE_AI_PROJECT_ID\" {\n  value = \"y\"\n}\n"),
+			0o600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "infra", "ignored.tf.json"),
+			[]byte(`{"output":{"JSON_IGNORED":{"value":"z"}}}`),
+			0o600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "infra", "modules", "sub", "outputs.tf"),
+			[]byte("output \"CHILD_MODULE_IGNORED\" {\n  value = \"w\"\n}\n"),
+			0o600,
+		))
+
+		assert.Equal(t, []string{
+			"AZURE_AI_PROJECT_ID",
+			"FOUNDRY_PROJECT_ENDPOINT",
+		}, discoverInfraOutputs(root))
+	})
+
+	t.Run("custom root infra.path and module in azure.yml", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "azure.yml"),
+			[]byte("name: demo\ninfra:\n  path: deploy/tf\n  module: custom\n"),
+			0o600,
+		))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "deploy", "tf"), 0o750))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "deploy", "tf", "outputs.tf"),
+			[]byte("output \"AKS_CLUSTER_ID\" {\n  value = \"id\"\n}\n"),
+			0o600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "deploy", "tf", "custom.bicep"),
+			[]byte("output CUSTOM_BICEP_OUT string = ''\n"),
+			0o600,
+		))
+
+		assert.Equal(t, []string{
+			"AKS_CLUSTER_ID",
+			"CUSTOM_BICEP_OUT",
+		}, discoverInfraOutputs(root))
+	})
+
+	t.Run("infra.layers aggregates terraform and bicep layer outputs", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "azure.yaml"),
+			[]byte(`name: demo
+infra:
+  layers:
+    - name: aks
+      path: infra/aks
+      provider: terraform
+    - name: shared
+      path: infra/shared
+      module: network
+      provider: bicep
+    - name: foundry
+      provider: microsoft.foundry
+`),
+			0o600,
+		))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "infra", "aks"), 0o750))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "infra", "shared"), 0o750))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "infra", "aks", "outputs.tf"),
+			[]byte("output \"AKS_CLUSTER_ID\" {\n  value = \"id\"\n}\n"),
+			0o600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, "infra", "shared", "network.bicep"),
+			[]byte("output VNET_ID string = ''\n"),
+			0o600,
+		))
+
+		assert.Equal(t, []string{"AKS_CLUSTER_ID", "VNET_ID"}, discoverInfraOutputs(root))
+	})
+
+	t.Run("path-containment rejects escaping infra.path, layers, and modules", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		outside := filepath.Join(parent, "outside")
+		root := filepath.Join(parent, "project")
+		require.NoError(t, os.MkdirAll(outside, 0o750))
+		require.NoError(t, os.MkdirAll(root, 0o750))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(outside, "outputs.tf"),
+			[]byte("output \"ESCAPED_TF\" {\n  value = \"secret\"\n}\n"),
+			0o600,
+		))
+		require.NoError(t, os.WriteFile(
+			filepath.Join(outside, "main.bicep"),
+			[]byte("output ESCAPED_BICEP string = ''\n"),
+			0o600,
+		))
+
+		for _, badYAML := range []string{
+			"name: demo\ninfra:\n  path: ../outside\n",
+			"name: demo\ninfra:\n  module: ../outside\n",
+			"name: demo\ninfra:\n  layers:\n    - name: bad\n      path: ../outside\n",
+			"name: [malformed\n",
+		} {
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(badYAML), 0o600))
+			assert.Nil(t, discoverInfraOutputs(root), "config:\n%s", badYAML)
+		}
+	})
+}

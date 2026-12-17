@@ -2888,3 +2888,78 @@ environment_variables:
 	assert.Empty(t, state.MissingInfraVars)
 	assert.Equal(t, []string{"MY_API_KEY"}, state.MissingManualVars)
 }
+
+func TestAssembleState_TerraformOutputsClassifiedAsInfraVars(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		azureYAML string
+		tfRelPath string
+	}{
+		{
+			name: "root terraform infra",
+			azureYAML: `name: demo
+infra:
+  provider: terraform
+`,
+			tfRelPath: "infra/outputs.tf",
+		},
+		{
+			name: "custom infra.path",
+			azureYAML: `name: demo
+infra:
+  provider: terraform
+  path: deploy/tf
+`,
+			tfRelPath: "deploy/tf/outputs.tf",
+		},
+		{
+			name: "layered terraform infra",
+			azureYAML: `name: demo
+infra:
+  layers:
+    - name: foundry
+      path: infra/foundry
+      provider: terraform
+`,
+			tfRelPath: "infra/foundry/outputs.tf",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			projectRoot := t.TempDir()
+			writeAzureYAML(t, projectRoot, tc.azureYAML)
+			fullTfPath := filepath.Join(projectRoot, filepath.FromSlash(tc.tfRelPath))
+			require.NoError(t, os.MkdirAll(filepath.Dir(fullTfPath), 0o750))
+			writeProjectFile(t, projectRoot, tc.tfRelPath, `
+# Commented out output must stay manual:
+# output "CUSTOM_API_KEY" { value = "noop" }
+output "FOUNDRY_PROJECT_ENDPOINT" {
+  value = "https://example.services.ai.azure.com/api/projects/demo"
+}
+`)
+
+			src := &fakeSource{
+				envName: "dev",
+				project: &azdext.ProjectConfig{
+					Path: projectRoot,
+					Services: map[string]*azdext.ServiceConfig{
+						"echo": agentServiceWithEnvironment(
+							t,
+							map[string]any{"name": "ENDPOINT", "value": "${FOUNDRY_PROJECT_ENDPOINT}"},
+							map[string]any{"name": "API_KEY", "value": "${CUSTOM_API_KEY}"},
+						),
+					},
+				},
+				values: map[string]string{},
+			}
+
+			state, errs := assembleState(t.Context(), src)
+			require.Empty(t, errs)
+			assert.Equal(t, []string{"FOUNDRY_PROJECT_ENDPOINT"}, state.MissingInfraVars)
+			assert.Equal(t, []string{"CUSTOM_API_KEY"}, state.MissingManualVars)
+		})
+	}
+}

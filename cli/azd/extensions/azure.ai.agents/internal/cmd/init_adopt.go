@@ -2126,8 +2126,8 @@ func parentDirOf(filePath string) string {
 }
 
 // ensureFoundryProviderDeclared stamps `infra.provider: microsoft.foundry` onto
-// the adopted azure.yaml when the sample didn't already declare it, keeping
-// provisioning bicep-less by default.
+// the adopted azure.yaml when the project does not already configure
+// infrastructure, keeping provisioning bicep-less by default.
 func ensureFoundryProviderDeclared(ctx context.Context, azdClient *azdext.AzdClient) error {
 	resp, err := azdClient.Project().Get(ctx, &azdext.EmptyRequest{})
 	if err != nil {
@@ -2137,7 +2137,7 @@ func ensureFoundryProviderDeclared(ctx context.Context, azdClient *azdext.AzdCli
 			"",
 		)
 	}
-	if hasFoundryProviderDeclared(resp.Project) {
+	if hasConfiguredInfrastructure(resp.GetProject()) {
 		return nil
 	}
 	return writeFoundryProvider(ctx, azdClient)

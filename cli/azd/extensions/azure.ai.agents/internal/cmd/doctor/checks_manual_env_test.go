@@ -6,12 +6,15 @@ package doctor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"azureaiagent/internal/cmd/nextstep"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // ---- Check `local.manual-env-vars` ----
@@ -348,4 +351,94 @@ func TestNewLocalChecks_IncludesManualEnvVarsLast(t *testing.T) {
 	require.NotEqual(t, -1, manualIdx, "manual-env-vars must be in NewLocalChecks")
 	require.Greater(t, manualIdx, yamlIdx,
 		"manual-env-vars must come after agent-yaml-valid for the skip-cascade")
+}
+
+func (s *fakeProjectServer) GetServiceConfigValue(
+	context.Context, *azdext.GetServiceConfigValueRequest,
+) (*azdext.GetServiceConfigValueResponse, error) {
+	return &azdext.GetServiceConfigValueResponse{}, nil
+}
+
+// TestCheckManualEnvVars_Scenario2_TerraformOutputsRecognizedAsInfra verifies
+// Stage 1 Scenario 2 end-to-end through the real nextstep.AssembleState:
+// before first `azd provision` (empty .env), top-level Terraform outputs in
+// `infra/outputs.tf` (such as FOUNDRY_PROJECT_ENDPOINT) are classified as
+// infrastructure outputs rather than missing manual variables, while
+// undeclared ${CUSTOM_API_KEY} is reported by `local.manual-env-vars`.
+func TestCheckManualEnvVars_Scenario2_TerraformOutputsRecognizedAsInfra(t *testing.T) {
+	t.Parallel()
+
+	projectRoot := t.TempDir()
+	azureYAML := `name: tf-agent-demo
+infra:
+  provider: terraform
+services:
+  assistant:
+    host: azure.ai.agent
+    kind: hosted
+    name: assistant
+    environmentVariables:
+      - name: PROJECT_ENDPOINT
+        value: ${FOUNDRY_PROJECT_ENDPOINT}
+      - name: CUSTOM_API_KEY
+        value: ${CUSTOM_API_KEY}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "azure.yaml"), []byte(azureYAML), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "infra"), 0o750))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(projectRoot, "infra", "outputs.tf"),
+		[]byte(`output "FOUNDRY_PROJECT_ENDPOINT" {
+  value = "https://example.services.ai.azure.com/api/projects/demo"
+}
+`),
+		0o600,
+	))
+
+	agentProps, err := structpb.NewStruct(map[string]any{
+		"kind": "hosted",
+		"name": "assistant",
+		"environmentVariables": []any{
+			map[string]any{"name": "PROJECT_ENDPOINT", "value": "${FOUNDRY_PROJECT_ENDPOINT}"},
+			map[string]any{"name": "CUSTOM_API_KEY", "value": "${CUSTOM_API_KEY}"},
+		},
+	})
+	require.NoError(t, err)
+
+	client := newTestAzdClient(
+		t,
+		&fakeProjectServer{
+			resp: &azdext.GetProjectResponse{
+				Project: &azdext.ProjectConfig{
+					Name:  "tf-agent-demo",
+					Path:  projectRoot,
+					Infra: &azdext.InfraOptions{Provider: "terraform"},
+					Services: map[string]*azdext.ServiceConfig{
+						"assistant": {
+							Name:                 "assistant",
+							Host:                 "azure.ai.agent",
+							AdditionalProperties: agentProps,
+						},
+					},
+				},
+			},
+		},
+		&fakeEnvironmentServer{
+			resp:      &azdext.EnvironmentResponse{Environment: &azdext.Environment{Name: "dev"}},
+			valueResp: &azdext.KeyValueResponse{Value: ""},
+		},
+	)
+
+	check := newCheckManualEnvVars(Dependencies{AzdClient: client})
+	prior := []Result{
+		{ID: "local.azure-yaml", Status: StatusPass},
+		{ID: "local.environment-selected", Status: StatusPass},
+		{ID: "local.agent-service-detected", Status: StatusPass},
+		{ID: "local.agent-yaml-valid", Status: StatusPass},
+	}
+
+	got := check.Fn(t.Context(), Options{}, prior)
+	require.Equal(t, StatusFail, got.Status)
+	require.Contains(t, got.Message, "CUSTOM_API_KEY")
+	require.NotContains(t, got.Message, "FOUNDRY_PROJECT_ENDPOINT")
+	require.Equal(t, []string{"CUSTOM_API_KEY"}, got.Details["missingManualVars"])
 }

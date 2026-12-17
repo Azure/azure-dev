@@ -43,6 +43,8 @@ Auto-detect scope from the current working directory:
 
 4. After extension scope is confirmed (whether auto-detected or manually selected), verify the target extension contains `CHANGELOG.md`, `version.txt`, and `extension.yaml`. If any are missing, stop and list which files are absent.
 
+5. For `microsoft.azd.extensions` releases only, run `go tool mage updateGoScaffold` from `cli/azd` before drafting the release notes. Review the generated Go module changes and include any refresh in the release PR.
+
 ### Step 2 — Find Cutoff & List Commits
 
 Per [references/scope-rules.md](references/scope-rules.md) § Commit Discovery.

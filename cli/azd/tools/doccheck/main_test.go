@@ -64,6 +64,18 @@ func TestBrokenLocalLinkAndAnchor(t *testing.T) {
 	}
 }
 
+func TestMarkdownDestinationsResolveEscapesAndEntities(t *testing.T) {
+	root := fixture(t)
+	writeFixture(t, root, "docs/a_b.md", "# Notes\n")
+	writeFixture(t, root, "docs/c_d.png", "fixture")
+	writeFixture(t, root, "docs/README.md", "# Hub\n\n[Guide](guide.md)\n"+
+		"[Details](../cli/azd/docs/)\n[Notes](a&#95;b.md)\n\n![Image](c\\_d.png)\n")
+	var output bytes.Buffer
+	if err := run(root, true, &output); err != nil {
+		t.Fatalf("escaped Markdown destinations failed: %v\n%s", err, output.String())
+	}
+}
+
 func TestReachabilityWarningAndStrictMode(t *testing.T) {
 	root := fixture(t)
 	writeFixture(t, root, "docs/unreachable.md", "# Unreachable\n")

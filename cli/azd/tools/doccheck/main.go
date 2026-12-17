@@ -24,6 +24,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 	"golang.org/x/net/html"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -174,9 +175,11 @@ func (c *checker) read(name string) (*page, error) {
 		}
 		switch n := node.(type) {
 		case *ast.Link:
-			p.links = append(p.links, link{destination: string(n.Destination), navigable: true})
+			destination := string(util.URLEscape(n.Destination, true))
+			p.links = append(p.links, link{destination: destination, navigable: true})
 		case *ast.Image:
-			p.links = append(p.links, link{destination: string(n.Destination)})
+			destination := string(util.URLEscape(n.Destination, true))
+			p.links = append(p.links, link{destination: destination})
 		case *ast.Heading:
 			id, err := headingID(md, n, source, headingIDs)
 			if err != nil {

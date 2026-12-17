@@ -1,5 +1,11 @@
 # Release History
 
+## 1.4.0 (2026-12-17)
+
+### Features Added
+
+- Update bundled `azure.ai.agents` dependency to `~1.4.0`.
+
 ## 1.3.0 (2026-12-03)
 
 ### Features Added

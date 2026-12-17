@@ -126,7 +126,7 @@ func TestFoundryReleaseMetadata(t *testing.T) {
 		"azure.ai.toolboxes",
 	}
 	expectedBundleDependencies := map[string]string{
-		"azure.ai.agents":      "~1.3.0",
+		"azure.ai.agents":      "~1.4.0",
 		"azure.ai.connections": "~1.0.2",
 		"azure.ai.inspector":   "~1.0.0",
 		"azure.ai.projects":    "~1.1.2",

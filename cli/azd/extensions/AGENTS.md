@@ -29,8 +29,10 @@ CLI and service and has no equivalent coverage, follow the applicable E2E
 guidance below. Report missing fixture capabilities separately from contract
 gaps.
 
-Open the relevant linked `SKILL.md` as needed. This workflow does not depend
-on editor-specific skill discovery.
+The [repository's Copilot settings](../../../.github/copilot/settings.json)
+register `cli/azd/extensions/skills` for discovery from the repository root.
+If the client does not list a relevant skill, open its linked `SKILL.md`
+directly.
 
 ### Unit test authoring
 

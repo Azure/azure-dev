@@ -1,6 +1,6 @@
 # BYO AKS Terraform 支持分阶段实现计划（Stage 1～Stage 4）
 
-<!-- cspell:ignore BYOAKS kubelet kubeletidentity tfvars tfstate katagen azurerm azapi tftest envsubst TFE AMPLS OIDC Kusto -->
+<!-- cspell:ignore BYOAKS kubelet kubeletidentity tfvars tfstate katagen azurerm azapi tftest envsubst TFE AMPLS OIDC Kusto Kata tonumber uuidv -->
 
 ## 1. 背景、目标与核心设计原则
 
@@ -43,7 +43,7 @@
 
 | 优先级 | 演进阶段 | 模块任务 | 核心产出与涉及模块 |
 |---|---|---|---|
-| P0-1 | Stage 1 | 修复 `adopt` 分支误覆写用户 `infra.provider: terraform` 及常规 `init` 警告误报 | `cli/azd/extensions/azure.ai.agents/internal/cmd/init.go`、`init_adopt.go` |
+| P0-1 | Stage 1 | 修复 `adopt` 分支与跨扩展 `project add` 误拒绝/误覆写用户 `infra.provider: terraform` 及常规 `init` 警告误报 | `cli/azd/extensions/azure.ai.agents/internal/cmd/init.go`、`init_adopt.go`；`cli/azd/extensions/azure.ai.projects/internal/cmd/project_add.go`、`project_service_config.go` |
 | P0-2 | Stage 1 | 补齐 `doctor` 与 `nextstep` 对 `.tf` 顶层 `output` 的发现识别，明确最小部署输出契约 | `cli/azd/extensions/azure.ai.agents/internal/cmd/nextstep/infra_outputs.go`、`state.go` |
 | P1-1 | Stage 2 | 编写按需静态渲染的 BYO AKS 原生 HCL 模板（支撑资源、逐项赋权开关、`locks` 串行化、RBAC 重试与逆序销毁） | `cli/azd/extensions/azure.ai.projects/synthesis/templates/terraform/` |
 | P1-2 | Stage 2 | 编写完整公共网络集群与存储 HCL `precondition` 校验（含 K8s/Kata 版本比较、CNI、网络策略）及离线 `tftest.hcl` 测试 | `cli/azd/extensions/azure.ai.projects/synthesis/` |
@@ -61,9 +61,10 @@
 ### 3.1 P0-1：修复 `adopt` 误覆写与常规 `init` 误导警告
 
 - 用户契约：当项目 `azure.yaml`（根级或 `infra.layers`）已声明用户管理的基础设施（如 `terraform`、`bicep`、自定义 `path`/`module`）或对应目录已存在有效入口文件时，运行不带 `--infra` 的 `azd ai agent init`（含模板/清单 `adopt` 路径与常规已有项目路径）必须原样保留现有 `infra` 配置，不得覆写为 `microsoft.foundry` 或清空 `infra.path`。
-- 实现边界（`cli/azd/extensions/azure.ai.agents/internal/cmd/init.go` 与 `init_adopt.go`）：
-  1. 保持原 `hasFoundryProviderDeclared` 专指 `microsoft.foundry` 的语义不变（避免影响其他调用点），新增独立的“用户基础设施已配置”判定函数（兼容根默认 `infra` 与必填 `path` 的各 `infra.layers` 条目）。
+- 实现边界（`cli/azd/extensions/azure.ai.agents/internal/cmd/init.go`、`init_adopt.go` 与 `cli/azd/extensions/azure.ai.projects/internal/cmd/project_add.go`、`project_service_config.go`）：
+  1. 在 `azure.ai.agents` 中保持原 `hasFoundryProviderDeclared` 专指 `microsoft.foundry` 的语义不变（避免影响其他调用点），新增独立的“用户基础设施已配置”判定函数（兼容根默认 `infra` 与必填 `path` 的各 `infra.layers` 条目）。
   2. 在 `init_adopt.go` 的 `ensureFoundryProviderDeclared` 回退分支中接入新判定防止无条件覆写；在 `init.go` 已有项目提示分支中对有效自定义 `path`/`module`/`.tf` 入口抑制误导性警告。
+  3. 在 `azure.ai.projects` 的 `project_add.go` 中区分显式导出（`--infra`）与常规项目服务注册（无 `--infra`）：无 `--infra` 时仅拦截 `microsoft.foundry` 自身的结构冲突与路径越界，放行并原样保留用户声明的 `terraform`/`bicep`/自定义 `infra.path`/自定义 `infra.layers` 及已有 `infra` 文件；同时在 `project_service_config.go` 的 `projectOnDiskFoundryTemplatePresent` 中将用户自管 Terraform（根非 Foundry `provider`、无 Foundry 层的 `infra.layers`、以及落盘 `*.tf`）纳入同等的本地基础设施托管判定，跳过运行时模型默认推断与交互提示。
 
 ### 3.2 P0-2：支持 `doctor` 与 `nextstep` 识别 `.tf` 顶层 `output` 并明确对接契约
 

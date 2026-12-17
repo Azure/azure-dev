@@ -38,9 +38,9 @@ stages:
           runOnce:
             deploy:
               steps:
-                - task: NodeTool@0
+                - task: UseNode@1
                   inputs:
-                    versionSpec: 20.x
+                    version: 24.x
 
                 - template: /eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml
 

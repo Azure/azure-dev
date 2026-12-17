@@ -23,8 +23,7 @@ jobs:
       os: ${{ parameters.OS }}
 
     variables:
-      # TODO: What version of Node to use for Azure DevOps extension build?
-      NodeVersion: 20.x
+      NodeVersion: 24.x
       # The azdo-extension build currently fails on the self-hosted Linux/Windows
       # agents because they cannot reach registry.npmjs.org (npm EPERM egress
       # block); `npm i -g npm` fails before any dependency is resolved. Build Mac
@@ -41,9 +40,10 @@ jobs:
 
       - template: /eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml
 
-      - task: NodeTool@0
+      - task: UseNode@1
         inputs:
-          versionSpec: $(NodeVersion)
+          version: $(NodeVersion)
+          checkLatest: true
 
       - pwsh: |
           npm i -g npm tfx-cli

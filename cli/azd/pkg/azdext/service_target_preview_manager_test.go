@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,6 +120,46 @@ func TestServiceTargetPreviewManager_OnPreview(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The extension host starts the normal and preview receivers concurrently, and both managers open their
+// stream through the same AzdClient. Run with -race.
+func TestServiceTargetManagers_OpenStreamsConcurrently(t *testing.T) {
+	t.Parallel()
+
+	serverHost := &fakePreviewHost{brokers: make(chan *grpcbroker.MessageBroker[ServiceTargetMessage], 2)}
+	listener := bufconn.Listen(1024 * 1024)
+	server := grpc.NewServer()
+	RegisterServiceTargetServiceServer(server, serverHost)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	connection, err := grpc.NewClient(
+		"passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, connection.Close()) })
+
+	client := &AzdClient{connection: connection}
+	normal := NewServiceTargetManager("test.extension", client, nil)
+	preview := newServiceTargetPreviewManager("test.extension", client, nil)
+	t.Cleanup(func() {
+		require.NoError(t, normal.Close())
+		require.NoError(t, preview.Close())
+	})
+
+	var normalErr, previewErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { normalErr = normal.ensureStream(t.Context()) })
+	wg.Go(func() { previewErr = preview.ensureStream(t.Context()) })
+	wg.Wait()
+
+	require.NoError(t, normalErr)
+	require.NoError(t, previewErr)
 }
 
 // fakePreviewHost plays the azd side of the stable deployment preview stream.

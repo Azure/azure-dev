@@ -426,8 +426,8 @@ func (l *provisionValidator) validate(
 	}
 
 	// Run the Bicep snapshot command to produce a deployment snapshot from the bicepparam file.
-	// The snapshot contains the fully resolved deployment graph with expressions evaluated,
-	// conditions applied, and copy loops expanded.
+	// Bicep evaluates expressions using the staged inputs, applies conditions, and
+	// expands copy loops. Properties that depend on omitted secrets may be unresolved.
 	// If the snapshot fails (e.g., older Bicep binary without snapshot support), skip local
 	// validation rather than blocking the deployment.
 	data, err := l.bicepCli.Snapshot(ctx, bicepParamFile, snapshotOpts)

@@ -125,6 +125,12 @@ param metadata = loadJsonContent('./values.json')
 	original, err := os.ReadFile(baseline)
 	require.NoError(t, err)
 	require.Equal(t, "original baseline", string(original))
+	cleanup()
+	require.NoDirExists(t, filepath.Dir(staged))
+	// Cleanup is confined to the staging directory, even after a snapshot exists.
+	original, err = os.ReadFile(baseline)
+	require.NoError(t, err)
+	require.Equal(t, "original baseline", string(original))
 }
 
 func TestSnapshotBicepLargeParametersAndNames(t *testing.T) {
@@ -232,4 +238,88 @@ output unresolvedDefault string = privateDefault
 	for _, key := range []string{"unresolvedPassword", "unresolvedCredentials", "unresolvedDefault"} {
 		require.Contains(t, snapshot.Outputs[key], "externalInputs(")
 	}
+}
+
+func TestSnapshotBicepWithContainerAppsScaffoldSecrets(t *testing.T) {
+	binary := installedSnapshotBicep(t)
+	project := t.TempDir()
+	source := filepath.Join(project, "main.bicep")
+	require.NoError(t, os.WriteFile(filepath.Join(project, "app.bicep"), []byte(`
+metadata name = 'Container Apps'
+@secure()
+param secrets object
+param location string
+resource app 'Microsoft.App/containerApps@2024-03-01' = {
+  name: 'snapshot-app'
+  location: location
+  properties: {
+    configuration: {
+      secrets: secrets.secureList
+    }
+  }
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(source, []byte(`
+param location string
+@secure()
+param password string
+param vaultUri string
+param identity string
+module app './app.bicep' = {
+  name: 'app'
+  params: {
+    location: location
+    secrets: {
+      secureList: [
+        {
+          name: 'db-url'
+          value: 'postgresql://user:${password}@example.test/database'
+        }
+        {
+          name: 'redis-url'
+          identity: identity
+          keyVaultUrl: vaultUri
+        }
+      ]
+    }
+  }
+}
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'snapshototherstore'
+  location: location
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+}
+`), 0o600))
+	raw, err := exec.CommandContext(t.Context(), binary, "build", source, "--stdout").Output()
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "postgresql://")
+	params := azure.ArmParameters{
+		"location": {Value: "eastus"},
+		"password": {Value: "synthetic-password-marker"},
+		"vaultUri": {Value: "https://example.vault.azure.net/secrets/synthetic-reference"},
+		"identity": {Value: "synthetic-identity"},
+	}
+	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), params)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	out, err := exec.CommandContext(t.Context(), binary, "snapshot", path).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+
+	for _, name := range []string{"template.json", "deployment.bicepparam", "deployment.snapshot.json"} {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "synthetic-password-marker")
+		require.NotContains(t, string(data), "postgresql://")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
+	require.NoError(t, err)
+	var snapshot snapshotResult
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	var names []string
+	for _, resource := range snapshot.PredictedResources {
+		names = append(names, resource.Name)
+	}
+	require.ElementsMatch(t, []string{"snapshot-app", "snapshototherstore"}, names)
+	require.Equal(t, "synthetic-password-marker", params["password"].Value)
 }

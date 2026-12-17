@@ -25,8 +25,11 @@ func MkdirPrivateTemp() (string, error) {
 		return "", err
 	}
 	info, err := os.Lstat(dir)
-	if err == nil && (!info.IsDir() || info.Mode().Perm()&0o077 != 0) {
-		err = errors.New("snapshot staging requires an owner-only temporary directory")
+	if err == nil {
+		owner, ok := info.Sys().(*syscall.Stat_t)
+		if !info.IsDir() || !ok || owner.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+			err = errors.New("snapshot staging requires an owner-only temporary directory")
+		}
 	}
 	if err != nil {
 		if removeErr := os.Remove(dir); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {

@@ -168,3 +168,40 @@ func TestSnapshotRootSecureDefaultsAndOverrides(t *testing.T) {
 	require.JSONEq(t, `""`, string(schema.Parameters["s"].Default))
 	require.JSONEq(t, `{}`, string(schema.Parameters["o"].Default))
 }
+
+func TestSnapshotRedactsOnlyRecognizedScaffoldBindings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, metadata, entries string
+		accepted                bool
+	}{
+		{"computed values", "Container Apps", `[{"name":"db-url","value":"[parameters('p')]"}]`, true},
+		{"key vault references", "Container Apps",
+			`[{"name":"db-url","identity":"[parameters('identity')]","keyVaultUrl":"[parameters('uri')]"}]`, true},
+		{"literal rejected", "Container Apps", `[{"name":"db-url","value":"synthetic"}]`, false},
+		{"unknown module rejected", "Custom module", `[{"name":"db-url","value":"[parameters('p')]"}]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, collection := range []string{`[%s]`, `{"app":%s}`} {
+				child := fmt.Sprintf(`{"type":"Microsoft.Resources/deployments","location":"eastus","properties":{
+					"parameters":{"secrets":{"value":{"secureList":%s}}},
+					"template":{"metadata":{"name":%q},"parameters":{"secrets":{"type":"secureObject"}}}
+				}}`, tc.entries, tc.metadata)
+				outer := fmt.Sprintf(`{"type":"Microsoft.Resources/deployments","properties":{"template":{"resources":%s}}}`,
+					fmt.Sprintf(collection, child))
+				raw := azure.RawArmTemplate(fmt.Sprintf(`{"resources":%s}`, fmt.Sprintf(collection, outer)))
+				staged, _, _, err := prepareSnapshotInputs(raw, nil)
+				if !tc.accepted {
+					require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+					continue
+				}
+				require.NoError(t, err)
+				require.Contains(t, string(staged), `"secureList":[]`)
+				require.Contains(t, string(staged), `"location":"eastus"`)
+				require.NotContains(t, string(staged), "[parameters")
+				require.Contains(t, string(raw), "[parameters")
+			}
+		})
+	}
+}

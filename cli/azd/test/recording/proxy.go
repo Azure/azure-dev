@@ -275,7 +275,21 @@ func (p *connectHandler) serveDirect(conn net.Conn, buffered *bufio.Reader, req 
 func wantsContinue(req *http.Request) bool {
 	return req.ProtoAtLeast(1, 1) &&
 		req.ContentLength != 0 &&
-		strings.EqualFold(req.Header.Get("Expect"), "100-continue")
+		expectsContinue(req.Header)
+}
+
+// expectsContinue reports whether the Expect header names the 100-continue token. Like
+// net/http, it reads the header as a comma-separated list, so a client that repeats the
+// expectation in one value still gets the interim response.
+func expectsContinue(h http.Header) bool {
+	for _, value := range h.Values("Expect") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "100-continue") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isClientClosed reports whether err indicates the client closed the connection.

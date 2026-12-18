@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Polls long-running service operations and decodes their results or diagnostics.
+
 package curestclient
 
 import (

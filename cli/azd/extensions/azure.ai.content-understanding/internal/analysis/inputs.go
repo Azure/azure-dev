@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Discovers and validates local files and HTTPS URLs for analysis.
+
 package analysis
 
 import (

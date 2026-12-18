@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Defines commands that manage Content Understanding defaults in azd user configuration.
+
 package cmd
 
 import (

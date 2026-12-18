@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Detects overlapping destinations by comparing path spellings and existing filesystem entries.
+
 package analysis
 
 import (

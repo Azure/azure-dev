@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Validates and renders a saved analysis response without submitting a new request.
+
 package analysis
 
 import (

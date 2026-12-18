@@ -3,6 +3,8 @@
 
 //go:build linux || darwin
 
+// Implements file locking, permission checks, and private staging for local output on Linux and macOS.
+
 package localio
 
 import (

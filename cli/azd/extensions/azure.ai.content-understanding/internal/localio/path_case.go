@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Determines whether a directory or its nearest existing ancestor distinguishes case and Unicode filename variants.
+
 package localio
 
 import (

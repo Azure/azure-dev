@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Validates analysis content types and decodes fresh and saved service responses.
+
 package cuclient
 
 import (

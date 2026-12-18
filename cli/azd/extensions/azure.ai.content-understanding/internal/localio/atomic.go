@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Checks local destinations, reads regular files, and publishes output atomically through guarded directories.
+
 package localio
 
 import (

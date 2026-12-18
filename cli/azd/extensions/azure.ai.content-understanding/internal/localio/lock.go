@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Acquires exclusive locks on private files to coordinate local operations across processes.
+
 package localio
 
 import (

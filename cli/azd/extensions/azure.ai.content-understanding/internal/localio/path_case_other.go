@@ -3,6 +3,8 @@
 
 //go:build !linux && !darwin
 
+// Leaves filename case and Unicode distinctions unknown on platforms without a capability query.
+
 package localio
 
 // Do not assume case or normalization distinctions on Windows (which can

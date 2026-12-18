@@ -3,6 +3,8 @@
 
 //go:build !linux && !darwin && !windows
 
+// Rejects guarded local file operations on unsupported platforms.
+
 package localio
 
 import (

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Provides the Windows short-path lookup used by path alias tests.
+
 package testutil
 
 import (

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Coordinates analysis requests and prepares service responses for display or saving.
+
 package analysis
 
 import (

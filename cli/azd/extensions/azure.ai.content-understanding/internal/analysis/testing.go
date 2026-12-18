@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Runs analyzer tests against samples and summarizes field population and confidence.
+
 package analysis
 
 import (

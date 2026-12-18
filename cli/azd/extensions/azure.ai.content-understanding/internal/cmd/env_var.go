@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Documents supported environment variables and lists currently set values with secrets redacted.
+
 package cmd
 
 import (

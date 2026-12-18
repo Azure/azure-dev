@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Applies existing-result policies, publishes analysis results, and writes execution reports.
+
 package analysis
 
 import (

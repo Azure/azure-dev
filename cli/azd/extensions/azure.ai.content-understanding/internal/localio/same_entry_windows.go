@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Resolves Windows path aliases to the long filename stored in the parent directory.
+
 package localio
 
 import (

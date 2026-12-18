@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Implements file locking, access control checks, and private staging for local output on Windows.
+
 package localio
 
 import (

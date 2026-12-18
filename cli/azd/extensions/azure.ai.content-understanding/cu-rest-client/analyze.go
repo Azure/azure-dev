@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Submits analysis requests with JSON or binary inputs in inline or asynchronous mode.
+
 package curestclient
 
 import (

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Defines the command that creates an analyzer schema from a template or a sample document.
+
 package cmd
 
 import (

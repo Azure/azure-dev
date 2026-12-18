@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Determines whether two paths name the same directory entry rather than distinct links to one file.
+
 package localio
 
 import (

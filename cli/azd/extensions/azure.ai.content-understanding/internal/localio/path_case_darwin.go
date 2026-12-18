@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Queries filename case sensitivity on macOS without assuming that Unicode variants are distinct.
+
 package localio
 
 import "golang.org/x/sys/unix"

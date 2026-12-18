@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Reads and validates Content Understanding defaults stored in azd user configuration.
+
 package config
 
 import (

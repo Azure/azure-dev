@@ -3,6 +3,8 @@
 
 //go:build !windows
 
+// Looks up the stored directory entry name on non-Windows systems.
+
 package localio
 
 import (

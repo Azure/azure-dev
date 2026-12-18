@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Defines analysis output plans and dry-run records and checks whether destinations alias input files.
+
 package analysis
 
 import (

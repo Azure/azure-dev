@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Defines the analyze command and connects its options to input discovery, execution, and output.
+
 package cmd
 
 import (

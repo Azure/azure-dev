@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Uses Linux filesystem types and directory flags to determine which filename variants are distinct.
+
 package localio
 
 import "golang.org/x/sys/unix"

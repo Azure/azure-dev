@@ -154,12 +154,32 @@ func TestServiceTargetManagers_OpenStreamsConcurrently(t *testing.T) {
 
 	var normalErr, previewErr error
 	var wg sync.WaitGroup
-	wg.Go(func() { normalErr = normal.ensureStream(t.Context()) })
-	wg.Go(func() { previewErr = preview.ensureStream(t.Context()) })
+	start := make(chan struct{})
+	wg.Go(func() {
+		<-start
+		normalErr = normal.ensureStream(t.Context())
+	})
+	wg.Go(func() {
+		<-start
+		previewErr = preview.ensureStream(t.Context())
+	})
+	close(start)
 	wg.Wait()
 
 	require.NoError(t, normalErr)
 	require.NoError(t, previewErr)
+
+	// Sharing the client must not merge the two managers' streams.
+	var brokers []*grpcbroker.MessageBroker[ServiceTargetMessage]
+	for range 2 {
+		select {
+		case broker := <-serverHost.brokers:
+			brokers = append(brokers, broker)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the host did not receive a stream from each manager")
+		}
+	}
+	require.NotSame(t, brokers[0], brokers[1])
 }
 
 // fakePreviewHost plays the azd side of the stable deployment preview stream.

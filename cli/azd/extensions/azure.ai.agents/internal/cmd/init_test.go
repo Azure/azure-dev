@@ -220,6 +220,143 @@ infra:
 	}
 }
 
+func TestHasConfiguredInfrastructure(t *testing.T) {
+	t.Parallel()
+
+	require.False(t, hasConfiguredInfrastructure(nil))
+	require.False(t, hasConfiguredInfrastructure(&azdext.ProjectConfig{}))
+
+	tests := []struct {
+		name      string
+		yamlFile  string
+		azureYAML string
+		files     map[string]string
+		want      bool
+	}{
+		{name: "empty project without infra", azureYAML: "name: demo\n", want: false},
+		{name: "starter ./infra without files", azureYAML: "name: demo\ninfra:\n  path: ./infra\n", want: false},
+		{name: "microsoft.foundry provider", azureYAML: "name: demo\ninfra:\n  provider: microsoft.foundry\n", want: true},
+		{name: "terraform provider", azureYAML: "name: demo\ninfra:\n  provider: terraform\n", want: true},
+		{name: "bicep provider", azureYAML: "name: demo\ninfra:\n  provider: bicep\n", want: true},
+		{name: "custom provider", azureYAML: "name: demo\ninfra:\n  provider: custom.infra\n", want: true},
+		{
+			name: "custom infra.path in azure.yml", yamlFile: "azure.yml",
+			azureYAML: "name: demo\ninfra:\n  path: deploy/tf\n", want: true,
+		},
+		{
+			name: "on-disk main.tf without provider", azureYAML: "name: demo\n",
+			files: map[string]string{"infra/main.tf": "# tf\n"}, want: true,
+		},
+		{
+			name: "on-disk main.bicep without provider", azureYAML: "name: demo\n",
+			files: map[string]string{"infra/main.bicep": "// bicep\n"}, want: true,
+		},
+		{
+			name: "on-disk main.bicepparam without provider", azureYAML: "name: demo\n",
+			files: map[string]string{"infra/main.bicepparam": "// param\n"}, want: true,
+		},
+		{
+			name: ".tf.json and child module subdirs alone do not count", azureYAML: "name: demo\n",
+			files: map[string]string{
+				"infra/outputs.tf.json":  "{}",
+				"infra/modules/child.tf": "output \"X\" { value = 1 }\n",
+			},
+			want: false,
+		},
+		{
+			name: "valid terraform and foundry layers",
+			azureYAML: "name: demo\ninfra:\n  layers:\n" +
+				"    - name: aks\n      path: infra/aks\n      provider: terraform\n" +
+				"    - name: foundry\n      provider: microsoft.foundry\n",
+			want: true,
+		},
+		{
+			name:      "explicit provider with external path remains configured",
+			azureYAML: "name: demo\ninfra:\n  provider: terraform\n  path: ../outside\n",
+			want:      true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			projectDir := t.TempDir()
+			yamlName := valueOrDefault(tc.yamlFile, "azure.yaml")
+			require.NoError(t, os.WriteFile(filepath.Join(projectDir, yamlName), []byte(tc.azureYAML), 0o600))
+			for rel, content := range tc.files {
+				full := filepath.Join(projectDir, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+			}
+			require.Equal(t, tc.want, hasConfiguredInfrastructure(&azdext.ProjectConfig{
+				Path:  projectDir,
+				Infra: &azdext.InfraOptions{},
+			}))
+		})
+	}
+}
+
+func TestEnsureProject_ExistingProjectInfraWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		azureYAML   string
+		files       map[string]string
+		infraOpts   *azdext.InfraOptions
+		wantWarning bool
+	}{
+		{
+			name: "custom infra.path terraform project suppresses warning",
+			azureYAML: `name: byo-tf
+infra:
+  provider: terraform
+  path: deploy/tf
+`,
+			files:       map[string]string{"deploy/tf/main.tf": "terraform {}\n"},
+			infraOpts:   &azdext.InfraOptions{Provider: project.TerraformProviderName, Path: "deploy/tf"},
+			wantWarning: false,
+		},
+		{
+			name:        "unconfigured minimal project without infra directory warns",
+			azureYAML:   "name: minimal\n",
+			infraOpts:   &azdext.InfraOptions{},
+			wantWarning: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projectDir := t.TempDir()
+			t.Chdir(projectDir)
+			t.Setenv("AZD_EXEC_PROJECT_DIR", "")
+			require.NoError(t, os.WriteFile(filepath.Join(projectDir, "azure.yaml"), []byte(tc.azureYAML), 0o600))
+			for rel, content := range tc.files {
+				full := filepath.Join(projectDir, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+			}
+
+			host := &initScopeHost{
+				project: helpersProjectServer{
+					project: &azdext.ProjectConfig{Name: "project", Path: projectDir, Infra: tc.infraOpts},
+				},
+			}
+			host.start(t)
+			client, err := azdext.NewAzdClient()
+			require.NoError(t, err)
+			t.Cleanup(client.Close)
+
+			var callErr error
+			stdout := withCapturedStdout(t, func() {
+				_, callErr = ensureProject(t.Context(), &initFlags{}, client, ".")
+			})
+			require.NoError(t, callErr)
+			if tc.wantWarning {
+				require.Contains(t, stdout, "No infra/ directory found in the project")
+			} else {
+				require.NotContains(t, stdout, "No infra/ directory found in the project")
+			}
+		})
+	}
+}
+
 func TestInitCommand_ImageFlag(t *testing.T) {
 	t.Parallel()
 

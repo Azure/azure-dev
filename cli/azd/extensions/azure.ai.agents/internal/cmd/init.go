@@ -31,6 +31,7 @@ import (
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/containerref"
+	"azureaiagent/internal/pkg/paths"
 	"azureaiagent/internal/project"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -1735,9 +1736,8 @@ func ensureProject(
 			"Found existing azd project at %q. Adding agent to it.", projectResponse.Project.Path,
 		))
 
-		// Skip the warning when the project has already opted into the
-		// extension's provisioning provider (which intentionally omits infra/).
-		if !hasFoundryProviderDeclared(projectResponse.Project) {
+		// Skip the warning when the project already configures infrastructure.
+		if !hasConfiguredInfrastructure(projectResponse.Project) {
 			infraDir := filepath.Join(projectResponse.Project.Path, "infra")
 			if _, statErr := os.Stat(infraDir); os.IsNotExist(statErr) {
 				fmt.Printf("%s", output.WithWarningFormat(
@@ -1935,6 +1935,54 @@ func hasFoundryProviderDeclared(proj *azdext.ProjectConfig) bool {
 		}
 	}
 	return false
+}
+
+// hasConfiguredInfrastructure reports whether the project declares infrastructure
+// in azure.yaml or has valid Bicep/Terraform entrypoints on disk.
+func hasConfiguredInfrastructure(proj *azdext.ProjectConfig) bool {
+	if proj == nil {
+		return false
+	}
+	var cfg declaredInfraConfig
+	if proj.Infra != nil {
+		cfg.Provider = proj.Infra.Provider
+		cfg.Path = proj.Infra.Path
+		cfg.Module = proj.Infra.Module
+	}
+	projectRoot := strings.TrimSpace(proj.Path)
+	if projectRoot != "" {
+		for _, name := range azdcontext.ProjectFileNames {
+			raw, err := os.ReadFile(filepath.Join(projectRoot, name)) //nolint:gosec // project path is from azd
+			if err == nil {
+				if parsed, parseErr := readDeclaredInfraConfig(raw); parseErr == nil {
+					cfg = parsed
+				}
+				break
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+		}
+	}
+
+	provider := strings.TrimSpace(cfg.Provider)
+	rawPath := strings.TrimSpace(cfg.Path)
+	rawModule := strings.TrimSpace(cfg.Module)
+	if len(cfg.Layers) > 0 ||
+		provider != "" ||
+		(rawPath != "" && !sameInfraPath(rawPath, defaultInfraPath)) ||
+		(rawModule != "" && rawModule != defaultInfraModule) {
+		return true
+	}
+	if projectRoot == "" {
+		return false
+	}
+	infraDir, err := paths.JoinAllowRoot(projectRoot, valueOrDefault(rawPath, defaultInfraPath))
+	if err != nil {
+		return false
+	}
+	return hasInfrastructureEntrypoint(infraDir, project.BicepProviderName, defaultInfraModule) ||
+		hasInfrastructureEntrypoint(infraDir, project.TerraformProviderName, defaultInfraModule)
 }
 
 func getExistingEnvironment(ctx context.Context, envName string, azdClient *azdext.AzdClient) *azdext.Environment {

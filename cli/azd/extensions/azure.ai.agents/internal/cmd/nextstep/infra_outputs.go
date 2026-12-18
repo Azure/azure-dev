@@ -5,13 +5,31 @@ package nextstep
 
 import (
 	"bufio"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"azureaiagent/internal/pkg/paths"
+
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"go.yaml.in/yaml/v3"
 )
+
+const (
+	defaultInfraDir    = "infra"
+	defaultInfraModule = "main"
+)
+
+type infraOutputTarget struct {
+	Provider string `yaml:"provider"`
+	Path     string `yaml:"path"`
+	Module   string `yaml:"module"`
+}
 
 // bicepOutputPattern matches a Bicep top-level `output` declaration header.
 // Group 1 is the output name. The header form supported is:
@@ -50,7 +68,11 @@ import (
 //     pattern in practice.
 //   - `module.<m>.outputs.<x>` re-exports are not followed: only the
 //     outputs `main.bicep` itself declares are written to `.env` by azd.
-var bicepOutputPattern = regexp.MustCompile(`^\s*output\s+([A-Za-z_][A-Za-z0-9_]*)\s+[^=]+=`)
+var (
+	bicepOutputPattern     = regexp.MustCompile(`^\s*output\s+([A-Za-z_][A-Za-z0-9_]*)\s+[^=]+=`)
+	terraformOutputPattern = regexp.MustCompile(`^\s*output\s+"([A-Za-z_][A-Za-z0-9_-]*)"\s*(?:\{|$)`)
+	terraformHeredocOpener = regexp.MustCompile(`<<-?([A-Za-z_][A-Za-z0-9_-]*)\s*$`)
+)
 
 // bicepLineCommentPrefix is the only line-comment style Bicep supports
 // (apart from `/* … */` block comments, which we handle separately).
@@ -78,26 +100,245 @@ const bicepLineCommentPrefix = "//"
 // not picked up. Block comments are supported even when they span
 // multiple lines.
 func discoverBicepOutputs(projectPath string) []string {
-	if projectPath == "" {
+	if strings.TrimSpace(projectPath) == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	appendBicepModuleOutputs(projectPath, defaultInfraDir, defaultInfraModule, seen)
+	return sortedKeys(seen)
+}
+
+// discoverInfraOutputs returns top-level Bicep and Terraform output names across
+// root `infra` or `infra.layers[]` in azure.yaml / azure.yml.
+func discoverInfraOutputs(projectPath string) []string {
+	return discoverInfraOutputsWithFallback(projectPath, nil)
+}
+
+func discoverInfraOutputsForProject(project *azdext.ProjectConfig) []string {
+	if project == nil {
+		return nil
+	}
+	return discoverInfraOutputsWithFallback(project.GetPath(), project.GetInfra())
+}
+
+func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.InfraOptions) []string {
+	if strings.TrimSpace(projectPath) == "" {
 		return nil
 	}
 
-	bicepPath := filepath.Join(projectPath, "infra", "main.bicep")
-	//nolint:gosec // G304: path is derived from the azd project root, not user input.
+	seen := make(map[string]struct{})
+	for _, target := range resolveInfraOutputTargets(projectPath, fallback) {
+		module := strings.TrimPrefix(filepath.ToSlash(target.Module), "./")
+		if !isValidOutputModuleName(module) {
+			continue
+		}
+		infraDir, err := paths.JoinAllowRoot(projectPath, target.Path)
+		if err != nil {
+			continue
+		}
+
+		if target.Provider == "" || target.Provider == "bicep" || target.Provider == "microsoft.foundry" {
+			appendBicepModuleOutputs(projectPath, target.Path, module, seen)
+		}
+		if target.Provider != "" && target.Provider != "terraform" {
+			continue
+		}
+
+		entries, err := os.ReadDir(infraDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".tf") {
+				continue
+			}
+			tfPath, joinErr := paths.JoinAllowRoot(projectPath, target.Path, entry.Name())
+			if joinErr != nil {
+				continue
+			}
+			info, statErr := os.Stat(tfPath)
+			if statErr != nil || info.IsDir() {
+				continue
+			}
+			file, openErr := os.Open(tfPath)
+			if openErr != nil {
+				continue
+			}
+			for _, name := range parseTerraformOutputs(file) {
+				seen[name] = struct{}{}
+			}
+			_ = file.Close()
+		}
+	}
+
+	return sortedKeys(seen)
+}
+
+func appendBicepModuleOutputs(projectPath, relDir, module string, seen map[string]struct{}) {
+	bicepPath, err := paths.JoinAllowRoot(projectPath, relDir, module+".bicep")
+	if err != nil {
+		return
+	}
+	info, err := os.Stat(bicepPath)
+	if err != nil || info.IsDir() {
+		return
+	}
 	file, err := os.Open(bicepPath)
 	if err != nil {
-		// Best-effort: missing file or any read error returns an empty
-		// set. The caller treats an empty Bicep-output set as "no
-		// infra-classified vars" and routes every unresolved ${VAR}
-		// reference into the manual-vars bucket. We don't distinguish
-		// fs.ErrNotExist from permission / I/O errors here; the
-		// classifier deliberately does not block on Bicep parse
-		// problems.
-		return nil
+		return
 	}
 	defer file.Close()
+	for _, name := range parseBicepOutputs(file) {
+		seen[name] = struct{}{}
+	}
+}
 
-	return parseBicepOutputs(file)
+func resolveInfraOutputTargets(
+	projectPath string,
+	fallback *azdext.InfraOptions,
+) []infraOutputTarget {
+	var raw []byte
+	for _, name := range []string{"azure.yaml", "azure.yml"} {
+		data, err := os.ReadFile(filepath.Join(projectPath, name))
+		if err == nil {
+			raw = data
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+
+	fallbackProvider := ""
+	fallbackPath := defaultInfraDir
+	fallbackModule := defaultInfraModule
+	if fallback != nil {
+		fallbackProvider = strings.TrimSpace(fallback.GetProvider())
+		if p := strings.TrimSpace(fallback.GetPath()); p != "" {
+			fallbackPath = p
+		}
+		if m := strings.TrimSpace(fallback.GetModule()); m != "" {
+			fallbackModule = m
+		}
+	}
+
+	if raw == nil {
+		return []infraOutputTarget{{
+			Provider: fallbackProvider,
+			Path:     fallbackPath,
+			Module:   fallbackModule,
+		}}
+	}
+
+	var doc struct {
+		Infra struct {
+			Provider string              `yaml:"provider"`
+			Path     string              `yaml:"path"`
+			Module   string              `yaml:"module"`
+			Layers   []infraOutputTarget `yaml:"layers"`
+		} `yaml:"infra"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+
+	rootProvider := strings.TrimSpace(doc.Infra.Provider)
+	if rootProvider == "" {
+		rootProvider = fallbackProvider
+	}
+
+	if len(doc.Infra.Layers) == 0 {
+		targetPath := strings.TrimSpace(doc.Infra.Path)
+		if targetPath == "" {
+			targetPath = fallbackPath
+		}
+		targetModule := strings.TrimSpace(doc.Infra.Module)
+		if targetModule == "" {
+			targetModule = fallbackModule
+		}
+		return []infraOutputTarget{{
+			Provider: rootProvider,
+			Path:     targetPath,
+			Module:   targetModule,
+		}}
+	}
+
+	targets := make([]infraOutputTarget, 0, len(doc.Infra.Layers))
+	for _, layer := range doc.Infra.Layers {
+		layerProvider := strings.TrimSpace(layer.Provider)
+		if layerProvider == "" {
+			layerProvider = rootProvider
+		}
+		layerPath := strings.TrimSpace(layer.Path)
+		if layerPath == "" {
+			if layerProvider != "microsoft.foundry" {
+				continue
+			}
+			layerPath = defaultInfraDir
+		}
+		layerModule := strings.TrimSpace(layer.Module)
+		if layerModule == "" {
+			layerModule = defaultInfraModule
+		}
+		targets = append(targets, infraOutputTarget{
+			Provider: layerProvider,
+			Path:     layerPath,
+			Module:   layerModule,
+		})
+	}
+	return targets
+}
+
+func isValidOutputModuleName(module string) bool {
+	return module != "" &&
+		module != "." &&
+		module != ".." &&
+		filepath.Base(module) == module &&
+		!strings.ContainsAny(module, `/\:`)
+}
+
+// parseTerraformOutputs walks a `.tf` reader line-by-line, stripping comments,
+// skipping heredoc bodies, and matching `output "<NAME>"` headers.
+func parseTerraformOutputs(r io.Reader) []string {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	seen := make(map[string]struct{})
+	inBlockComment := false
+	heredocMarker := ""
+	firstLine := true
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if firstLine {
+			line = strings.TrimPrefix(line, "\uFEFF")
+			firstLine = false
+		}
+
+		if heredocMarker != "" {
+			if strings.TrimSpace(line) == heredocMarker {
+				heredocMarker = ""
+			}
+			continue
+		}
+
+		stripped, stillInBlock := stripInfraComments(line, inBlockComment, true)
+		inBlockComment = stillInBlock
+		if strings.TrimSpace(stripped) == "" {
+			continue
+		}
+
+		if m := terraformHeredocOpener.FindStringSubmatch(stripped); m != nil {
+			heredocMarker = m[1]
+			continue
+		}
+
+		if m := terraformOutputPattern.FindStringSubmatch(stripped); m != nil {
+			seen[m[1]] = struct{}{}
+		}
+	}
+
+	return sortedKeys(seen)
 }
 
 // parseBicepOutputs walks the given reader line-by-line, stripping comments
@@ -165,9 +406,13 @@ func sortedKeys(set map[string]struct{}) []string {
 // `output` keyword that cannot appear inside a string literal context
 // before the `=` anyway.
 func stripBicepComments(line string, inBlock bool) (string, bool) {
+	return stripInfraComments(line, inBlock, false)
+}
+
+func stripInfraComments(line string, inBlock, allowHash bool) (string, bool) {
 	var b strings.Builder
-	i := 0
-	for i < len(line) {
+	inQuotes := false
+	for i := 0; i < len(line); {
 		if inBlock {
 			// Look for the end of the block comment on this line.
 			end := strings.Index(line[i:], "*/")
@@ -178,6 +423,30 @@ func stripBicepComments(line string, inBlock bool) (string, bool) {
 			i += end + 2
 			inBlock = false
 			continue
+		}
+		if inQuotes {
+			if line[i] == '\\' && i+1 < len(line) {
+				b.WriteString(line[i : i+2])
+				i += 2
+				continue
+			}
+			if line[i] == '"' {
+				inQuotes = false
+			}
+			b.WriteByte(line[i])
+			i++
+			continue
+		}
+		if allowHash {
+			if line[i] == '"' {
+				inQuotes = true
+				b.WriteByte(line[i])
+				i++
+				continue
+			}
+			if line[i] == '#' {
+				return b.String(), false
+			}
 		}
 		// Not in a block comment: look for the next comment opener.
 		if i+1 < len(line) {

@@ -368,7 +368,7 @@ func assembleState(ctx context.Context, src Source, opts ...Option) (*State, []e
 				ctx,
 				src,
 				envName,
-				project.Path,
+				project,
 				state.Services,
 				state.Toolboxes,
 				splitToolboxState.endpointKeys,
@@ -727,25 +727,20 @@ func loadServiceProtocolFromBytes(data []byte) (string, bool) {
 // out.
 //
 // Classification rule for ${VAR}: a variable is an infra var iff its
-// name is declared as a top-level `output` in `<projectPath>/infra/
-// main.bicep`. azd's Bicep provider writes those output names verbatim
-// into `.azure/<env>/.env` after `azd provision` succeeds (see
-// cli/azd/pkg/infra/provisioning/bicep/bicep_provider.go around the
-// `outputs[key] = ...` write and pkg/infra/provisioning/manager.go's
-// `UpdateEnvironment` → `env.DotenvSet(key, ...)`), so set membership
-// is a precise signal of "this variable is provided by `azd provision`."
-// Everything else is treated as a user-supplied manual variable that
-// the user must set via `azd env set`. This mirrors the spec wording in
-// issue #7975 ("Walk azure.yaml service configs; collect ${...}
-// references that map to known Bicep outputs").
+// name is declared as a top-level `output` in the project's configured
+// infrastructure (`<module>.bicep` or root-module `*.tf` under root
+// `infra` or `infra.layers[]`). azd's Bicep and Terraform providers
+// write those output names verbatim into `.azure/<env>/.env` after
+// `azd provision` succeeds, so set membership is a precise signal of
+// "this variable is provided by `azd provision`." Everything else is
+// treated as a user-supplied manual variable that the user must set
+// via `azd env set`.
 //
-// When `infra/main.bicep` is missing or declares no outputs, the
-// Bicep-output set is empty and every unresolved bare ref lands in the
+// When no infrastructure files exist or no outputs are declared, the
+// infra-output set is empty and every unresolved bare ref lands in the
 // manual bucket. This is the conservative answer: the resolver will
 // emit `azd env set <NAME> <value>` hints, which a user can always
-// follow. If the project is actually backed by a Bicep template whose
-// outputs are not yet declared, the fix is to declare the missing
-// output — not to guess based on the variable name.
+// follow.
 //
 // {{NAME}} placeholders are reported separately because the user cannot
 // fix them with `azd env set` — the placeholder would land in the
@@ -759,18 +754,19 @@ func loadServiceProtocolFromBytes(data []byte) (string, bool) {
 func detectMissingVars(
 	ctx context.Context,
 	src Source,
-	envName, projectPath string,
+	envName string,
+	project *azdext.ProjectConfig,
 	services []ServiceState,
 	toolboxes []ResourceRef,
 	splitToolboxEndpointKeys map[string]struct{},
 	excludedAgents map[string]struct{},
 	errs *[]error,
 ) (infra, manual, placeholders []string) {
-	if envName == "" || projectPath == "" || len(services) == 0 {
+	if envName == "" || project == nil || project.Path == "" || len(services) == 0 {
 		return nil, nil, nil
 	}
 
-	bicepOutputs := bicepOutputSet(projectPath)
+	infraOutputs := infraOutputSetForProject(project)
 	seenInfra := make(map[string]struct{})
 	seenManual := make(map[string]struct{})
 	seenPlaceholder := make(map[string]struct{})
@@ -805,7 +801,7 @@ func detectMissingVars(
 			if value != "" {
 				continue
 			}
-			if _, isBicepOutput := bicepOutputs[name]; isBicepOutput {
+			if _, isInfraOutput := infraOutputs[name]; isInfraOutput {
 				seenInfra[name] = struct{}{}
 			} else {
 				seenManual[name] = struct{}{}
@@ -822,13 +818,12 @@ func detectMissingVars(
 	return infra, manual, placeholders
 }
 
-// bicepOutputSet returns the Bicep-output names declared by
-// <projectPath>/infra/main.bicep as a lookup set. Best-effort: a
-// missing file, malformed content, or zero outputs return an empty
-// (but non-nil) map so callers can use the idiomatic `_, ok := set[k]`
-// form without nil-guarding.
-func bicepOutputSet(projectPath string) map[string]struct{} {
-	names := discoverBicepOutputs(projectPath)
+// infraOutputSetForProject returns the infrastructure output names declared by
+// the project's configured Bicep / Terraform directories as a lookup set.
+// Best-effort: missing files, malformed content, or zero outputs return an
+// empty (but non-nil) map so callers can use `_, ok := set[k]` directly.
+func infraOutputSetForProject(project *azdext.ProjectConfig) map[string]struct{} {
+	names := discoverInfraOutputsForProject(project)
 	set := make(map[string]struct{}, len(names))
 	for _, n := range names {
 		set[n] = struct{}{}

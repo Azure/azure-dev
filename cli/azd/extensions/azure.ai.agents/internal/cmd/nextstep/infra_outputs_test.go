@@ -285,3 +285,192 @@ func TestStripBicepComments(t *testing.T) {
 		})
 	}
 }
+
+func TestParseTerraformOutputs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{name: "empty input", in: ""},
+		{
+			name: "utf8 BOM and comment-like tokens inside string literals",
+			in: "\uFEFFlocals {\n" +
+				"  glob    = fileset(path.module, \"policies/*.json\")\n" +
+				"  escaped = \"quote \\\"/*\\\" # // still string\"\n" +
+				"}\n" +
+				"output \"FOUNDRY_PROJECT_ENDPOINT\" {\n" +
+				"  value = \"https://${azapi_resource.foundry_account.name}.services.ai.azure.com/#frag\"\n" +
+				"}\n" +
+				"output \"AZURE_AI_PROJECT_ID\" { value = azapi_resource.project.id }\n",
+			want: []string{"AZURE_AI_PROJECT_ID", "FOUNDRY_PROJECT_ENDPOINT"},
+		},
+		{
+			name: "hash, double-slash, and block comments stripped",
+			in: `# output "HASH_COMMENTED" { value = "x" }
+// output "SLASH_COMMENTED" { value = "y" }
+/*
+output "BLOCK_COMMENTED" { value = "z" }
+*/
+/* inline */ output /* mid */ "VISIBLE_ONE" { value = "ok" }
+output "VISIBLE_TWO" // brace on next line
+{
+  value = "ok"
+}
+`,
+			want: []string{"VISIBLE_ONE", "VISIBLE_TWO"},
+		},
+		{
+			name: "heredoc delimiters with whitespace still end the string",
+			in: "locals {\n" +
+				"  doc1 = <<EOF\n" +
+				"output \"FAKE_STD\" { value = 1 }\n" +
+				"EOF \t\n" +
+				"  doc2 = <<-EOT\r\n" +
+				"    output \"FAKE_INDENTED\" { value = 2 }\r\n" +
+				"  EOT \t\r\n" +
+				"}\n" +
+				"output \"REAL_OUT\" { value = local.doc1 }\n",
+			want: []string{"REAL_OUT"},
+		},
+		{
+			name: "attributes, multi-label blocks, and invalid names ignored",
+			in: `output = "attr"
+output "two" "labels" { value = "x" }
+output "" { value = "empty" }
+output "9INVALID" { value = "digit" }
+output "${var.dynamic}" { value = "interp" }
+output "VALID_NAME" { value = "ok" }
+`,
+			want: []string{"VALID_NAME"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, parseTerraformOutputs(strings.NewReader(tc.in)))
+		})
+	}
+}
+
+func TestDiscoverInfraOutputs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		manifestName string
+		manifest     string
+		files        map[string]string
+		outsideFiles map[string]string
+		want         []string
+	}{
+		{
+			name:         "terraform provider scans *.tf and ignores stale bicep, .tf.json, and subdirs",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\ninfra:\n  provider: terraform\n",
+			files: map[string]string{
+				"infra/outputs.tf":             "output \"FOUNDRY_PROJECT_ENDPOINT\" { value = \"x\" }\n",
+				"infra/main.tf":                "output \"AZURE_AI_PROJECT_ID\" { value = \"y\" }\n",
+				"infra/main.bicep":             "output STALE_BICEP string = ''\n",
+				"infra/ignored.tf.json":        `{"output":{"JSON_IGNORED":{"value":"z"}}}`,
+				"infra/modules/sub/outputs.tf": "output \"CHILD_IGNORED\" { value = \"w\" }\n",
+			},
+			want: []string{"AZURE_AI_PROJECT_ID", "FOUNDRY_PROJECT_ENDPOINT"},
+		},
+		{
+			name:         "bicep resolves a dot-prefixed module and ignores .tf in the same directory",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\ninfra:\n  provider: bicep\n  module: ./main\n",
+			files: map[string]string{
+				"infra/main.bicep": "output BICEP_ONLY string = ''\n",
+				"infra/outputs.tf": "output \"STALE_TF\" { value = \"x\" }\n",
+			},
+			want: []string{"BICEP_ONLY"},
+		},
+		{
+			name:         "custom root infra.path and module in azure.yml",
+			manifestName: "azure.yml",
+			manifest:     "name: demo\ninfra:\n  path: deploy/tf\n  module: custom\n",
+			files: map[string]string{
+				"deploy/tf/outputs.tf":   "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
+				"deploy/tf/custom.bicep": "output CUSTOM_BICEP_OUT string = ''\n",
+			},
+			want: []string{"AKS_CLUSTER_ID", "CUSTOM_BICEP_OUT"},
+		},
+		{
+			name:         "infra.layers aggregates terraform and bicep layer outputs",
+			manifestName: "azure.yaml",
+			manifest: `name: demo
+infra:
+  layers:
+    - name: aks
+      path: infra/aks
+      provider: terraform
+    - name: shared
+      path: infra/shared
+      module: network
+      provider: bicep
+    - name: foundry
+      provider: microsoft.foundry
+`,
+			files: map[string]string{
+				"infra/aks/outputs.tf":       "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
+				"infra/shared/network.bicep": "output VNET_ID string = ''\n",
+				"infra/main.bicep":           "output FOUNDRY_PROJECT_ENDPOINT string = ''\n",
+			},
+			want: []string{"AKS_CLUSTER_ID", "FOUNDRY_PROJECT_ENDPOINT", "VNET_ID"},
+		},
+		{
+			name:         "escaping root path, module, layer path, and malformed yaml return nil",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\ninfra:\n  path: ../outside\n",
+			outsideFiles: map[string]string{
+				"outputs.tf": "output \"ESCAPED_TF\" { value = \"secret\" }\n",
+				"main.bicep": "output ESCAPED_BICEP string = ''\n",
+			},
+		},
+		{
+			name:         "escaping layer path returns nil",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\ninfra:\n  layers:\n    - name: bad\n      path: ../outside\n",
+			outsideFiles: map[string]string{"outputs.tf": "output \"ESCAPED_TF\" { value = \"x\" }\n"},
+		},
+		{
+			name:         "escaping module returns nil",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\ninfra:\n  module: ../outside\n",
+			outsideFiles: map[string]string{"main.bicep": "output ESCAPED_BICEP string = ''\n"},
+		},
+		{
+			name:         "malformed yaml degrades to nil",
+			manifestName: "azure.yaml",
+			manifest:     "name: [malformed\n",
+			files:        map[string]string{"infra/outputs.tf": "output \"IGNORED\" { value = \"x\" }\n"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parent := t.TempDir()
+			root := filepath.Join(parent, "project")
+			outside := filepath.Join(parent, "outside")
+			require.NoError(t, os.MkdirAll(root, 0o750))
+			for rel, content := range tc.outsideFiles {
+				full := filepath.Join(outside, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(root, tc.manifestName), []byte(tc.manifest), 0o600))
+			for rel, content := range tc.files {
+				full := filepath.Join(root, filepath.FromSlash(rel))
+				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+			}
+			assert.Equal(t, tc.want, discoverInfraOutputs(root))
+		})
+	}
+}

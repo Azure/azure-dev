@@ -3124,3 +3124,84 @@ func TestWireAdoptedProjectDependencyPropagatesFailures(t *testing.T) {
 		})
 	}
 }
+
+type adoptInfraProjectServer struct {
+	azdext.UnimplementedProjectServiceServer
+
+	project    *azdext.ProjectConfig
+	setConfigs map[string]any
+	unsets     []string
+}
+
+func (s *adoptInfraProjectServer) Get(
+	context.Context, *azdext.EmptyRequest,
+) (*azdext.GetProjectResponse, error) {
+	return &azdext.GetProjectResponse{Project: s.project}, nil
+}
+
+func (s *adoptInfraProjectServer) SetConfigValue(
+	_ context.Context, req *azdext.SetProjectConfigValueRequest,
+) (*azdext.EmptyResponse, error) {
+	if s.setConfigs == nil {
+		s.setConfigs = make(map[string]any)
+	}
+	s.setConfigs[req.GetPath()] = req.GetValue().AsInterface()
+	return &azdext.EmptyResponse{}, nil
+}
+
+func (s *adoptInfraProjectServer) UnsetConfig(
+	_ context.Context, req *azdext.UnsetProjectConfigRequest,
+) (*azdext.EmptyResponse, error) {
+	s.unsets = append(s.unsets, req.GetPath())
+	return &azdext.EmptyResponse{}, nil
+}
+
+func TestEnsureFoundryProviderDeclared_PreservesUserInfrastructure(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		azureYAML string
+		infraOpts *azdext.InfraOptions
+		wantStamp bool
+	}{
+		{
+			name:      "configured terraform project is preserved",
+			azureYAML: "name: sample-tf\ninfra:\n  provider: terraform\n  path: deploy/tf\n",
+			infraOpts: &azdext.InfraOptions{Provider: "terraform", Path: "deploy/tf"},
+			wantStamp: false,
+		},
+		{
+			name:      "explicit terraform with external path is preserved",
+			azureYAML: "name: sample-tf\ninfra:\n  provider: terraform\n  path: ../shared-tf\n",
+			infraOpts: &azdext.InfraOptions{Provider: "terraform", Path: "../shared-tf"},
+			wantStamp: false,
+		},
+		{
+			name:      "empty starter infra.path stamps microsoft.foundry and unsets infra.path",
+			azureYAML: "name: sample-starter\ninfra:\n  path: ./infra\n",
+			infraOpts: &azdext.InfraOptions{Path: "./infra"},
+			wantStamp: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "azure.yaml"), []byte(tt.azureYAML), 0o600))
+
+			server := &adoptInfraProjectServer{
+				project: &azdext.ProjectConfig{Name: "sample", Path: dir, Infra: tt.infraOpts},
+			}
+			client := newProjectRecorderClient(t, server)
+			require.NoError(t, ensureFoundryProviderDeclared(t.Context(), client))
+
+			if tt.wantStamp {
+				require.Equal(t, map[string]any{"infra.provider": "microsoft.foundry"}, server.setConfigs)
+				require.Equal(t, []string{"infra.path"}, server.unsets)
+			} else {
+				require.Empty(t, server.setConfigs)
+				require.Empty(t, server.unsets)
+			}
+		})
+	}
+}

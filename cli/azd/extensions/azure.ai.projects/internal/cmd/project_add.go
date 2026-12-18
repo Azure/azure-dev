@@ -31,6 +31,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	armresources "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/osutil"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -258,6 +259,13 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if a.flags.infra == provisioning.TerraformProviderName && service != nil && service.Unexpanded["agentHosting"] != nil {
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"Terraform ejection does not support BYO AKS",
+			"keep embedded microsoft.foundry provisioning or retry with --infra=bicep",
+		)
+	}
 	if service != nil && service.Legacy {
 		if err := validateLegacyProjectNetwork(service.Resolved); err != nil {
 			return err
@@ -333,7 +341,11 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 		); err != nil {
 			return err
 		}
-	} else if err := validateFoundryProvider(projectConfig); err != nil {
+	} else if a.flags.infra != "" {
+		if err := validateFoundryProvider(projectConfig); err != nil {
+			return err
+		}
+	} else if err := validateProjectInfraForAdd(projectConfig); err != nil {
 		return err
 	}
 	serviceProjectName := target.ProjectName
@@ -357,10 +369,20 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	providerChanged := target.Mode != projectModeExistingEndpoint &&
-		oldProvider == "" && infraDeclaration.layerCount == 0
-	if target.Mode != projectModeExistingEndpoint &&
-		(projectConfig.GetInfra() == nil || projectConfig.GetInfra().GetProvider() == "") {
+	providerChanged := false
+	infraOwnsDeployments := false
+	if target.Mode != projectModeExistingEndpoint {
+		provider, _, _ := effectiveProjectRootInfra(projectConfig, infraDeclaration)
+		providerChanged = provider == "" && infraDeclaration.layerCount == 0
+		if a.flags.infra == "" {
+			infraOwnsDeployments, err = projectInfraOwnsDeployments(projectConfig, infraDeclaration)
+			if err != nil {
+				return err
+			}
+			providerChanged = providerChanged && !infraOwnsDeployments
+		}
+	}
+	if providerChanged {
 		if err := writeFoundryProvider(ctx, client, projectConfig); err != nil {
 			return err
 		}
@@ -443,7 +465,7 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 			restoreProvider,
 		)
 	}
-	if reconciledService != nil &&
+	if !infraOwnsDeployments && reconciledService != nil &&
 		strings.TrimSpace(effectiveValues["AZURE_AI_MODEL_DEPLOYMENT_NAME"]) == "" {
 		defaultName, nameErr := defaultModelDeploymentName(
 			effectiveValues[projectDeploymentsEnvKey],
@@ -1458,6 +1480,7 @@ func validateFoundryProvider(project *azdext.ProjectConfig) error {
 
 type projectInfraDeclaration struct {
 	rootProvider               string
+	rootPath                   string
 	rootModule                 string
 	layerCount                 int
 	foundryLayerCount          int
@@ -1472,6 +1495,131 @@ type projectInfraLayer struct {
 	path     string
 	module   string
 	provider string
+}
+
+func validateProjectInfraForAdd(project *azdext.ProjectConfig) error {
+	infraDeclaration, err := readProjectInfraDeclaration(project)
+	if err != nil {
+		return err
+	}
+	if infraDeclaration.layerCount > 0 {
+		if infraDeclaration.rootProvider == provisioning.FoundryProviderName {
+			return exterrors.Validation(
+				"infra_provider_conflict",
+				fmt.Sprintf(
+					"infra.provider is %q while infra.layers is also declared; "+
+						"the root Foundry provider cannot be combined with named layers",
+					provisioning.FoundryProviderName,
+				),
+				"keep one named Foundry layer with provider microsoft.foundry "+
+					"instead of setting the root provider",
+			)
+		}
+		if infraDeclaration.foundryLayerCount > 1 {
+			return exterrors.Validation(
+				"infra_provider_conflict",
+				"azure.yaml declares more than one microsoft.foundry layer",
+				"configure exactly one layer with provider microsoft.foundry "+
+					"before initializing a Foundry project",
+			)
+		}
+		return nil
+	}
+
+	provider, infraPath, _ := effectiveProjectRootInfra(project, infraDeclaration)
+	if infraPath != "" && provider == provisioning.FoundryProviderName && !isDefaultProjectInfraPath(infraPath) {
+		return exterrors.Validation(
+			"infra_provider_conflict",
+			fmt.Sprintf("azure.yaml uses custom infrastructure path %q", infraPath),
+			"remove the custom infrastructure path or keep the existing provider",
+		)
+	}
+	return nil
+}
+
+func effectiveProjectRootInfra(
+	project *azdext.ProjectConfig,
+	declaration projectInfraDeclaration,
+) (provider, path, module string) {
+	provider, path = projectInfraConfig(project)
+	provider = strings.TrimSpace(provider)
+	path = strings.TrimSpace(path)
+	if project != nil && project.GetInfra() != nil {
+		module = strings.TrimSpace(project.GetInfra().GetModule())
+	}
+	if provider == "" {
+		provider = declaration.rootProvider
+	}
+	if path == "" {
+		path = declaration.rootPath
+	}
+	if module == "" {
+		module = declaration.rootModule
+	}
+	return provider, path, module
+}
+
+func isDefaultProjectInfraPath(path string) bool {
+	return filepath.Clean(filepath.FromSlash(path)) == filepath.Clean(filepath.FromSlash("infra"))
+}
+
+func invalidProjectInfraPathError(rawPath string) error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidAzureYaml,
+		fmt.Sprintf("infrastructure path %q must be inside the project", rawPath),
+		"set the infrastructure path to a directory inside the project",
+	)
+}
+
+func resolveContainedProjectInfraPath(projectRoot, rawPath string) (string, error) {
+	trimmed := strings.TrimSpace(rawPath)
+	normalized := strings.ReplaceAll(trimmed, "\\", "/")
+	if trimmed == "" || filepath.IsAbs(filepath.FromSlash(trimmed)) ||
+		strings.HasPrefix(normalized, "/") || strings.Contains(normalized, ":") ||
+		slices.Contains(strings.Split(normalized, "/"), "..") {
+		return "", invalidProjectInfraPathError(rawPath)
+	}
+	cleanPath := filepath.Clean(filepath.FromSlash(trimmed))
+	if strings.TrimSpace(projectRoot) == "" {
+		return cleanPath, nil
+	}
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve project root: %w", err)
+	}
+	absTarget := filepath.Join(absRoot, cleanPath)
+	if !osutil.IsPathContained(absRoot, absTarget) {
+		return "", invalidProjectInfraPathError(rawPath)
+	}
+	rootReal, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve project root symlinks: %w", err)
+	}
+	existing := absTarget
+	for {
+		if _, statErr := os.Lstat(existing); statErr == nil {
+			break
+		} else if !errors.Is(statErr, fs.ErrNotExist) {
+			return "", fmt.Errorf("inspect infrastructure path %q: %w", rawPath, statErr)
+		}
+		if parent := filepath.Dir(existing); parent != existing {
+			existing = parent
+		} else {
+			break
+		}
+	}
+	existingReal, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return "", fmt.Errorf("resolve infrastructure path symlinks: %w", err)
+	}
+	if !osutil.IsPathContained(rootReal, existingReal) {
+		return "", exterrors.Validation(
+			exterrors.CodeInvalidAzureYaml,
+			fmt.Sprintf("infrastructure path %q escapes the project through a symbolic link", rawPath),
+			"set the infrastructure path to a directory inside the project",
+		)
+	}
+	return absTarget, nil
 }
 
 func readProjectInfraDeclaration(
@@ -1496,6 +1644,7 @@ func readProjectInfraDeclaration(
 	var document struct {
 		Infra struct {
 			Provider string           `yaml:"provider"`
+			Path     string           `yaml:"path"`
 			Module   string           `yaml:"module"`
 			Layers   []map[string]any `yaml:"layers"`
 		} `yaml:"infra"`
@@ -1509,6 +1658,7 @@ func readProjectInfraDeclaration(
 	}
 	declaration := projectInfraDeclaration{
 		rootProvider: strings.TrimSpace(document.Infra.Provider),
+		rootPath:     strings.TrimSpace(document.Infra.Path),
 		rootModule:   strings.TrimSpace(document.Infra.Module),
 		layerCount:   len(document.Infra.Layers),
 		layers:       document.Infra.Layers,
@@ -1541,13 +1691,16 @@ func readProjectInfraDeclaration(
 }
 
 func isFoundryTerraformLayer(projectRoot, path, module string) bool {
-	if projectRoot == "" || path == "" {
+	if projectRoot == "" || strings.TrimSpace(path) == "" {
 		return false
 	}
 	if module == "" {
 		module = "main"
 	}
-	infraDir := filepath.Join(projectRoot, filepath.FromSlash(path))
+	infraDir, err := resolveContainedProjectInfraPath(projectRoot, path)
+	if err != nil {
+		return false
+	}
 	// #nosec G304 -- infraDir is derived from project config.
 	marker, err := os.ReadFile(filepath.Join(infraDir, foundryEjectionMarker))
 	if err == nil {

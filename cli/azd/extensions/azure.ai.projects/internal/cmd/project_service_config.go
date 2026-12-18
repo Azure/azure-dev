@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -332,53 +331,66 @@ func encodeProjectDeployments(
 	return provisioning.EncodeProjectDeployments(deployments)
 }
 
-// projectOnDiskFoundryTemplatePresent detects ejected infrastructure
-// and user-authored Bicep. Their parameters own the deployments, so
-// model prompts and inferred runtime defaults must be skipped.
+// projectOnDiskFoundryTemplatePresent detects ejected infrastructure and
+// user-authored Bicep or Terraform. Their parameters/variables own the
+// deployments, so model prompts and inferred runtime defaults must be skipped.
 func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, error) {
 	if project == nil || project.GetPath() == "" {
 		return false, nil
-	}
-	if ejected, err := findEjectedFoundryProjectInfrastructure(project); err != nil {
-		return false, err
-	} else if ejected != nil {
-		return true, nil
 	}
 	declaration, err := readProjectInfraDeclaration(project)
 	if err != nil {
 		return false, err
 	}
+	return projectInfraOwnsDeployments(project, declaration)
+}
 
-	path := "infra"
-	module := "main"
+func projectInfraOwnsDeployments(project *azdext.ProjectConfig, declaration projectInfraDeclaration) (bool, error) {
+	path, module := "infra", "main"
+	implicitRoot := false
 	if declaration.layerCount > 0 {
-		if declaration.foundryLayer == nil {
-			return false, nil
+		if declaration.foundryLayer == nil || declaration.ejectedTerraformLayerCount > 0 {
+			return true, nil
 		}
 		if declaration.foundryLayer.path != "" {
 			path = declaration.foundryLayer.path
 		}
-		if declaration.foundryLayer.module != "" {
-			module = normalizeProjectInfraEjectModule(declaration.foundryLayer.module)
-		}
+		module = normalizeProjectInfraEjectModule(declaration.foundryLayer.module)
 	} else {
-		if declaration.rootModule != "" {
-			module = normalizeProjectInfraEjectModule(declaration.rootModule)
-		}
-		if _, infraPath := projectInfraConfig(project); strings.TrimSpace(infraPath) != "" {
-			path = strings.TrimSpace(infraPath)
-		}
-	}
-
-	infraDir := filepath.Join(project.GetPath(), filepath.FromSlash(path))
-	for _, name := range []string{module + ".bicepparam", module + ".bicep"} {
-		info, err := os.Stat(filepath.Join(infraDir, name))
-		if err == nil && !info.IsDir() {
+		provider, rawPath, rawModule := effectiveProjectRootInfra(project, declaration)
+		implicitRoot = provider == ""
+		module = normalizeProjectInfraEjectModule(rawModule)
+		if implicitRoot && ((rawPath != "" && !isDefaultProjectInfraPath(rawPath)) || module != "main") {
 			return true, nil
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false, fmt.Errorf("inspect on-disk infrastructure %q: %w", filepath.Join(infraDir, name), err)
+		if !implicitRoot && provider != provisioning.FoundryProviderName {
+			return true, nil
+		}
+		if rawPath != "" {
+			path = rawPath
 		}
 	}
-	return false, nil
+	if project.GetPath() == "" {
+		return false, nil
+	}
+	if err := validateProjectInfraEjectModule(module); err != nil {
+		return false, err
+	}
+
+	infraDir, err := resolveContainedProjectInfraPath(project.GetPath(), path)
+	if err != nil {
+		return false, err
+	}
+	entries, err := os.ReadDir(infraDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect on-disk infrastructure %q: %w", infraDir, err)
+	}
+	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+		name := entry.Name()
+		return !entry.IsDir() && (name == module+".bicep" || name == module+".bicepparam" ||
+			(implicitRoot && entry.Type().IsRegular() && strings.HasSuffix(name, ".tf")))
+	}), nil
 }

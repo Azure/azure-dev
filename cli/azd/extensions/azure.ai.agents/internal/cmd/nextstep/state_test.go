@@ -2888,3 +2888,36 @@ environment_variables:
 	assert.Empty(t, state.MissingInfraVars)
 	assert.Equal(t, []string{"MY_API_KEY"}, state.MissingManualVars)
 }
+
+func TestAssembleState_TerraformOutputsClassifiedAsInfraVars(t *testing.T) {
+	t.Parallel()
+
+	projectRoot := t.TempDir()
+	writeAzureYAML(t, projectRoot, "name: demo\ninfra:\n  provider: terraform\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(projectRoot, "infra"), 0o750))
+	writeProjectFile(t, projectRoot, "infra/outputs.tf", `
+# output "CUSTOM_API_KEY" { value = "noop" }
+output "FOUNDRY_PROJECT_ENDPOINT" {
+  value = "https://example.services.ai.azure.com/api/projects/demo"
+}
+`)
+
+	src := &fakeSource{
+		envName: "dev",
+		project: &azdext.ProjectConfig{
+			Path: projectRoot,
+			Services: map[string]*azdext.ServiceConfig{
+				"echo": agentServiceWithEnvironment(
+					t,
+					map[string]any{"name": "ENDPOINT", "value": "${FOUNDRY_PROJECT_ENDPOINT}"},
+					map[string]any{"name": "API_KEY", "value": "${CUSTOM_API_KEY}"},
+				),
+			},
+		},
+	}
+
+	state, errs := assembleState(t.Context(), src)
+	require.Empty(t, errs)
+	assert.Equal(t, []string{"FOUNDRY_PROJECT_ENDPOINT"}, state.MissingInfraVars)
+	assert.Equal(t, []string{"CUSTOM_API_KEY"}, state.MissingManualVars)
+}

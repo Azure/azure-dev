@@ -1090,23 +1090,33 @@ func TestPromptProjectDeploymentsFallsBackWhenDefaultCapacityExceedsQuota(t *tes
 
 func TestProjectLifecycleHandlerOnDiskRuntimeDefault(t *testing.T) {
 	const key = "AZURE_AI_MODEL_DEPLOYMENT_NAME"
-	for _, kind := range []string{"bicep", "bicepparam", "terraform", "terraform-layer"} {
+	kinds := []string{
+		"bicep", "bicepparam", "terraform", "terraform-layer", "user-tf", "user-tf-layer",
+	}
+	for _, kind := range kinds {
 		for _, override := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/override=%v", kind, override), func(t *testing.T) {
 				t.Setenv("AZD_NO_PROMPT", "false")
 				root := t.TempDir()
 				raw := "name: test\n"
-				if kind == "terraform-layer" {
+				switch kind {
+				case "terraform-layer":
 					raw += "infra:\n  layers:\n    - name: foundry\n      provider: terraform\n      path: infra\n"
+				case "user-tf-layer":
+					raw += "infra:\n  layers:\n    - name: aks\n      provider: terraform\n      path: infra\n"
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0600))
 				infra := filepath.Join(root, "infra")
 				require.NoError(t, os.Mkdir(infra, 0750))
-				if strings.HasPrefix(kind, "terraform") {
+				switch {
+				case strings.HasPrefix(kind, "terraform"):
 					require.NoError(t, os.WriteFile(
 						filepath.Join(infra, foundryEjectionMarker), []byte(foundryTerraformMarkerVersion), 0600,
 					))
-				} else {
+					require.NoError(t, os.WriteFile(filepath.Join(infra, "main.tf"), []byte("terraform {}\n"), 0600))
+				case strings.HasPrefix(kind, "user-tf"):
+					require.NoError(t, os.WriteFile(filepath.Join(infra, "main.tf"), []byte("terraform {}\n"), 0600))
+				default:
 					require.NoError(t, os.WriteFile(filepath.Join(infra, "main."+kind), []byte("// on disk"), 0600))
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(infra, "main.parameters.json"),
@@ -1346,4 +1356,54 @@ func TestProjectPredeployHandlerDoesNotWriteDeploymentsOrPrompt(t *testing.T) {
 		})
 		require.ErrorContains(t, err, synthesis.ACRReuseEnvVar)
 	})
+}
+
+func TestProjectOnDiskFoundryTemplatePresentEdgeCases(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, infra, file, wantErr string
+		want                       bool
+	}{
+		{
+			name:  "user Terraform is not subject to Foundry path or module rules",
+			infra: "  provider: terraform\n  path: ../shared-tf\n  module: stack.v1\n",
+			want:  true,
+		},
+		{
+			name: "inspect only the active Foundry layer",
+			infra: "  layers:\n    - name: shared\n      provider: terraform\n      path: ../shared-tf\n" +
+				"    - name: foundry\n      provider: microsoft.foundry\n",
+			file: "main.bicep",
+			want: true,
+		},
+		{
+			name:    "reject an escaping Foundry layer path before inspecting it",
+			infra:   "  layers:\n    - name: foundry\n      provider: microsoft.foundry\n      path: ../outside\n",
+			wantErr: "must be inside the project",
+		},
+		{
+			name:  "explicit Foundry provider ignores stray Terraform files",
+			infra: "  provider: microsoft.foundry\n",
+			file:  "extra.tf",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			raw := "name: test\ninfra:\n" + tc.infra
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0o600))
+			if tc.file != "" {
+				infraDir := filepath.Join(root, "infra")
+				require.NoError(t, os.Mkdir(infraDir, 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join(infraDir, tc.file), []byte("// on disk\n"), 0o600))
+			}
+			present, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{Path: root})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, present)
+		})
+	}
 }

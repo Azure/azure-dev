@@ -142,8 +142,8 @@ When no analyzer is specified or configured, analysis defaults to
 `prebuilt-layout`. Use `--analyzer` (or `-a`) to override a configured default.
 
 By default, a single analysis displays YAML front matter and Markdown in the
-console with pretty presentation. `--output default` and `--output markdown`
-select this same content format.
+console. `--output default` and `--output markdown` select this same content
+format.
 The first run also saves `invoice.pdf.result.json`. Use `--reuse` (or `-u`),
 equivalent to `--on-existing reuse`, to render original Markdown from that
 saved result. Use `--output-file` to write it to a new file:
@@ -158,18 +158,16 @@ azd ai cu analyze \
 
 ### Pretty-print results in the terminal
 
-Pretty presentation is enabled by default for a single terminal result.
-Use `--pretty` (or `-p`) to enable it explicitly:
+Pretty-printing formats Markdown for terminal reading. It is enabled by
+default for a single result printed to stdout. Use `--pretty` (or `-p`) to
+enable it explicitly:
 
 ```bash
 azd ai cu analyze invoice.pdf -u --pretty
 ```
 
-Omitting `--pretty` produces the same presentation.
-
-Pretty-printing formats Markdown for terminal reading. The preview includes
-document metadata with `---` delimiters and page comments, and keeps source line
-breaks. Reference-style links work across tables.
+The preview includes document metadata with `---` delimiters and page comments,
+and keeps source line breaks. Reference-style links work across tables.
 
 HTML tables display all columns and switch to labeled cards when they are too wide
 for the terminal.

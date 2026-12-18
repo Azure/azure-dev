@@ -182,26 +182,32 @@ Without a specified or configured analyzer, analysis uses `prebuilt-layout`.
 Use `--analyzer` (or `-a`) to select a different analyzer.
 
 Analysis displays YAML front matter and Markdown in the console by default.
-`--output default` and `--output markdown` select this format. The first run
-also saves `invoice.pdf.result.json`. To render Markdown from that result
-into a new file without another analysis, use `--reuse` (or `-u`), equivalent
-to `--on-existing reuse`:
+`--output default` and `--output markdown` select this format. The CLI also
+saves the complete response beside `invoice.pdf` as `invoice.pdf.result.json`
+by default. Use `--reuse` (or `-u`), equivalent to `--on-existing reuse`, to view
+a matching saved result without another analysis request or charge:
 
 ```bash
-azd ai cu analyze invoice.pdf --reuse --output-file invoice.result.md
+azd ai cu analyze invoice.pdf --reuse
 ```
 
-Pretty is enabled by default, including when redirected. Use `--pretty=false`
-to obtain original content through stdout. Terminal previews format Markdown
-and simple HTML tables as tables or labeled cards. The automatic JSON save does
-not affect a single result's terminal preview. See
+If you replace `invoice.pdf` with a different file of the same name, the CLI
+still skips analysis by default while the old saved result exists. Use
+`--force` (or `-f`) to send a new analysis request and replace the saved result
+after a successful analysis. The new request may incur charges.
+
+```bash
+azd ai cu analyze invoice.pdf --force
+```
+
+Pretty-printing formats Markdown for terminal reading and displays wide tables
+as labeled cards. It is enabled by default for a single result printed to
+stdout, even when redirected. Use `--pretty=false` to get the original content.
+See
 [pretty-print behavior and limitations](docs/usage.md#pretty-print-results-in-the-terminal).
 
 See [complete JSON response](docs/usage.md#complete-json-response) for how to
 display or copy a saved response.
-
-`--reuse` requires a matching saved result and never starts analysis on a miss.
-Use `-f` / `--force` to analyze again; that sends a new request and may incur charges.
 
 Content Understanding also provides
 [prebuilt analyzers](https://learn.microsoft.com/azure/ai-services/content-understanding/concepts/prebuilt-analyzers)

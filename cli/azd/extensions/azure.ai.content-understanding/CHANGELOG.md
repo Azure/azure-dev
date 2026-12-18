@@ -13,10 +13,10 @@
 
 ### Breaking Changes
 
-- An existing saved result now skips the input by default, including when it
-  doubles as the requested JSON output. An existing separate output still
-  fails the input. Check per-input outcomes if your script relied on an error
-  for existing JSON output.
+- By default, `azd ai cu analyze` now skips an input if its saved result already
+  exists, even if that file is also the requested JSON output. If a separate
+  requested output file already exists, the input still fails. Scripts that
+  expected an error for existing JSON output should check for `skipped` outcomes.
 - Analysis reports now use `cu-cli/analyze-report/v2`. Update scripts to accept
   `analyzed` and `reused` in place of `succeeded`, and use
   `counts.analyzed + counts.reused` for the total success count.

@@ -2352,6 +2352,29 @@ func validateDeployProjectEndpoint(raw string) (string, error) {
 	return normalized.String() + strings.TrimRight(parsed.EscapedPath(), "/"), nil
 }
 
+// expandHostedAgentPolicies resolves ${VAR} references in hosted-agent policies
+// and validates the resulting policy names before a request is built.
+func expandHostedAgentPolicies(agentDef *agent_yaml.ContainerAgent, env map[string]string) error {
+	expanded, err := expandAgentPolicies(agentDef.Policies, env)
+	if err != nil {
+		return err
+	}
+	for i, policy := range expanded {
+		if policy.Type != agent_yaml.PolicyTypeRai {
+			continue
+		}
+		if err := agent_yaml.ValidateRaiPolicyName(policy.RaiPolicyName); err != nil {
+			return exterrors.Validation(
+				exterrors.CodeInvalidAgentManifest,
+				fmt.Sprintf("invalid hosted policies[%d].raiPolicyName after expansion: %s", i, err),
+				"set the referenced value to the policy's full ARM resource ID",
+			)
+		}
+	}
+	agentDef.Policies = expanded
+	return nil
+}
+
 // prepareDeploy handles the common pre-deploy logic shared by container and code
 // deploy: endpoint validation, environment variable resolution, service config
 // parsing, and API request building. The caller provides extra build options
@@ -2372,6 +2395,10 @@ func (p *AgentServiceTargetProvider) prepareDeploy(
 	}
 	projectEndpoint, err := validateDeployProjectEndpoint(projectEndpoint)
 	if err != nil {
+		return nil, err
+	}
+	policyEnv := mergeAgentEnvironment(azdEnv, serviceConfig.GetEnvironment())
+	if err := expandHostedAgentPolicies(&agentDef, policyEnv); err != nil {
 		return nil, err
 	}
 

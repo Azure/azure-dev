@@ -71,7 +71,7 @@ type infraOutputTarget struct {
 var (
 	bicepOutputPattern     = regexp.MustCompile(`^\s*output\s+([A-Za-z_][A-Za-z0-9_]*)\s+[^=]+=`)
 	terraformOutputPattern = regexp.MustCompile(`^\s*output\s+"([A-Za-z_][A-Za-z0-9_-]*)"\s*(?:\{|$)`)
-	terraformHeredocOpener = regexp.MustCompile(`<<(-?)([A-Za-z_][A-Za-z0-9_-]*)\s*$`)
+	terraformHeredocOpener = regexp.MustCompile(`<<-?([A-Za-z_][A-Za-z0-9_-]*)\s*$`)
 )
 
 // bicepLineCommentPrefix is the only line-comment style Bicep supports
@@ -128,7 +128,8 @@ func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.Infra
 
 	seen := make(map[string]struct{})
 	for _, target := range resolveInfraOutputTargets(projectPath, fallback) {
-		if !isValidOutputModuleName(target.Module) {
+		module := strings.TrimPrefix(filepath.ToSlash(target.Module), "./")
+		if !isValidOutputModuleName(module) {
 			continue
 		}
 		infraDir, err := paths.JoinAllowRoot(projectPath, target.Path)
@@ -137,7 +138,7 @@ func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.Infra
 		}
 
 		if target.Provider == "" || target.Provider == "bicep" || target.Provider == "microsoft.foundry" {
-			appendBicepModuleOutputs(projectPath, target.Path, target.Module, seen)
+			appendBicepModuleOutputs(projectPath, target.Path, module, seen)
 		}
 		if target.Provider != "" && target.Provider != "terraform" {
 			continue
@@ -264,13 +265,16 @@ func resolveInfraOutputTargets(
 
 	targets := make([]infraOutputTarget, 0, len(doc.Infra.Layers))
 	for _, layer := range doc.Infra.Layers {
-		layerPath := strings.TrimSpace(layer.Path)
-		if layerPath == "" {
-			continue
-		}
 		layerProvider := strings.TrimSpace(layer.Provider)
 		if layerProvider == "" {
 			layerProvider = rootProvider
+		}
+		layerPath := strings.TrimSpace(layer.Path)
+		if layerPath == "" {
+			if layerProvider != "microsoft.foundry" {
+				continue
+			}
+			layerPath = defaultInfraDir
 		}
 		layerModule := strings.TrimSpace(layer.Module)
 		if layerModule == "" {
@@ -302,7 +306,6 @@ func parseTerraformOutputs(r io.Reader) []string {
 	seen := make(map[string]struct{})
 	inBlockComment := false
 	heredocMarker := ""
-	heredocIndented := false
 	firstLine := true
 
 	for scanner.Scan() {
@@ -313,13 +316,8 @@ func parseTerraformOutputs(r io.Reader) []string {
 		}
 
 		if heredocMarker != "" {
-			candidate := line
-			if heredocIndented {
-				candidate = strings.TrimLeft(candidate, " \t")
-			}
-			if candidate == heredocMarker {
+			if strings.TrimSpace(line) == heredocMarker {
 				heredocMarker = ""
-				heredocIndented = false
 			}
 			continue
 		}
@@ -331,8 +329,7 @@ func parseTerraformOutputs(r io.Reader) []string {
 		}
 
 		if m := terraformHeredocOpener.FindStringSubmatch(stripped); m != nil {
-			heredocIndented = m[1] == "-"
-			heredocMarker = m[2]
+			heredocMarker = m[1]
 			continue
 		}
 

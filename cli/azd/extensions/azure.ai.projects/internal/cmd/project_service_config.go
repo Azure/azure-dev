@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -343,40 +342,36 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 	if err != nil {
 		return false, err
 	}
-	if err := validateProjectInfraPathsContained(project, declaration); err != nil {
-		return false, err
-	}
-	if ejected, err := findEjectedFoundryProjectInfrastructure(project); err != nil {
-		return false, err
-	} else if ejected != nil {
-		return true, nil
-	}
+	return projectInfraOwnsDeployments(project, declaration)
+}
 
-	path := "infra"
-	module := "main"
-	rootProvider := ""
+func projectInfraOwnsDeployments(project *azdext.ProjectConfig, declaration projectInfraDeclaration) (bool, error) {
+	path, module := "infra", "main"
+	implicitRoot := false
 	if declaration.layerCount > 0 {
-		if declaration.foundryLayer == nil {
+		if declaration.foundryLayer == nil || declaration.ejectedTerraformLayerCount > 0 {
 			return true, nil
 		}
 		if declaration.foundryLayer.path != "" {
 			path = declaration.foundryLayer.path
 		}
-		if declaration.foundryLayer.module != "" {
-			module = normalizeProjectInfraEjectModule(declaration.foundryLayer.module)
-		}
+		module = normalizeProjectInfraEjectModule(declaration.foundryLayer.module)
 	} else {
-		var rawPath, rawModule string
-		rootProvider, rawPath, rawModule = effectiveProjectRootInfra(project, declaration)
-		if rootProvider != "" && rootProvider != provisioning.FoundryProviderName {
+		provider, rawPath, rawModule := effectiveProjectRootInfra(project, declaration)
+		implicitRoot = provider == ""
+		module = normalizeProjectInfraEjectModule(rawModule)
+		if implicitRoot && ((rawPath != "" && !isDefaultProjectInfraPath(rawPath)) || module != "main") {
+			return true, nil
+		}
+		if !implicitRoot && provider != provisioning.FoundryProviderName {
 			return true, nil
 		}
 		if rawPath != "" {
 			path = rawPath
 		}
-		if rawModule != "" {
-			module = normalizeProjectInfraEjectModule(rawModule)
-		}
+	}
+	if project.GetPath() == "" {
+		return false, nil
 	}
 	if err := validateProjectInfraEjectModule(module); err != nil {
 		return false, err
@@ -386,18 +381,6 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 	if err != nil {
 		return false, err
 	}
-	for _, name := range []string{module + ".bicepparam", module + ".bicep"} {
-		info, statErr := os.Stat(filepath.Join(infraDir, name))
-		if statErr == nil && !info.IsDir() {
-			return true, nil
-		}
-		if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
-			return false, fmt.Errorf("inspect on-disk infrastructure %q: %w", filepath.Join(infraDir, name), statErr)
-		}
-	}
-	if declaration.layerCount > 0 || rootProvider != "" {
-		return false, nil
-	}
 	entries, err := os.ReadDir(infraDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -406,6 +389,8 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 		return false, fmt.Errorf("inspect on-disk infrastructure %q: %w", infraDir, err)
 	}
 	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
-		return !entry.IsDir() && entry.Type()&fs.ModeSymlink == 0 && strings.HasSuffix(entry.Name(), ".tf")
+		name := entry.Name()
+		return !entry.IsDir() && (name == module+".bicep" || name == module+".bicepparam" ||
+			(implicitRoot && entry.Type().IsRegular() && strings.HasSuffix(name, ".tf")))
 	}), nil
 }

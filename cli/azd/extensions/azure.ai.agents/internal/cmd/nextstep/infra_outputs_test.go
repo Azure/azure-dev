@@ -323,14 +323,14 @@ output "VISIBLE_TWO" // brace on next line
 			want: []string{"VISIBLE_ONE", "VISIBLE_TWO"},
 		},
 		{
-			name: "standard and indented heredocs skip fake outputs",
+			name: "heredoc delimiters with whitespace still end the string",
 			in: "locals {\n" +
 				"  doc1 = <<EOF\n" +
 				"output \"FAKE_STD\" { value = 1 }\n" +
-				"EOF\n" +
+				"EOF \t\n" +
 				"  doc2 = <<-EOT\r\n" +
 				"    output \"FAKE_INDENTED\" { value = 2 }\r\n" +
-				"  EOT\r\n" +
+				"  EOT \t\r\n" +
 				"}\n" +
 				"output \"REAL_OUT\" { value = local.doc1 }\n",
 			want: []string{"REAL_OUT"},
@@ -381,9 +381,9 @@ func TestDiscoverInfraOutputs(t *testing.T) {
 			want: []string{"AZURE_AI_PROJECT_ID", "FOUNDRY_PROJECT_ENDPOINT"},
 		},
 		{
-			name:         "bicep provider ignores .tf in same directory",
+			name:         "bicep resolves a dot-prefixed module and ignores .tf in the same directory",
 			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  provider: bicep\n",
+			manifest:     "name: demo\ninfra:\n  provider: bicep\n  module: ./main\n",
 			files: map[string]string{
 				"infra/main.bicep": "output BICEP_ONLY string = ''\n",
 				"infra/outputs.tf": "output \"STALE_TF\" { value = \"x\" }\n",
@@ -419,8 +419,9 @@ infra:
 			files: map[string]string{
 				"infra/aks/outputs.tf":       "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
 				"infra/shared/network.bicep": "output VNET_ID string = ''\n",
+				"infra/main.bicep":           "output FOUNDRY_PROJECT_ENDPOINT string = ''\n",
 			},
-			want: []string{"AKS_CLUSTER_ID", "VNET_ID"},
+			want: []string{"AKS_CLUSTER_ID", "FOUNDRY_PROJECT_ENDPOINT", "VNET_ID"},
 		},
 		{
 			name:         "escaping root path, module, layer path, and malformed yaml return nil",

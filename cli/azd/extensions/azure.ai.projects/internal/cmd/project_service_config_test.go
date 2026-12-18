@@ -1113,6 +1113,7 @@ func TestProjectLifecycleHandlerOnDiskRuntimeDefault(t *testing.T) {
 					require.NoError(t, os.WriteFile(
 						filepath.Join(infra, foundryEjectionMarker), []byte(foundryTerraformMarkerVersion), 0600,
 					))
+					require.NoError(t, os.WriteFile(filepath.Join(infra, "main.tf"), []byte("terraform {}\n"), 0600))
 				case strings.HasPrefix(kind, "user-tf"):
 					require.NoError(t, os.WriteFile(filepath.Join(infra, "main.tf"), []byte("terraform {}\n"), 0600))
 				default:
@@ -1359,28 +1360,50 @@ func TestProjectPredeployHandlerDoesNotWriteDeploymentsOrPrompt(t *testing.T) {
 
 func TestProjectOnDiskFoundryTemplatePresentEdgeCases(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "project")
-	require.NoError(t, os.MkdirAll(root, 0o750))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "azure.yaml"),
-		[]byte("name: test\ninfra:\n  path: ../outside\n"),
-		0o600,
-	))
-	_, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{Path: root, Infra: &azdext.InfraOptions{}})
-	require.ErrorContains(t, err, "must be inside the project")
-
-	foundryRoot := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(foundryRoot, "infra"), 0o750))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(foundryRoot, "azure.yaml"),
-		[]byte("name: test\ninfra:\n  provider: microsoft.foundry\n"),
-		0o600,
-	))
-	require.NoError(t, os.WriteFile(filepath.Join(foundryRoot, "infra", "extra.tf"), []byte("# stray\n"), 0o600))
-	present, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{
-		Path:  foundryRoot,
-		Infra: &azdext.InfraOptions{Provider: provisioning.FoundryProviderName},
-	})
-	require.NoError(t, err)
-	assert.False(t, present)
+	for _, tc := range []struct {
+		name, infra, file, wantErr string
+		want                       bool
+	}{
+		{
+			name:  "user Terraform is not subject to Foundry path or module rules",
+			infra: "  provider: terraform\n  path: ../shared-tf\n  module: stack.v1\n",
+			want:  true,
+		},
+		{
+			name: "inspect only the active Foundry layer",
+			infra: "  layers:\n    - name: shared\n      provider: terraform\n      path: ../shared-tf\n" +
+				"    - name: foundry\n      provider: microsoft.foundry\n",
+			file: "main.bicep",
+			want: true,
+		},
+		{
+			name:    "reject an escaping Foundry layer path before inspecting it",
+			infra:   "  layers:\n    - name: foundry\n      provider: microsoft.foundry\n      path: ../outside\n",
+			wantErr: "must be inside the project",
+		},
+		{
+			name:  "explicit Foundry provider ignores stray Terraform files",
+			infra: "  provider: microsoft.foundry\n",
+			file:  "extra.tf",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			raw := "name: test\ninfra:\n" + tc.infra
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0o600))
+			if tc.file != "" {
+				infraDir := filepath.Join(root, "infra")
+				require.NoError(t, os.Mkdir(infraDir, 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join(infraDir, tc.file), []byte("// on disk\n"), 0o600))
+			}
+			present, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{Path: root})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, present)
+		})
+	}
 }

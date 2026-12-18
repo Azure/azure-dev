@@ -369,14 +369,19 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	configuredInfra := true
+	providerChanged := false
+	infraOwnsDeployments := false
 	if target.Mode != projectModeExistingEndpoint {
-		configuredInfra, err = hasConfiguredProjectInfra(projectConfig, infraDeclaration)
-		if err != nil {
-			return err
+		provider, _, _ := effectiveProjectRootInfra(projectConfig, infraDeclaration)
+		providerChanged = provider == "" && infraDeclaration.layerCount == 0
+		if a.flags.infra == "" {
+			infraOwnsDeployments, err = projectInfraOwnsDeployments(projectConfig, infraDeclaration)
+			if err != nil {
+				return err
+			}
+			providerChanged = providerChanged && !infraOwnsDeployments
 		}
 	}
-	providerChanged := target.Mode != projectModeExistingEndpoint && !configuredInfra
 	if providerChanged {
 		if err := writeFoundryProvider(ctx, client, projectConfig); err != nil {
 			return err
@@ -460,7 +465,7 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 			restoreProvider,
 		)
 	}
-	if reconciledService != nil &&
+	if !infraOwnsDeployments && reconciledService != nil &&
 		strings.TrimSpace(effectiveValues["AZURE_AI_MODEL_DEPLOYMENT_NAME"]) == "" {
 		defaultName, nameErr := defaultModelDeploymentName(
 			effectiveValues[projectDeploymentsEnvKey],
@@ -1497,10 +1502,6 @@ func validateProjectInfraForAdd(project *azdext.ProjectConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := validateProjectInfraPathsContained(project, infraDeclaration); err != nil {
-		return err
-	}
-
 	if infraDeclaration.layerCount > 0 {
 		if infraDeclaration.rootProvider == provisioning.FoundryProviderName {
 			return exterrors.Validation(
@@ -1534,57 +1535,6 @@ func validateProjectInfraForAdd(project *azdext.ProjectConfig) error {
 		)
 	}
 	return nil
-}
-
-func validateProjectInfraPathsContained(
-	project *azdext.ProjectConfig,
-	declaration projectInfraDeclaration,
-) error {
-	projectRoot := ""
-	if project != nil {
-		projectRoot = project.GetPath()
-	}
-	if declaration.layerCount > 0 {
-		for _, layer := range declaration.layers {
-			layerPath, _ := layer["path"].(string)
-			if strings.TrimSpace(layerPath) == "" {
-				continue
-			}
-			if _, err := resolveContainedProjectInfraPath(projectRoot, layerPath); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	_, rawPath, _ := effectiveProjectRootInfra(project, declaration)
-	if rawPath != "" {
-		_, err := resolveContainedProjectInfraPath(projectRoot, rawPath)
-		return err
-	}
-	return nil
-}
-
-func hasConfiguredProjectInfra(
-	project *azdext.ProjectConfig,
-	declaration projectInfraDeclaration,
-) (bool, error) {
-	if declaration.layerCount > 0 {
-		return true, nil
-	}
-	provider, infraPath, module := effectiveProjectRootInfra(project, declaration)
-	if provider != "" ||
-		(infraPath != "" && !isDefaultProjectInfraPath(infraPath)) ||
-		(module != "" && normalizeProjectInfraEjectModule(module) != "main") {
-		return true, nil
-	}
-	if project != nil && project.GetPath() != "" {
-		if _, err := os.Stat(filepath.Join(project.GetPath(), "infra")); err == nil {
-			return true, nil
-		} else if !os.IsNotExist(err) {
-			return false, fmt.Errorf("check project infrastructure: %w", err)
-		}
-	}
-	return false, nil
 }
 
 func effectiveProjectRootInfra(

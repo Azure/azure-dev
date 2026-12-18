@@ -6,7 +6,7 @@ Tracks [#10964](https://github.com/Azure/azure-dev/issues/10964). This draft pro
 
 ## Background and problem
 
-When a user creates a Microsoft Foundry agent with `azd ai` or `azd up`, Foundry creates an agent instance identity and an identity blueprint in Microsoft Entra. Today, `azd down` leaves those identities in the tenant because of two gaps:
+When a user creates a Microsoft Foundry agent with `azd ai` or `azd up`, Foundry creates an agent instance identity in Microsoft Entra, and for some agent types such as Digital Workers it also creates or references an identity blueprint. Today, `azd down` leaves those identities in the tenant because of two gaps:
 
 - Foundry does not delete agent identities on project deletion. Deleting an Azure resource group or Foundry project deletes the Azure resources but leaves Microsoft Entra agent identities intact.
 - `azd down` deletes Azure infrastructure without asking Foundry to delete the agents first. When a user reuses an existing Foundry project, `azd down` keeps that project, so only `azd` records which agents it deployed.

@@ -408,10 +408,14 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 
 	mockContext := mocks.NewMockContext(t.Context())
 	var capturedArgs []string
+	var capturedEnv []string
+	var capturedDebugLogging *bool
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
 		capturedArgs = args.Args
+		capturedEnv = args.Env
+		capturedDebugLogging = args.DebugLogging
 		// simulate bicep CLI producing the snapshot file
 		require.NoError(t, os.WriteFile(snapshotFile, []byte(`{"snap":true}`), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
@@ -429,6 +433,9 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	data, err := cli.Snapshot(t.Context(), paramFile, opts)
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
+	require.Nil(t, capturedEnv)
+	require.NotNil(t, capturedDebugLogging)
+	require.False(t, *capturedDebugLogging, "environment values must not reach debug logs")
 
 	// Ensure all flags were forwarded.
 	joined := strings.Join(capturedArgs, " ")
@@ -461,8 +468,9 @@ func TestSnapshot_Success_NoOptions(t *testing.T) {
 	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
 	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-		// Only "snapshot" and filename, no other flags.
+		// Only "snapshot" and filename, no other flags or env overrides.
 		require.Equal(t, []string{"snapshot", paramFile}, args.Args)
+		require.Nil(t, args.Env)
 		require.NoError(t, os.WriteFile(snapshotFile, []byte("x"), 0o600))
 		return exec.NewRunResult(0, "", ""), nil
 	})
@@ -490,6 +498,50 @@ func TestSnapshot_CommandFails(t *testing.T) {
 	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed running bicep snapshot")
+}
+
+func TestSnapshot_CommandFailureKeepsOnlyDiagnosticCodes(t *testing.T) {
+	writeFakeBicep(t)
+	paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	failure := errors.New("diagnostic contains sensitive-value")
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		return exec.NewRunResult(1, "sensitive-value", "main.bicepparam(2,5) : Error BCP057: sensitive-value"), failure
+	})
+
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
+	require.NotErrorIs(t, err, failure)
+	require.EqualError(t, err, "failed running bicep snapshot (exit code 1); compiler diagnostics: BCP057")
+}
+
+func TestSnapshot_PreservesBaseline(t *testing.T) {
+	writeFakeBicep(t)
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+	snapshotFile := filepath.Join(dir, "main.snapshot.json")
+	require.NoError(t, os.WriteFile(snapshotFile, []byte("baseline"), 0o600))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	mockContext.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
+		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		require.Equal(t, []string{"snapshot", paramFile, "--mode", "validate"}, args.Args)
+		return exec.NewRunResult(0, "", ""), nil
+	})
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+
+	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
+	require.ErrorContains(t, err, "unused output path")
+	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithMode("validate"))
+	require.NoError(t, err)
+	require.Equal(t, "baseline", string(data))
+	require.FileExists(t, snapshotFile)
 }
 
 func TestSnapshot_MissingSnapshotFile(t *testing.T) {

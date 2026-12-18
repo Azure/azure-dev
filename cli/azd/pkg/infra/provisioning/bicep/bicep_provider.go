@@ -958,7 +958,6 @@ func (p *BicepProvider) Deploy(ctx context.Context) (*provisioning.DeployResult,
 		valCtx, canceled, validationErr = p.validateProvision(
 			ctx,
 			deployment,
-			p.path,
 			planned.RawArmTemplate,
 			planned.Parameters,
 			deploymentTags,
@@ -2474,15 +2473,9 @@ func (p *BicepProvider) compileBicep(ctx context.Context) (*compileBicepResult, 
 	var parameters azure.ArmParameters
 
 	if p.mode == bicepparamMode {
-		azdEnv := p.env.Environ()
-		// append principalID (not stored to .env by default). For non-bicepparam, principalId is resolved
-		// without looking at .env
-		if _, exists := p.env.LookupEnv(environment.PrincipalIdEnvVarName); !exists {
-			currentPrincipalId, err := p.curPrincipal.CurrentPrincipalId(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("fetching current principal id for bicepparam compilation: %w", err)
-			}
-			azdEnv = append(azdEnv, fmt.Sprintf("%s=%s", environment.PrincipalIdEnvVarName, currentPrincipalId))
+		azdEnv, err := p.bicepparamEnv(ctx)
+		if err != nil {
+			return nil, err
 		}
 		compiledResult, err := p.bicepCli.BuildBicepParam(ctx, p.path, azdEnv)
 		if err != nil {
@@ -2681,7 +2674,6 @@ func resolveProvisionValidationGates(userConfig config.Config) (skipValidation b
 func (p *BicepProvider) validateProvision(
 	ctx context.Context,
 	target infra.Deployment,
-	modulePath string,
 	armTemplate azure.RawArmTemplate,
 	armParameters azure.ArmParameters,
 	tags map[string]*string,
@@ -2691,7 +2683,7 @@ func (p *BicepProvider) validateProvision(
 ) (valCtx *validationContext, canceled bool, err error) {
 	// Local (client-side) provision validation, traced under the validation.provision event.
 	valCtx, canceled, err = p.traceLocalProvisionValidation(
-		ctx, target, modulePath, armTemplate, armParameters, skipLocalValidation)
+		ctx, target, armTemplate, armParameters, skipLocalValidation)
 	if err != nil || canceled {
 		return valCtx, canceled, err
 	}
@@ -2706,13 +2698,34 @@ func (p *BicepProvider) validateProvision(
 	return valCtx, false, annotateDeploymentErrorResources(err, valCtx, armTemplate)
 }
 
+// bicepparamEnv builds the environment variable slice passed to Bicep CLI invocations that
+// compile a .bicepparam file, injecting
+// AZURE_PRINCIPAL_ID when it is not already set in the azd environment.
+func (p *BicepProvider) bicepparamEnv(ctx context.Context) ([]string, error) {
+	if p.env == nil {
+		return nil, nil
+	}
+
+	azdEnv := p.env.Environ()
+	// append principalID (not stored to .env by default). For non-bicepparam, principalId is resolved
+	// without looking at .env
+	if _, exists := p.env.LookupEnv(environment.PrincipalIdEnvVarName); !exists && p.curPrincipal != nil {
+		currentPrincipalId, err := p.curPrincipal.CurrentPrincipalId(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("fetching current principal id for bicepparam compilation: %w", err)
+		}
+		azdEnv = append(azdEnv, fmt.Sprintf("%s=%s", environment.PrincipalIdEnvVarName, currentPrincipalId))
+	}
+
+	return azdEnv, nil
+}
+
 // traceLocalProvisionValidation runs (or skips) azd's local provision validation within the
 // `validation.provision` telemetry span and records the outcome attributes. It returns the
 // validation context and the same (canceled, err) semantics as validateProvision for the local step.
 func (p *BicepProvider) traceLocalProvisionValidation(
 	ctx context.Context,
 	target infra.Deployment,
-	modulePath string,
 	armTemplate azure.RawArmTemplate,
 	armParameters azure.ArmParameters,
 	skipLocalValidation bool,
@@ -2738,7 +2751,7 @@ func (p *BicepProvider) traceLocalProvisionValidation(
 		return nil, false, nil
 	}
 
-	return p.runLocalProvisionValidation(ctx, span, target, modulePath, armTemplate, armParameters)
+	return p.runLocalProvisionValidation(ctx, span, target, armTemplate, armParameters)
 }
 
 // runLocalProvisionValidation executes azd's local (client-side) provision validation
@@ -2749,7 +2762,6 @@ func (p *BicepProvider) runLocalProvisionValidation(
 	ctx context.Context,
 	span tracing.Span,
 	target infra.Deployment,
-	modulePath string,
 	armTemplate azure.RawArmTemplate,
 	armParameters azure.ArmParameters,
 ) (valCtx *validationContext, canceled bool, err error) {
@@ -2761,8 +2773,7 @@ func (p *BicepProvider) runLocalProvisionValidation(
 	if envLocation == "" {
 		envLocation = strings.ToLower(p.env.GetLocation())
 	}
-	validator := newProvisionValidator(
-		modulePath, p.bicepCli, target, envLocation)
+	validator := newProvisionValidator(p.bicepCli, target, envLocation)
 
 	// Register the role assignment permission check so it runs as part of the
 	// validation pipeline. The check inspects whether the template contains

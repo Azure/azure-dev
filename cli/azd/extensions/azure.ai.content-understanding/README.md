@@ -220,7 +220,7 @@ Save its result to a separate file so it does not conflict with the
 `prebuilt-layout` result:
 
 ```bash
-azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice \
+azd ai cu analyze invoice.pdf -a prebuilt-invoice \
   --result-json-file invoice.prebuilt-invoice.result.json
 ```
 

@@ -136,7 +136,7 @@ func newProjectAddCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 		"External registry ARM resource ID for --new-project source builds (same subscription; Bicep only; no migration)",
 	)
 	cmd.Flags().StringVar(
-		&flags.infra, "infra", "", "Eject Bicep or Terraform infrastructure (optional value; BYO AKS requires Bicep)",
+		&flags.infra, "infra", "", "Eject Bicep or Terraform infrastructure (optional value)",
 	)
 	_ = cmd.Flags().Lookup("infra").NoOptDefVal
 	cmd.Flags().Lookup("infra").NoOptDefVal = provisioning.BicepProviderName

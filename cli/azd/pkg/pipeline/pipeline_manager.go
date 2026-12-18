@@ -8,12 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html/template"
 	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"text/template"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -1366,7 +1366,7 @@ func generatePipelineDefinition(path string, props projectProperties) error {
 		}
 	}
 
-	err = tmpl.ExecuteTemplate(&builder, "azure-dev.yml", tmplContext)
+	err = tmpl.Execute(&builder, tmplContext)
 	if err != nil {
 		return fmt.Errorf("executing template: %w", err)
 	}

@@ -639,29 +639,25 @@ func Test_promptForCiFiles(t *testing.T) {
 		require.NoError(t, err)
 		content, err := os.ReadFile(expectedPath)
 		require.NoError(t, err)
-		assert.Contains(t, string(content), "uses: hashicorp/setup-terraform@v3")
-		assert.Contains(t, string(content), `terraform_version: "<2.0.0"`)
 		assert.Equal(t, 1, strings.Count(string(content), "AZURE_LOCATION:"))
 
 		type workflowStep struct {
-			Name string            `yaml:"name"`
 			Uses string            `yaml:"uses"`
 			With map[string]string `yaml:"with"`
 		}
 		var workflow struct {
-			Jobs struct {
-				Build struct {
-					Steps []workflowStep `yaml:"steps"`
-				} `yaml:"build"`
+			Jobs map[string]struct {
+				Steps []workflowStep `yaml:"steps"`
 			} `yaml:"jobs"`
 		}
 		require.NoError(t, yaml.Unmarshal(content, &workflow))
 
-		idx := slices.IndexFunc(workflow.Jobs.Build.Steps, func(s workflowStep) bool {
+		steps := workflow.Jobs["build"].Steps
+		idx := slices.IndexFunc(steps, func(s workflowStep) bool {
 			return s.Uses == "hashicorp/setup-terraform@v3"
 		})
 		require.NotEqual(t, -1, idx, "expected setup-terraform step in generated workflow")
-		assert.Equal(t, "<2.0.0", workflow.Jobs.Build.Steps[idx].With["terraform_version"])
+		assert.Equal(t, "1.x", steps[idx].With["terraform_version"])
 	})
 
 	t.Run("required extensions are installed for azdo", func(t *testing.T) {

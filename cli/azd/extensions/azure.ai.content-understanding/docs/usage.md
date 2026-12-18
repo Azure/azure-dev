@@ -323,12 +323,13 @@ all per-input outcomes. Diagnosing a failure does not issue another analysis req
 Missing-resource errors suggest checking the endpoint and available analyzers;
 creation conflicts suggest inspecting the existing analyzer and choosing an unused ID.
 
-In an interactive terminal, analysis shows an animated `Analyzing <target>...`
-status in the action color (`NO_COLOR` disables color). Concurrent inputs share
-one status line that cycles through active targets. Local targets show the file
-name; URL targets omit credentials, query parameters, and fragments. The status
-clears before results or errors appear and is omitted for redirected or piped
-stdout, JSON output, and dry runs. It is never saved in result or report files.
+When `stderr` is an interactive terminal, analysis shows a gray
+`Analyzing <target>...` spinner (`NO_COLOR` disables color). Concurrent inputs
+share one status line that cycles through active targets. Local targets show
+the file name; URL targets omit credentials, query parameters, and fragments.
+The status clears before results or errors appear. It is omitted when `stderr`
+is redirected, in JSON or debug mode, and during dry runs. Redirecting `stdout`
+alone does not suppress it. It is never saved in result or report files.
 
 - Batch concurrency defaults to 4; `--concurrency` accepts 1-32.
 - More than 50 selected inputs require confirmation or explicit `--yes`.

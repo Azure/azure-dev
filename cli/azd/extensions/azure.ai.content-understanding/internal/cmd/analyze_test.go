@@ -383,10 +383,54 @@ func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
 
 	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, strconv.Quote(resultPath))
+	assert.Contains(t, stderr, "SKIPPED: result JSON already exists at "+strconv.Quote(resultPath))
 	assert.Contains(t, stderr, "use -u to reuse it or -f to analyze again")
 	assert.Contains(t, stderr, "to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)")
 	assert.EqualValues(t, 1, f.client.calls.Load())
+}
+
+func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
+	setHelpColor(t, true)
+	for _, tt := range []struct {
+		name, format, noColor, label string
+		reuse, colored               bool
+	}{
+		{name: "skip", format: "default", label: "SKIPPED:", colored: true},
+		{name: "reuse", format: "default", label: "REUSED:", reuse: true, colored: true},
+		{name: "reuse with NO_COLOR", format: "default", noColor: "1", label: "REUSED:", reuse: true},
+		{name: "reuse with JSON", format: "json", label: "REUSED:", reuse: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", tt.noColor)
+			f := savedResultFixture(t)
+			input := schemaFile(t, "input")
+			_, _, err := f.execute(t.Context(), input, "--output", "json", "--pretty=false")
+			require.NoError(t, err)
+
+			args := []string{input, "--output", tt.format, "--pretty=false"}
+			if tt.reuse {
+				args = append(args, "-u")
+			}
+			stdout, stderr, err := f.execute(t.Context(), args...)
+			require.NoError(t, err)
+			label := tt.label
+			if tt.colored {
+				label = "\x1b[35m" + label + "\x1b[0m"
+			}
+			assert.True(t, strings.HasPrefix(stderr, label+" "), "unexpected notice: %q", stderr)
+			assert.NotContains(t, strings.TrimPrefix(stderr, label), "\x1b")
+			assert.NotContains(t, stdout, tt.label)
+			assert.NotContains(t, stdout, "\x1b")
+			if tt.format == "json" {
+				assert.JSONEq(t, savedEnvelope, stdout)
+			} else if tt.reuse {
+				assert.Contains(t, stdout, "Picture")
+			} else {
+				assert.Contains(t, stdout, `"status": "skipped"`)
+			}
+			assert.EqualValues(t, 1, f.client.calls.Load())
+		})
+	}
 }
 
 func TestAnalyzeRejectsRemovedSkipPolicy(t *testing.T) {

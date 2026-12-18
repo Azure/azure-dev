@@ -250,7 +250,11 @@ func runAnalyzeCommand(
 			}
 		}
 	}
-	execution, err := executeAnalysis(ctx, cmd.OutOrStdout(), extCtx.OutputFormat,
+	progressWriter := cmd.ErrOrStderr()
+	if extCtx.Debug {
+		progressWriter = nil // SDK debug logs share stderr with progress.
+	}
+	execution, err := executeAnalysis(ctx, progressWriter, extCtx.OutputFormat,
 		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
 				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
@@ -263,10 +267,18 @@ func runAnalyzeCommand(
 				return errors.Join(err, writeErr)
 			}
 		}
-		if (record.Status == "skipped" || record.Status == "reused") && record.Reason != "" {
-			if _, writeErr := fmt.Fprintln(cmd.ErrOrStderr(), record.Reason); writeErr != nil {
-				return fmt.Errorf("write result notice: %w", writeErr)
-			}
+		if record.Reason == "" {
+			continue
+		}
+		var writeErr error
+		switch record.Status {
+		case "skipped":
+			writeErr = writeNotice(cmd, extCtx.OutputFormat, "SKIPPED:", record.Reason)
+		case "reused":
+			writeErr = writeNotice(cmd, extCtx.OutputFormat, "REUSED:", record.Reason)
+		}
+		if writeErr != nil {
+			return errors.Join(err, fmt.Errorf("write result notice: %w", writeErr))
 		}
 	}
 	if err != nil {

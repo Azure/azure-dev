@@ -772,15 +772,17 @@ explicit flags take precedence over the SDK environment defaults:
 Run `azd ai cu <command> --help` for command-specific options and common-use
 examples with descriptions. Help uses azd-style headings and colors when enabled;
 set `NO_COLOR=1` for plain text.
-Human-readable diagnostics follow azd conventions: warnings are yellow and
-errors are red. This includes provisioning guidance, retry validation, schema
-suggestion warnings, and doctor readiness warnings. Follow-up action lines in
-infrastructure generation and doctor reports use azd's bright-blue highlight.
-Inline comments beside infrastructure next-step commands are gray, not blue.
-Blank lines separate infrastructure prompts, execution summaries, and next steps.
-Command failures and their suggestions are reported by azd.
-Explicit JSON/none modes leave diagnostic text uncolored,
-and structured result fields never contain added color escapes.
+CU writes its warnings, routine notices, and infrastructure prompt guidance to
+stderr, separate from results and summaries on stdout. Yellow labels mark
+non-fatal warnings, including prompt input you can correct. Magenta `REUSED:`
+and `SKIPPED:` labels mark routine analysis outcomes. The gray analysis spinner
+appears only on interactive stderr, outside JSON and debug modes. Redirect
+stderr to disable it without affecting result output.
+
+Follow-up actions in infrastructure generation and doctor reports use
+azd's blue highlight; infrastructure inline comments use gray. Explicit JSON
+and `none` modes leave CU diagnostics uncolored. Command failures exit
+nonzero, and azd displays the error and any suggestions.
 
 ## Usage guidance
 

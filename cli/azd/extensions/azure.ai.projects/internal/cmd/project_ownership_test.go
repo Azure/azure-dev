@@ -24,6 +24,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -2708,6 +2709,8 @@ func TestValidateProjectInfraForAdd(t *testing.T) {
 }
 
 func TestProjectAddInfraValidationGates(t *testing.T) {
+	t.Setenv(synthesis.BYOAKSEnvVar, "true")
+	const clusterID = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.ContainerService/managedClusters/aks"
 	for _, tc := range []struct {
 		name      string
 		infraFlag string
@@ -2728,19 +2731,39 @@ func TestProjectAddInfraValidationGates(t *testing.T) {
 			infraOpts: &azdext.InfraOptions{Path: "../outside"},
 			wantErr:   "must be inside the project",
 		},
+		{
+			name:      "Terraform export rejects BYO AKS without a network block",
+			infraFlag: provisioning.TerraformProviderName,
+			azureYAML: `name: test
+infra:
+  provider: microsoft.foundry
+services:
+  project:
+    host: azure.ai.project
+    agentHosting:
+      clusterResourceId: ` + clusterID + "\n",
+			infraOpts: &azdext.InfraOptions{Provider: provisioning.FoundryProviderName},
+			wantErr:   "Terraform ejection does not support BYO AKS",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "project")
 			require.NoError(t, os.MkdirAll(root, 0750))
 			t.Chdir(root)
 			t.Setenv("AZD_EXEC_PROJECT_DIR", root)
-			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(tc.azureYAML), 0600))
+			raw := []byte(tc.azureYAML)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), raw, 0600))
+			var manifest struct {
+				Services map[string]any `yaml:"services"`
+			}
+			require.NoError(t, yaml.Unmarshal(raw, &manifest))
 
 			projectServer := &recordingProjectConfigServer{
 				project: &azdext.ProjectConfig{
 					Name: "test", Path: root, Infra: tc.infraOpts,
 					Services: map[string]*azdext.ServiceConfig{"project": {Name: "project", Host: aiProjectHost}},
 				},
+				section: mustProjectProperties(t, manifest.Services),
 			}
 			envServer := &projectAddEnvironmentServer{
 				values: map[string]string{"AZURE_SUBSCRIPTION_ID": "subscription", "AZURE_LOCATION": "eastus"},
@@ -2754,6 +2777,7 @@ func TestProjectAddInfraValidationGates(t *testing.T) {
 			assert.Nil(t, projectServer.setRequest)
 			assert.Empty(t, projectServer.unsetPaths)
 			assert.Zero(t, envServer.setCalls)
+			assert.NoDirExists(t, filepath.Join(root, "infra"))
 		})
 	}
 }

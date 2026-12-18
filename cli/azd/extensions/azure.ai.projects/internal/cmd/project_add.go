@@ -136,7 +136,7 @@ func newProjectAddCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 		"External registry ARM resource ID for --new-project source builds (same subscription; Bicep only; no migration)",
 	)
 	cmd.Flags().StringVar(
-		&flags.infra, "infra", "", "Eject Bicep or Terraform infrastructure (optional value)",
+		&flags.infra, "infra", "", "Eject Bicep or Terraform infrastructure (optional value; BYO AKS requires Bicep)",
 	)
 	_ = cmd.Flags().Lookup("infra").NoOptDefVal
 	cmd.Flags().Lookup("infra").NoOptDefVal = provisioning.BicepProviderName
@@ -258,6 +258,13 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 	service, projectConfig, err := reconciler.discoverProjectService(ctx)
 	if err != nil {
 		return err
+	}
+	if a.flags.infra == provisioning.TerraformProviderName && service != nil && service.Unexpanded["agentHosting"] != nil {
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"Terraform ejection does not support BYO AKS",
+			"keep embedded microsoft.foundry provisioning or retry with --infra=bicep",
+		)
 	}
 	if service != nil && service.Legacy {
 		if err := validateLegacyProjectNetwork(service.Resolved); err != nil {

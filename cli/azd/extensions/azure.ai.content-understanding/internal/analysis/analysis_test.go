@@ -291,6 +291,31 @@ func TestExecutionRechecksReportDestinationBeforeAnalysis(t *testing.T) {
 	}
 }
 
+func TestExecutionRejectsSharedJSONOutputAliasingInput(t *testing.T) {
+	inputs := discoverFiles(t, "input.pdf")
+	original, err := localio.Read(inputs[0].Path)
+	require.NoError(t, err)
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: OutputOptions{Existing: "reanalyze", File: inputs[0].Path},
+	})
+	require.NoError(t, err)
+
+	var calls int
+	execution, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls++
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}, plan, runOptions())
+	require.ErrorContains(t, err, "aliases an input")
+	require.Len(t, execution.Records, 1)
+	assert.Equal(t, "failed", execution.Records[0].Status)
+	assert.Zero(t, calls)
+	after, err := localio.Read(inputs[0].Path)
+	require.NoError(t, err)
+	assert.Equal(t, original, after)
+}
+
 func TestExecutionBoundedConcurrencyBodyLifetimeAndStableOrder(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf")
 	plan := planWithoutSavedResult(t, inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t)})

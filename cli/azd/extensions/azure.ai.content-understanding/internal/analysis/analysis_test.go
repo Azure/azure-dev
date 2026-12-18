@@ -296,7 +296,7 @@ func TestExecutionRejectsSharedJSONOutputAliasingInput(t *testing.T) {
 	original, err := localio.Read(inputs[0].Path)
 	require.NoError(t, err)
 	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-		OutputOptions: OutputOptions{Existing: "reanalyze", File: inputs[0].Path},
+		Existing: "reanalyze", File: inputs[0].Path,
 	})
 	require.NoError(t, err)
 

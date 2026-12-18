@@ -15,8 +15,8 @@ import (
 // QuotePath quotes path so it can be pasted literally into PowerShell on Windows and into
 // POSIX shells such as bash and zsh elsewhere. Ordinary paths use double quotes without
 // escaping backslashes. Paths with characters those shells expand or treat as quotes use
-// single quotes instead. Invalid UTF-8 and nonprintable runes use Go escaping so messages
-// stay unambiguous and free of terminal control sequences.
+// single quotes instead. Go escaping handles invalid UTF-8 and runes that are not
+// printable, keeping messages unambiguous and free of terminal control sequences.
 func QuotePath(path string) string {
 	return quotePath(path, runtime.GOOS == "windows")
 }

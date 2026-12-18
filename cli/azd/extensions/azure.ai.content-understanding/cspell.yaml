@@ -30,6 +30,9 @@ overrides:
   - filename: "README.md"
     words:
       - projectless
+  - filename: "AGENTS.md"
+    words:
+      - localio
   - filename: "docs/usage.md"
     words:
       - versionid

@@ -1,0 +1,149 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package preflight
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+	"unicode/utf8"
+)
+
+func readSafeTensorsHeader(file io.Reader, fileSize, remaining int64) ([]byte, error) {
+	var prefix [8]byte
+	if fileSize < int64(len(prefix)) {
+		return nil, errors.New("SafeTensors length prefix is incomplete")
+	}
+	if _, err := io.ReadFull(file, prefix[:]); err != nil {
+		return nil, err
+	}
+	length := binary.LittleEndian.Uint64(prefix[:])
+	if length == 0 || length > uint64(fileSize-int64(len(prefix))) {
+		return nil, errors.New("SafeTensors header length is invalid for this file")
+	}
+	if remaining < int64(len(prefix)) || length > uint64(remaining-int64(len(prefix))) {
+		return nil, errors.New("SafeTensors header exceeds the 64 MiB Assess request limit")
+	}
+	data := make([]byte, len(prefix)+int(length))
+	copy(data, prefix[:])
+	header := data[len(prefix):]
+	if _, err := io.ReadFull(file, header); err != nil {
+		return nil, err
+	}
+	if err := validateSafeTensorsHeader(header, fileSize-int64(len(data))); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func validateSafeTensorsHeader(header []byte, tensorBytes int64) error {
+	invalid := errors.New("malformed SafeTensors header or invalid tensor offsets")
+	if len(header) == 0 || header[0] != '{' {
+		return invalid
+	}
+	type interval struct{ start, end int64 }
+	var ranges []interval
+	err := jsonObject(header, func(key string, raw json.RawMessage) error {
+		if key == "__metadata__" {
+			return jsonObject(raw, func(_ string, value json.RawMessage) error {
+				if len(value) == 0 || value[0] != '"' {
+					return invalid
+				}
+				return nil
+			})
+		}
+		if len(ranges) == 250_000 {
+			return errors.New("SafeTensors header exceeds the supported tensor count")
+		}
+		var dtype string
+		var shape, offsets []*int64
+		if err := jsonObject(raw, func(key string, value json.RawMessage) error {
+			switch key {
+			case "dtype":
+				return json.Unmarshal(value, &dtype)
+			case "shape":
+				return json.Unmarshal(value, &shape)
+			case "data_offsets":
+				return json.Unmarshal(value, &offsets)
+			default:
+				return invalid
+			}
+		}); err != nil {
+			return invalid
+		}
+		if dtype == "" || shape == nil || len(offsets) != 2 || offsets[0] == nil || offsets[1] == nil {
+			return invalid
+		}
+		for _, dim := range shape {
+			if dim == nil || *dim < 0 {
+				return invalid
+			}
+		}
+		start, end := *offsets[0], *offsets[1]
+		if start < 0 || end < start || end > tensorBytes {
+			return invalid
+		}
+		ranges = append(ranges, interval{start, end})
+		return nil
+	})
+	if err != nil {
+		return invalid
+	}
+	slices.SortFunc(ranges, func(a, b interval) int {
+		if order := cmp.Compare(a.start, b.start); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.end, b.end)
+	})
+	cursor := int64(0)
+	for _, r := range ranges {
+		if r.start != cursor {
+			return invalid
+		}
+		cursor = r.end
+	}
+	if cursor != tensorBytes {
+		return invalid
+	}
+	return nil
+}
+
+// jsonObject rejects duplicate properties and trailing data before bytes can be sent as a header.
+func jsonObject(data []byte, visit func(string, json.RawMessage) error) error {
+	invalid := errors.New("invalid JSON object")
+	if !utf8.Valid(data) {
+		return invalid
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return invalid
+	}
+	keys := make(map[string]bool)
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || keys[key] {
+			return invalid
+		}
+		keys[key] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return invalid
+		}
+		if err := visit(key, value); err != nil {
+			return err
+		}
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return invalid
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return invalid
+	}
+	return nil
+}

@@ -1430,6 +1430,9 @@ func createAgentAPIRequest(
 		}
 
 		// Map authorization schemes
+		if err := validateEndpointAuthorization(agentEndpoint); err != nil {
+			return nil, err
+		}
 		if len(agentEndpoint.AuthorizationSchemes) > 0 {
 			schemes := make(
 				[]agent_api.AgentEndpointAuthorizationScheme, 0,
@@ -1444,6 +1447,14 @@ func createAgentAPIRequest(
 						Kind: agent_api.IsolationKeySourceKind(
 							s.IsolationKeySource.Kind,
 						),
+						AllowedClients: s.IsolationKeySource.AllowedClients,
+					}
+				}
+				if r := s.TokenValidationRules; r != nil {
+					scheme.TokenValidationRules = &agent_api.TokenValidationRules{
+						AllowedAudiences: r.AllowedAudiences, AllowedTenants: r.AllowedTenants,
+						AllowedClients: r.AllowedClients, AllowedPrincipals: r.AllowedPrincipals,
+						RequiredScopes: r.RequiredScopes,
 					}
 				}
 				schemes = append(schemes, scheme)

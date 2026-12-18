@@ -5126,6 +5126,10 @@ func (p *AgentServiceTargetProvider) registerAgentEnvironmentVariables(
 		identityClientID = strings.TrimSpace(agentVersionResponse.InstanceIdentity.ClientID)
 		identityPrincipalID = strings.TrimSpace(agentVersionResponse.InstanceIdentity.PrincipalID)
 	}
+	blueprintClientID := ""
+	if agentVersionResponse.Blueprint != nil {
+		blueprintClientID = strings.TrimSpace(agentVersionResponse.Blueprint.ClientID)
+	}
 	protocolVersionKey := envkey.AgentProtocolEndpointsVersion(serviceConfig.Name)
 	envVars := []azdext.SetEnvRequest{
 		{EnvName: p.env.Name, Key: versionKey, Value: ""},
@@ -5136,6 +5140,7 @@ func (p *AgentServiceTargetProvider) registerAgentEnvironmentVariables(
 		{EnvName: p.env.Name, Key: fmt.Sprintf("AGENT_%s_NAME", serviceKey), Value: agentVersionResponse.Name},
 		{EnvName: p.env.Name, Key: envkey.AgentInstanceIdentityClientID(serviceConfig.Name), Value: identityClientID},
 		{EnvName: p.env.Name, Key: envkey.AgentInstanceIdentityPrincipalID(serviceConfig.Name), Value: identityPrincipalID},
+		{EnvName: p.env.Name, Key: envkey.AgentBlueprintClientID(serviceConfig.Name), Value: blueprintClientID},
 	}
 
 	// Set the base agent endpoint used for session management (not protocol-specific).
@@ -5194,16 +5199,6 @@ func (p *AgentServiceTargetProvider) registerAgentEnvironmentVariables(
 				Value:   strconv.FormatBool(activityBotOwned),
 			},
 		)
-	}
-	if activityProfile.UseCase == ActivityUseCaseDigitalWorker {
-		blueprint := agentVersionResponse.Blueprint
-		if blueprint != nil && strings.TrimSpace(blueprint.ClientID) != "" {
-			envVars = append(envVars, azdext.SetEnvRequest{
-				EnvName: p.env.Name,
-				Key:     envkey.AgentBlueprintClientID(serviceConfig.Name),
-				Value:   blueprint.ClientID,
-			})
-		}
 	}
 	envVars = append(envVars, azdext.SetEnvRequest{
 		EnvName: p.env.Name,

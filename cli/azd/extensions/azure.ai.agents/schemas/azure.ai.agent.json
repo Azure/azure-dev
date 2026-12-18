@@ -301,9 +301,7 @@
       "description": "Name or ID of a Foundry project connection used to pull a private pre-built container image."
     },
     "agentEndpoint": {
-      "type": "object",
-      "description": "Agent endpoint configuration (protocols, version selection, auth).",
-      "additionalProperties": true
+      "$ref": "#/definitions/AgentEndpoint"
     },
     "agentCard": {
       "type": "object",
@@ -345,6 +343,18 @@
   },
   "additionalProperties": true,
   "allOf": [
+    {
+      "if": {
+        "required": ["agentEndpoint"],
+        "properties": { "agentEndpoint": {
+          "type": "object", "required": ["authorizationSchemes"],
+          "properties": { "authorizationSchemes": {
+            "type": "array", "contains": { "required": ["type"], "properties": { "type": { "const": "AgentBlueprint" } } }
+          } }
+        } }
+      },
+      "then": { "properties": { "kind": { "const": "hosted" } } }
+    },
     {
       "if": { "required": ["egressPolicy"] },
       "then": { "properties": { "kind": { "const": "hosted" } } }
@@ -659,6 +669,69 @@
     }
   ],
   "definitions": {
+    "AgentEndpoint": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "properties": {
+        "versionSelector": { "type": "object" },
+        "protocols": { "type": "array", "items": { "type": "string" } },
+        "authorizationSchemes": { "type": ["array", "null"], "minItems": 1, "items": { "$ref": "#/definitions/AuthorizationScheme" } }
+      }
+    },
+    "AuthorizationScheme": {
+      "type": "object", "required": ["type"], "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "isolationKeySource": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "properties": {
+            "kind": { "type": "string", "minLength": 1 },
+            "allowedClients": { "$ref": "#/definitions/AuthorizationList" }
+          }, "required": ["kind"]
+        },
+        "tokenValidationRules": { "$ref": "#/definitions/TokenValidationRules" }
+      },
+      "allOf": [{
+        "if": { "not": { "properties": { "type": { "const": "AgentBlueprint" } } } },
+        "then": { "properties": { "tokenValidationRules": { "type": "null" } } }
+      }, {
+        "if": { "properties": { "type": { "const": "AgentBlueprint" } } },
+        "then": { "properties": { "isolationKeySource": { "properties": { "kind": { "enum": ["Entra", "Header"] } } } } }
+      }, {
+        "if": { "required": ["isolationKeySource"], "properties": {
+          "isolationKeySource": { "type": "object", "required": ["allowedClients"] }
+        } },
+        "then": { "properties": { "type": { "const": "AgentBlueprint" },
+          "isolationKeySource": { "properties": { "kind": { "const": "Header" } } }
+        } }
+      }, {
+        "if": { "required": ["isolationKeySource"], "properties": {
+          "type": { "const": "AgentBlueprint" },
+          "isolationKeySource": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "Header" } } }
+        } },
+        "then": { "required": ["tokenValidationRules"], "properties": {
+          "isolationKeySource": { "required": ["allowedClients"], "properties": { "allowedClients": { "type": "array", "minItems": 1 } } },
+          "tokenValidationRules": { "type": "object", "required": ["allowedClients"],
+            "properties": { "allowedClients": { "type": "array", "minItems": 1 } } }
+        } }
+      }]
+    },
+    "AuthorizationList": {
+      "type": ["array", "null"], "maxItems": 10,
+      "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
+    },
+    "TokenValidationRules": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "properties": {
+        "allowedAudiences": { "$ref": "#/definitions/AuthorizationList" },
+        "allowedTenants": { "$ref": "#/definitions/AuthorizationList" },
+        "allowedClients": { "$ref": "#/definitions/AuthorizationList" },
+        "allowedPrincipals": { "$ref": "#/definitions/AuthorizationList" },
+        "requiredScopes": {
+          "type": ["array", "null"], "minItems": 1, "maxItems": 10,
+          "items": { "type": "string", "minLength": 1, "pattern": "^[^/:\\s]+$" }
+        }
+      }
+    },
     "HostedEgressPolicy": {
       "type": "object",
       "additionalProperties": false,

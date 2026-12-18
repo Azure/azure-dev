@@ -1367,13 +1367,25 @@ type VersionSelector struct {
 
 // IsolationKeySource describes the source from which a per-user isolation key is derived.
 type IsolationKeySource struct {
-	Kind string `json:"kind" yaml:"kind"`
+	Kind           string   `json:"kind" yaml:"kind"`
+	AllowedClients []string `json:"allowedClients,omitzero" yaml:"allowed_clients,omitempty"`
 }
 
 // AuthorizationScheme describes an authorization scheme for the agent endpoint.
 type AuthorizationScheme struct {
-	Type               string              `json:"type" yaml:"type"`
-	IsolationKeySource *IsolationKeySource `json:"isolationKeySource,omitempty" yaml:"isolation_key_source,omitempty"`
+	Type                 string                `json:"type" yaml:"type"`
+	IsolationKeySource   *IsolationKeySource   `json:"isolationKeySource,omitempty" yaml:"isolation_key_source,omitempty"`
+	TokenValidationRules *TokenValidationRules `json:"tokenValidationRules,omitempty" yaml:"token_validation_rules,omitempty"`
+}
+
+// TokenValidationRules is the authoring projection of Blueprint token restrictions.
+// Empty allow lists intentionally block all requests; omitted/null lists use defaults.
+type TokenValidationRules struct {
+	AllowedAudiences  []string `json:"allowedAudiences,omitzero" yaml:"allowed_audiences,omitempty"`
+	AllowedTenants    []string `json:"allowedTenants,omitzero" yaml:"allowed_tenants,omitempty"`
+	AllowedClients    []string `json:"allowedClients,omitzero" yaml:"allowed_clients,omitempty"`
+	AllowedPrincipals []string `json:"allowedPrincipals,omitzero" yaml:"allowed_principals,omitempty"`
+	RequiredScopes    []string `json:"requiredScopes,omitzero" yaml:"required_scopes,omitempty"`
 }
 
 // AgentEndpoint describes the endpoint configuration for an agent.

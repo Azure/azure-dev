@@ -849,6 +849,11 @@ func normalizedServiceProps(
 	values map[string]any,
 	serviceName string,
 ) (*structpb.Struct, error) {
+	if err := agent_yaml.ValidateEndpointAuthorizationProperties(values); err != nil {
+		return nil, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+			fmt.Sprintf("agent service %q has invalid agentEndpoint: %s", serviceName, err),
+			"correct the agentEndpoint authorization configuration and retry")
+	}
 	if err := agent_yaml.ValidateEgressProperties(values); err != nil {
 		return nil, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
 			fmt.Sprintf("agent service %q has invalid egressPolicy: %s", serviceName, err),
@@ -914,6 +919,10 @@ var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
 	directory := filepath.Clean(projectRoot)
 	for range 32 {
+		if err := agent_yaml.ValidateEndpointAuthorizationReferences(values["agentEndpoint"]); err != nil {
+			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
+				"declare agentEndpoint inline; service-root definition references remain supported")
+		}
 		if err := agent_yaml.ValidateEgressReferenceShape(values["egressPolicy"]); err != nil {
 			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
 				"declare egressPolicy inline; only service-root references are supported")
@@ -1063,6 +1072,10 @@ func agentDefinitionFromStruct(
 	coreImage string,
 	environment map[string]string,
 ) (agent_yaml.ContainerAgent, bool, error) {
+	if err := agent_yaml.ValidateEndpointAuthorizationProperties(s.AsMap()); err != nil {
+		return agent_yaml.ContainerAgent{}, false, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+			fmt.Sprintf("invalid agentEndpoint: %s", err), "correct the endpoint authorization configuration and retry")
+	}
 	if err := agent_yaml.ValidateEgressProperties(s.AsMap()); err != nil {
 		return agent_yaml.ContainerAgent{}, false, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
 			fmt.Sprintf("agent %q has invalid egressPolicy: %s", s.GetFields()["name"].GetStringValue(), err),

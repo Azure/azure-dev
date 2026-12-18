@@ -376,6 +376,17 @@ func TestValidateRejectsLocalInputsBeforeCanaryAccess(t *testing.T) {
 	}
 }
 
+func TestValidateDefaultBuildChecksSourceFolder(t *testing.T) {
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{
+		"validate", "--target", "managed-compute", "--weight-type", "FullWeight",
+		"--base-model", baseFixture, "--source", filepath.Join(t.TempDir(), "missing"),
+	})
+	if err := cmd.ExecuteContext(t.Context()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("want missing source error with the default build, got %v", err)
+	}
+}
+
 func TestValidateNoPromptRequiresResolvableEndpoint(t *testing.T) {
 	t.Setenv("AZD_SERVER", "")
 	err := resolveProjectEndpointWithOptions(t.Context(), &customFlags{}, false, io.Discard)

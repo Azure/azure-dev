@@ -31,7 +31,7 @@ var validationVersionPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-p
 // NewValidationClient configures the project client with the approved preflight API version.
 func NewValidationClient(endpoint, apiVersion string, credential azcore.TokenCredential) (*FoundryClient, error) {
 	if !validationVersionPattern.MatchString(apiVersion) {
-		return nil, errors.New("validation requires a canary build configured with the Foundry gateway's preview API version")
+		return nil, errors.New("model validation requires a Foundry preview API version in YYYY-MM-DD-preview format")
 	}
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || strings.Contains(endpoint, "#") {

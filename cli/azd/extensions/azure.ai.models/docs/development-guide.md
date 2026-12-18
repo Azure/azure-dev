@@ -2,20 +2,21 @@
 
 This guide provides best practices for developing and extending the `azure.ai.models` extension. It is designed to be used by developers and AI coding assistants (like GitHub Copilot) to ensure consistent, high-quality code.
 
-## Build `validate` for canary
+## Build `validate`
 
-The managed compute validation endpoints need a gateway-approved preview version. From the
-extension directory, set that exact version at build time (PowerShell example):
+Local and release builds use `2025-11-15-preview` for `validate` by default. From the
+extension directory, run `go build`. To test a different preview API version in canary,
+override it at build time (PowerShell example):
 
 ```powershell
-$apiVersion = "<approved-preview-api-version>"
+$apiVersion = "<canary-preview-api-version>"
 go build -ldflags "-X azure.ai.models/internal/cmd.validationAPIVersion=$apiVersion" -o ".\azure.ai.models.exe" .
 ```
 
-Without that build setting, `validate` exits without contacting Foundry. It does not use or
-change the API version of `create` or other commands. See the [usage guide](./installation-guide.md#53-validate-a-local-managed-compute-model-package-preview) for the public flags and exit codes.
+This setting does not change the API version of `create` or other commands. See the
+[usage guide](./installation-guide.md#53-validate-a-local-managed-compute-model-package-preview) for the public flags and exit codes.
 
-For a canary smoke test, use a backend that serves both `POST /models/validation/resolve`
+For a smoke test, use a backend that serves both `POST /models/validation/resolve`
 and `POST /models/validation/compare` relative to the project endpoint. The CLI does not fall
 back to the old routes.
 

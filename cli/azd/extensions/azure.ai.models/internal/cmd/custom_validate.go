@@ -23,8 +23,8 @@ import (
 	"azure.ai.models/internal/preflight"
 )
 
-// Set at link time for local canary builds until the gateway version is confirmed.
-var validationAPIVersion string
+// Canary builds can override this version at link time.
+var validationAPIVersion = "2025-11-15-preview"
 
 type validationFlags struct {
 	target, weightType, baseModel, source, output, savePayload string
@@ -51,7 +51,7 @@ Registration validates the package again after upload.`,
 				return err
 			}
 			if validationAPIVersion == "" {
-				return errors.New("model validation is not enabled in this build; use a configured canary build")
+				return errors.New("model validation API version is not configured in this build")
 			}
 			ctx := azdext.WithAccessToken(cmd.Context())
 			pkg, err := preflight.OpenPackage(ctx, flags.source)

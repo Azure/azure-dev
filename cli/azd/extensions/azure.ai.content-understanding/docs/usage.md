@@ -354,7 +354,8 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
 - With the default policy, an existing saved result skips the input with a
   notice, including when that file doubles as the requested JSON output.
   An existing **separate** requested output fails the input. The notice
-  suggests `-u` or `-f`; see `azd ai cu config set --help` to change the default.
+  suggests `-u` or `-f`; to change the default, set `CU_ON_EXISTS` (see
+  `azd ai cu config set --help`).
 - Use `-u` / `--reuse` (equivalent to `--on-existing reuse`) to render from a
   matching saved result. An existing requested output skips the input. If only
   the saved result exists, it is validated and rendered without another

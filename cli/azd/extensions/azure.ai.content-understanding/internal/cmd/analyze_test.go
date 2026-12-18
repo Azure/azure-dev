@@ -385,7 +385,7 @@ func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stderr, strconv.Quote(resultPath))
 	assert.Contains(t, stderr, "use -u to reuse it or -f to analyze again")
-	assert.Contains(t, stderr, "to change the default, see: azd ai cu config set --help")
+	assert.Contains(t, stderr, "to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)")
 	assert.EqualValues(t, 1, f.client.calls.Load())
 }
 

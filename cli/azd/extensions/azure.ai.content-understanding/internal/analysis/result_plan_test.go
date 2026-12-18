@@ -803,13 +803,13 @@ func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T)
 		{
 			name:   "error on unverified reservation",
 			policy: "error",
-			want:   "; use -f to analyze again; to change the default, see: azd ai cu config set --help",
+			want:   "; use -f to analyze again; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)",
 			unwant: "-u",
 		},
 		{
 			name:   "error on completed result",
 			policy: "error", completed: true,
-			want: "; use -u to reuse it or -f to analyze again; to change the default, see: azd ai cu config set --help",
+			want: "; use -u to reuse it or -f to analyze again; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)",
 		},
 		{
 			name:   "error on recoverable reservation",

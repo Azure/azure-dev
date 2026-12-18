@@ -169,18 +169,18 @@ func TestSnapshotRootSecureDefaultsAndOverrides(t *testing.T) {
 	require.JSONEq(t, `{}`, string(schema.Parameters["o"].Default))
 }
 
-func TestSnapshotDoesNotRewriteNestedSecureLists(t *testing.T) {
+func TestSnapshotScaffoldSecureLists(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, metadata, entries string
-		accepted                bool
+		unresolved              int
 	}{
-		{"computed values", "Container Apps", `[{"name":"db-url","value":"[parameters('p')]"}]`, false},
+		{"computed value", "Container Apps", `[{"name":"db-url","value":"[parameters('p')]"}]`, 1},
 		{"key vault references", "Container Apps",
-			`[{"name":"db-url","identity":"[parameters('identity')]","keyVaultUrl":"[parameters('uri')]"}]`, false},
-		{"genuinely empty list", "Container Apps", `[]`, true},
-		{"literal rejected", "Container Apps", `[{"name":"db-url","value":"synthetic"}]`, false},
-		{"unknown module rejected", "Custom module", `[{"name":"db-url","value":"[parameters('p')]"}]`, false},
+			`[{"name":"db-url","identity":"[parameters('identity')]","keyVaultUrl":"[parameters('uri')]"}]`, 2},
+		{"genuinely empty list", "Container Apps", `[]`, 0},
+		{"literal rejected", "Container Apps", `[{"name":"db-url","value":"synthetic"}]`, -1},
+		{"unknown module rejected", "Custom module", `[{"name":"db-url","value":"[parameters('p')]"}]`, -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -189,17 +189,29 @@ func TestSnapshotDoesNotRewriteNestedSecureLists(t *testing.T) {
 					"parameters":{"secrets":{"value":{"secureList":%s}}},
 					"template":{"metadata":{"name":%q},"parameters":{"secrets":{"type":"secureObject"}}}
 				}}`, tc.entries, tc.metadata)
-				outer := fmt.Sprintf(`{"type":"Microsoft.Resources/deployments","properties":{"template":{"resources":%s}}}`,
-					fmt.Sprintf(collection, child))
-				raw := azure.RawArmTemplate(fmt.Sprintf(`{"resources":%s}`, fmt.Sprintf(collection, outer)))
-				staged, _, _, err := prepareSnapshotInputs(raw, nil)
-				if !tc.accepted {
+				raw := azure.RawArmTemplate(fmt.Sprintf(`{
+					"parameters":{"AZDSNAPSHOTSECURE0":{"type":"string","defaultValue":"original"}},
+					"resources":%s}`, fmt.Sprintf(collection, child)))
+				staged, _, unresolved, err := prepareSnapshotInputs(raw, nil)
+				if tc.unresolved < 0 {
 					require.ErrorIs(t, err, errUnsafeSnapshotParameters)
 					require.Nil(t, staged)
 					continue
 				}
 				require.NoError(t, err)
-				require.Equal(t, raw, staged)
+				require.Len(t, unresolved, tc.unresolved)
+				if tc.unresolved == 0 {
+					require.Equal(t, raw, staged)
+					continue
+				}
+				require.Contains(t, string(staged), `"name":"db-url"`)
+				require.Contains(t, string(staged), `"location":"eastus"`)
+				require.Contains(t, string(staged), `"AZDSNAPSHOTSECURE0":{"type":"string","defaultValue":"original"}`)
+				require.Contains(t, string(staged), `"azdSnapshotSecure1":{"type":"secureString"}`)
+				require.NotContains(t, string(staged), "parameters('p')")
+				require.NotContains(t, string(staged), "parameters('identity')")
+				require.NotContains(t, string(staged), "parameters('uri')")
+				require.Contains(t, string(raw), tc.entries)
 			}
 		})
 	}

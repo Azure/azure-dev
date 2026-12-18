@@ -4,6 +4,7 @@
 package bicep
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -13,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
+	azdexec "github.com/azure/azure-dev/cli/azd/pkg/exec"
+	"github.com/azure/azure-dev/cli/azd/pkg/infra"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools"
 	bicepTool "github.com/azure/azure-dev/cli/azd/pkg/tools/bicep"
 	"github.com/stretchr/testify/require"
@@ -240,7 +243,7 @@ output unresolvedDefault string = privateDefault
 	}
 }
 
-func TestSnapshotBicepSkipsPopulatedContainerAppsScaffoldSecrets(t *testing.T) {
+func TestSnapshotBicepPreservesContainerAppsScaffoldGraph(t *testing.T) {
 	binary := installedSnapshotBicep(t)
 	project := t.TempDir()
 	source := filepath.Join(project, "main.bicep")
@@ -301,10 +304,48 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 		"identity": {Value: "synthetic-identity"},
 	}
 	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), params)
-	if cleanup != nil {
-		t.Cleanup(cleanup)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	out, err := exec.CommandContext(t.Context(), binary, "snapshot", path).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+
+	for _, name := range []string{"template.json", "deployment.bicepparam", "deployment.snapshot.json"} {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "synthetic-password-marker")
+		require.NotContains(t, string(data), "postgresql://")
 	}
-	require.ErrorIs(t, err, errUnsafeSnapshotParameters)
-	require.Empty(t, path)
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
+	require.NoError(t, err)
+	var snapshot snapshotResult
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	var names []string
+	for _, resource := range snapshot.PredictedResources {
+		names = append(names, resource.Name)
+	}
+	// Filling secureList with an empty array removes snapshot-app entirely.
+	require.ElementsMatch(t, []string{"snapshot-app", "snapshototherstore"}, names)
 	require.Equal(t, "synthetic-password-marker", params["password"].Value)
+
+	// Check the azd entry point also runs a local check and supplies a snapshot
+	// to the context used to dispatch extension validation.
+	t.Setenv("AZD_BICEP_TOOL_PATH", binary)
+	dm := infra.NewDeploymentManager(nil, nil, nil)
+	target := infra.NewResourceGroupDeployment(
+		dm.ResourceGroupScope("11111111-1111-1111-1111-111111111111", "snapshot-test"), "snapshot-test")
+	validator := newProvisionValidator(bicepTool.NewCli(nil, azdexec.NewCommandRunner(nil)), target, "eastus")
+	ranCheck := false
+	validator.AddCheck(ProvisionValidationCheck{
+		RuleID: "scaffold",
+		Fn: func(_ context.Context, got *validationContext) ([]ProvisionValidationCheckResult, error) {
+			ranCheck = true
+			require.Len(t, got.SnapshotResources, 2)
+			return nil, nil
+		},
+	})
+	valCtx, results, err := validator.validate(t.Context(), nil, azure.RawArmTemplate(raw), params)
+	require.NoError(t, err)
+	require.True(t, ranCheck)
+	require.NotNil(t, results)
+	require.NotEmpty(t, valCtx.ResourcesSnapshot)
 }

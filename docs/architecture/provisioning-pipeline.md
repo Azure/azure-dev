@@ -31,7 +31,7 @@ Client-side (local) validation that runs after compilation but before deployment
 
 The validation framework is pluggable — new checks can be added via `AddCheck()`.
 
-For Bicep, local validation uses the compiled template and resolved deployment parameters in a private temporary directory. Secure root inputs remain unresolved. If a nested secure binding (such as a populated Container Apps secret list) cannot be staged safely, azd skips local snapshot validation instead of substituting an empty value that could change the predicted resources. This does not change the inputs to deployment. It does not modify snapshot baselines in the project. Snapshot failures report an exit code and any available Bicep diagnostic codes without logging parameter values or compiler output.
+For Bicep, local validation uses the compiled template and resolved deployment parameters in a private temporary directory. Secure root inputs remain unresolved. For a recognized top-level Container Apps secret list, the snapshot preserves the list structure but does not resolve confidential fields. If another nested secure binding cannot be staged safely, azd skips local snapshot validation. This does not change the inputs to deployment. It does not modify snapshot baselines in the project. Snapshot failures report an exit code and any available Bicep diagnostic codes without logging parameter values or compiler output.
 
 **UX behavior:**
 

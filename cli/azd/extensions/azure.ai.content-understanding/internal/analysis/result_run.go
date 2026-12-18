@@ -237,7 +237,7 @@ func executeResult(
 		return fail("", err)
 	}
 	if target.remote != nil && status == "reused" && p.reservation == nil {
-		// Only a matching index entry can supply a URL result; never adopt an unindexed file.
+		// Only a matching index entry can supply a URL result; never adopt a file not in the index.
 		return fail("", occupiedURLDestination(*target.resultPath))
 	}
 	if target.remote != nil && status == "analyzed" && (p.reservation == nil || p.lookedUp) {

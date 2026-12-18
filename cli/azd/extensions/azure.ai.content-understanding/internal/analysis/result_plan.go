@@ -651,7 +651,8 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			default:
 				reason += "; use -f to analyze again"
 			}
-			return "skipped", reason + "; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)", outputExists, nil
+			reason += "; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)"
+			return "skipped", reason, outputExists, nil
 		}
 	case "reuse-only":
 		if !resultExists {

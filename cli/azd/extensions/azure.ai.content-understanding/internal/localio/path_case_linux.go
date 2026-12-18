@@ -13,7 +13,7 @@ func directoryNameSemantics(path string) NameSemantics {
 		return NameSemantics{}
 	}
 	switch uint32(stat.Type) { //nolint:gosec // Filesystem magic numbers are 32-bit bit patterns.
-	case unix.EXT4_SUPER_MAGIC, unix.F2FS_SUPER_MAGIC:
+	case unix.EXT4_SUPER_MAGIC, unix.F2FS_SUPER_MAGIC, unix.TMPFS_MAGIC:
 		dir, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		if err != nil {
 			return NameSemantics{}
@@ -23,7 +23,7 @@ func directoryNameSemantics(path string) NameSemantics {
 		flags, err := unix.IoctlGetInt(dir, unix.FS_IOC_GETFLAGS)
 		distinct := err == nil && flags&caseFoldFlag == 0
 		return NameSemantics{CaseDistinct: distinct, NormalizationDistinct: distinct}
-	case unix.TMPFS_MAGIC, unix.BTRFS_SUPER_MAGIC:
+	case unix.BTRFS_SUPER_MAGIC:
 		return NameSemantics{CaseDistinct: true, NormalizationDistinct: true}
 	case unix.XFS_SUPER_MAGIC:
 		// XFS can use ASCII case-insensitive lookup, but does not normalize Unicode.

@@ -186,7 +186,7 @@ func TestInstalledHostOffline(t *testing.T) {
 	run(false, "ai", "cu", "config", "get", "CU_ENDPOINT")
 
 	analyzeHelp := string(run(true, "ai", "cu", "analyze", "--help"))
-	for _, option := range []string{"--reuse", "--force", "--no-result-json", "CU_ON_EXISTS"} {
+	for _, option := range []string{"--reuse", "reuse-only", "--force", "--no-result-json", "CU_ON_EXISTS"} {
 		require.Contains(t, analyzeHelp, option)
 	}
 	const inputName = "analysis.pdf"
@@ -194,7 +194,8 @@ func TestInstalledHostOffline(t *testing.T) {
 	analysisArgs := []string{"ai", "cu", "analyze", inputName, "-a", "prebuilt-image",
 		"--endpoint", "https://resource.services.ai.azure.com", "-o", "json"}
 	require.Contains(t, string(run(true, append(analysisArgs, "--dry-run")...)), `"status": "analyzed"`)
-	require.Contains(t, string(run(false, append(analysisArgs, "-u")...)), "no saved result JSON")
+	strictMiss := run(false, append(analysisArgs, "--on-existing", "reuse-only")...)
+	require.Contains(t, string(strictMiss), "no saved result JSON")
 	require.NoError(t, os.WriteFile(filepath.Join(work, "blocked"), []byte("not a directory"), 0o600))
 	badReport := filepath.Join("blocked", "report.json")
 	blockedArgs := append(analysisArgs, "--report-file", badReport)

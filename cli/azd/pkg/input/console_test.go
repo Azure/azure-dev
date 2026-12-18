@@ -28,6 +28,7 @@ import (
 func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
 	const entryPrompt = "Enter the option name (or hit enter to use the default Alpha): "
 	const detailedPrompt = "Choose:\n  Alpha\n    First choice\n\n  Bravo\n    Second choice\n" + entryPrompt
+	details := []string{"First choice", "Second choice"}
 	for _, tt := range []struct {
 		name     string
 		stdin    string
@@ -36,28 +37,25 @@ func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
 		details  []string
 		output   string
 	}{
-		{name: "Explicit", stdin: "Bravo\n", want: 1, output: detailedPrompt},
-		{name: "Default", stdin: "\n", output: detailedPrompt},
+		{name: "Explicit", stdin: "Bravo\n", want: 1, details: details, output: detailedPrompt},
+		{name: "Default", stdin: "\n", details: details, output: detailedPrompt},
+		{name: "NamesOnly", stdin: "Bravo\n", want: 1, output: "Choose:\n  Alpha\n  Bravo\n" + entryPrompt},
 		{
 			name: "FirstChoiceWithoutHint", stdin: "Bravo\n", want: 1,
 			details: []string{"", "Second choice"},
 			output:  "Choose:\n  Alpha\n  Bravo\n    Second choice\n" + entryPrompt,
 		},
-		{name: "NoPrompt", noPrompt: true},
+		{name: "NoPrompt", noPrompt: true, details: details},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			writer := &bytes.Buffer{}
 			console := NewConsole(tt.noPrompt, false, Writers{Output: writer},
 				ConsoleHandles{Stdin: strings.NewReader(tt.stdin), Stdout: writer}, &output.NoneFormatter{}, nil)
 
-			details := tt.details
-			if details == nil {
-				details = []string{"First choice", "Second choice"}
-			}
 			selected, err := console.Select(t.Context(), ConsoleOptions{
 				Message:                "Choose:",
 				Options:                []string{"Alpha", "Bravo"},
-				OptionDetails:          details,
+				OptionDetails:          tt.details,
 				ShowOptionDetailsBelow: true,
 				DefaultValue:           "Alpha",
 			})
@@ -67,6 +65,39 @@ func TestAskerConsole_Select_ShowsDetailsBelowInPlainText(t *testing.T) {
 				require.Empty(t, writer.String())
 			} else {
 				require.Contains(t, writer.String(), tt.output)
+			}
+		})
+	}
+}
+
+func TestAskerConsole_Select_RequireInput(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		stdin    io.Reader
+		noPrompt bool
+		want     int
+		wantErr  error
+	}{
+		{name: "WhitespaceEOF", stdin: strings.NewReader(" \t\r"), want: -1, wantErr: io.EOF},
+		{name: "ExplicitChoiceEOF", stdin: strings.NewReader("Bravo"), want: 1},
+		{name: "EnterWithEOF", stdin: iotest.DataErrReader(strings.NewReader("\n")), want: 0},
+		{name: "NoPromptUsesDefault", stdin: strings.NewReader("Bravo\n"), noPrompt: true, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			writer := &bytes.Buffer{}
+			console := NewConsole(tt.noPrompt, false, Writers{Output: writer},
+				ConsoleHandles{Stdin: tt.stdin, Stdout: writer, Stderr: writer}, &output.NoneFormatter{}, nil)
+
+			selected, err := console.Select(t.Context(), ConsoleOptions{
+				Message:      "Choose:",
+				Options:      []string{"Alpha", "Bravo"},
+				DefaultValue: "Alpha",
+				RequireInput: true,
+			})
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Equal(t, tt.want, selected)
+			if tt.noPrompt {
+				require.Empty(t, writer.String())
 			}
 		})
 	}

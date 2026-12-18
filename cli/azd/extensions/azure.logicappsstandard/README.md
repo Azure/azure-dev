@@ -89,7 +89,7 @@ This will first build the custom code project and then package the Logic App Sta
 
 - The `project` property contains the root folder of the Logic App Standard project.
 - The `dist` property is the relative path to the folder with the Logic App Standard files that will be packaged.
-- The `customCodeProject` property is the path to the custom code project's `.csproj` file.
+- The `customCodeProject` property is the path to the custom code project's `.csproj` file, relative to the service's `project` directory.
 
 
 ## Troubleshooting

@@ -40,7 +40,7 @@ Custom `bicep` and `terraform` projects skip the Foundry extension. They run thr
 | --- | --- |
 | Deleting a new Foundry project created by `azd` | After the user confirms once or passes `--force`, `azd` asks Foundry to delete the agents in the project before deleting Azure resources. Passing `--purge` without `--force` still prompts first. Deleting an agent removes all its versions and ends active sessions because `azd` deletes the entire project. This covers hosted, prompt, voice, and workflow agents, including deployments created before this update. |
 | Reusing an existing Foundry project | `azd down` keeps the existing project and deletes no agents or identities inside it. It prints the manual cleanup command, `azd ai agent delete <name> --force`. |
-| Shared resource group | When `azd` did not create the resource group, `azd` deletes agents only in the Foundry project linked to the current environment and leaves other projects intact. |
+| Shared resource group | Project ownership determines agent cleanup, not resource group ownership. When `azd` did not create the resource group, `azd` deletes agents only in a Foundry project that `azd` created for the current environment, leaving reused existing projects and other projects intact. |
 | User cancels, runs in non-interactive mode without `--force`, or runs `azd down` on another layer | `azd` deletes no agents or identities. |
 | Microsoft 365 Digital Workers, tracked in [#9615](https://github.com/Azure/azure-dev/issues/9615), or custom shared blueprints | `azd` skips agent deletion and prints a warning so `azd down` does not affect a shared identity blueprint, another agent's identity, or a published Microsoft 365 user. |
 | Voice agents | `azd` deletes voice agents before the hosted agents they depend on. Voice deployments may reuse external telephony bindings. `azd` leaves those bindings intact and prints a warning with a link to [telephony cleanup steps](https://github.com/Azure/azure-dev/blob/main/cli/azd/extensions/azure.ai.agents/README.md#prompt-voice-telephony-bindings). |
@@ -68,9 +68,9 @@ Is it safe to delete leftover Microsoft Entra identities by hand?
 - Yes. Delete leftover identities after you delete the agent and its Foundry project and confirm no other agent shares that identity or blueprint.
 - Wait if you reused an existing Foundry project with a running agent.
 
-How do you avoid leftover identities today and on Phase 2 setups?
+How do you avoid leftover agent instance identities today and on Phase 2 setups?
 
-- Run `azd ai agent delete <name> --force` before deleting the Foundry project, then run `azd down`.
+- Run `azd ai agent delete <name> --force` before deleting the Foundry project, then run `azd down`. That removes the agent instance identity, while any identity blueprint and blueprint service principal still depend on Foundry service-side cleanup or manual identity cleanup.
 
 ## Open questions
 

@@ -1,6 +1,6 @@
 # Release History
 
-## Unreleased
+## 0.1.3-preview (2026-12-18)
 
 ### Features Added
 

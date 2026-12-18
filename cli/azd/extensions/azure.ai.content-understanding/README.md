@@ -187,7 +187,8 @@ By default, the CLI saves the complete response beside `invoice.pdf` as
 analysis. If the result file already exists, the CLI skips analysis by default.
 
 To view the saved result in the console without a new analysis charge, use
-`--reuse` (or `-u` or `--on-existing reuse`):
+`--reuse` (or `-u` or `--on-existing reuse`). If no saved result exists, it
+analyzes the input instead:
 
 ```bash
 azd ai cu analyze invoice.pdf --reuse

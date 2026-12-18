@@ -28,7 +28,9 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 	}{
 		{"set", "set <name> <value>", "Validate and save one CU user default",
 			"  azd ai cu config set CU_ENDPOINT https://resource.services.ai.azure.com/\n" +
-				"    Save a user default endpoint for use from any directory.", cobra.ExactArgs(2)},
+				"    Save a user default endpoint for use from any directory.\n" +
+				"  azd ai cu config set CU_ON_EXISTS reuse\n" +
+				"    Reuse saved analyze results by default; analyze when none exist.", cobra.ExactArgs(2)},
 		{"get", "get <name>", "Show one stored CU user default",
 			"  azd ai cu config get CU_ENDPOINT\n" +
 				"    Show the stored endpoint without applying overrides.", cobra.ExactArgs(1)},

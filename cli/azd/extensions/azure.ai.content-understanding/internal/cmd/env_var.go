@@ -53,8 +53,8 @@ var environmentVariables = []environmentVariableSpec{
 	},
 	{
 		Name:        "CU_ON_EXISTS",
-		Description: "Policy for existing analysis outputs; configured reuse applies only to local inputs.",
-		Values:      "error, skip, reuse, or reanalyze", Default: "error",
+		Description: "Policy for existing analysis results; reuse analyzes only when no saved result exists.",
+		Values:      "error, reuse, reuse-only, or reanalyze", Default: "error",
 		Scope: "analyze", Precedence: "explicit policy flags > process > azd environment > user config",
 	},
 	{

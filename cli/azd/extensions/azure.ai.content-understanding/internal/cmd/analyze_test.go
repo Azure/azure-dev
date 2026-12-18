@@ -321,9 +321,9 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 		calls     int32
 		wantErr   bool
 	}{
-		{"skip", "", 0, false},
-		{"error", "skip", 0, false},
-		{"skip", "reanalyze", 1, false},
+		{"reuse", "", 0, false},
+		{"error", "reuse", 0, false},
+		{"reuse", "reanalyze", 1, false},
 		{"reanalyze", "", 1, false},
 		{"error", "", 0, true},
 		{"invalid", "", 0, true},
@@ -384,16 +384,31 @@ func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
 	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, strconv.Quote(resultPath))
-	assert.Contains(t, stderr, "-u or --on-existing reuse")
-	assert.Contains(t, stderr, "-f/--force or --on-existing reanalyze")
-	assert.Contains(t, stderr, "CU_ON_EXISTS=reuse")
+	assert.Contains(t, stderr, "use -u to reuse it or -f to analyze again")
+	assert.Contains(t, stderr, "to change the default, see: azd ai cu config set --help")
 	assert.EqualValues(t, 1, f.client.calls.Load())
+}
+
+func TestAnalyzeRejectsRemovedSkipPolicy(t *testing.T) {
+	for _, configured := range []bool{false, true} {
+		f := newAnalyzeFixture(t)
+		input := schemaFile(t, "input")
+		args := []string{input}
+		if configured {
+			t.Setenv("CU_ON_EXISTS", "skip")
+		} else {
+			args = append(args, "--on-existing", "skip")
+		}
+		_, _, err := f.execute(t.Context(), args...)
+		require.ErrorContains(t, err, "skip was removed; use reuse (-u) instead")
+		assert.Zero(t, f.client.calls.Load())
+	}
 }
 
 func TestAnalyzeRejectsConflictingPolicySelectors(t *testing.T) {
 	for _, flags := range [][]string{
 		{"--reuse", "--force"},
-		{"-u", "--on-existing", "skip"},
+		{"-u", "--on-existing", "reuse"},
 		{"-f", "--reuse"},
 	} {
 		t.Run(strings.Join(flags, " "), func(t *testing.T) {
@@ -411,11 +426,11 @@ func TestAnalyzeForcePolicy(t *testing.T) {
 	for _, alias := range []string{"-f", "--force"} {
 		t.Run(alias, func(t *testing.T) {
 			f := newAnalyzeFixture(t)
-			t.Setenv("CU_ON_EXISTS", "skip")
+			t.Setenv("CU_ON_EXISTS", "reuse")
 			source := schemaFile(t, "input")
 			target := schemaFile(t, "existing")
 			args := []string{source, "--output-file", target, "-o", "json", alias}
-			_, _, err := f.execute(t.Context(), append(args, "--on-existing", "skip")...)
+			_, _, err := f.execute(t.Context(), append(args, "--on-existing", "reuse")...)
 			require.ErrorContains(t, err, "cannot be combined")
 			assert.Zero(t, f.opens)
 			assert.Zero(t, f.client.calls.Load())

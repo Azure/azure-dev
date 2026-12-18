@@ -103,10 +103,9 @@ func TestSharedJSONOutputAcceptsIndexedCaseAlias(t *testing.T) {
 	require.NoError(t, err)
 	time.Sleep(20 * time.Millisecond)
 
-	t.Run("reuse", func(t *testing.T) {
+	t.Run("reuse-only", func(t *testing.T) {
 		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-			Existing: "reuse", File: "INVOICE.json",
-			ExplicitPolicy: true,
+			Existing: "reuse-only", File: "INVOICE.json",
 		})
 		require.NoError(t, err)
 		require.NoError(t, plan.targets[0].err)
@@ -177,7 +176,7 @@ func TestURLReuseRejectsNTFSShortNameOfIndexedResult(t *testing.T) {
 
 	calls.Store(0)
 	plan, err = PlanResults(t.Context(), inputs, ResultOptions{
-		Existing: "reuse", ResultFile: short, ExplicitPolicy: true,
+		Existing: "reuse-only", ResultFile: short,
 	})
 	require.NoError(t, err)
 	require.ErrorIs(t, plan.targets[0].err, errURLDestinationOccupied)
@@ -207,7 +206,7 @@ func TestURLResultDirectoryThroughNTFSShortNameMissesIndex(t *testing.T) {
 	run := func(dir, existing string) error {
 		t.Helper()
 		plan, err := PlanResults(t.Context(), inputs, ResultOptions{
-			Existing: existing, ResultDirectory: dir, ExplicitPolicy: true,
+			Existing: existing, ResultDirectory: dir,
 		})
 		require.NoError(t, err)
 		if plan.targets[0].err != nil {
@@ -221,7 +220,7 @@ func TestURLResultDirectoryThroughNTFSShortNameMissesIndex(t *testing.T) {
 	require.NoError(t, err)
 
 	calls.Store(0)
-	require.ErrorContains(t, run(short, "reuse"), "no indexed URL result")
+	require.ErrorContains(t, run(short, "reuse-only"), "no indexed URL result")
 	assert.Zero(t, calls.Load(), "the short spelling is not matched for reuse")
 
 	require.NoError(t, run(short, "reanalyze"))

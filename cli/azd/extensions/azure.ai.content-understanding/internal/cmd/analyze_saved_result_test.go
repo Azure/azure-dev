@@ -54,7 +54,7 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	assert.Contains(t, stderr, "use -u")
 
 	report := filepath.Join(testutil.TempDir(t), "report.json")
-	stdout, stderr, err := f.execute(t.Context(), input, "--on-existing", "skip", "--report-file", report, "--pretty=false")
+	stdout, stderr, err := f.execute(t.Context(), input, "--on-existing", "reuse", "--report-file", report, "--pretty=false")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Picture")
 	assert.Contains(t, stderr, "Reused saved result")
@@ -80,7 +80,7 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 				future := time.Now().Add(time.Hour)
 				require.NoError(t, os.Chtimes(input, future, future))
 			}
-			_, _, err := f.execute(t.Context(), input, "--on-existing", "skip")
+			_, _, err := f.execute(t.Context(), input, "--on-existing", "reuse")
 			require.ErrorContains(t, err, tt.want)
 			assert.ErrorContains(t, err, "-f/--force")
 			assert.EqualValues(t, 1, f.client.calls.Load())
@@ -115,7 +115,12 @@ func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
 			}
 			output := filepath.Join(testutil.TempDir(t), "rendered.json")
 
-			_, _, err := f.execute(t.Context(), input, "--reuse", "--output-file", output)
+			policy := []string{"--reuse"}
+			if test.data == "" {
+				// Only reuse-only fails on a miss; reuse analyzes instead.
+				policy = []string{"--on-existing", "reuse-only"}
+			}
+			_, _, err := f.execute(t.Context(), append([]string{input, "--output-file", output}, policy...)...)
 			require.ErrorContains(t, err, test.want)
 			assert.ErrorContains(t, err, "-f")
 			assert.Zero(t, f.client.calls.Load())
@@ -124,19 +129,34 @@ func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
 	}
 }
 
+func TestAnalyzeLocalReuseAnalyzesMissingResult(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	stdout, _, err := f.execute(t.Context(), input, "-u", "-o", "json")
+	require.NoError(t, err)
+	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.EqualValues(t, 1, f.client.calls.Load())
+	assert.FileExists(t, input+".result.json")
+
+	_, stderr, err := f.execute(t.Context(), input, "-u", "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "Reused saved result")
+	assert.EqualValues(t, 1, f.client.calls.Load())
+}
+
 func TestAnalyzeRejectsMalformedSavedEnvelopes(t *testing.T) {
 	const prefix = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-image","contents":`
 	const malformedContents = prefix + `[42]}}`
 	cases := []struct{ name, policy, output, body string }{
+		{"reuse-only JSON", "reuse-only", "json", malformedContents},
+		{"reuse-only Markdown", "reuse-only", "markdown", malformedContents},
 		{"reuse JSON", "reuse", "json", malformedContents},
 		{"reuse Markdown", "reuse", "markdown", malformedContents},
-		{"skip JSON", "skip", "json", malformedContents},
-		{"skip Markdown", "skip", "markdown", malformedContents},
-		{"wrong result key", "reuse", "json", strings.Replace(savedEnvelope, `"result":`, `"Result":`, 1)},
-		{"wrong status key", "reuse", "json", strings.Replace(savedEnvelope, `"status":`, `"Status":`, 1)},
-		{"wrong analyzer key", "reuse", "json", strings.Replace(savedEnvelope, `"analyzerId":`, `"AnalyzerID":`, 1)},
-		{"wrong contents key", "reuse", "json", strings.Replace(savedEnvelope, `"contents":`, `"Contents":`, 1)},
-		{"contents shadowed", "reuse", "json", prefix + `[42],"Contents":[]}}`},
+		{"wrong result key", "reuse-only", "json", strings.Replace(savedEnvelope, `"result":`, `"Result":`, 1)},
+		{"wrong status key", "reuse-only", "json", strings.Replace(savedEnvelope, `"status":`, `"Status":`, 1)},
+		{"wrong analyzer key", "reuse-only", "json", strings.Replace(savedEnvelope, `"analyzerId":`, `"AnalyzerID":`, 1)},
+		{"wrong contents key", "reuse-only", "json", strings.Replace(savedEnvelope, `"contents":`, `"Contents":`, 1)},
+		{"contents shadowed", "reuse-only", "json", prefix + `[42],"Contents":[]}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,7 +182,7 @@ func TestAnalyzeRejectsMalformedSavedEnvelopes(t *testing.T) {
 func TestAnalyzeDocumentedReuseWithConfiguredDefaults(t *testing.T) {
 	f := savedResultFixture(t)
 	t.Setenv("CU_DEFAULT_ANALYZER", "prebuilt-invoice")
-	t.Setenv("CU_ON_EXISTS", "reuse")
+	t.Setenv("CU_ON_EXISTS", "reuse-only")
 	require.NoError(t, localio.Write("invoice.pdf", []byte("offline example"), false))
 	// Deliberate formatting and unknown fields must survive JSON copying.
 	body := []byte(" \n" + strings.Replace(savedEnvelope, `"analyzerId":"prebuilt-image"`,
@@ -194,7 +214,7 @@ func TestAnalyzeDocumentedReuseWithConfiguredDefaults(t *testing.T) {
 
 func TestAnalyzeDocumentedInlineRequestUsesSeparateResult(t *testing.T) {
 	f := savedResultFixture(t)
-	t.Setenv("CU_ON_EXISTS", "skip")
+	t.Setenv("CU_ON_EXISTS", "reuse")
 	t.Setenv("CU_DEFAULT_ANALYZER", "prebuilt-invoice")
 	require.NoError(t, localio.Write("invoice.pdf", []byte("offline example"), false))
 	asyncResult := []byte(savedEnvelope)
@@ -241,21 +261,19 @@ func TestAnalyzeEarlyURLFailureKeepsDeterministicPaths(t *testing.T) {
 					args = []string{"--result-json-dir", "results"}
 				}
 				args = append(args, url, "--output-dir", "out")
-				wantError := "no indexed URL result"
-				// For configured URL reuse, trigger the error that index lookup would discover:
-				// the rejection must take precedence, without creating an index lock.
+				wantError := "URL index and key must both be accessible"
+				// Configured reuse applies to URLs, so it reaches the same index check as -u.
 				index := filepath.Join("cu-results", ".cu-url-index.json")
-				if cause != "strict miss" {
+				switch cause {
+				case "strict miss":
+					args = append(args, "--on-existing", "reuse-only")
+					wantError = "no indexed URL result"
+				case "configured reuse":
 					require.NoError(t, localio.Write(index, []byte("not an index"), false))
-				}
-				if cause == "configured reuse" {
 					t.Setenv("CU_ON_EXISTS", "reuse")
-					wantError = "Configuration cannot reuse a URL result"
-				} else {
+				default:
+					require.NoError(t, localio.Write(index, []byte("not an index"), false))
 					args = append(args, "-u")
-					if cause == "invalid index" {
-						wantError = "URL index and key must both be accessible"
-					}
 				}
 
 				for _, path := range []string{result, output} {
@@ -296,9 +314,6 @@ func TestAnalyzeEarlyURLFailureKeepsDeterministicPaths(t *testing.T) {
 				assert.Zero(t, f.client.calls.Load())
 				assert.NoFileExists(t, result)
 				assert.NoFileExists(t, output)
-				if cause == "configured reuse" {
-					assert.NoFileExists(t, index+".lock")
-				}
 			})
 		}
 	}
@@ -421,7 +436,8 @@ func TestAnalyzeHelpShowsReuse(t *testing.T) {
 	stdout, _, err := f.execute(t.Context(), "--help")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "-u, --reuse")
-	assert.Contains(t, stdout, "URL results require an explicit command-line policy")
+	assert.Contains(t, stdout, "Reuse a saved result, or analyze if none exists")
+	assert.Contains(t, stdout, "error, reuse, reuse-only, reanalyze")
 	assert.Contains(t, stdout, "does not control service-side cache reuse")
 	assert.Contains(t, stdout, "--result-json-file invoice.fields.result.json")
 	assert.Contains(t, stdout, "invoice.pdf -a prebuilt-layout -u --output markdown")
@@ -509,7 +525,7 @@ func TestAnalyzeReportOmitsUnavailableUsage(t *testing.T) {
 	}
 }
 
-func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
+func TestAnalyzeIndexedURLBatchAndReuse(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)
 	const first = "https://example.com/invoice.pdf?sig=private-A#private-fragment"
@@ -538,11 +554,33 @@ func TestAnalyzeIndexedURLBatchAndExplicitReuse(t *testing.T) {
 	assert.Contains(t, stderr, "example_com_invoice_1.pdf.result.json")
 	assert.Contains(t, stderr, "freshness was not checked")
 	t.Setenv("CU_ON_EXISTS", "reuse")
-	_, _, err = f.execute(t.Context(), second, "--result-json-dir", dir)
-	require.ErrorContains(t, err, "pass -u explicitly")
-	_, _, err = f.execute(t.Context(), "https://example.com/invoice.pdf?sig=different", "-u", "--result-json-dir", dir)
+	stdout, _, err = f.execute(t.Context(), second, "--result-json-dir", dir, "-o", "json")
+	require.NoError(t, err, "configured reuse applies to URLs")
+	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.EqualValues(t, 2, f.client.calls.Load())
+
+	const other = "https://example.com/invoice.pdf?sig=different"
+	_, _, err = f.execute(t.Context(), other, "--on-existing", "reuse-only", "--result-json-dir", dir)
 	require.ErrorContains(t, err, "no indexed URL result")
 	assert.EqualValues(t, 2, f.client.calls.Load())
+	_, _, err = f.execute(t.Context(), other, "--result-json-dir", dir, "-o", "json")
+	require.NoError(t, err, "configured reuse analyzes a URL miss")
+	assert.EqualValues(t, 3, f.client.calls.Load())
+	assert.FileExists(t, filepath.Join(dir, "example_com_invoice_2.pdf.result.json"))
+
+	// A missing file at a matching index entry is a miss: reuse analyzes and republishes the same path.
+	indexed := filepath.Join(dir, "example_com_invoice_1.pdf.result.json")
+	require.NoError(t, os.Remove(indexed))
+	_, _, err = f.execute(t.Context(), second, "--on-existing", "reuse-only", "--result-json-dir", dir)
+	require.ErrorContains(t, err, "no saved result JSON")
+	_, _, err = f.execute(t.Context(), second, "-u", "--result-json-dir", dir, "-o", "json")
+	require.NoError(t, err)
+	assert.EqualValues(t, 4, f.client.calls.Load())
+	assert.FileExists(t, indexed)
+	_, stderr, err = f.execute(t.Context(), second, "--on-existing", "reuse-only", "--result-json-dir", dir, "-o", "json")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "Reused saved result")
+	assert.EqualValues(t, 4, f.client.calls.Load())
 }
 
 func TestAnalyzeDefaultReportDirectoryPrecedence(t *testing.T) {
@@ -616,7 +654,7 @@ func TestAnalyzeURLSkipNoticeDistinguishesExistingOutputFromPlannedResult(t *tes
 		if !saved {
 			require.NoError(t, os.Remove(result))
 		}
-		_, stderr, err := f.execute(t.Context(), source, "--output-dir", dir, "--on-existing", "skip")
+		_, stderr, err := f.execute(t.Context(), source, "--output-dir", dir, "--on-existing", "reuse")
 		require.NoError(t, err)
 		assert.Contains(t, stderr, "requested output already exists")
 		assert.Contains(t, stderr, strconv.Quote(output))
@@ -677,7 +715,7 @@ func TestAnalyzeJSONWritesDistinctOutputAndResultTargets(t *testing.T) {
 }
 
 func TestAnalyzeExistingOutputIsCheckedBeforeSavedResult(t *testing.T) {
-	for _, policy := range []string{"skip", "reuse"} {
+	for _, policy := range []string{"reuse", "reuse-only"} {
 		t.Run(policy, func(t *testing.T) {
 			f := savedResultFixture(t)
 			input := schemaFile(t, "input")
@@ -690,7 +728,7 @@ func TestAnalyzeExistingOutputIsCheckedBeforeSavedResult(t *testing.T) {
 
 			_, stderr, err := f.execute(t.Context(), input, "--output-file", output,
 				"--on-existing", policy, "--report-file", report)
-			if policy == "skip" {
+			if policy == "reuse" {
 				require.NoError(t, err)
 				assert.Contains(t, stderr, "requested output already exists")
 				body, readErr := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
@@ -745,7 +783,7 @@ func TestAnalyzeV2MixedBatchWithSkipAndReuse(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "saved.pdf.result.json"), []byte(savedEnvelope), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.pdf.result.json"), []byte("malformed"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(outputDir, "presented.pdf.result.md"), []byte("pre-existing"), 0o600))
-	_, _, err := f.execute(t.Context(), "--source", dir, "--output-dir", outputDir, "--on-existing", "skip")
+	_, _, err := f.execute(t.Context(), "--source", dir, "--output-dir", outputDir, "--on-existing", "reuse")
 	require.ErrorContains(t, err, "1 analysis input(s) failed")
 	assert.EqualValues(t, 1, f.client.calls.Load(), "only the uncached input is analyzed")
 	reports, err := filepath.Glob(filepath.Join(outputDir, "cu-analyze-report-*.json"))
@@ -942,7 +980,7 @@ func TestAnalyzeDryRunShowsExistingOutput(t *testing.T) {
 	f := savedResultFixture(t)
 	input := schemaFile(t, "input")
 	output := schemaFile(t, "existing output")
-	stdout, _, err := f.execute(t.Context(), input, "--output-file", output, "--on-existing", "skip", "--dry-run")
+	stdout, _, err := f.execute(t.Context(), input, "--output-file", output, "--on-existing", "reuse", "--dry-run")
 	require.NoError(t, err)
 	var preview struct {
 		Outputs []struct {

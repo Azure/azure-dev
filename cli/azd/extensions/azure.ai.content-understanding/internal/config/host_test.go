@@ -536,7 +536,7 @@ func TestLoadExistingPolicyEnvironmentAndUserDefaults(t *testing.T) {
 	}{
 		{
 			name: "environment overrides user default", environment: "dev",
-			value: "skip", user: `{"CU_ON_EXISTS":"reuse"}`, want: "skip",
+			value: "reuse-only", user: `{"CU_ON_EXISTS":"reuse"}`, want: "reuse-only",
 			wantCalls: []string{"get:dev", "values:dev"},
 		},
 		{

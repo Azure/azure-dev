@@ -47,7 +47,7 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 			"Uses prebuilt-layout when no analyzer is specified or configured.\n" +
 			"Results use YAML front matter and Markdown by default. Complete result JSON is saved beside local inputs " +
 			"or under ./cu-results/ for URLs unless redirected or opted out.\n" +
-			"Use -u to reuse a saved result without analysis. URL reuse must be selected on the command line.\n" +
+			"Use -u to reuse a saved result, analyzing only when none exists; --on-existing reuse-only never analyzes.\n" +
 			"Single-result terminal output is pretty by default, including when redirected.\n" +
 			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +
 			"--llm-input is removed: use --output markdown or json. --output none is no longer supported.\n" +
@@ -102,14 +102,14 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 	flags.StringVar(&options.output.File, "output-file", "", "Save one result to this file")
 	flags.StringVarP(&options.output.Directory, "output-dir", "d", "", "Save source-relative result files in this directory")
 	flags.StringVar(&options.output.Existing, "on-existing", "",
-		"Existing results: error, skip, reuse, reanalyze "+
+		"Existing results: error, reuse, reuse-only, reanalyze "+
 			"(default: CU_ON_EXISTS from process > azd environment > user config > error)")
 	flags.StringVar(&options.output.ResultFile, "result-json-file", "",
 		"Save or reuse complete result JSON at this exact path")
 	flags.StringVar(&options.output.ResultDirectory, "result-json-dir", "", "Directory for complete result JSON")
 	flags.BoolVar(&options.output.NoResult, "no-result-json", false, "Do not save or read complete result JSON")
 	flags.BoolVarP(&options.reuse, "reuse", "u", false,
-		"Reuse a saved result (same as --on-existing reuse; URL results require an explicit command-line policy)")
+		"Reuse a saved result, or analyze if none exists (same as --on-existing reuse)")
 	flags.BoolVarP(&options.force, "force", "f", false,
 		"Analyze again (same as --on-existing reanalyze; may incur charges; does not control service-side cache reuse)")
 	flags.BoolVar(&options.dryRun, "dry-run", false,
@@ -334,7 +334,6 @@ func resolveAnalyzePolicy(cmd *cobra.Command, extCtx *azdext.ExtensionContext, o
 			options.output.Existing = value
 		}
 	}
-	options.output.ExplicitPolicy = options.reuse || cmd.Flags().Changed("on-existing") || options.force
 	return config.ValidateExistingPolicy(options.output.Existing)
 }
 

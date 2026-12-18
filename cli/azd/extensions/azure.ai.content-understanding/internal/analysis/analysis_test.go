@@ -428,7 +428,7 @@ func TestExecutionPartialFailureSkipAndReport(t *testing.T) {
 	writeInput(t, directory, "skip.pdf.result.json")
 	reportPath := filepath.Join(directory, "report.json")
 	plan := planWithoutSavedResult(t, inputs, OutputOptions{
-		Existing: "skip", Directory: directory, Report: reportPath,
+		Existing: "reuse", Directory: directory, Report: reportPath,
 	})
 	var calls atomic.Int32
 	client := fakeAnalysisClient{analyze: func(

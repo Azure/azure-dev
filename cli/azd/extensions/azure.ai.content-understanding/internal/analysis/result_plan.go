@@ -25,8 +25,7 @@ import (
 type ResultOptions struct {
 	OutputOptions
 	ResultFile, ResultDirectory string
-	NoResult, ExplicitPolicy    bool
-	DryRun                      bool
+	NoResult, DryRun            bool
 	// stat lets package tests simulate aliases and inspection failures in URL index checks.
 	stat statFunc
 }
@@ -77,9 +76,9 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		return Plan{}, invalid("invalid_result_json_file",
 			"--result-json-file requires one input and cannot be combined with --result-json-dir.")
 	}
-	if options.NoResult && (options.Existing == "reuse" || options.ResultFile != "" || options.ResultDirectory != "") {
+	if options.NoResult && (options.Existing == "reuse-only" || options.ResultFile != "" || options.ResultDirectory != "") {
 		return Plan{}, invalid("conflicting_analyze_options",
-			"--no-result-json cannot be used with reuse or result destinations.")
+			"--no-result-json cannot be used with reuse-only or result destinations.")
 	}
 	wd, err := os.Getwd()
 	if err != nil {
@@ -198,10 +197,6 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			out.Path = nil // Generated paths for generic URLs need an allocated serial.
 		}
 		setPaths(fixedURLEntry(source, dir, exact))
-		if options.Existing == "reuse" && !options.ExplicitPolicy {
-			target.err = invalid("configured_url_reuse", "Configuration cannot reuse a URL result; pass -u explicitly.")
-			continue
-		}
 		if configErr != nil {
 			target.err = fmt.Errorf("resolve private CLI storage: %w", configErr)
 			continue
@@ -236,7 +231,7 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 			continue
 		}
 		seenURLIdentities[id] = n
-		if options.Existing == "reuse" && state.Entries[id].Path == "" {
+		if options.Existing == "reuse-only" && state.Entries[id].Path == "" {
 			target.err = fmt.Errorf("no indexed URL result; use -f/--force to analyze again if needed")
 			if path := target.resultPath; path != nil {
 				exists, err := localio.Check(*path)
@@ -609,14 +604,14 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 		if outputExists {
 			switch plan.Existing {
-			case "skip":
+			case "reuse":
 				reason := "requested output already exists"
 				if target.remote != nil {
 					reason = fmt.Sprintf("requested output already exists at %q; planned result JSON path: %q",
 						*out.Path, *target.resultPath)
 				}
 				return "skipped", reason, true, nil
-			case "reuse":
+			case "reuse-only":
 				return "failed", "", true, fmt.Errorf(
 					"requested output already exists: %q; choose another output", *out.Path)
 			}
@@ -637,18 +632,10 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		outputExists = resultExists
 	}
 	switch plan.Existing {
-	case "skip":
-		if resultExists && target.remote != nil {
-			reason := fmt.Sprintf("result JSON already exists at %q", *target.resultPath)
-			if target.remote.recoverable {
-				reason += "; use -u or --on-existing reuse to finish index recovery if the saved bytes match"
-			} else if target.completed {
-				reason += "; use -u or --on-existing reuse to reuse it"
-			}
-			return "skipped", reason, false, nil
-		}
+	case "reuse":
 		if resultExists {
-			if shared {
+			// A shared URL result is still verified so a pending index entry can be recovered.
+			if shared && target.remote == nil {
 				return "skipped", "requested JSON result already exists", true, nil
 			}
 			return "reused", "", false, nil
@@ -656,20 +643,17 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 	case "error":
 		if resultExists {
 			reason := fmt.Sprintf("result JSON already exists at %q", *target.resultPath)
-			if target.remote == nil {
-				reason += "; use -u or --on-existing reuse, -f/--force or --on-existing reanalyze, " +
-					"or set CU_ON_EXISTS=reuse"
-			} else {
-				if target.remote.recoverable {
-					reason += "; use -u or --on-existing reuse to finish index recovery if the saved bytes match"
-				} else if target.completed {
-					reason += "; use -u or --on-existing reuse"
-				}
-				reason += "; use -f/--force or --on-existing reanalyze"
+			switch {
+			case target.remote == nil || target.completed:
+				reason += "; use -u to reuse it or -f to analyze again"
+			case target.remote.recoverable:
+				reason += "; use -u to finish index recovery if the saved bytes match, or -f to analyze again"
+			default:
+				reason += "; use -f to analyze again"
 			}
-			return "skipped", reason, outputExists, nil
+			return "skipped", reason + "; to change the default, see: azd ai cu config set --help", outputExists, nil
 		}
-	case "reuse":
+	case "reuse-only":
 		if !resultExists {
 			return "failed", "", false, fmt.Errorf(
 				"no saved result JSON at %q; use -f/--force to analyze again if needed", *target.resultPath)

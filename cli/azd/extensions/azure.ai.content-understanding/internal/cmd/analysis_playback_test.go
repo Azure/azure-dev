@@ -355,7 +355,9 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 			{
 				name: "strict miss", notice: "no indexed URL result",
 				// Request a report so the per-input failure passes through the session path.
-				flags: []string{"-u", "--result-json-dir", "unused", "--report-file", "strict-miss.json"},
+				flags: []string{
+					"--on-existing", "reuse-only", "--result-json-dir", "unused", "--report-file", "strict-miss.json",
+				},
 			},
 		} {
 			disallowed := &recordedTransport{}

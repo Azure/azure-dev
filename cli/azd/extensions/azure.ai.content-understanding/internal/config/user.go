@@ -58,10 +58,15 @@ func ValidateSetting(name, value string) error {
 // ValidateExistingPolicy accepts the same values for flags and saved defaults.
 func ValidateExistingPolicy(value string) error {
 	switch value {
-	case "error", "skip", "reuse", "reanalyze":
+	case "error", "reuse", "reuse-only", "reanalyze":
 		return nil
+	case "skip":
+		return invalid("invalid_existing_policy",
+			"The existing-result policy skip was removed; use reuse (-u) instead. "+
+				"The policy must be error, reuse, reuse-only, or reanalyze.")
 	default:
-		return invalid("invalid_existing_policy", "The existing-result policy must be error, skip, reuse, or reanalyze.")
+		return invalid("invalid_existing_policy",
+			"The existing-result policy must be error, reuse, reuse-only, or reanalyze.")
 	}
 }
 

@@ -231,8 +231,10 @@ azd ai cu analyze invoice.pdf -u --result-json-file invoice.pdf.result.json \
   --output json --output-file invoice.result.json
 ```
 
-`-u` does not analyze if the saved result is missing or invalid. To send a
-new analysis request instead, use `-f` / `--force`; charges may apply.
+`-u` analyzes only when no saved result exists; an invalid saved result fails
+without analysis. Use `--on-existing reuse-only` to fail instead of analyzing
+when no saved result exists. To send a new analysis request instead, use
+`-f` / `--force`; charges may apply.
 
 `--output json` selects the complete response for both console and saved results.
 The view determines the result content, not the filename extension: naming a
@@ -345,21 +347,26 @@ stdout, JSON output, and dry runs. It is never saved in result or report files.
   `--output-dir`, use `-u` and pass the old output directory as `--result-json-dir`.
   Previously saved URL results without an index entry aren't eligible for reuse.
 - `--no-result-json` also bypasses saved-result lookup and the URL index.
-  It cannot be combined with `reuse`, `--result-json-file`, or
+  It cannot be combined with `reuse-only`, `--result-json-file`, or
   `--result-json-dir`. For URL inputs, a generated filename under
   `--output-dir` must fit in 240 UTF-8 bytes; use `--output-file` for one input
   if it does not. A requested `--output json --output-file` is still written.
 - With the default policy, an existing saved result skips the input with a
   notice, including when that file doubles as the requested JSON output.
-  An existing **separate** requested output fails the input. With
-  `--on-existing skip`, an existing output skips the input. If only a local
-  result JSON exists, `skip` validates it and renders the missing output without
-  another analysis. It does not read saved URL results.
-- Use `-u` / `--reuse` or `--on-existing reuse` to render from a matching saved result.
-  The saved result must contain an `analyzerId` that matches the selected analyzer.
+  An existing **separate** requested output fails the input. The notice
+  suggests `-u` or `-f`; see `azd ai cu config set --help` to change the default.
+- Use `-u` / `--reuse` (equivalent to `--on-existing reuse`) to render from a
+  matching saved result. An existing requested output skips the input. If only
+  the saved result exists, it is validated and rendered without another
+  analysis. If no saved result exists, the input is analyzed and saved.
+- Use `--on-existing reuse-only` to require a saved result: a missing result
+  fails instead of being analyzed.
+- `--on-existing skip` was removed; use `reuse` instead.
+- The saved result must contain an `analyzerId` that matches the selected analyzer.
   For local inputs, reuse rejects results older than the source file; the default
-  skip on an existing result does not check timestamps. A missing or invalid
-  result fails without sending an analysis request. Use `-f` / `--force` (equivalent to
+  skip on an existing result does not check timestamps. An invalid, stale, or
+  mismatched result fails under either reuse policy without sending an analysis
+  request. Use `-f` / `--force` (equivalent to
   `--on-existing reanalyze`) to analyze again and replace the saved result
   after success. This may incur charges; it does not control service-side
   caching. Use only one policy selector.
@@ -374,8 +381,9 @@ azd ai cu analyze first.pdf second.pdf -u --output-dir ./rendered
 
 ### Reuse URL results
 
-For URL inputs, reuse must be selected on the command line. The CLI keeps a
-local index under `./cu-results/`; rerun from the same working directory and
+URL inputs follow the same policies as local files, whether selected with a
+flag or through `CU_ON_EXISTS`. The CLI keeps a local index under
+`./cu-results/`; rerun from the same working directory and
 select the same result destination. For example, after running the Azure Blob
 example above, pass the same URL with `-u` to render the saved result:
 
@@ -411,7 +419,8 @@ URLs with embedded user information are rejected.
   and its key in azd's private user-config directory. If one is missing,
   indexed URL operations are blocked. Removing both loses the mappings;
   existing files aren't automatically indexed.
-  If saving succeeded but updating the index failed, retry with `-u`. Recovery
+  If saving succeeded but updating the index failed, retry with `-u` or
+  `--on-existing reuse-only`. Recovery
   succeeds only if the CLI can verify that the saved file matches the index.
 - Before using `--force`, check your output paths. It can replace an
   unverifiable file at a reserved result path after successful analysis, with a
@@ -704,9 +713,9 @@ or prints credential values.
 Use `azd ai cu env-var list` to inspect currently set supported process inputs with sensitive
 values redacted. It does not dump saved azd environment settings or unrelated
 variables. When no policy flag is passed, the CLI checks process `CU_ON_EXISTS`,
-the selected azd environment (`azd env set CU_ON_EXISTS skip`), and user defaults
-(`azd ai cu config set CU_ON_EXISTS reuse`), in that order. Configured `reuse`
-applies only to local inputs. Legacy `FOUNDRY_ENDPOINT` values are not an alias for
+the selected azd environment (`azd env set CU_ON_EXISTS reuse-only`), and user defaults
+(`azd ai cu config set CU_ON_EXISTS reuse`), in that order. A configured policy
+applies to local and URL inputs. Legacy `FOUNDRY_ENDPOINT` values are not an alias for
 `CU_ENDPOINT` in service-command configuration. Infrastructure choices are
 generated from flags into Bicep parameters and azd environment config; see
 [provisioning settings](provisioning.md#generated-post-provision-behavior).
@@ -730,7 +739,7 @@ or process scope inputs.
 | `CU_API_VERSION` | Service API version; defaults to `2025-11-01`. |
 | `CU_DEFAULT_ANALYZER` | Analysis default; `prebuilt-layout` when no override is configured. |
 | `CU_API_KEY` | Optional process-only resource key for CU data-plane requests; unset means Entra ID. Always redacted. |
-| `CU_ON_EXISTS` | Existing-result policy: `error` (default), `skip`, `reuse` (local only when configured), or `reanalyze`. Explicit policy flags take precedence. |
+| `CU_ON_EXISTS` | Existing-result policy: `error` (default), `reuse`, `reuse-only`, or `reanalyze`. Explicit policy flags take precedence. |
 | `AZD_ENVIRONMENT` | Project-environment selection; `--environment` takes precedence. |
 | `AZURE_TENANT_ID` | Entra user-access tenant; not looked up in API-key mode. |
 | `AZURE_SUBSCRIPTION_ID` | Azure resource scope and Entra tenant lookup. |

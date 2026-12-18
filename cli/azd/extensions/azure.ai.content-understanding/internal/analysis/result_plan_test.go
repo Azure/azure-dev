@@ -740,7 +740,7 @@ func TestConcurrentGenericURLsAllocateDistinctSerials(t *testing.T) {
 }
 
 func TestStaleGenericURLPlansReserveTheirSerialBeforeExistingPolicy(t *testing.T) {
-	for _, policy := range []string{"error", "skip"} {
+	for _, policy := range []string{"error", "reuse"} {
 		t.Run(policy, func(t *testing.T) {
 			workDir := testutil.TempDir(t)
 			t.Chdir(workDir)
@@ -796,35 +796,30 @@ func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T)
 		policy      string
 		completed   bool
 		recoverable bool
+		status      string
 		want        string
 		unwant      string
 	}{
 		{
 			name:   "error on unverified reservation",
 			policy: "error",
-			want:   "-f/--force or --on-existing reanalyze",
+			want:   "; use -f to analyze again; to change the default, see: azd ai cu config set --help",
 			unwant: "-u",
 		},
 		{
 			name:   "error on completed result",
 			policy: "error", completed: true,
-			want: "-u or --on-existing reuse",
+			want: "; use -u to reuse it or -f to analyze again; to change the default, see: azd ai cu config set --help",
 		},
 		{
 			name:   "error on recoverable reservation",
 			policy: "error", recoverable: true,
-			want: "use -u or --on-existing reuse to finish index recovery if the saved bytes match",
+			want: "use -u to finish index recovery if the saved bytes match, or -f to analyze again",
 		},
 		{
-			name:   "skip on unverified reservation",
-			policy: "skip",
-			want:   "result JSON already exists at",
-			unwant: "-u",
-		},
-		{
-			name:   "skip on completed result",
-			policy: "skip", completed: true,
-			want: "-u or --on-existing reuse to reuse it",
+			name:   "reuse renders an indexed result",
+			policy: "reuse", completed: true,
+			status: "reused",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -836,7 +831,10 @@ func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T)
 			}
 			status, reason, _, err := outcomeFor(plan, Output{}, target)
 			require.NoError(t, err)
-			assert.Equal(t, "skipped", status)
+			if test.status == "" {
+				test.status = "skipped"
+			}
+			assert.Equal(t, test.status, status)
 			assert.Contains(t, reason, test.want)
 			if test.unwant != "" {
 				assert.NotContains(t, strings.ReplaceAll(reason, strconv.Quote(resultPath), "<path>"), test.unwant)
@@ -852,7 +850,7 @@ func TestURLSkipWithExistingOutputDoesNotSuggestPendingResultRecovery(t *testing
 	require.NoError(t, os.WriteFile(output, []byte("existing output"), 0o600))
 	require.NoError(t, os.WriteFile(result, []byte(terminal), 0o600))
 
-	status, reason, exists, err := outcomeFor(&Plan{Existing: "skip", LLMInput: true},
+	status, reason, exists, err := outcomeFor(&Plan{Existing: "reuse", LLMInput: true},
 		Output{Path: &output}, resultTarget{resultPath: &result, remote: &remoteTarget{recoverable: true}})
 	require.NoError(t, err)
 	assert.Equal(t, "skipped", status)
@@ -1189,7 +1187,7 @@ func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
 	require.ErrorContains(t, err, "generated output")
 	assert.Equal(t, 2, calls, "force may not replace an occupied generated output while pending")
 
-	opts.Existing, opts.ExplicitPolicy, opts.Directory = "reuse", true, ""
+	opts.Existing, opts.Directory = "reuse-only", ""
 	_, err = run(opts)
 	require.ErrorContains(t, err, "does not match the indexed result fingerprint")
 	state, _, err = index.load()
@@ -1244,7 +1242,7 @@ func TestPendingURLRecoveryRejectsMalformedSavedEnvelopes(t *testing.T) {
 			before, err := localio.Read(r.index.path)
 			require.NoError(t, err)
 
-			opts.Existing, opts.ExplicitPolicy = "reuse", true
+			opts.Existing = "reuse-only"
 			plan, err = PlanResults(t.Context(), inputs, opts)
 			require.NoError(t, err)
 			var calls int
@@ -1516,7 +1514,7 @@ func TestUnindexedFixedURLConflictsRetainV2ReportPaths(t *testing.T) {
 			}
 			require.NoError(t, localio.Write(resultPath, []byte("untracked"), false))
 			reuse := opts
-			reuse.Existing, reuse.ExplicitPolicy = "reuse", true
+			reuse.Existing = "reuse-only"
 			reusePlan, err := PlanResults(t.Context(), inputs, reuse)
 			require.NoError(t, err)
 			require.ErrorIs(t, reusePlan.targets[0].err, errURLDestinationOccupied)
@@ -1800,17 +1798,16 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	assert.Contains(t, string(body), string(encodedPath))
 	assert.Contains(t, string(body), "injected index completion failure")
 
-	// A mismatched file cannot be recovered, but default and skip never read it.
+	// A mismatched file cannot be recovered; the default policy never reads it.
 	require.NoError(t, localio.Write(*record.ResultPath, []byte("different bytes"), true))
 	options.Report = ""
-	for _, policy := range []string{"error", "skip", "reuse"} {
+	for _, policy := range []string{"error", "reuse", "reuse-only"} {
 		options.Existing = policy
-		options.ExplicitPolicy = policy == "reuse"
 		next, err := PlanResults(t.Context(), inputs, options)
 		require.NoError(t, err)
 		outcome, err := Execute(t.Context(), client, next, runOptions())
 		require.Len(t, outcome.Records, 1)
-		if policy == "reuse" {
+		if policy != "error" {
 			require.ErrorContains(t, err, "does not match the indexed result")
 		} else {
 			require.NoError(t, err)

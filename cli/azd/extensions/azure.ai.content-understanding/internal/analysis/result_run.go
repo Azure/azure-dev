@@ -141,7 +141,9 @@ type preparedResult struct {
 	out         Output
 	target      resultTarget
 	reservation *urlReservation
-	lock        *os.File
+	// lookedUp marks a reservation read for reuse verification, not yet claimed for analysis.
+	lookedUp bool
+	lock     *os.File
 }
 
 func (p *preparedResult) close() {
@@ -157,7 +159,7 @@ func (p *preparedResult) reserve(ctx context.Context, plan *Plan, allocateSerial
 		applyURLReservation(r, &p.out, &p.target, plan)
 	}
 	if err == nil {
-		p.reservation = &r
+		p.reservation, p.lookedUp = &r, false
 	}
 	return err
 }
@@ -170,7 +172,7 @@ func lockResult(ctx context.Context, plan *Plan, n int) *preparedResult {
 	}
 	remote := target.remote
 	target.err = func() error {
-		key, err := remote.index.entryKey(ctx, plan.Existing != "reuse")
+		key, err := remote.index.entryKey(ctx, plan.Existing != "reuse-only")
 		if err != nil {
 			return err
 		}
@@ -196,10 +198,11 @@ func (p *preparedResult) resolveURL(ctx context.Context, plan *Plan) {
 		}
 		if found {
 			applyURLReservation(r, &p.out, target, plan)
-			if plan.Existing == "reuse" {
-				p.reservation = &r
+			if plan.Existing == "reuse" || plan.Existing == "reuse-only" {
+				// Reuse verifies the saved bytes against this indexed entry.
+				p.reservation, p.lookedUp = &r, true
 			}
-		} else if plan.Existing == "reuse" {
+		} else if plan.Existing == "reuse-only" {
 			return fmt.Errorf("no indexed URL result at %q; use -f/--force to analyze again if needed", *target.resultPath)
 		} else if remote.serialNames {
 			return p.reserve(ctx, plan, true)
@@ -233,7 +236,11 @@ func executeResult(
 	if err != nil {
 		return fail("", err)
 	}
-	if target.remote != nil && status == "analyzed" && p.reservation == nil {
+	if target.remote != nil && status == "reused" && p.reservation == nil {
+		// Only a matching index entry can supply a URL result; never adopt an unindexed file.
+		return fail("", occupiedURLDestination(*target.resultPath))
+	}
+	if target.remote != nil && status == "analyzed" && (p.reservation == nil || p.lookedUp) {
 		// Workers can claim or recheck capacity only at the pre-dispatch path.
 		if err := p.reserve(ctx, plan, false); err != nil {
 			return fail("", err)

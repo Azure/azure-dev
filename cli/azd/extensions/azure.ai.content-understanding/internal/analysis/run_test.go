@@ -29,7 +29,7 @@ func TestExecutionProgressTracksOnlyStartedInputs(t *testing.T) {
 	skipPath := filepath.Join(directory, filepath.Base(inputs[2].Path)+resultJSONSuffix)
 	require.NoError(t, os.WriteFile(skipPath, []byte("existing"), 0o600))
 	plan := planWithoutSavedResult(t, inputs, OutputOptions{
-		Existing: "skip", Directory: directory,
+		Existing: "reuse", Directory: directory,
 	})
 	var mu sync.Mutex
 	events := map[int][]bool{}

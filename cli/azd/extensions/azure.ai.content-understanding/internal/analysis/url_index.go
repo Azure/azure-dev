@@ -53,25 +53,69 @@ func describeURL(value string) (urlSource, error) {
 	}
 	identity, _, _ := strings.Cut(value, "#")
 	source := urlSource{identity: "url:" + identity, label: u.Host + u.EscapedPath()}
-	source.basename = strings.TrimRight(strings.Map(func(r rune) rune {
+	source.basename = urlBasename(u.Host, u.EscapedPath())
+	if path, selector, ok := blobResultPath(u); ok {
+		source.identity = "blob:" + strings.ToLower(u.Hostname()) + u.EscapedPath() + "\x00" + selector
+		source.blobPath = path
+	} else {
+		source.identity = "url:" + normalizedURLIdentity(value, u)
+		source.basename = urlBasename(normalizedURLAuthority(u), u.EscapedPath())
+	}
+	return source, nil
+}
+
+func urlBasename(authority, escapedPath string) string {
+	name := strings.TrimRight(strings.Map(func(r rune) rune {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
 			return r
 		default:
 			return '_'
 		}
-	}, u.Host), "_") + strings.Map(func(r rune) rune {
+	}, authority), "_") + strings.Map(func(r rune) rune {
 		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
 			return '_'
 		}
 		return r
-	}, u.EscapedPath())
-	source.basename = limitURLName(strings.TrimRight(source.basename, " ."))
-	if path, selector, ok := blobResultPath(u); ok {
-		source.identity = "blob:" + strings.ToLower(u.Hostname()) + u.EscapedPath() + "\x00" + selector
-		source.blobPath = path
+	}, escapedPath)
+	return limitURLName(strings.TrimRight(name, " ."))
+}
+
+// normalizedURLIdentity rewrites only the authority, keeping raw paths and queries distinct.
+func normalizedURLIdentity(value string, u *url.URL) string {
+	identity, _, _ := strings.Cut(value, "#")
+	schemeEnd := strings.Index(identity, "://")
+	if schemeEnd < 0 {
+		return identity
 	}
-	return source, nil
+	authorityStart := schemeEnd + len("://")
+	authorityEnd := len(identity)
+	if offset := strings.IndexAny(identity[authorityStart:], "/?"); offset >= 0 {
+		authorityEnd = authorityStart + offset
+	}
+	return identity[:authorityStart] + normalizedURLAuthority(u) + identity[authorityEnd:]
+}
+
+// normalizedURLAuthority folds DNS hostnames and omits port 443; IPv6 spellings retain zone-ID case.
+func normalizedURLAuthority(u *url.URL) string {
+	hostname, port := u.Hostname(), u.Port()
+	if strings.Contains(hostname, ":") {
+		if port == "443" {
+			return strings.TrimSuffix(u.Host, ":443")
+		}
+		return u.Host
+	}
+	hostname = strings.ToLower(hostname)
+	if port == "443" {
+		return hostname
+	}
+	if port != "" {
+		return hostname + ":" + port
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return hostname + ":"
+	}
+	return hostname
 }
 
 func limitURLName(name string) string {

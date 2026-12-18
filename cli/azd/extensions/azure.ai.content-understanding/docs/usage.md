@@ -388,7 +388,9 @@ azd ai cu analyze \
 Standard Azure Blob result paths mirror the account, container, and blob path
 without SAS parameters; `versionid` and `snapshot` distinguish results. Other
 URLs use host/path filenames with numeric suffixes for collisions. Their query
-parameters can distinguish results but do not appear in filenames. Recognized
+parameters can distinguish results but do not appear in filenames. Hostname
+casing and an explicit `:443` do not distinguish generic HTTPS URLs; paths and
+query parameters still do. Recognized
 Azure Blob SAS authorization parameters and URL fragments do not distinguish
 results. For derived paths, a separate `--output-dir` uses the saved JSON's
 relative Blob path or allocated basename. Exact

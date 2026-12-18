@@ -30,10 +30,20 @@ func TestURLNamingAndIdentity(t *testing.T) {
 	require.NoError(t, err)
 	same, err := describeURL("https://example.com/invoice.pdf?id=A#other")
 	require.NoError(t, err)
+	normalized, err := describeURL("https://EXAMPLE.COM:443/invoice.pdf?id=A")
+	require.NoError(t, err)
 	assert.Equal(t, "example_com_invoice.pdf", first.basename)
 	assert.Equal(t, "example.com/invoice.pdf", first.label)
 	assert.Equal(t, first, same)
+	assert.Equal(t, first.identity, normalized.identity)
+	assert.Equal(t, first.basename, normalized.basename)
 	assert.NotEqual(t, first.identity, second.identity)
+	differentPath, err := describeURL("https://example.com/other.pdf?id=A")
+	require.NoError(t, err)
+	differentPort, err := describeURL("https://example.com:8443/invoice.pdf?id=A")
+	require.NoError(t, err)
+	assert.NotEqual(t, first.identity, differentPath.identity)
+	assert.NotEqual(t, first.identity, differentPort.identity)
 
 	const blob = "https://contosostorage.blob.core.windows.net/invoices/2026/december/invoice-001.pdf"
 	initial, err := describeURL(blob + "?sv=2024-11-04&sig=first")
@@ -55,6 +65,27 @@ func TestURLNamingAndIdentity(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, fallback.blobPath)
 	}
+}
+
+func TestGenericURLIdentityNormalizationReusesIndexEntry(t *testing.T) {
+	dir := testutil.TempDir(t)
+	index := newURLIndex(dir, testutil.TempDir(t))
+	first, err := describeURL("https://EXAMPLE.com:443/invoice.pdf?version=1")
+	require.NoError(t, err)
+	second, err := describeURL("https://example.COM/invoice.pdf?version=1")
+	require.NoError(t, err)
+	scope := "dir:" + pathKey(dir)
+
+	one, err := index.claim(t.Context(), first, scope, urlEntry{
+		Path: filepath.Join(dir, first.basename) + resultJSONSuffix, Name: first.basename,
+	}, true)
+	require.NoError(t, err)
+	two, err := index.claim(t.Context(), second, scope, urlEntry{
+		Path: filepath.Join(dir, second.basename) + resultJSONSuffix, Name: second.basename,
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, one.id, two.id)
+	assert.Equal(t, one.entry, two.entry)
 }
 
 func TestURLDestinationNormalizationAgreesAtPlanAndReservation(t *testing.T) {

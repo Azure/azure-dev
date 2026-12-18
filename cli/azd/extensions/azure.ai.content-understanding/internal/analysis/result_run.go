@@ -177,7 +177,8 @@ func lockResult(ctx context.Context, plan *Plan, n int) *preparedResult {
 			return err
 		}
 		if key == nil {
-			return fmt.Errorf("no indexed URL result at %q; use -f/--force to analyze again if needed", *target.resultPath)
+			return fmt.Errorf("no indexed URL result at %s; use -f/--force to analyze again if needed",
+				localio.QuotePath(*target.resultPath))
 		}
 		p.lock, err = remote.index.lockEntry(ctx, key, remote.source, remote.scope)
 		return err
@@ -203,7 +204,8 @@ func (p *preparedResult) resolveURL(ctx context.Context, plan *Plan) {
 				p.reservation, p.lookedUp = &r, true
 			}
 		} else if plan.Existing == "reuse-only" {
-			return fmt.Errorf("no indexed URL result at %q; use -f/--force to analyze again if needed", *target.resultPath)
+			return fmt.Errorf("no indexed URL result at %s; use -f/--force to analyze again if needed",
+				localio.QuotePath(*target.resultPath))
 		} else if remote.serialNames {
 			return p.reserve(ctx, plan, true)
 		}
@@ -272,7 +274,7 @@ func executeResult(
 		if err != nil {
 			return fail("", errors.New(safeDiagnostic(err)))
 		}
-		record.Reason = fmt.Sprintf("Reused saved result %q.", *target.resultPath)
+		record.Reason = fmt.Sprintf("Reused saved result %s.", localio.QuotePath(*target.resultPath))
 		if target.remote != nil {
 			record.Reason += " URL source freshness was not checked."
 		}
@@ -386,10 +388,10 @@ func runtimeReportConflict(plan *Plan, records []Record) error {
 			conflict, err := reportPathConflict(report, remote, *path, compare)
 			switch {
 			case err == nil && conflict:
-				return fmt.Errorf("report path conflicts with %q", *path)
+				return fmt.Errorf("report path conflicts with %s", localio.QuotePath(*path))
 			case err != nil && inspectionFailedSide(err, 0):
-				return fmt.Errorf("cannot inspect report destination for conflicts with %q: %w",
-					*path, fsDiagnostic(err))
+				return fmt.Errorf("cannot inspect report destination for conflicts with %s: %w",
+					localio.QuotePath(*path), fsDiagnostic(err))
 			}
 		}
 	}
@@ -458,7 +460,8 @@ func filesystemDestinationErrorDetail(stage, path, action string, err error, det
 	case "write-output":
 		hint = "choose another destination with --output-dir, or --output-file for one input"
 	}
-	message := fmt.Sprintf("cannot %s destination %q (stage %s): %v", action, path, stage, fsDiagnostic(err))
+	message := fmt.Sprintf("cannot %s destination %s (stage %s): %v",
+		action, localio.QuotePath(path), stage, fsDiagnostic(err))
 	if detail != "" {
 		message += "; " + detail
 	}

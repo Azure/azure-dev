@@ -35,8 +35,8 @@ func TestDiagnosticColorsFollowAzdConventions(t *testing.T) {
 			if test.colored {
 				assert.Equal(t, output.WithWarningFormat("%s", message), warning)
 				assert.Contains(t, warning, "\x1b[33m")
-				assert.Equal(t, output.WithHintFormat("REUSED:"), notice)
-				assert.Contains(t, notice, "\x1b[35m")
+				assert.Equal(t, output.WithHighLightFormat("REUSED:"), notice)
+				assert.Contains(t, notice, "\x1b[94m")
 				assert.Equal(t, output.WithHighLightFormat("%s", message), action)
 				assert.Contains(t, action, "\x1b[94m")
 				assert.Equal(t, output.WithGrayFormat("%s", message), comment)

@@ -50,7 +50,7 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	assert.Equal(t, savedEnvelope, string(body))
 	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, strconv.Quote(path))
+	assert.Contains(t, stderr, localio.QuotePath(path))
 	assert.Contains(t, stderr, "use -u")
 
 	report := filepath.Join(testutil.TempDir(t), "report.json")
@@ -657,8 +657,8 @@ func TestAnalyzeURLSkipNoticeDistinguishesExistingOutputFromPlannedResult(t *tes
 		_, stderr, err := f.execute(t.Context(), source, "--output-dir", dir, "--on-existing", "reuse")
 		require.NoError(t, err)
 		assert.Contains(t, stderr, "requested output already exists")
-		assert.Contains(t, stderr, strconv.Quote(output))
-		assert.Contains(t, stderr, "planned result JSON path: "+strconv.Quote(result))
+		assert.Contains(t, stderr, localio.QuotePath(output))
+		assert.Contains(t, stderr, "planned result JSON path: "+localio.QuotePath(result))
 		assert.NotContains(t, stderr, "use -u")
 		assert.EqualValues(t, 1, f.client.calls.Load())
 	}
@@ -768,8 +768,8 @@ func TestAnalyzeDefaultPolicyNamesBothExistingDestinations(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(body, &content))
 	require.Len(t, content.Results, 1)
-	assert.Contains(t, content.Results[0].Error, "requested output already exists: "+strconv.Quote(output))
-	assert.Contains(t, content.Results[0].Error, "result JSON already exists: "+strconv.Quote(result))
+	assert.Contains(t, content.Results[0].Error, "requested output already exists: "+localio.QuotePath(output))
+	assert.Contains(t, content.Results[0].Error, "result JSON already exists: "+localio.QuotePath(result))
 }
 
 func TestAnalyzeV2MixedBatchWithSkipAndReuse(t *testing.T) {
@@ -860,7 +860,7 @@ func TestAnalyzeForceRejectsAbsentDestinationAliases(t *testing.T) {
 					stdout, stderr, err := f.execute(t.Context(), args...)
 					if report != "" {
 						require.ErrorContains(t, err, "report path conflicts")
-						assert.Contains(t, stderr, "Report destination: "+strconv.Quote(report))
+						assert.Contains(t, stderr, "Report destination: "+localio.QuotePath(report))
 					} else if !dryRun {
 						require.ErrorContains(t, err, "conflict")
 					} else {
@@ -1014,7 +1014,7 @@ func TestAnalyzeReportPublicationFailureKeepsResultAndOutput(t *testing.T) {
 		"--report-file", report, "--output-file", output, "--result-json-file", result, "-o", "json")
 	require.ErrorContains(t, err, "Cannot save the analysis report")
 	assert.Contains(t, err.Error(), "file already exists")
-	assert.Contains(t, stderr, "Report destination: "+strconv.Quote(report))
+	assert.Contains(t, stderr, "Report destination: "+localio.QuotePath(report))
 	for _, path := range []string{result, output} {
 		saved, err := localio.Read(path)
 		require.NoError(t, err)

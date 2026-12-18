@@ -838,7 +838,7 @@ func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T)
 			assert.Equal(t, test.status, status)
 			assert.Contains(t, reason, test.want)
 			if test.unwant != "" {
-				assert.NotContains(t, strings.ReplaceAll(reason, strconv.Quote(resultPath), "<path>"), test.unwant)
+				assert.NotContains(t, strings.ReplaceAll(reason, localio.QuotePath(resultPath), "<path>"), test.unwant)
 			}
 		})
 	}
@@ -894,7 +894,7 @@ func TestRuntimeURLSerialReportCollisionFailsBeforeAnalysisAndKeepsPaths(t *test
 			_, err = Execute(t.Context(), successfulClient(), first, runOptions())
 			require.NoError(t, err)
 
-			wantError := "report path conflicts with " + strconv.Quote(opts.Report)
+			wantError := "report path conflicts with " + localio.QuotePath(opts.Report)
 			if conflict == "occupied during reservation" {
 				wantError = "report file already exists"
 				second.targets[1].remote.index.writeFile = func(path string, body []byte, replace bool) error {
@@ -1649,10 +1649,10 @@ func TestDestinationInspectionFailureIncludesStagePathAndAlternateDestination(t 
 			require.NotNil(t, record.Output)
 			if test.stage == "save-result-json" {
 				require.NotNil(t, record.ResultPath)
-				assert.Contains(t, record.Error, strconv.Quote(*record.ResultPath))
+				assert.Contains(t, record.Error, localio.QuotePath(*record.ResultPath))
 				assert.Contains(t, record.Error, "--no-result-json")
 			}
-			assert.Contains(t, record.Error, strconv.Quote(*record.Output))
+			assert.Contains(t, record.Error, localio.QuotePath(*record.Output))
 		})
 	}
 }
@@ -1784,7 +1784,7 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	assert.Equal(t, "failed", record.Status)
 	assert.Equal(t, "save-result-json", record.Stage)
 	require.NotNil(t, record.ResultPath)
-	assert.Contains(t, record.Error, strconv.Quote(*record.ResultPath))
+	assert.Contains(t, record.Error, localio.QuotePath(*record.ResultPath))
 	assert.Contains(t, record.Error, "injected index completion failure")
 
 	saved, err := os.ReadFile(*record.ResultPath) // #nosec G304 -- Reads the test's private result.

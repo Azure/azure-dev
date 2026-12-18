@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -383,7 +383,7 @@ func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
 
 	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, "SKIPPED: result JSON already exists at "+strconv.Quote(resultPath))
+	assert.Contains(t, stderr, "SKIPPED: result JSON already exists at "+localio.QuotePath(resultPath))
 	assert.Contains(t, stderr, "use -u to reuse it or -f to analyze again")
 	assert.Contains(t, stderr, "to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)")
 	assert.EqualValues(t, 1, f.client.calls.Load())
@@ -415,7 +415,7 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 			require.NoError(t, err)
 			label := tt.label
 			if tt.colored {
-				label = "\x1b[35m" + label + "\x1b[0m"
+				label = "\x1b[94m" + label + "\x1b[0m"
 			}
 			assert.True(t, strings.HasPrefix(stderr, label+" "), "unexpected notice: %q", stderr)
 			assert.NotContains(t, strings.TrimPrefix(stderr, label), "\x1b")

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -176,7 +175,7 @@ func TestURLAllocationStopsWhenReservedAncestorIsUninspectable(t *testing.T) {
 	// R2-02: the failure keeps the serial-0 candidate as the planned destination.
 	candidate := filepath.Join(alias, "example_com_second.pdf.result.json")
 	assert.Equal(t, urlEntry{Path: candidate, Name: "example_com_second.pdf"}, entry)
-	assert.Contains(t, err.Error(), "this input's planned result destination "+strconv.Quote(candidate))
+	assert.Contains(t, err.Error(), "this input's planned result destination "+localio.QuotePath(candidate))
 }
 
 // R2-02: when the pre-loop reserved-ancestor inspection fails in planning or
@@ -251,10 +250,10 @@ func TestUninspectableReservedAncestorKeepsV2PlannedPaths(t *testing.T) {
 				assert.Equal(t, "save-result-json", record.Stage)
 				assert.Equal(t, &wantResult, record.ResultPath)
 				assert.Equal(t, &wantOutput, record.Output)
-				assert.Contains(t, record.Error, "cannot inspect destination "+strconv.Quote(denied))
+				assert.Contains(t, record.Error, "cannot inspect destination "+localio.QuotePath(denied))
 				assert.Contains(t, record.Error, tc.owner)
-				assert.Contains(t, record.Error, strconv.Quote(wantResult), "the planned destination is named")
-				assert.Contains(t, record.Error, strconv.Quote(reserved), "the other URL's reservation is named")
+				assert.Contains(t, record.Error, localio.QuotePath(wantResult), "the planned destination is named")
+				assert.Contains(t, record.Error, localio.QuotePath(reserved), "the other URL's reservation is named")
 				assert.NotContains(t, record.Error, "conflict")
 				assert.NoFileExists(t, wantResult)
 				assert.NoFileExists(t, wantOutput)

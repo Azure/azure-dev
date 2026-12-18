@@ -404,7 +404,7 @@ func validateResultPaths(ctx context.Context, plan *Plan, conflicts pathComparer
 				continue
 			}
 			if aliased || aliasesInput(resolved, inputs) {
-				fail(n, fmt.Errorf("destination %q aliases an input or reserved state", *path))
+				fail(n, fmt.Errorf("destination %s aliases an input or reserved state", localio.QuotePath(*path)))
 			}
 			inspected := true
 			for _, other := range paths {
@@ -420,7 +420,8 @@ func validateResultPaths(ctx context.Context, plan *Plan, conflicts pathComparer
 					continue
 				}
 				if conflict {
-					conflict := fmt.Errorf("destinations %q and %q conflict", *path, other.chosen)
+					conflict := fmt.Errorf("destinations %s and %s conflict",
+						localio.QuotePath(*path), localio.QuotePath(other.chosen))
 					fail(n, conflict)
 					fail(other.n, conflict)
 				}
@@ -468,13 +469,13 @@ func validateResultPaths(ctx context.Context, plan *Plan, conflicts pathComparer
 			conflict, err := reportPathConflict(report, out.Input.URL != "", *path, conflicts)
 			switch {
 			case err == nil && conflict:
-				plan.reportErr = fmt.Errorf("report path conflicts with %q", *path)
+				plan.reportErr = fmt.Errorf("report path conflicts with %s", localio.QuotePath(*path))
 				return nil
 			case err == nil:
 			case inspectionFailedSide(err, 0):
 				// The report location itself cannot be inspected.
-				plan.reportErr = fmt.Errorf("cannot inspect report destination for conflicts with %q: %w",
-					*path, fsDiagnostic(err))
+				plan.reportErr = fmt.Errorf("cannot inspect report destination for conflicts with %s: %w",
+					localio.QuotePath(*path), fsDiagnostic(err))
 				return nil
 			default:
 				// Only this input's path is uninspectable: stage it and keep the report.
@@ -607,21 +608,21 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			case "reuse":
 				reason := "requested output already exists"
 				if target.remote != nil {
-					reason = fmt.Sprintf("requested output already exists at %q; planned result JSON path: %q",
-						*out.Path, *target.resultPath)
+					reason = fmt.Sprintf("requested output already exists at %s; planned result JSON path: %s",
+						localio.QuotePath(*out.Path), localio.QuotePath(*target.resultPath))
 				}
 				return "skipped", reason, true, nil
 			case "reuse-only":
 				return "failed", "", true, fmt.Errorf(
-					"requested output already exists: %q; choose another output", *out.Path)
+					"requested output already exists: %s; choose another output", localio.QuotePath(*out.Path))
 			}
 		}
 	}
 	resultExists, err := check(target.resultPath, "save-result-json")
 	if plan.Existing == "error" && !shared && outputExists {
-		message := fmt.Sprintf("requested output already exists: %q", *out.Path)
+		message := "requested output already exists: " + localio.QuotePath(*out.Path)
 		if resultExists {
-			message += fmt.Sprintf("; result JSON already exists: %q", *target.resultPath)
+			message += "; result JSON already exists: " + localio.QuotePath(*target.resultPath)
 		}
 		return "failed", "", true, errors.New(message + "; choose another output or use -f/--force")
 	}
@@ -642,7 +643,7 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 	case "error":
 		if resultExists {
-			reason := fmt.Sprintf("result JSON already exists at %q", *target.resultPath)
+			reason := "result JSON already exists at " + localio.QuotePath(*target.resultPath)
 			switch {
 			case target.remote == nil || target.completed:
 				reason += "; use -u to reuse it or -f to analyze again"
@@ -657,13 +658,14 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 	case "reuse-only":
 		if !resultExists {
 			return "failed", "", false, fmt.Errorf(
-				"no saved result JSON at %q; use -f/--force to analyze again if needed", *target.resultPath)
+				"no saved result JSON at %s; use -f/--force to analyze again if needed",
+				localio.QuotePath(*target.resultPath))
 		}
 		return "reused", "", outputExists, nil
 	case "reanalyze":
 		if outputExists && !shared && target.remote != nil && target.remote.generatedOutput && !target.completed {
 			return "failed", "", true, fmt.Errorf(
-				"generated output %q already exists; move it or choose an exact --output-file", *out.Path)
+				"generated output %s already exists; move it or choose an exact --output-file", localio.QuotePath(*out.Path))
 		}
 	}
 	return "analyzed", "", outputExists, nil

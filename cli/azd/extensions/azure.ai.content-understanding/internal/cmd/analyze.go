@@ -16,6 +16,7 @@ import (
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/preview"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -77,7 +78,7 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 		RunE: func(cmd *cobra.Command, args []string) error {
 			err := runAnalyzeCommand(cmd, extCtx, open, options, args)
 			if path := analysis.ReportFailurePath(err); path != "" {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Report destination: %q\n", path)
+				fmt.Fprintf(cmd.ErrOrStderr(), "Report destination: %s\n", localio.QuotePath(path))
 			}
 			return exterrors.FromError(err)
 		},

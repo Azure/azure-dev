@@ -390,8 +390,8 @@ func (i urlIndex) lockEntry(ctx context.Context, key []byte, source urlSource, s
 var errURLDestinationOccupied = errors.New("already occupied")
 
 func occupiedURLDestination(path string) error {
-	return fmt.Errorf("result destination %q is %w; choose a different destination or move the file",
-		path, errURLDestinationOccupied)
+	return fmt.Errorf("result destination %s is %w; choose a different destination or move the file",
+		localio.QuotePath(path), errURLDestinationOccupied)
 }
 
 func (i urlIndex) planEntry(
@@ -648,11 +648,11 @@ func pathDestinationCheckError(err error, candidateSide int, candidate, other, o
 		if cause == nil {
 			continue
 		}
-		detail := fmt.Sprintf("the checked path is part of this input's planned result destination %q, "+
-			"compared with %s %q", candidate, otherOwner, other)
+		detail := fmt.Sprintf("the checked path is part of this input's planned result destination %s, "+
+			"compared with %s %s", localio.QuotePath(candidate), otherOwner, localio.QuotePath(other))
 		if side != candidateSide {
-			detail = fmt.Sprintf("the checked path is part of %s %q, not of this input's planned "+
-				"result destination %q", otherOwner, other, candidate)
+			detail = fmt.Sprintf("the checked path is part of %s %s, not of this input's planned "+
+				"result destination %s", otherOwner, localio.QuotePath(other), localio.QuotePath(candidate))
 		}
 		return &destinationCheckError{path: path, stage: "save-result-json", err: cause, detail: detail}
 	}
@@ -660,7 +660,8 @@ func pathDestinationCheckError(err error, candidateSide int, candidate, other, o
 }
 
 func urlReservationConflict(path string) error {
-	return fmt.Errorf("destination %q was reserved by another URL; retry with a different destination", path)
+	return fmt.Errorf("destination %s was reserved by another URL; retry with a different destination",
+		localio.QuotePath(path))
 }
 
 // urlResultDirectoryBlocked reports whether a reserved path is the result
@@ -670,7 +671,8 @@ func urlResultDirectoryBlocked(path, directory string, stat statFunc) (bool, err
 }
 
 func blockedURLResultDirectory(path string) error {
-	return fmt.Errorf("indexed destination %q blocks URL result allocation; choose a different result directory", path)
+	return fmt.Errorf("indexed destination %s blocks URL result allocation; choose a different result directory",
+		localio.QuotePath(path))
 }
 
 // checkURLResultDirectory rejects a reserved path that names directory or one
@@ -757,8 +759,8 @@ func (i urlIndex) claim(
 					}
 				}
 				if exists {
-					return fmt.Errorf("destination %q is already occupied; move the file or choose another destination",
-						desired.Path)
+					return fmt.Errorf("destination %s is already occupied; move the file or choose another destination",
+						localio.QuotePath(desired.Path))
 				}
 			}
 			entry = desired
@@ -803,20 +805,21 @@ func (r *urlReservation) publishResult(ctx context.Context, data []byte, replace
 		if exists {
 			old, _, readErr := localio.ReadBounded(path, maxSavedResultBytes)
 			if _, digestErr := r.entry.verifyResult(old); readErr != nil || digestErr != nil {
-				warning = fmt.Sprintf("Replaced unverified URL result %q.", path)
+				warning = fmt.Sprintf("Replaced unverified URL result %s.", localio.QuotePath(path))
 			}
 		}
 	}
 	next := r.entry
 	next.Expected, next.Digest = resultDigest(data), ""
 	if err := r.setEntry(ctx, next); err != nil {
-		return "", fmt.Errorf("record the expected digest for %q: %w", path, err)
+		return "", fmt.Errorf("record the expected digest for %s: %w", localio.QuotePath(path), err)
 	}
 	if err := localio.Write(path, data, replace); err != nil {
-		return "", fmt.Errorf("publish result %q: %w", path, err)
+		return "", fmt.Errorf("publish result %s: %w", localio.QuotePath(path), err)
 	}
 	if err := r.complete(ctx); err != nil {
-		return warning, fmt.Errorf("result saved to %q but the URL index could not be completed; use -u: %w", path, err)
+		return warning, fmt.Errorf("result saved to %s but the URL index could not be completed; use -u: %w",
+			localio.QuotePath(path), err)
 	}
 	return warning, nil
 }

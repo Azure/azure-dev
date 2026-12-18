@@ -25,11 +25,9 @@ func warningText(format, text string) string {
 	return output.WithWarningFormat("%s", text)
 }
 
+// noticeLabel matches azd's Suggestion label color for routine outcomes.
 func noticeLabel(format, label string) string {
-	if format == "json" || format == "none" || os.Getenv("NO_COLOR") != "" {
-		return label
-	}
-	return output.WithHintFormat("%s", label)
+	return actionText(format, label)
 }
 
 func actionText(format, text string) string {

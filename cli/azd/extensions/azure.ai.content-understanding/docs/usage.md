@@ -775,8 +775,10 @@ examples with descriptions. Help uses azd-style headings and colors when enabled
 set `NO_COLOR=1` for plain text.
 CU writes its warnings, routine notices, and infrastructure prompt guidance to
 stderr, separate from results and summaries on stdout. Yellow labels mark
-non-fatal warnings, including prompt input you can correct. Magenta `REUSED:`
-and `SKIPPED:` labels mark routine analysis outcomes. The gray analysis spinner
+non-fatal warnings, including prompt input you can correct. Blue `REUSED:`
+and `SKIPPED:` labels, matching azd's `Suggestion:` label, mark routine
+analysis outcomes. Diagnostic paths are quoted to make common file paths
+easier to copy into PowerShell, bash, or zsh. The gray analysis spinner
 appears only on interactive stderr, outside JSON and debug modes. Redirect
 stderr to disable it without affecting result output.
 

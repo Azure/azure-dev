@@ -78,7 +78,7 @@ func reuseSavedResult(
 func savedResultError(path, reason string, cause error) error {
 	return &cuclient.Error{
 		Kind: cuclient.ErrorValidation, Code: "invalid_saved_result",
-		Message:    fmt.Sprintf("Saved result %q %s.", path, reason),
+		Message:    fmt.Sprintf("Saved result %s %s.", localio.QuotePath(path), reason),
 		Suggestion: "Use -f/--force to analyze again if needed; this may incur charges.",
 		Cause:      cause,
 	}

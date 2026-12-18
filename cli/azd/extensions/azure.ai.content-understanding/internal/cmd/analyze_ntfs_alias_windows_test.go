@@ -9,9 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -72,7 +72,7 @@ func TestAnalyzeRejectsNTFSParentAliases(t *testing.T) {
 				stdout, stderr, err := f.execute(t.Context(), args...)
 				if report != "" {
 					require.ErrorContains(t, err, "report path conflicts")
-					assert.Contains(t, stderr, "Report destination: "+strconv.Quote(report))
+					assert.Contains(t, stderr, "Report destination: "+localio.QuotePath(report))
 				} else if !dryRun {
 					require.ErrorContains(t, err, "conflict")
 				} else {

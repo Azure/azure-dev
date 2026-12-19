@@ -317,12 +317,15 @@ filename patterns, but does not recognize arbitrary output filenames.
 Use `--dry-run` without `--yes` to inspect the execution plan before CU calls or
 writes. Analysis dry runs still require resolved endpoint and analyzer
 configuration. Select inputs using one mode: positional inputs, `--file`,
-`--source`, or `--url`.
+`--source`, or `--url`. A dry-run status of `reuse-candidate` means a saved
+result exists but has not been validated. The actual run can still reject it,
+for example if it is older than its local source.
 
 Analysis failures include safe reasons and guidance for the first failed inputs
 in discovery order, identified by input number without echoing file paths or URLs.
-Long diagnostics are shortened; use `--report-file` on the original run to retain
-all per-input outcomes. Diagnosing a failure does not issue another analysis request.
+Long diagnostics are shortened. On a batch failure, the CLI prints the path to
+the saved report on `stderr`; use `--report-file` to choose that path explicitly.
+Diagnosing a failure does not issue another analysis request.
 Missing-resource errors suggest checking the endpoint and available analyzers;
 creation conflicts suggest inspecting the existing analyzer and choosing an unused ID.
 
@@ -369,7 +372,9 @@ alone does not suppress it. It is never saved in result or report files.
   the saved result exists, it is validated and rendered without another
   analysis. If no saved result exists, the input is analyzed and saved.
 - Use `--on-existing reuse-only` to require a saved result: a missing result
-  fails instead of being analyzed.
+  fails instead of being analyzed. For a URL miss, use `-u` if you want to allow
+  analysis. A strict URL lookup in a directory with no index or key does not
+  create the URL index or its lock.
 - `--on-existing skip` was removed; use `reuse` instead.
 - The saved result must contain an `analyzerId` that matches the selected analyzer.
   For local inputs, reuse rejects results older than the source file; the default

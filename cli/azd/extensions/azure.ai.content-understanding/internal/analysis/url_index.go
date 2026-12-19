@@ -287,6 +287,24 @@ func (i urlIndex) loadConsistent(ctx context.Context) (state urlIndexState, key 
 	return i.load()
 }
 
+func (i urlIndex) loadForReuseOnly(ctx context.Context) (urlIndexState, []byte, error) {
+	// With no index or key, a strict lookup can report a miss without creating the index lock.
+	// If either file exists or cannot be inspected, use the normal synchronized read.
+	if exists, err := localio.Check(i.path); !exists && err == nil {
+		if exists, err := localio.Check(i.keyPath); !exists && err == nil {
+			return urlIndexState{}, nil, ctx.Err()
+		}
+	}
+	return i.loadConsistent(ctx)
+}
+
+func noIndexedURLResult(path *string) error {
+	if path != nil {
+		return fmt.Errorf("no indexed URL result at %s; use -u if you want to analyze this URL", localio.QuotePath(*path))
+	}
+	return errors.New("no indexed URL result in the selected destination; use -u if you want to analyze this URL")
+}
+
 // entryKey returns the validated key and only initializes missing state if requested.
 func (i urlIndex) entryKey(ctx context.Context, create bool) (_ []byte, err error) {
 	lock, err := localio.Lock(ctx, i.path+".lock")

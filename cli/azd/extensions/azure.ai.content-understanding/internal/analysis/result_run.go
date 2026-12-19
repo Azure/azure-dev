@@ -74,6 +74,7 @@ func executeResults(ctx context.Context, client cuclient.Client, plan *Plan, opt
 		if err := savePayload(plan.Report, summary, false); err != nil {
 			return result, reportPathError(plan.Report, err)
 		}
+		result.SavedReportPath = plan.Report
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -177,8 +178,7 @@ func lockResult(ctx context.Context, plan *Plan, n int) *preparedResult {
 			return err
 		}
 		if key == nil {
-			return fmt.Errorf("no indexed URL result at %s; use -f/--force to analyze again if needed",
-				localio.QuotePath(*target.resultPath))
+			return noIndexedURLResult(target.resultPath)
 		}
 		p.lock, err = remote.index.lockEntry(ctx, key, remote.source, remote.scope)
 		return err
@@ -204,8 +204,7 @@ func (p *preparedResult) resolveURL(ctx context.Context, plan *Plan) {
 				p.reservation, p.lookedUp = &r, true
 			}
 		} else if plan.Existing == "reuse-only" {
-			return fmt.Errorf("no indexed URL result at %s; use -f/--force to analyze again if needed",
-				localio.QuotePath(*target.resultPath))
+			return noIndexedURLResult(target.resultPath)
 		} else if remote.serialNames {
 			return p.reserve(ctx, plan, true)
 		}
@@ -592,6 +591,10 @@ func (p Plan) PreviewResults(analyzer string) (DryRun, error) {
 	for n, out := range p.Outputs {
 		target := p.targets[n]
 		status, reason, exists, err := outcomeFor(&p, out, target)
+		if status == "reused" {
+			status = "reuse-candidate"
+			reason = "Saved result exists; validation is deferred until reuse is attempted."
+		}
 		preview.Outputs[n] = DryRunOutput{
 			Input: inputLabel(out.Input), Output: out.Path, ResultJSONPath: target.resultPath,
 			Status: status, Exists: exists, Skipped: status == "skipped", Reason: reason,

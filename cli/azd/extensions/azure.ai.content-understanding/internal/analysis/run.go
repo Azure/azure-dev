@@ -42,8 +42,9 @@ type Record struct {
 }
 
 type Execution struct {
-	Records []Record
-	Stream  any
+	Records         []Record
+	Stream          any
+	SavedReportPath string
 }
 
 type outcome struct {

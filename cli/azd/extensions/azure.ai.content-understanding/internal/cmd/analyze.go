@@ -262,6 +262,12 @@ func runAnalyzeCommand(
 				Progress: progress,
 			})
 		})
+	if err != nil && len(execution.Records) > 1 && execution.SavedReportPath != "" {
+		if _, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "See the analysis report for per-input outcomes: %s\n",
+			localio.QuotePath(execution.SavedReportPath)); writeErr != nil {
+			return errors.Join(err, fmt.Errorf("write analysis report location: %w", writeErr))
+		}
+	}
 	for _, record := range execution.Records {
 		if record.Warning != "" {
 			if writeErr := writeWarning(cmd, extCtx.OutputFormat, record.Warning); writeErr != nil {

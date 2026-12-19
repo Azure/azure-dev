@@ -204,6 +204,8 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		if !loaded {
 			if options.DryRun {
 				state, key, indexErr = index.load()
+			} else if options.Existing == "reuse-only" {
+				state, key, indexErr = index.loadForReuseOnly(ctx)
 			} else {
 				state, key, indexErr = index.loadConsistent(ctx)
 			}
@@ -232,7 +234,7 @@ func PlanResults(ctx context.Context, inputs []Input, options ResultOptions) (Pl
 		}
 		seenURLIdentities[id] = n
 		if options.Existing == "reuse-only" && state.Entries[id].Path == "" {
-			target.err = fmt.Errorf("no indexed URL result; use -f/--force to analyze again if needed")
+			target.err = noIndexedURLResult(target.resultPath)
 			if path := target.resultPath; path != nil {
 				exists, err := localio.Check(*path)
 				switch {
@@ -657,6 +659,11 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 	case "reuse-only":
 		if !resultExists {
+			if target.remote != nil {
+				return "failed", "", false, fmt.Errorf(
+					"no saved result JSON at %s; use -u if you want to analyze this URL",
+					localio.QuotePath(*target.resultPath))
+			}
 			return "failed", "", false, fmt.Errorf(
 				"no saved result JSON at %s; use -f/--force to analyze again if needed",
 				localio.QuotePath(*target.resultPath))

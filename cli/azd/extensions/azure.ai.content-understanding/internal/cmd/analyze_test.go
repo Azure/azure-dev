@@ -394,10 +394,10 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 	setHelpColor(t, true)
 	for _, tt := range []struct {
 		name, format, noColor, label string
-		reuse, colored               bool
+		reuse                        bool
 	}{
-		{name: "skip", format: "default", label: "SKIPPED:", colored: true},
-		{name: "reuse", format: "default", label: "REUSED:", reuse: true, colored: true},
+		{name: "skip", format: "default", label: "SKIPPED:"},
+		{name: "reuse", format: "default", label: "REUSED:", reuse: true},
 		{name: "reuse with NO_COLOR", format: "default", noColor: "1", label: "REUSED:", reuse: true},
 		{name: "reuse with JSON", format: "json", label: "REUSED:", reuse: true},
 	} {
@@ -415,9 +415,6 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 			stdout, stderr, err := f.execute(t.Context(), args...)
 			require.NoError(t, err)
 			label := tt.label
-			if tt.colored {
-				label = "\x1b[94m" + label + "\x1b[0m"
-			}
 			assert.True(t, strings.HasPrefix(stderr, label+" "), "unexpected notice: %q", stderr)
 			assert.NotContains(t, strings.TrimPrefix(stderr, label), "\x1b")
 			assert.NotContains(t, stdout, tt.label)

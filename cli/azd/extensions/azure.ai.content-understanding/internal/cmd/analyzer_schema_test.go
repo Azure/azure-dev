@@ -133,11 +133,7 @@ func TestSchemaCreateSampleMappingAndSafeDiagnostics(t *testing.T) {
 				assert.Equal(t, "https://explicit.services.ai.azure.com", f.options.Endpoint)
 				assert.Equal(t, cuclient.PreviewAPIVersion, f.options.APIVersion)
 				assert.Contains(t, stderr, "1 schema-suggestion warning")
-				if format == "default" {
-					assert.Contains(t, stderr, "\x1b[33m")
-				} else {
-					assert.NotContains(t, stderr, "\x1b")
-				}
+				assert.NotContains(t, stderr, "\x1b")
 				assert.NotContains(t, stdout, "\x1b")
 				assert.NotContains(t, stdout+stderr, "private-service-detail")
 				assert.Equal(t, empty, strings.Contains(stderr, "No suggested fields"))

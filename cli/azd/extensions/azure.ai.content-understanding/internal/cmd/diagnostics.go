@@ -6,6 +6,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
+	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
@@ -53,7 +55,9 @@ func commentText(format, text string) string {
 }
 
 func writeWarning(cmd *cobra.Command, format, message string) error {
-	_, err := fmt.Fprintln(cmd.ErrOrStderr(), warningMessage(format, message))
+	writer := cmd.ErrOrStderr()
+	label := diagnosticLabel(format, "Warning:", color.FgYellow, writerIsTerminal(writer))
+	_, err := fmt.Fprintln(writer, label, message)
 	return err
 }
 
@@ -62,8 +66,26 @@ func warningMessage(format, message string) string {
 }
 
 func writeNotice(cmd *cobra.Command, format, label, message string) error {
-	_, err := fmt.Fprintln(cmd.ErrOrStderr(), noticeLabel(format, label), message)
+	writer := cmd.ErrOrStderr()
+	label = diagnosticLabel(format, label, color.FgHiBlue, writerIsTerminal(writer))
+	_, err := fmt.Fprintln(writer, label, message)
 	return err
+}
+
+func writerIsTerminal(writer io.Writer) bool {
+	file, ok := writer.(*os.File)
+	return ok && azdext.IsInteractiveTerminal(file)
+}
+
+func diagnosticLabel(format, label string, style color.Attribute, stderrIsTerminal bool) string {
+	if !stderrIsTerminal || format == "json" || format == "none" ||
+		os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return label
+	}
+
+	formatted := color.New(style)
+	formatted.EnableColor()
+	return formatted.Sprint(label)
 }
 
 // ValidateInvocation prevents Cobra's unknown-command errors from echoing argument values.

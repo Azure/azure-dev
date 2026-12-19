@@ -10,6 +10,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
+	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,6 +58,38 @@ func TestDiagnosticColorsFollowAzdConventions(t *testing.T) {
 	assert.Equal(t, "Comment", commentText("default", "Comment"))
 }
 
+func TestDiagnosticLabelUsesStderrTerminal(t *testing.T) {
+	setHelpColor(t, true)
+	color.NoColor = true
+	for _, test := range []struct {
+		name, format, noColor, term string
+		stderrIsTerminal            bool
+		colored                     bool
+	}{
+		{name: "stderr terminal despite redirected stdout", format: "default", stderrIsTerminal: true, colored: true},
+		{name: "stderr redirected", format: "default"},
+		{name: "NO_COLOR", format: "default", noColor: "1", stderrIsTerminal: true},
+		{name: "dumb terminal", format: "default", term: "dumb", stderrIsTerminal: true},
+		{name: "JSON", format: "json", stderrIsTerminal: true},
+		{name: "none", format: "none", stderrIsTerminal: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", test.noColor)
+			t.Setenv("TERM", test.term)
+			got := diagnosticLabel(test.format, "REUSED:", color.FgHiBlue, test.stderrIsTerminal)
+			if test.colored {
+				assert.Equal(t, "\x1b[94mREUSED:\x1b[0m", got)
+			} else {
+				assert.Equal(t, "REUSED:", got)
+			}
+		})
+	}
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "")
+	assert.Equal(t, "\x1b[33mWarning:\x1b[0m",
+		diagnosticLabel("default", "Warning:", color.FgYellow, true))
+}
+
 func TestWarningUsesInjectedWriterAndPropagatesFailures(t *testing.T) {
 	setHelpColor(t, true)
 	t.Setenv("NO_COLOR", "")
@@ -66,7 +99,7 @@ func TestWarningUsesInjectedWriterAndPropagatesFailures(t *testing.T) {
 	cmd.SetErr(&stderr)
 	require.NoError(t, writeWarning(cmd, "default", "Review the configuration."))
 	assert.Empty(t, stdout.String())
-	assert.Equal(t, output.WithWarningFormat("Warning:")+" Review the configuration.\n", stderr.String())
+	assert.Equal(t, "Warning: Review the configuration.\n", stderr.String())
 	stderr.Reset()
 	require.NoError(t, writeWarning(cmd, "json", "Review the configuration."))
 	assert.Equal(t, "Warning: Review the configuration.\n", stderr.String())
@@ -84,7 +117,7 @@ func TestPostprovisionWarningColorsPreserveStructuredResults(t *testing.T) {
 			stdout, stderr, err := executeInfra(t, host, "infra", "_postprovision-v1", "--output", format)
 			require.NoError(t, err)
 			if format == "default" {
-				assert.Contains(t, stderr, output.WithWarningFormat("Warning:")+" Optional model setup failed.")
+				assert.Contains(t, stderr, "Warning: Optional model setup failed.")
 			} else {
 				assert.Contains(t, stderr, "Warning: Optional model setup failed.")
 				assert.NotContains(t, stderr, "\x1b")

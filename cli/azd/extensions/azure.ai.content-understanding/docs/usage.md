@@ -449,6 +449,11 @@ success count, use `counts.analyzed + counts.reused`. The `failed` and
 and `output`, which can be `null` when the path does not apply. For a skipped
 input, `result_json_path` can be a planned path, not an existing file.
 
+In reports and JSON execution summaries, resolve relative paths against the
+working directory where you ran `azd ai cu analyze`, not the directory
+containing the report. Some paths are absolute, such as saved JSON paths for
+URL inputs and default JSON paths next to local inputs.
+
 If your script reads per-input statuses from the JSON execution summary on stdout
 instead of the report file, update it to accept `analyzed` and `reused` in place of
 `succeeded` there too.

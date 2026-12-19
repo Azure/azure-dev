@@ -220,35 +220,30 @@ Keep these limitations in mind:
 ### Complete JSON response
 
 For the complete JSON response envelope, including the result, service warnings,
-and usage when present, use `--output json`. These examples reuse the saved
-sidecar from the initial analysis, first displaying it and then copying it:
+and usage when present, use `--output json`.
 
 ```bash
-# Display the complete response as JSON.
+# Display JSON, reusing a saved result if available.
 azd ai cu analyze invoice.pdf -u --output json
-# Copy the existing sidecar to a different file without analyzing on a miss.
+# Export a saved result without sending a new analysis request.
 azd ai cu analyze invoice.pdf --on-existing reuse-only \
   --result-json-file invoice.pdf.result.json \
   --output json --output-file invoice.result.json
 ```
 
-`-u` (`--on-existing reuse`) analyzes when the selected saved result does not
-exist. For export-only workflows, use `--on-existing reuse-only` and specify
-the existing sidecar with `--result-json-file`; it fails if that sidecar is
-missing and never sends an analysis request. Keep `--output-file` separate
-from the sidecar path. An invalid saved result fails without analysis. To send
-a new analysis request instead, use `-f` / `--force`; charges may apply.
+`-u` analyzes if no saved result is found; `reuse-only` fails instead. In the
+export example, `--result-json-file` is the source and `--output-file` is the
+destination. To analyze again, use `-f` / `--force`; charges may apply.
 
 `--output json` selects the complete response for both console and saved results.
 The view determines the result content, not the filename extension: naming a
 file `.json` alone does not change its content.
 In Markdown mode, `--usage` adds operation-level usage to YAML front matter,
 once per analysis result, for both stdout and saved Markdown. It does not add
-a document-body section or wrap the Markdown in JSON. When Markdown is rendered
-from a reused saved result, a `usageNote` key follows that usage to state that it
-comes from the original analysis and that no new analysis request was sent.
-Without the flag, Markdown contains no additional CLI usage metadata. JSON stdout with `--usage` retains
-the existing `{result, usage}` wrapper; saved JSON retains the complete service
+a document-body section or wrap the Markdown in JSON. Without the flag, Markdown
+contains no additional CLI usage metadata. For reused Markdown, `usageNote`
+identifies the usage as historical. JSON stdout with `--usage` retains the
+existing `{result, usage}` wrapper; saved JSON retains the complete service
 response, including any service-provided usage regardless of the flag.
 Execution summaries and requested outcome reports include usage when requested
 and present in the service response. V2 reports omit missing or `null` usage
@@ -319,14 +314,12 @@ filename patterns, but does not recognize arbitrary output filenames.
 Use `--dry-run` without `--yes` to inspect the execution plan before CU calls or
 writes. Analysis dry runs still require resolved endpoint and analyzer
 configuration. Select inputs using one mode: positional inputs, `--file`,
-`--source`, or `--url`. A dry-run status of `reused` is a prediction: the
-CLI found a saved result but has not validated it. The actual run can still
-reject it, for example if it is older than its local source.
+`--source`, or `--url`. A dry-run status of `reused` predicts reuse without
+validating the saved result.
 
 Analysis failures include safe reasons and guidance for the first failed inputs
 in discovery order, identified by input number without echoing file paths or URLs.
-Long diagnostics are shortened. On a batch failure, the CLI prints the path to
-the saved report on `stderr`; use `--report-file` to choose that path explicitly.
+Long diagnostics are shortened; see the batch report for all per-input outcomes.
 Diagnosing a failure does not issue another analysis request.
 Missing-resource errors suggest checking the endpoint and available analyzers;
 creation conflicts suggest inspecting the existing analyzer and choosing an unused ID.
@@ -345,19 +338,15 @@ alone does not suppress it. It is never saved in result or report files.
 ### Save and reuse analysis results
 
 - Analysis saves the complete service response as `<input>.result.json` by
-  default, even when Markdown is printed. When a new single-input analysis
-  prints Markdown to `stdout`, a `SAVED:` notice on `stderr` gives the JSON
-  path. For URLs the default directory is `./cu-results/`. Use
-  `--result-json-file` for an exact single-input path,
+  default, even when Markdown is printed. For URLs the default directory is
+  `./cu-results/`. Use `--result-json-file` for an exact single-input path,
   `--result-json-dir` for a directory, or `--no-result-json` to opt out. JSON
   written to an explicit output destination also serves as the saved result
   unless you set a separate result destination. For a local file discovered
   under `--source`, `--result-json-dir` preserves its path relative to the
-  source directory; a directly specified file uses only its filename. Thus,
-  separately analyzing `a/document.pdf` and `b/document.pdf` with the same
-  `--result-json-dir` targets the same `document.pdf.result.json`. Reuse does
-  not compare input contents; for multiple files, use `--source` to preserve
-  relative paths or separate result directories for colliding filenames.
+  source directory. Direct inputs with the same filename can share a result path
+  in a common `--result-json-dir`; use `--source` or separate result
+  directories to avoid collisions.
   To render Markdown from a compatible local result previously written with
   `--output-dir`, use `-u` and pass the old output directory as `--result-json-dir`.
   Previously saved URL results without an index entry aren't eligible for reuse.
@@ -367,32 +356,22 @@ alone does not suppress it. It is never saved in result or report files.
   `--output-dir` must fit in 240 UTF-8 bytes; use `--output-file` for one input
   if it does not. A requested `--output json --output-file` is still written.
 - With the default policy, an existing saved result skips the input with a
-  notice, including when that file doubles as the requested JSON output. The
-  skip does not read or validate the saved result, so it may come from a
-  different analyzer than the one selected for this run; the notice and report
-  reason say so.
+  notice and without validating the saved result, even when that file doubles
+  as the requested JSON output.
   An existing **separate** requested output fails the input. The notice
   suggests `-u` or `-f`; to change the default, set `CU_ON_EXISTS` (see
   `azd ai cu config set --help`).
 - Use `-u` / `--reuse` (equivalent to `--on-existing reuse`) to render from a
-  matching saved result. An existing separate requested output skips the input without
-  writing JSON. On that skip, any `result_json_path` in the summary or report
-  is the planned destination, not confirmation that the JSON exists. If you
-  need to create a missing result, choose a different output destination to
-  preserve the existing output. When the requested output does not already
-  exist, the CLI validates and renders an existing saved result without
-  another analysis, or analyzes and saves the input on a miss.
+  matching saved result or analyze on a miss. An existing separate output
+  skips the input without writing result JSON. To create a missing result,
+  choose a different output destination.
 - Use `--on-existing reuse-only` to require a saved result: a missing result
-  fails instead of being analyzed. For a URL miss, use `-u` if you want to allow
-  analysis. A strict URL lookup with no index, key, or index lock does not
-  create any of them. If the index lock exists, the lookup waits for any
-  in-progress initialization before deciding whether a result is available.
+  fails instead of being analyzed.
 - `--on-existing skip` was removed; use `reuse` instead.
 - The saved result must contain an `analyzerId` that matches the selected analyzer.
-  For local inputs, reuse rejects results older than the source file; the default
-  skip on an existing result does not check timestamps. An invalid, stale, or
-  mismatched result fails under either reuse policy without sending an analysis
-  request. Use `-f` / `--force` (equivalent to
+  For local inputs, reuse rejects results older than the source file. An invalid,
+  stale, or mismatched result fails under either reuse policy without sending an
+  analysis request. Use `-f` / `--force` (equivalent to
   `--on-existing reanalyze`) to analyze again and replace the saved result
   after success. This may incur charges; it does not control service-side
   caching. Use only one policy selector.
@@ -442,14 +421,11 @@ URLs with embedded user information are rejected.
   alias, even with `--force`. For generic URLs, a directory alias can instead
   select a different scope and cause `--force` to allocate a new result.
 - Keep the index (`./cu-results/.cu-url-index.json`) in the working directory
-  and its key in azd's private user-config directory. If one is missing,
-  indexed URL operations are blocked. Restore the matching index and key
-  from backups for the original working directory. If that pair is unavailable,
-  use a new working directory to start a fresh URL result scope; if results
-  were stored elsewhere, use a new empty result directory too. Existing JSON
-  files are not deleted, but their mappings cannot be recovered without the
-  original pair. Removing both also loses the mappings; existing files aren't
-  automatically indexed.
+  and its key in azd's private user-config directory. If either is missing,
+  restore the matching pair for the original working directory or start in
+  a new working directory. If you used a custom result directory, choose a
+  new empty one for the fresh scope. Removing both loses the mappings;
+  existing files aren't automatically indexed.
   If saving succeeded but updating the index failed, retry with `-u` or
   `--on-existing reuse-only`. Recovery
   succeeds only if the CLI can verify that the saved file matches the index.
@@ -470,7 +446,8 @@ Reports use `cu-cli/analyze-report/v2`. To migrate a script from v1, handle both
 `analyzed` and `reused` where it previously expected `succeeded`. For a total
 success count, use `counts.analyzed + counts.reused`. The `failed` and
 `skipped` statuses and counts remain. Each entry includes `result_json_path`
-and `output`, which can be `null` when the path does not apply.
+and `output`, which can be `null` when the path does not apply. For a skipped
+input, `result_json_path` can be a planned path, not an existing file.
 
 If your script reads per-input statuses from the JSON execution summary on stdout
 instead of the report file, update it to accept `analyzed` and `reused` in place of

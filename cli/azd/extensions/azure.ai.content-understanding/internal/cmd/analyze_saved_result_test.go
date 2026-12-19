@@ -144,6 +144,32 @@ func TestAnalyzeLocalReuseAnalyzesMissingResult(t *testing.T) {
 	assert.EqualValues(t, 1, f.client.calls.Load())
 }
 
+func TestAnalyzePrintsSavedJSONPathSeparatelyFromMarkdown(t *testing.T) {
+	for _, save := range []bool{true, false} {
+		t.Run(strconv.FormatBool(save), func(t *testing.T) {
+			f := savedResultFixture(t)
+			input := schemaFile(t, "input with spaces")
+			result := input + ".result.json"
+			args := []string{input, "--pretty=false"}
+			if !save {
+				args = append(args, "--no-result-json")
+			}
+			stdout, stderr, err := f.execute(t.Context(), args...)
+			require.NoError(t, err)
+			assert.Contains(t, stdout, "Picture")
+			assert.NotContains(t, stdout, "SAVED:")
+			if save {
+				assert.Contains(t, stderr, "SAVED:")
+				assert.Contains(t, stderr, "Result JSON: "+localio.QuotePath(result))
+				assert.FileExists(t, result)
+			} else {
+				assert.NotContains(t, stderr, "SAVED:")
+				assert.NoFileExists(t, result)
+			}
+		})
+	}
+}
+
 func TestAnalyzeDryRunMarksStaleResultAsReuseCandidate(t *testing.T) {
 	f := savedResultFixture(t)
 	input := schemaFile(t, "input")
@@ -702,6 +728,40 @@ func TestAnalyzeURLSkipNoticeDistinguishesExistingOutputFromPlannedResult(t *tes
 		assert.EqualValues(t, 1, f.client.calls.Load())
 	}
 	assert.NoFileExists(t, result)
+}
+
+func TestAnalyzeExistingMarkdownReportsMissingResultAsPlanned(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	output := filepath.Join(testutil.TempDir(t), "existing.md")
+	require.NoError(t, localio.Write(output, []byte("existing Markdown"), false))
+	reportPath := filepath.Join(testutil.TempDir(t), "report.json")
+
+	stdout, stderr, err := f.execute(t.Context(), input, "-u", "--output-file", output, "--report-file", reportPath)
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "SAVED:")
+	assert.Contains(t, stderr, "no result JSON was written")
+	assert.Contains(t, stderr, "choose a different output destination")
+	body, err := localio.Read(reportPath)
+	require.NoError(t, err)
+	var report struct {
+		Results []struct {
+			Status string
+			Reason string
+			Path   string `json:"result_json_path"`
+		}
+	}
+	require.NoError(t, json.Unmarshal(body, &report))
+	require.Len(t, report.Results, 1)
+	result := input + ".result.json"
+	assert.Equal(t, "skipped", report.Results[0].Status)
+	assert.Equal(t, result, report.Results[0].Path)
+	assert.Contains(t, report.Results[0].Reason, "planned result JSON path: "+localio.QuotePath(result))
+	assert.NoFileExists(t, result)
+	body, err = localio.Read(output)
+	require.NoError(t, err)
+	assert.Equal(t, "existing Markdown", string(body))
+	assert.Zero(t, f.client.calls.Load())
 }
 
 func TestAnalyzeBlobGeneratedJSONPathStaysSharedOnReanalysis(t *testing.T) {

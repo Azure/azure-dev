@@ -169,7 +169,9 @@ func TestAnalyzeRedirectedStdout(t *testing.T) {
 		require.NoError(t, runErr)
 		result, err := os.ReadFile(file.Name())
 		require.NoError(t, err)
-		assert.Empty(t, stderr.String())
+		assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
+		assert.Contains(t, stderr.String(), "example_com_doc.pdf.result.json")
+		assert.NotContains(t, string(result), "SAVED:")
 		assert.NotContains(t, string(result), "\x1b")
 		if render {
 			assert.NotContains(t, string(result), "Preview only")

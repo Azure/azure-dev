@@ -343,8 +343,10 @@ alone does not suppress it. It is never saved in result or report files.
 ### Save and reuse analysis results
 
 - Analysis saves the complete service response as `<input>.result.json` by
-  default, even when Markdown is printed. For URLs the default directory is
-  `./cu-results/`. Use `--result-json-file` for an exact single-input path,
+  default, even when Markdown is printed. When a new single-input analysis
+  prints Markdown to `stdout`, a `SAVED:` notice on `stderr` gives the JSON
+  path. For URLs the default directory is `./cu-results/`. Use
+  `--result-json-file` for an exact single-input path,
   `--result-json-dir` for a directory, or `--no-result-json` to opt out. JSON
   written to an explicit output destination also serves as the saved result
   unless you set a separate result destination. For a local file discovered
@@ -368,9 +370,13 @@ alone does not suppress it. It is never saved in result or report files.
   suggests `-u` or `-f`; to change the default, set `CU_ON_EXISTS` (see
   `azd ai cu config set --help`).
 - Use `-u` / `--reuse` (equivalent to `--on-existing reuse`) to render from a
-  matching saved result. An existing requested output skips the input. If only
-  the saved result exists, it is validated and rendered without another
-  analysis. If no saved result exists, the input is analyzed and saved.
+  matching saved result. An existing separate requested output skips the input without
+  writing JSON. On that skip, any `result_json_path` in the summary or report
+  is the planned destination, not confirmation that the JSON exists. If you
+  need to create a missing result, choose a different output destination to
+  preserve the existing output. When the requested output does not already
+  exist, the CLI validates and renders an existing saved result without
+  another analysis, or analyzes and saves the input on a miss.
 - Use `--on-existing reuse-only` to require a saved result: a missing result
   fails instead of being analyzed. For a URL miss, use `-u` if you want to allow
   analysis. A strict URL lookup in a directory with no index or key does not

@@ -165,8 +165,8 @@ func TestAnalyzeResolvedDefaultAnalyzer(t *testing.T) {
 				root.SetOut(&stdout)
 				root.SetErr(&stderr)
 				require.NoError(t, root.ExecuteContext(t.Context()))
-				assert.Empty(t, stderr.String())
 				if dryRun {
+					assert.Empty(t, stderr.String())
 					var plan struct {
 						DryRun   bool   `json:"dryRun"`
 						Analyzer string `json:"analyzerId"`
@@ -176,6 +176,7 @@ func TestAnalyzeResolvedDefaultAnalyzer(t *testing.T) {
 					assert.Equal(t, tt.want, plan.Analyzer)
 					assert.Zero(t, client.calls.Load())
 				} else {
+					assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
 					assert.Contains(t, stdout.String(), "Picture")
 					assert.False(t, json.Valid(stdout.Bytes()))
 					assert.EqualValues(t, 1, client.calls.Load())

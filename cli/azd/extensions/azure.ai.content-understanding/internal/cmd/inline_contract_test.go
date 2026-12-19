@@ -83,7 +83,11 @@ func TestInlineAnalysisWithoutMIMETypeThroughCommand(t *testing.T) {
 				root.SetErr(&stderr)
 				require.NoError(t, root.ExecuteContext(t.Context()))
 				assert.Equal(t, 1, requests, "inline success must not poll or fall back to async")
-				assert.Empty(t, stderr.String())
+				if view == "full" {
+					assert.Empty(t, stderr.String())
+				} else {
+					assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
+				}
 				switch view {
 				case "llm":
 					assert.Contains(t, stdout.String(), "mimeType: unknown\n")

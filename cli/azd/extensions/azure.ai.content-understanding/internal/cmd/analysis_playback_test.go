@@ -110,7 +110,7 @@ func TestRecordedAnalysisDefaultLLMInput(t *testing.T) {
 		root.SetErr(&stderr)
 		require.NoError(t, root.ExecuteContext(t.Context()))
 		require.NoError(t, transport.complete())
-		assert.Empty(t, stderr.String())
+		assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
 		var envelope struct {
 			Result json.RawMessage `json:"result"`
 		}
@@ -265,7 +265,7 @@ func TestRecordedAnalysisDefaultPrettyInvoice(t *testing.T) {
 		root.SetErr(&stderr)
 		require.NoError(t, root.ExecuteContext(t.Context()))
 		require.NoError(t, transport.complete())
-		assert.Empty(t, stderr.String())
+		assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
 		actual := stdout.String()
 		assert.NotContains(t, actual, "\x1b")
 		assert.NotContains(t, actual, "<table>")

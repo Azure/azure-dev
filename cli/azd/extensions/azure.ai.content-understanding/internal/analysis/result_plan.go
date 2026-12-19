@@ -609,8 +609,10 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			switch plan.Existing {
 			case "reuse":
 				reason := "requested output already exists"
-				if target.remote != nil {
-					reason = fmt.Sprintf("requested output already exists at %s; planned result JSON path: %s",
+				if target.resultPath != nil {
+					reason = fmt.Sprintf("requested output already exists at %s; "+
+						"no result JSON was written (planned result JSON path: %s). "+
+						"To create a missing result, choose a different output destination.",
 						localio.QuotePath(*out.Path), localio.QuotePath(*target.resultPath))
 				}
 				return "skipped", reason, true, nil

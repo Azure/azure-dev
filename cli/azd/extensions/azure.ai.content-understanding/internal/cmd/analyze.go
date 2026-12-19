@@ -296,6 +296,15 @@ func runAnalyzeCommand(
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if len(execution.Records) == 1 {
+				record := execution.Records[0]
+				if record.Status == "analyzed" && record.ResultPath != nil {
+					if err := writeNotice(cmd, extCtx.OutputFormat, "SAVED:",
+						"Result JSON: "+localio.QuotePath(*record.ResultPath)); err != nil {
+						return fmt.Errorf("write saved result notice: %w", err)
+					}
+				}
+			}
 			if options.pretty {
 				width, useColor := 80, false
 				if file, ok := cmd.OutOrStdout().(*os.File); ok && azdext.IsInteractiveTerminal(file) {

@@ -226,15 +226,18 @@ sidecar from the initial analysis, first displaying it and then copying it:
 ```bash
 # Display the complete response as JSON.
 azd ai cu analyze invoice.pdf -u --output json
-# Select the saved sidecar explicitly when copying it to a different file.
-azd ai cu analyze invoice.pdf -u --result-json-file invoice.pdf.result.json \
+# Copy the existing sidecar to a different file without analyzing on a miss.
+azd ai cu analyze invoice.pdf --on-existing reuse-only \
+  --result-json-file invoice.pdf.result.json \
   --output json --output-file invoice.result.json
 ```
 
-`-u` analyzes only when no saved result exists; an invalid saved result fails
-without analysis. Use `--on-existing reuse-only` to fail instead of analyzing
-when no saved result exists. To send a new analysis request instead, use
-`-f` / `--force`; charges may apply.
+`-u` (`--on-existing reuse`) analyzes when the selected saved result does not
+exist. For export-only workflows, use `--on-existing reuse-only` and specify
+the existing sidecar with `--result-json-file`; it fails if that sidecar is
+missing and never sends an analysis request. Keep `--output-file` separate
+from the sidecar path. An invalid saved result fails without analysis. To send
+a new analysis request instead, use `-f` / `--force`; charges may apply.
 
 `--output json` selects the complete response for both console and saved results.
 The view determines the result content, not the filename extension: naming a
@@ -343,7 +346,11 @@ alone does not suppress it. It is never saved in result or report files.
   written to an explicit output destination also serves as the saved result
   unless you set a separate result destination. For a local file discovered
   under `--source`, `--result-json-dir` preserves its path relative to the
-  source directory; a directly specified file uses only its filename.
+  source directory; a directly specified file uses only its filename. Thus,
+  separately analyzing `a/document.pdf` and `b/document.pdf` with the same
+  `--result-json-dir` targets the same `document.pdf.result.json`. Reuse does
+  not compare input contents; for multiple files, use `--source` to preserve
+  relative paths or separate result directories for colliding filenames.
   To render Markdown from a compatible local result previously written with
   `--output-dir`, use `-u` and pass the old output directory as `--result-json-dir`.
   Previously saved URL results without an index entry aren't eligible for reuse.
@@ -419,8 +426,13 @@ URLs with embedded user information are rejected.
   select a different scope and cause `--force` to allocate a new result.
 - Keep the index (`./cu-results/.cu-url-index.json`) in the working directory
   and its key in azd's private user-config directory. If one is missing,
-  indexed URL operations are blocked. Removing both loses the mappings;
-  existing files aren't automatically indexed.
+  indexed URL operations are blocked. Restore the matching index and key
+  from backups for the original working directory. If that pair is unavailable,
+  use a new working directory to start a fresh URL result scope; if results
+  were stored elsewhere, use a new empty result directory too. Existing JSON
+  files are not deleted, but their mappings cannot be recovered without the
+  original pair. Removing both also loses the mappings; existing files aren't
+  automatically indexed.
   If saving succeeded but updating the index failed, retry with `-u` or
   `--on-existing reuse-only`. Recovery
   succeeds only if the CLI can verify that the saved file matches the index.

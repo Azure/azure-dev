@@ -245,7 +245,7 @@ func TestAnalyzeDocumentedInlineRequestUsesSeparateResult(t *testing.T) {
 
 func TestAnalyzeEarlyURLFailureKeepsDeterministicPaths(t *testing.T) {
 	for _, pathType := range []string{"exact", "Blob"} {
-		for _, cause := range []string{"configured reuse", "strict miss", "invalid index"} {
+		for _, cause := range []string{"configured reuse", "strict miss", "missing key"} {
 			t.Run(pathType+"/"+cause, func(t *testing.T) {
 				f := savedResultFixture(t)
 				wd, err := os.Getwd()
@@ -261,7 +261,7 @@ func TestAnalyzeEarlyURLFailureKeepsDeterministicPaths(t *testing.T) {
 					args = []string{"--result-json-dir", "results"}
 				}
 				args = append(args, url, "--output-dir", "out")
-				wantError := "URL index and key must both be accessible"
+				wantError := "URL index key is missing while the index still exists"
 				// Configured reuse applies to URLs, so it reaches the same index check as -u.
 				index := filepath.Join("cu-results", ".cu-url-index.json")
 				switch cause {

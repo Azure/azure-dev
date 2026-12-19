@@ -243,6 +243,18 @@ func (i urlIndex) load() (urlIndexState, []byte, error) {
 	if errors.Is(indexErr, fs.ErrNotExist) && errors.Is(keyErr, fs.ErrNotExist) {
 		return urlIndexState{Schema: urlIndexSchema, Entries: map[string]urlEntry{}}, nil, nil
 	}
+	if errors.Is(indexErr, fs.ErrNotExist) && keyErr == nil {
+		return urlIndexState{}, nil, errors.New(
+			"URL index is missing while its private key still exists; restore the matching index and key " +
+				"from backups for the original working directory, or use a new working directory to start a fresh URL result scope",
+		)
+	}
+	if indexErr == nil && errors.Is(keyErr, fs.ErrNotExist) {
+		return urlIndexState{}, nil, errors.New(
+			"URL index key is missing while the index still exists; restore the matching index and key " +
+				"from backups for the original working directory, or use a new working directory to start a fresh URL result scope",
+		)
+	}
 	if indexErr != nil || keyErr != nil {
 		return urlIndexState{}, nil, fmt.Errorf("URL index and key must both be accessible: %w",
 			errors.Join(indexErr, keyErr))

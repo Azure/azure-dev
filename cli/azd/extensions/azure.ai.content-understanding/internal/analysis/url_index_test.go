@@ -281,14 +281,16 @@ func TestURLIndexRejectsIncompleteCorruptAndUnprivateState(t *testing.T) {
 			edit: func(t *testing.T, index urlIndex) {
 				require.NoError(t, os.Remove(index.keyPath))
 			},
-			want: "URL index and key must both be accessible",
+			want: "URL index key is missing while the index still exists; restore the matching index and key " +
+				"from backups for the original working directory, or use a new working directory",
 		},
 		{
 			name: "missing index",
 			edit: func(t *testing.T, index urlIndex) {
 				require.NoError(t, os.Remove(index.path))
 			},
-			want: "URL index and key must both be accessible",
+			want: "URL index is missing while its private key still exists; restore the matching index and key " +
+				"from backups for the original working directory, or use a new working directory",
 		},
 		{
 			name: "corrupt index",

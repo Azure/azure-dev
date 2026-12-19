@@ -495,6 +495,46 @@ func TestURLIndexLoadWaitsForFirstInitialization(t *testing.T) {
 	}
 }
 
+func TestURLIndexStrictReuseWaitsBeforeFirstFileIsPublished(t *testing.T) {
+	ctx := t.Context()
+	index := newURLIndex(testutil.TempDir(t), testutil.TempDir(t))
+	lock, err := localio.Lock(ctx, index.path+".lock")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Close() })
+
+	type loadResult struct {
+		key []byte
+		err error
+	}
+	loaded := make(chan loadResult, 1)
+	go func() {
+		_, key, err := index.loadForReuseOnly(ctx)
+		loaded <- loadResult{key: key, err: err}
+	}()
+	select {
+	case result := <-loaded:
+		require.FailNow(t, "strict reuse returned before initialization completed", "%v", result.err)
+	case <-time.After(75 * time.Millisecond):
+	}
+
+	key := make([]byte, sha256.Size)
+	key[0] = 1
+	body, err := json.Marshal(urlIndexState{
+		Schema: urlIndexSchema, KeyID: resultDigest(key), Entries: map[string]urlEntry{},
+	})
+	require.NoError(t, err)
+	require.NoError(t, localio.Write(index.keyPath, []byte(hex.EncodeToString(key)), false))
+	require.NoError(t, localio.Write(index.path, body, false))
+	require.NoError(t, lock.Close())
+	select {
+	case result := <-loaded:
+		require.NoError(t, result.err)
+		assert.Equal(t, key, result.key)
+	case <-time.After(time.Second):
+		t.Fatal("strict reuse did not continue after initialization completed")
+	}
+}
+
 func TestURLIndexReadersWaitForAtomicUpdates(t *testing.T) {
 	ctx := t.Context()
 	workDir := testutil.TempDir(t)

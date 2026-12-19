@@ -170,7 +170,7 @@ func TestAnalyzePrintsSavedJSONPathSeparatelyFromMarkdown(t *testing.T) {
 	}
 }
 
-func TestAnalyzeDryRunMarksStaleResultAsReuseCandidate(t *testing.T) {
+func TestAnalyzeDryRunPredictsReuseWithoutValidatingSavedResult(t *testing.T) {
 	f := savedResultFixture(t)
 	input := schemaFile(t, "input")
 	require.NoError(t, os.WriteFile(input+".result.json", []byte(savedEnvelope), 0o600))
@@ -185,8 +185,8 @@ func TestAnalyzeDryRunMarksStaleResultAsReuseCandidate(t *testing.T) {
 			var plan analysis.DryRun
 			require.NoError(t, json.Unmarshal([]byte(stdout), &plan))
 			require.Len(t, plan.Outputs, 1)
-			assert.Equal(t, "reuse-candidate", plan.Outputs[0].Status)
-			assert.Contains(t, plan.Outputs[0].Reason, "validation is deferred")
+			assert.Equal(t, "reused", plan.Outputs[0].Status)
+			assert.Contains(t, plan.Outputs[0].Reason, "Saved result found but not yet validated")
 
 			_, _, err = f.execute(t.Context(), args...)
 			require.ErrorContains(t, err, "older than the source")

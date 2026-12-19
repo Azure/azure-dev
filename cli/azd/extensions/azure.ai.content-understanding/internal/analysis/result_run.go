@@ -592,8 +592,7 @@ func (p Plan) PreviewResults(analyzer string) (DryRun, error) {
 		target := p.targets[n]
 		status, reason, exists, err := outcomeFor(&p, out, target)
 		if status == "reused" {
-			status = "reuse-candidate"
-			reason = "Saved result exists; validation is deferred until reuse is attempted."
+			reason = "Saved result found but not yet validated; reuse is a prediction."
 		}
 		preview.Outputs[n] = DryRunOutput{
 			Input: inputLabel(out.Input), Output: out.Path, ResultJSONPath: target.resultPath,

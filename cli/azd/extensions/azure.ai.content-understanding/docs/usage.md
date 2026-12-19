@@ -317,9 +317,9 @@ filename patterns, but does not recognize arbitrary output filenames.
 Use `--dry-run` without `--yes` to inspect the execution plan before CU calls or
 writes. Analysis dry runs still require resolved endpoint and analyzer
 configuration. Select inputs using one mode: positional inputs, `--file`,
-`--source`, or `--url`. A dry-run status of `reuse-candidate` means a saved
-result exists but has not been validated. The actual run can still reject it,
-for example if it is older than its local source.
+`--source`, or `--url`. A dry-run status of `reused` is a prediction: the
+CLI found a saved result but has not validated it. The actual run can still
+reject it, for example if it is older than its local source.
 
 Analysis failures include safe reasons and guidance for the first failed inputs
 in discovery order, identified by input number without echoing file paths or URLs.
@@ -379,8 +379,9 @@ alone does not suppress it. It is never saved in result or report files.
   another analysis, or analyzes and saves the input on a miss.
 - Use `--on-existing reuse-only` to require a saved result: a missing result
   fails instead of being analyzed. For a URL miss, use `-u` if you want to allow
-  analysis. A strict URL lookup in a directory with no index or key does not
-  create the URL index or its lock.
+  analysis. A strict URL lookup with no index, key, or index lock does not
+  create any of them. If the index lock exists, the lookup waits for any
+  in-progress initialization before deciding whether a result is available.
 - `--on-existing skip` was removed; use `reuse` instead.
 - The saved result must contain an `analyzerId` that matches the selected analyzer.
   For local inputs, reuse rejects results older than the source file; the default

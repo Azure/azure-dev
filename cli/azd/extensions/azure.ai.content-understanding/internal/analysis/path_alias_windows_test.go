@@ -112,7 +112,7 @@ func TestSharedJSONOutputAcceptsIndexedCaseAlias(t *testing.T) {
 		require.NoError(t, plan.CheckDestinations())
 		preview, err := plan.PreviewResults(runOptions().Analyzer)
 		require.NoError(t, err)
-		assert.Equal(t, "reuse-candidate", preview.Outputs[0].Status)
+		assert.Equal(t, "reused", preview.Outputs[0].Status)
 
 		calls.Store(0)
 		execution, err := Execute(t.Context(), countingClient(&calls), plan, runOptions())

@@ -63,7 +63,7 @@ func reuseSavedResult(
 	}
 	// Validate the selected presentation before changing pending state; return
 	// the payload to the caller only once recovery is durable.
-	payload, usage, err := presentEnvelope(cuclient.AnalyzeResponse{JSON: data}, envelope, llm, includeUsage)
+	payload, usage, err := presentEnvelope(cuclient.AnalyzeResponse{JSON: data}, envelope, llm, includeUsage, true)
 	if err != nil {
 		return nil, nil, savedResultError(path, "cannot be rendered as requested", err)
 	}

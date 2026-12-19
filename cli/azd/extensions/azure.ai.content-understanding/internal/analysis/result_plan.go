@@ -641,13 +641,15 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		if resultExists {
 			// A shared URL result is still verified so a pending index entry can be recovered.
 			if shared && target.remote == nil {
-				return "skipped", "requested JSON result already exists", true, nil
+				return "skipped", "requested JSON result already exists at " + localio.QuotePath(*target.resultPath) +
+					"; it was not validated for this request", true, nil
 			}
 			return "reused", "", false, nil
 		}
 	case "error":
 		if resultExists {
-			reason := "result JSON already exists at " + localio.QuotePath(*target.resultPath)
+			reason := "result JSON already exists at " + localio.QuotePath(*target.resultPath) +
+				"; it was not validated for this request, so its analyzer may differ"
 			switch {
 			case target.remote == nil || target.completed:
 				reason += "; use -u to reuse it or -f to analyze again"

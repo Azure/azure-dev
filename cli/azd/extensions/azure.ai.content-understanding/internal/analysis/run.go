@@ -173,11 +173,11 @@ func presentResponse(response cuclient.AnalyzeResponse, llm, includeUsage bool) 
 	if err != nil {
 		return nil, nil, err
 	}
-	return presentEnvelope(response, envelope, llm, includeUsage)
+	return presentEnvelope(response, envelope, llm, includeUsage, false)
 }
 
 func presentEnvelope(
-	response cuclient.AnalyzeResponse, envelope map[string]json.RawMessage, llm, includeUsage bool,
+	response cuclient.AnalyzeResponse, envelope map[string]json.RawMessage, llm, includeUsage, reused bool,
 ) (any, json.RawMessage, error) {
 	usage := envelope["usage"]
 	if len(usage) == 0 {
@@ -192,7 +192,7 @@ func presentEnvelope(
 		if includeUsage {
 			requestedUsage = usage
 		}
-		text, err := renderLLM(envelope["result"], requestedUsage)
+		text, err := renderLLM(envelope["result"], requestedUsage, reused)
 		return text, usage, err
 	}
 	return response.JSON, usage, nil

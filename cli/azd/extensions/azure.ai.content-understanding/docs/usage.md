@@ -244,8 +244,10 @@ The view determines the result content, not the filename extension: naming a
 file `.json` alone does not change its content.
 In Markdown mode, `--usage` adds operation-level usage to YAML front matter,
 once per analysis result, for both stdout and saved Markdown. It does not add
-a document-body section or wrap the Markdown in JSON. Without the flag, Markdown
-contains no additional CLI usage metadata. JSON stdout with `--usage` retains
+a document-body section or wrap the Markdown in JSON. When Markdown is rendered
+from a reused saved result, a `usageNote` key follows that usage to state that it
+comes from the original analysis and that no new analysis request was sent.
+Without the flag, Markdown contains no additional CLI usage metadata. JSON stdout with `--usage` retains
 the existing `{result, usage}` wrapper; saved JSON retains the complete service
 response, including any service-provided usage regardless of the flag.
 Execution summaries and requested outcome reports include usage when requested
@@ -365,7 +367,10 @@ alone does not suppress it. It is never saved in result or report files.
   `--output-dir` must fit in 240 UTF-8 bytes; use `--output-file` for one input
   if it does not. A requested `--output json --output-file` is still written.
 - With the default policy, an existing saved result skips the input with a
-  notice, including when that file doubles as the requested JSON output.
+  notice, including when that file doubles as the requested JSON output. The
+  skip does not read or validate the saved result, so it may come from a
+  different analyzer than the one selected for this run; the notice and report
+  reason say so.
   An existing **separate** requested output fails the input. The notice
   suggests `-u` or `-f`; to change the default, set `CU_ON_EXISTS` (see
   `azd ai cu config set --help`).

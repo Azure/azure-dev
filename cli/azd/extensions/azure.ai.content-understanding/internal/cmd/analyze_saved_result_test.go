@@ -48,10 +48,16 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	body, err := os.ReadFile(path) // #nosec G304 -- Reads the test's private saved result.
 	require.NoError(t, err)
 	assert.Equal(t, savedEnvelope, string(body))
-	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
+	skipReport := filepath.Join(testutil.TempDir(t), "skip-report.json")
+	_, stderr, err := f.execute(t.Context(), input, "-o", "json", "-a", "prebuilt-invoice", "--report-file", skipReport)
 	require.NoError(t, err)
 	assert.Contains(t, stderr, localio.QuotePath(path))
+	assert.Contains(t, stderr, "it was not validated for this request, so its analyzer may differ")
 	assert.Contains(t, stderr, "use -u")
+	body, err = os.ReadFile(skipReport) // #nosec G304 -- Reads the test's private report.
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "not validated for this request")
+	assert.EqualValues(t, 1, f.client.calls.Load())
 
 	report := filepath.Join(testutil.TempDir(t), "report.json")
 	stdout, stderr, err := f.execute(t.Context(), input, "--on-existing", "reuse", "--report-file", report, "--pretty=false")
@@ -86,6 +92,32 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 			assert.EqualValues(t, 1, f.client.calls.Load())
 		})
 	}
+}
+
+func TestAnalyzeReusedMarkdownLabelsHistoricalUsage(t *testing.T) {
+	f := savedResultFixture(t)
+	input := schemaFile(t, "input")
+	const note = "usageNote: Usage from the original analysis; no new analysis request was sent."
+	stdout, _, err := f.execute(t.Context(), input, "--usage", "--pretty=false")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "imageUnits: 1")
+	assert.NotContains(t, stdout, "usageNote")
+
+	stdout, _, err = f.execute(t.Context(), input, "-u", "--pretty=false")
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "usageNote")
+
+	output := filepath.Join(testutil.TempDir(t), "reused.md")
+	_, _, err = f.execute(t.Context(), input, "-u", "--usage", "--output-file", output)
+	require.NoError(t, err)
+	body, err := os.ReadFile(output) // #nosec G304 -- Reads the test's private output.
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "imageUnits: 1\n"+note)
+
+	stdout, _, err = f.execute(t.Context(), input, "-u", "--usage", "-o", "json")
+	require.NoError(t, err)
+	assert.NotContains(t, stdout, "usageNote")
+	assert.EqualValues(t, 1, f.client.calls.Load())
 }
 
 func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {

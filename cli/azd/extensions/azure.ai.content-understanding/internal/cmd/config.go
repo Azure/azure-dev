@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Defines commands that manage Content Understanding defaults in azd user configuration.
+
 package cmd
 
 import (
@@ -17,7 +19,7 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 		Use: "config", Short: "Manage CU user defaults without an azd project",
 		Long: "Manage CU defaults in azd user configuration under extensions.ai-content-understanding.\n" +
 			"Uses the same store as azd config, without requiring an azd project or sign-in.\n" +
-			"Supported names: CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION (case-sensitive).\n" +
+			"Supported names: CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION, CU_ON_EXISTS (case-sensitive).\n" +
 			"These commands show stored user defaults, not effective settings; use doctor for effective values and sources.",
 	}
 	for _, spec := range []struct {
@@ -26,7 +28,9 @@ func newConfigCommand(extCtx *azdext.ExtensionContext) *cobra.Command {
 	}{
 		{"set", "set <name> <value>", "Validate and save one CU user default",
 			"  azd ai cu config set CU_ENDPOINT https://resource.services.ai.azure.com/\n" +
-				"    Save a user default endpoint for use from any directory.", cobra.ExactArgs(2)},
+				"    Save a user default endpoint for use from any directory.\n" +
+				"  azd ai cu config set CU_ON_EXISTS reuse\n" +
+				"    Reuse saved analyze results by default; analyze when none exist.", cobra.ExactArgs(2)},
 		{"get", "get <name>", "Show one stored CU user default",
 			"  azd ai cu config get CU_ENDPOINT\n" +
 				"    Show the stored endpoint without applying overrides.", cobra.ExactArgs(1)},

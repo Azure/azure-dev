@@ -52,7 +52,7 @@ func openInfraHost(cmd *cobra.Command, extCtx *azdext.ExtensionContext) (infraHo
 	if err != nil {
 		return nil, err
 	}
-	output := cmd.OutOrStdout()
+	output := cmd.ErrOrStderr()
 	if extCtx.OutputFormat == "json" || extCtx.OutputFormat == "none" {
 		output = io.Discard
 	}

@@ -1,11 +1,14 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Defines the analyze command and connects its options to input discovery, execution, and output.
+
 package cmd
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -13,6 +16,7 @@ import (
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/preview"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -24,7 +28,7 @@ import (
 type analyzeOptions struct {
 	service     config.Options
 	input       analysis.InputOptions
-	output      analysis.OutputOptions
+	output      analysis.ResultOptions
 	pattern     string
 	concurrency int
 	inline      bool
@@ -32,6 +36,8 @@ type analyzeOptions struct {
 	dryRun      bool
 	yes         bool
 	pretty      bool
+	force       bool
+	reuse       bool
 }
 
 func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *cobra.Command {
@@ -40,33 +46,41 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 		Use: "analyze [INPUTS...]", Short: "Analyze local files, directories, or HTTPS URLs",
 		Long: "Analyze local files, directories, or HTTPS URLs using Microsoft Entra authentication.\n\n" +
 			"Uses prebuilt-layout when no analyzer is specified or configured.\n" +
-			"Results use YAML front matter and Markdown by default. Batches save source-relative result files.\n" +
+			"Results use YAML front matter and Markdown by default. Complete result JSON is saved beside local inputs " +
+			"or under ./cu-results/ for URLs unless redirected or opted out.\n" +
+			"Use -u to reuse a saved result, analyzing only when none exists; --on-existing reuse-only never analyzes.\n" +
 			"Single-result terminal output is pretty by default, including when redirected.\n" +
 			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +
 			"--llm-input is removed: use --output markdown or json. --output none is no longer supported.\n" +
 			"Use --output json for complete JSON, or --dry-run to inspect the plan without service calls.",
-		Example: `  azd ai cu analyze invoice.pdf
-    Analyze one file using the configured analyzer, or prebuilt-layout if unset.
+		Example: `  azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error
+    Analyze one file with no saved result; creates invoice.pdf.result.json.
 
-  azd ai cu analyze invoice.pdf --analyzer prebuilt-invoice --output json
-    Extract invoice fields and return the complete response as JSON.
+  azd ai cu analyze invoice.pdf -a prebuilt-invoice --output json --on-existing error \
+    --result-json-file invoice.fields.result.json
+    Analyze with a different analyzer and an unused result filename; prints complete JSON.
 
-  azd ai cu analyze --url "https://example.com/document.pdf" --analyzer prebuilt-layout
-    Analyze an HTTPS URL without downloading the file locally.
+  azd ai cu analyze --url "https://example.com/document.pdf" -a prebuilt-layout --on-existing error
+    Analyze a URL not yet indexed in this working directory, without downloading it locally.
 
-  azd ai cu analyze --source ./documents --output-dir ./results
-    Analyze immediate files in a directory and save results under ./results.
+  azd ai cu analyze --source ./documents --output-dir ./results --result-json-dir ./results --on-existing error
+    Analyze immediate files in a directory; start with an unused ./results directory.
 
-  azd ai cu analyze --source ./documents --pattern '*.pdf' --recursive --output-dir ./results
-    Analyze matching PDF files recursively and preserve their relative paths.
+  azd ai cu analyze --source ./documents --pattern '*.pdf' --recursive --on-existing error \
+    --output-dir ./recursive-results --result-json-dir ./recursive-results
+    Analyze matching PDFs recursively; start with an unused ./recursive-results directory.
 
-  azd ai cu analyze invoice.pdf --output markdown --output-file invoice.md
-    Save YAML front matter and Markdown for generative AI model input.
+  azd ai cu analyze invoice.pdf -a prebuilt-layout -u --output markdown --output-file invoice.md
+    Render the saved result from the first example to a new Markdown file, without another analysis.
 
-  azd ai cu analyze invoice.pdf --pretty
-    Pretty-print Markdown and tables in the terminal; wide tables use labeled cards.`,
+  azd ai cu analyze invoice.pdf -a prebuilt-layout -u --pretty
+    Preview the saved result from the first example without another analysis; wide tables use labeled cards.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return exterrors.FromError(runAnalyzeCommand(cmd, extCtx, open, options, args))
+			err := runAnalyzeCommand(cmd, extCtx, open, options, args)
+			if path := analysis.ReportFailurePath(err); path != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Report destination: %s\n", localio.QuotePath(path))
+			}
+			return exterrors.FromError(err)
 		},
 	}
 	flags := cmd.Flags()
@@ -89,11 +103,21 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 	flags.StringVar(&options.output.File, "output-file", "", "Save one result to this file")
 	flags.StringVarP(&options.output.Directory, "output-dir", "d", "", "Save source-relative result files in this directory")
 	flags.StringVar(&options.output.Existing, "on-existing", "",
-		"Existing results: error, skip, reanalyze (default: CU_ON_EXISTS or error)")
+		"Existing results: error, reuse, reuse-only, reanalyze "+
+			"(default: CU_ON_EXISTS from process > azd environment > user config > error)")
+	flags.StringVar(&options.output.ResultFile, "result-json-file", "",
+		"Save or reuse complete result JSON at this exact path")
+	flags.StringVar(&options.output.ResultDirectory, "result-json-dir", "", "Directory for complete result JSON")
+	flags.BoolVar(&options.output.NoResult, "no-result-json", false, "Do not save or read complete result JSON")
+	flags.BoolVarP(&options.reuse, "reuse", "u", false,
+		"Reuse a saved result, or analyze if none exists (same as --on-existing reuse)")
+	flags.BoolVarP(&options.force, "force", "f", false,
+		"Analyze again (same as --on-existing reanalyze; may incur charges; does not control service-side cache reuse)")
 	flags.BoolVar(&options.dryRun, "dry-run", false,
 		"Plan without analyzing, prompting, creating directories, or writing files")
 	flags.BoolVarP(&options.yes, "yes", "y", false, "Confirm batches larger than 50 inputs without prompting")
-	flags.StringVar(&options.output.Report, "report-file", "", "Save a new cu-cli/analyze-report/v1 report; never overwrite")
+	flags.StringVar(&options.output.Report, "report-file", "",
+		"Save a new cu-cli/analyze-report/v2 report; defaults to a new report for batches; never overwrite")
 	flags.IntVarP(&options.concurrency, "concurrency", "j", 4, "Concurrent analyses (1-32)")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
 		Name: "output", AllowedValues: []string{"default", "markdown", "json"},
@@ -134,7 +158,10 @@ func runAnalyzeCommand(
 	if options.concurrency < 1 || options.concurrency > 32 {
 		return commandError("invalid_concurrency", "--concurrency must be between 1 and 32.", "Use -j 1 through -j 32.")
 	}
-	for _, name := range []string{"file", "source", "url", "analyzer", "output-file", "output-dir", "report-file"} {
+	for _, name := range []string{
+		"file", "source", "url", "analyzer",
+		"output-file", "output-dir", "report-file", "result-json-file", "result-json-dir",
+	} {
 		if cmd.Flags().Changed(name) && cmd.Flags().Lookup(name).Value.String() == "" {
 			return commandError("empty_analyze_option",
 				"Analyze options must not be empty.", "Remove the empty option or supply a value.")
@@ -149,20 +176,25 @@ func runAnalyzeCommand(
 	if cmd.Flags().Changed("pattern") {
 		options.input.Pattern = &options.pattern
 	}
-	if !cmd.Flags().Changed("on-existing") {
-		var found bool
-		options.output.Existing, found = os.LookupEnv("CU_ON_EXISTS")
-		if !found {
-			options.output.Existing = "error"
-		}
-	}
 	inputs, err := analysis.Discover(ctx, options.input)
 	if err != nil {
 		return err
 	}
-	plan, err := analysis.PlanOutputs(inputs, options.output)
+	options.output.DryRun = options.dryRun
+	if err := analysis.ValidateBatchOutputDirectory(inputs, options.output.Directory); err != nil {
+		return err
+	}
+	if err := resolveAnalyzePolicy(cmd, extCtx, options); err != nil {
+		return err
+	}
+	plan, err := analysis.PlanResults(ctx, inputs, options.output)
 	if err != nil {
 		return err
+	}
+	if !options.dryRun {
+		if err := plan.CheckDestinations(); err != nil {
+			return err
+		}
 	}
 	if !options.dryRun && len(plan.Outputs) > 1 {
 		if cmd.Flags().Changed("pretty") {
@@ -201,7 +233,11 @@ func runAnalyzeCommand(
 		mode = cuclient.AnalysisModeInline
 	}
 	if options.dryRun {
-		return writeAnalyzeJSON(cmd, plan.Preview(session.analyzer), options.pretty)
+		preview, err := plan.PreviewResults(session.analyzer)
+		if writeErr := writeAnalyzeJSON(cmd, preview, options.pretty); writeErr != nil {
+			return writeErr
+		}
+		return err
 	}
 	if len(inputs) > 50 && !options.yes {
 		message := fmt.Sprintf("Analyze %d inputs with '%s'? This may incur cost.", len(inputs), session.analyzer)
@@ -215,13 +251,43 @@ func runAnalyzeCommand(
 			}
 		}
 	}
-	execution, err := executeAnalysis(ctx, cmd.OutOrStdout(), extCtx.OutputFormat,
+	progressWriter := cmd.ErrOrStderr()
+	if extCtx.Debug {
+		progressWriter = nil // SDK debug logs share stderr with progress.
+	}
+	execution, err := executeAnalysis(ctx, progressWriter, extCtx.OutputFormat,
 		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
 				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
 				Progress: progress,
 			})
 		})
+	if err != nil && len(execution.Records) > 1 && execution.SavedReportPath != "" {
+		if _, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "See the analysis report for per-input outcomes: %s\n",
+			localio.QuotePath(execution.SavedReportPath)); writeErr != nil {
+			return errors.Join(err, fmt.Errorf("write analysis report location: %w", writeErr))
+		}
+	}
+	for _, record := range execution.Records {
+		if record.Warning != "" {
+			if writeErr := writeWarning(cmd, extCtx.OutputFormat, record.Warning); writeErr != nil {
+				return errors.Join(err, writeErr)
+			}
+		}
+		if record.Reason == "" {
+			continue
+		}
+		var writeErr error
+		switch record.Status {
+		case "skipped":
+			writeErr = writeNotice(cmd, extCtx.OutputFormat, "SKIPPED:", record.Reason)
+		case "reused":
+			writeErr = writeNotice(cmd, extCtx.OutputFormat, "REUSED:", record.Reason)
+		}
+		if writeErr != nil {
+			return errors.Join(err, fmt.Errorf("write result notice: %w", writeErr))
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -229,6 +295,15 @@ func runAnalyzeCommand(
 		if text, ok := execution.Stream.(string); ok && options.output.LLMInput {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if len(execution.Records) == 1 {
+				record := execution.Records[0]
+				if record.Status == "analyzed" && record.ResultPath != nil {
+					if err := writeNotice(cmd, extCtx.OutputFormat, "SAVED:",
+						"Result JSON: "+localio.QuotePath(*record.ResultPath)); err != nil {
+						return fmt.Errorf("write saved result notice: %w", err)
+					}
+				}
 			}
 			if options.pretty {
 				width, useColor := 80, false
@@ -251,6 +326,43 @@ func runAnalyzeCommand(
 	}
 
 	return writeServiceResult(cmd, extCtx.OutputFormat, execution.Records)
+}
+
+func resolveAnalyzePolicy(cmd *cobra.Command, extCtx *azdext.ExtensionContext, options *analyzeOptions) error {
+	selected := 0
+	for _, flag := range []string{"on-existing", "reuse", "force"} {
+		if cmd.Flags().Changed(flag) {
+			selected++
+		}
+	}
+	if selected > 1 {
+		return commandError("conflicting_analyze_options",
+			"--on-existing, -u, and -f/--force cannot be combined.", "Pass only one existing-result policy selector.")
+	}
+	switch {
+	case options.force:
+		options.output.Existing = "reanalyze"
+	case options.reuse:
+		options.output.Existing = "reuse"
+	case cmd.Flags().Changed("on-existing"):
+	default:
+		if value, found := os.LookupEnv("CU_ON_EXISTS"); found {
+			options.output.Existing = value
+		} else {
+			ctx := azdext.WithAccessToken(cmd.Context())
+			client, err := openHostClient(ctx)
+			if err != nil {
+				return err
+			}
+			defer client.Close()
+			value, err := config.LoadExistingPolicy(ctx, client, extCtx.Environment)
+			if err != nil {
+				return err
+			}
+			options.output.Existing = value
+		}
+	}
+	return config.ValidateExistingPolicy(options.output.Existing)
 }
 
 func writeAnalyzeJSON(cmd *cobra.Command, result any, pretty bool) error {

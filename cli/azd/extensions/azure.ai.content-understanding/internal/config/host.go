@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Loads azd environment and user settings to resolve the effective settings and authentication tenant.
+
 package config
 
 import (
@@ -130,6 +132,57 @@ func Load(
 		return Resolved{}, exterrors.MissingTenant()
 	}
 	return result, nil
+}
+
+// LoadExistingPolicy resolves the environment and user policy without service configuration or authentication.
+func LoadExistingPolicy(ctx context.Context, client *azdext.AzdClient, environment string) (string, error) {
+	var response *azdext.EnvironmentResponse
+	var err error
+	if environment == "" {
+		response, err = client.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
+		if err != nil && !noCurrentEnvironment(err) {
+			return "", environmentError(err)
+		}
+	} else {
+		response, err = client.Environment().Get(ctx, &azdext.GetEnvironmentRequest{Name: environment})
+		if err != nil {
+			return "", environmentError(err)
+		}
+	}
+	if err == nil {
+		name := response.GetEnvironment().GetName()
+		if name == "" || (environment != "" && name != environment) {
+			return "", invalid("invalid_environment", "The azd host did not return the requested environment.")
+		}
+		values, err := client.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{Name: name})
+		if err != nil {
+			return "", environmentError(err)
+		}
+		if values == nil {
+			return "", invalid("invalid_environment", "The azd host did not return environment values.")
+		}
+		found, value := false, ""
+		for _, entry := range values.GetKeyValues() {
+			if entry.GetKey() == "CU_ON_EXISTS" {
+				if found {
+					return "", invalid("invalid_environment", "The azd host returned duplicate policy values.")
+				}
+				found, value = true, entry.GetValue()
+			}
+		}
+		if found {
+			return value, ValidateExistingPolicy(value)
+		}
+	}
+	settings, err := ReadUserDefaults(ctx, client)
+	if err != nil {
+		return "", err
+	}
+	value, found, err := UserSetting(settings, "CU_ON_EXISTS")
+	if err != nil || found {
+		return value, err
+	}
+	return "error", nil
 }
 
 func noCurrentEnvironment(err error) bool {

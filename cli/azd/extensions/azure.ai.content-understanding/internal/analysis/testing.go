@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Runs analyzer tests against samples and summarizes field population and confidence.
+
 package analysis
 
 import (
@@ -58,12 +60,11 @@ func CheckTestReport(path string, inputs []Input, force bool) error {
 	if path == "" {
 		return nil
 	}
-	working, err := os.Getwd()
-	if err != nil {
+	if _, err := os.Getwd(); err != nil {
 		return invalid("invalid_working_directory", "The working directory could not be resolved.")
 	}
 	exists, err := localio.Check(path)
-	if err != nil || AliasesInput(path, inputs, working) {
+	if err != nil || AliasesInput(path, inputs) {
 		return invalid("invalid_test_report", "The test report must be a regular file path distinct from all inputs.")
 	}
 	if exists && !force {

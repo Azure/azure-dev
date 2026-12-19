@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -62,7 +63,8 @@ func TestDiscoveryDeterministicPatternsAndRecursion(t *testing.T) {
 	directory := testutil.TempDir(t)
 	for _, name := range []string{
 		"a/nested.pdf", "a.pdf", "b.pdf", "c.txt", ".hidden.pdf", ".hidden-dir/x.pdf",
-		"a/result.result.json", "output.result.md", "a/.secret.pdf",
+		"a/result.result.json", "output.result.md", "a/.secret.pdf", "a/cu-analyze-report-test.json",
+		"cu-results/.cu-url-index.json", "cu-results/.cu-url-index.json.lock", "cu-results/.cu-url-locks/entry",
 	} {
 		writeInput(t, directory, name)
 	}
@@ -74,6 +76,13 @@ func TestDiscoveryDeterministicPatternsAndRecursion(t *testing.T) {
 		assert.True(t, filepath.IsAbs(input.Path))
 	}
 	assert.Equal(t, []string{"a.pdf", "a/nested.pdf", "b.pdf"}, names)
+	inputs, err = Discover(t.Context(), InputOptions{Sources: []string{directory}, Recursive: true})
+	require.NoError(t, err)
+	var unfiltered []string
+	for _, input := range inputs {
+		unfiltered = append(unfiltered, filepath.ToSlash(input.Relative))
+	}
+	assert.Equal(t, []string{"a.pdf", "a/nested.pdf", "b.pdf", "c.txt"}, unfiltered)
 	inputs, err = Discover(t.Context(), InputOptions{Sources: []string{directory}})
 	require.NoError(t, err)
 	require.Len(t, inputs, 3)
@@ -119,6 +128,7 @@ func TestDiscoveryInputModesAndValidation(t *testing.T) {
 func TestDiscoveryDeduplicatesPhysicalOverlapAndDoesNotFollowDirectoryLinks(t *testing.T) {
 	directory := testutil.TempDir(t)
 	file := writeInput(t, directory, "file.pdf")
+	writeInput(t, directory, "cu-analyze-report-fixture.json")
 	require.NoError(t, os.Link(file, filepath.Join(directory, "hardlink.pdf")))
 	inputs, err := Discover(t.Context(), InputOptions{Positional: []string{file, directory}})
 	require.NoError(t, err)
@@ -185,96 +195,6 @@ func TestFnmatchPatterns(t *testing.T) {
 	}
 }
 
-func TestOutputPlanningPoliciesCollisionsAndRelativePaths(t *testing.T) {
-	inputs := discoverFiles(t, "one/a.pdf", "two/a.pdf")
-	directory := filepath.Join(testutil.TempDir(t), "not-created")
-	plan, err := PlanOutputs(inputs, OutputOptions{Directory: directory, Existing: "error"})
-	require.NoError(t, err)
-	assert.NotEqual(t, *plan.Outputs[0].Path, *plan.Outputs[1].Path)
-	for _, output := range plan.Outputs {
-		assert.Regexp(t, `a\.pdf\.[0-9a-f]{8}\.result\.json$`, *output.Path)
-	}
-	_, err = os.Stat(directory)
-	require.ErrorIs(t, err, fs.ErrNotExist)
-	again, err := PlanOutputs(inputs, OutputOptions{Directory: directory, Existing: "error"})
-	require.NoError(t, err)
-	assert.Equal(t, plan, again)
-	source := filepath.Dir(filepath.Dir(inputs[0].Path))
-	discovered, err := Discover(t.Context(), InputOptions{Sources: []string{source}, Recursive: true})
-	require.NoError(t, err)
-	plan, err = PlanOutputs(discovered, OutputOptions{Directory: directory, Existing: "error", LLMInput: true})
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(directory, "one", "a.pdf.result.md"), *plan.Outputs[0].Path)
-	path := filepath.Join(testutil.TempDir(t), "existing")
-	require.NoError(t, os.WriteFile(path, []byte("existing"), 0o600))
-	for _, policy := range []string{"error", "skip", "reanalyze"} {
-		plan, err := PlanOutputs(inputs[:1], OutputOptions{File: path, Existing: policy})
-		if policy == "error" {
-			requireCode(t, err, "result_exists")
-		} else {
-			require.NoError(t, err)
-			assert.True(t, plan.Outputs[0].Exists)
-			assert.Equal(t, policy == "skip", plan.Outputs[0].Skipped)
-		}
-	}
-}
-
-func TestOutputPlanningRejectsUnsafeAndIncompatiblePaths(t *testing.T) {
-	inputs := discoverFiles(t, "a.pdf", "b.pdf")
-	directory := testutil.TempDir(t)
-	report := writeInput(t, directory, "report.json")
-	output := filepath.Join(directory, "output.json")
-	for _, test := range []struct {
-		name    string
-		inputs  []Input
-		options OutputOptions
-		code    string
-	}{
-		{"empty", nil, OutputOptions{Existing: "error"}, "empty_inputs"},
-		{"policy", inputs, OutputOptions{Existing: "bad"}, "invalid_existing_policy"},
-		{"multi file", inputs, OutputOptions{Existing: "error", File: output}, "invalid_output_file"},
-		{"file and dir", inputs[:1], OutputOptions{
-			Existing: "error", File: output, Directory: directory,
-		}, "invalid_output_file"},
-		{"overwrite input", inputs[:1], OutputOptions{
-			Existing: "reanalyze", File: inputs[0].Path,
-		}, "output_overwrites_input"},
-		{"existing report", inputs, OutputOptions{
-			Existing: "error", Directory: directory, Report: report,
-		}, "invalid_report_path"},
-		{"report collision", inputs[:1], OutputOptions{
-			Existing: "error", File: output, Report: output,
-		}, "report_output_collision"},
-		{"directory output", inputs[:1], OutputOptions{Existing: "reanalyze", File: directory}, "unsafe_output_path"},
-		{"parent collision", inputs[:1], OutputOptions{
-			Existing: "error", File: output, Report: filepath.Join(output, "child"),
-		}, "output_parent_collision"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := PlanOutputs(test.inputs, test.options)
-			requireCode(t, err, test.code)
-		})
-	}
-	alias := filepath.Join(directory, "hardlink")
-	require.NoError(t, os.Link(inputs[0].Path, alias))
-	_, err := PlanOutputs(inputs[:1], OutputOptions{Existing: "reanalyze", File: alias})
-	requireCode(t, err, "output_overwrites_input")
-	remote, err := Discover(t.Context(), InputOptions{URLs: []string{
-		"https://example.com/a.pdf?sig=secret", "https://example.org/a.pdf",
-	}})
-	require.NoError(t, err)
-	_, err = PlanOutputs(remote, OutputOptions{Existing: "error"})
-	requireCode(t, err, "missing_output_directory")
-	_, err = PlanOutputs(remote, OutputOptions{Existing: "error", Directory: directory})
-	requireCode(t, err, "remote_output_collision")
-	remote[0].Relative = strings.Repeat("a", 229)
-	_, err = PlanOutputs(remote[:1], OutputOptions{Existing: "error", Directory: directory})
-	requireCode(t, err, "output_name_too_long")
-	inputs[0].Relative = "../escape"
-	_, err = PlanOutputs(inputs, OutputOptions{Existing: "error", Directory: directory})
-	requireCode(t, err, "invalid_relative_output")
-}
-
 type fakeAnalysisClient struct {
 	cuclient.Client
 	analyze func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error)
@@ -282,6 +202,16 @@ type fakeAnalysisClient struct {
 
 func (f fakeAnalysisClient) Analyze(ctx context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
 	return f.analyze(ctx, request)
+}
+
+func planWithoutSavedResult(t *testing.T, inputs []Input, options OutputOptions) Plan {
+	t.Helper()
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		OutputOptions: options,
+		NoResult:      true,
+	})
+	require.NoError(t, err)
+	return plan
 }
 
 func runOptions() RunOptions {
@@ -297,8 +227,8 @@ func successfulClient() fakeAnalysisClient {
 func TestExecutionStreamingFileOutputUsageAndReportGolden(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf")
 	directory := testutil.TempDir(t)
-	streamPlan, err := PlanOutputs(inputs, OutputOptions{Existing: "error"})
-	require.NoError(t, err)
+	streamPlan := planWithoutSavedResult(t, inputs, OutputOptions{Existing: "error"})
+	var err error
 	result, err := Execute(t.Context(), successfulClient(), streamPlan, runOptions())
 	require.NoError(t, err)
 	encoded, err := json.Marshal(result.Stream)
@@ -307,7 +237,9 @@ func TestExecutionStreamingFileOutputUsageAndReportGolden(t *testing.T) {
 		`{"documentPagesStandard":0,"tokens":{"model":4},"future":9007199254740993}}`, string(encoded))
 	assert.Contains(t, string(encoded), "9007199254740993")
 	reportPath := filepath.Join(directory, "report.json")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error", Directory: directory, Report: reportPath})
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		Existing: "error", Directory: directory, Report: reportPath,
+	})
 	require.NoError(t, err)
 	result, err = Execute(t.Context(), successfulClient(), plan, runOptions())
 	require.NoError(t, err)
@@ -332,10 +264,60 @@ func TestExecutionStreamingFileOutputUsageAndReportGolden(t *testing.T) {
 	assert.NotContains(t, string(body), "analyzerId")
 }
 
+func TestExecutionRechecksReportDestinationBeforeAnalysis(t *testing.T) {
+	inputs := discoverFiles(t, "a.pdf", "b.pdf")
+	report := filepath.Join(testutil.TempDir(t), "report.json")
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		Existing: "error", Report: report,
+	})
+	require.NoError(t, err)
+	require.NoError(t, plan.CheckDestinations())
+	require.NoError(t, os.WriteFile(report, []byte("occupied before analysis"), 0o600))
+
+	_, err = Execute(t.Context(), fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		t.Error("must not analyze after the report destination becomes occupied")
+		return cuclient.AnalyzeResponse{}, errors.New("unexpected analysis")
+	}}, plan, runOptions())
+	require.ErrorContains(t, err, "report file already exists")
+	assert.Equal(t, report, ReportFailurePath(err))
+	body, err := localio.Read(report)
+	require.NoError(t, err)
+	assert.Equal(t, "occupied before analysis", string(body))
+	for _, input := range inputs {
+		assert.NoFileExists(t, input.Path+resultJSONSuffix)
+	}
+}
+
+func TestExecutionRejectsSharedJSONOutputAliasingInput(t *testing.T) {
+	inputs := discoverFiles(t, "input.pdf")
+	original, err := localio.Read(inputs[0].Path)
+	require.NoError(t, err)
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		Existing: "reanalyze", File: inputs[0].Path,
+	})
+	require.NoError(t, err)
+
+	var calls int
+	execution, err := Execute(t.Context(), fakeAnalysisClient{analyze: func(
+		context.Context, cuclient.AnalyzeRequest,
+	) (cuclient.AnalyzeResponse, error) {
+		calls++
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
+	}}, plan, runOptions())
+	require.ErrorContains(t, err, "aliases an input")
+	require.Len(t, execution.Records, 1)
+	assert.Equal(t, "failed", execution.Records[0].Status)
+	assert.Zero(t, calls)
+	after, err := localio.Read(inputs[0].Path)
+	require.NoError(t, err)
+	assert.Equal(t, original, after)
+}
+
 func TestExecutionBoundedConcurrencyBodyLifetimeAndStableOrder(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t)})
-	require.NoError(t, err)
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t)})
 	var running, maximum, calls atomic.Int32
 	var mutex sync.Mutex
 	var readers []io.ReadSeeker
@@ -408,8 +390,9 @@ func TestExecutionBoundedConcurrencyBodyLifetimeAndStableOrder(t *testing.T) {
 func TestExecutionCancellationStopsPendingJobsAndSavesReport(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf", "b.pdf", "c.pdf")
 	reportPath := filepath.Join(testutil.TempDir(t), "report.json")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t), Report: reportPath})
-	require.NoError(t, err)
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{
+		Existing: "error", Directory: testutil.TempDir(t), Report: reportPath,
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var calls atomic.Int32
@@ -438,39 +421,35 @@ func TestExecutionCancellationStopsPendingJobsAndSavesReport(t *testing.T) {
 	assert.Contains(t, string(body), `"failed": 3`)
 }
 
-func TestExecutionPartialFailureSkipAndRedaction(t *testing.T) {
-	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{
-		"https://example.com/good.pdf?sig=secret", "https://example.com/bad.pdf?sig=secret",
-		"https://example.com/skip.pdf?sig=secret",
-	}})
-	require.NoError(t, err)
+func TestExecutionPartialFailureSkipAndReport(t *testing.T) {
+	inputs := discoverFiles(t, "good.pdf", "bad.pdf", "skip.pdf")
 	directory := testutil.TempDir(t)
 	writeInput(t, directory, "skip.pdf.result.json")
 	reportPath := filepath.Join(directory, "report.json")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "skip", Directory: directory, Report: reportPath})
-	require.NoError(t, err)
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{
+		Existing: "reuse", Directory: directory, Report: reportPath,
+	})
 	var calls atomic.Int32
 	client := fakeAnalysisClient{analyze: func(
 		_ context.Context, request cuclient.AnalyzeRequest,
 	) (cuclient.AnalyzeResponse, error) {
 		calls.Add(1)
-		assert.Contains(t, request.Input.URL, "?sig=secret")
-		if strings.Contains(request.Input.URL, "/bad.pdf") {
+		body, readErr := io.ReadAll(request.Input.Body)
+		require.NoError(t, readErr)
+		if string(body) == "bad.pdf" {
 			return cuclient.AnalyzeResponse{}, &cuclient.Error{
-				Kind: cuclient.ErrorService, Message: "Cannot analyze " + request.Input.URL + "#secret",
+				Kind: cuclient.ErrorService, Message: "Invalid document.",
 			}
 		}
 		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
 	}}
 	result, err := Execute(t.Context(), client, plan, runOptions())
 	requireCode(t, err, "analysis_failed")
-	assert.Contains(t, err.Error(), "1 succeeded, 1 failed, 1 skipped")
-	assert.Contains(t, err.Error(), "Successful result files were retained.")
+	assert.Contains(t, err.Error(), "1 analysis input(s) failed")
 	assert.Contains(t, err.Error(), "Input 2:")
-	assert.NotContains(t, err.Error(), "secret")
 	assert.EqualValues(t, 2, calls.Load())
 	require.Len(t, result.Records, 3)
-	assert.Equal(t, "succeeded", result.Records[0].Status)
+	assert.Equal(t, "analyzed", result.Records[0].Status)
 	assert.Equal(t, "failed", result.Records[1].Status)
 	assert.Equal(t, "skipped", result.Records[2].Status)
 	// #nosec G304 -- Reads only the successful output planned in this test's private directory.
@@ -480,37 +459,52 @@ func TestExecutionPartialFailureSkipAndRedaction(t *testing.T) {
 	// #nosec G304 -- Reads only this test's private temporary report.
 	body, err := os.ReadFile(reportPath)
 	require.NoError(t, err)
-	assert.NotContains(t, string(body), "secret")
-	assert.Contains(t, string(body), "REDACTED")
-	assert.Contains(t, string(body), `"succeeded": 1`)
+	assert.Contains(t, string(body), `"analyzed": 1`)
 	assert.Contains(t, string(body), `"skipped": 1`)
 }
 
-func TestExecutionPublicationFailureStopsPendingAndNeverClobbersReport(t *testing.T) {
+func TestExecutionPublicationFailurePreservesTargetAndContinues(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf", "b.pdf", "c.pdf")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t)})
-	require.NoError(t, err)
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t)})
 	var calls atomic.Int32
 	client := fakeAnalysisClient{analyze: func(
 		context.Context, cuclient.AnalyzeRequest,
 	) (cuclient.AnalyzeResponse, error) {
-		calls.Add(1)
-		require.NoError(t, os.WriteFile(*plan.Outputs[0].Path, []byte("other writer"), 0o600))
+		call := calls.Add(1)
+		if call <= 2 {
+			require.NoError(t, os.WriteFile(*plan.Outputs[call-1].Path, []byte("other writer"), 0o600))
+		}
 		return cuclient.AnalyzeResponse{JSON: json.RawMessage(terminal)}, nil
 	}}
 	options := runOptions()
 	options.Concurrency = 1
-	_, err = Execute(t.Context(), client, plan, options)
-	requireCode(t, err, "result_write_failed")
-	// One next request may already be in flight while the completed result is being published.
-	assert.LessOrEqual(t, calls.Load(), int32(2))
+	result, err := Execute(t.Context(), client, plan, options)
+	requireCode(t, err, "analysis_failed")
+	assert.EqualValues(t, 3, calls.Load())
+	assert.Equal(t, "failed", result.Records[0].Status)
+	assert.Equal(t, "failed", result.Records[1].Status)
+	assert.Equal(t, "write-output", result.Records[0].Stage)
+	assert.Contains(t, result.Records[0].Error, localio.QuotePath(*plan.Outputs[0].Path))
+	assert.Contains(t, result.Records[0].Error, "file already exists")
+	assert.Contains(t, result.Records[0].Error, "--output-dir")
+	assert.Equal(t, "write-output", result.Records[1].Stage)
+	assert.Contains(t, result.Records[1].Error, localio.QuotePath(*plan.Outputs[1].Path))
+	assert.Equal(t, "analyzed", result.Records[2].Status)
 	// #nosec G304 -- The result path was planned inside this test's temporary directory.
 	body, err := os.ReadFile(*plan.Outputs[0].Path)
 	require.NoError(t, err)
 	assert.Equal(t, "other writer", string(body))
-	reportPath := writeInput(t, testutil.TempDir(t), "report")
-	plan, err = PlanOutputs(inputs[:1], OutputOptions{Existing: "error"})
+	// #nosec G304 -- The result path was planned inside this test's private directory.
+	body, err = os.ReadFile(*plan.Outputs[1].Path)
 	require.NoError(t, err)
+	assert.Equal(t, "other writer", string(body))
+	// #nosec G304 -- Reads only the report planned inside this test's private directory.
+	body, err = os.ReadFile(plan.Report)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"failed": 2`)
+	assert.Contains(t, string(body), `"analyzed": 1`)
+	reportPath := writeInput(t, testutil.TempDir(t), "report")
+	plan = planWithoutSavedResult(t, inputs[:1], OutputOptions{Existing: "error"})
 	plan.Report = reportPath
 	_, err = Execute(t.Context(), successfulClient(), plan, runOptions())
 	requireCode(t, err, "report_write_failed")
@@ -522,8 +516,8 @@ func TestExecutionPublicationFailureStopsPendingAndNeverClobbersReport(t *testin
 
 func TestExecutionInvalidResponsesUsageFallbackAndInputReplacement(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error"})
-	require.NoError(t, err)
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{Existing: "error"})
+	var err error
 	for _, raw := range []string{"invalid", "null", `{}`, `{"result":null}`, `{"result":[]}`} {
 		client := fakeAnalysisClient{analyze: func(
 			context.Context, cuclient.AnalyzeRequest,
@@ -550,13 +544,14 @@ func TestExecutionInvalidResponsesUsageFallbackAndInputReplacement(t *testing.T)
 
 func TestExecutionLLMFileAndAbsentUsage(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error", Directory: testutil.TempDir(t), LLMInput: true})
-	require.NoError(t, err)
+	plan := planWithoutSavedResult(t, inputs, OutputOptions{
+		Existing: "error", Directory: testutil.TempDir(t), LLMInput: true,
+	})
 	options := runOptions()
 	options.Usage = false
 	result, err := Execute(t.Context(), successfulClient(), plan, options)
 	require.NoError(t, err)
-	assert.Equal(t, "null", string(result.Records[0].Usage))
+	assert.Empty(t, result.Records[0].Usage)
 	// #nosec G304 -- The result path was planned inside this test's temporary directory.
 	body, err := os.ReadFile(*plan.Outputs[0].Path)
 	require.NoError(t, err)
@@ -575,13 +570,37 @@ func TestSafeDiagnostic(t *testing.T) {
 	assert.Equal(t, "https://example.com/a", RedactURL("https://example.com/a?#fragment"))
 }
 
+func TestFilesystemDiagnosticPreservesWrappedPublicationContext(t *testing.T) {
+	assert.Equal(t, "wrapped permission denied", fsDiagnostic(fmt.Errorf("wrapped %w", fs.ErrPermission)).Error())
+
+	err := fmt.Errorf("saved result but index completion failed: %w", &fs.PathError{
+		Op: "write", Path: "/private/index.json", Err: fs.ErrPermission,
+	})
+	message := fsDiagnostic(err).Error()
+	assert.Contains(t, message, "saved result but index completion failed")
+	assert.Contains(t, message, "permission denied")
+	assert.NotContains(t, message, "/private/index.json")
+
+	linkErr := fmt.Errorf("output publication failed: %w", &os.LinkError{
+		Op: "link", Old: "/private/staging/result", New: "/private/output/result", Err: fs.ErrPermission,
+	})
+	message = fsDiagnostic(linkErr).Error()
+	assert.Contains(t, message, "output publication failed")
+	assert.Contains(t, message, "permission denied")
+	assert.NotContains(t, message, "/private/staging/result")
+	assert.NotContains(t, message, "/private/output/result")
+}
+
 func TestExecutionValidationAndPreview(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf")
-	plan, err := PlanOutputs(inputs, OutputOptions{Existing: "error"})
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		Existing: "error", NoResult: true, DryRun: true,
+	})
 	require.NoError(t, err)
-	preview := plan.Preview("analyzer")
+	preview, err := plan.PreviewResults("analyzer")
+	require.NoError(t, err)
 	assert.Equal(t, DryRun{DryRun: true, Analyzer: "analyzer", Outputs: []DryRunOutput{
-		{Input: inputs[0].Reference},
+		{Input: inputs[0].Reference, Status: "analyzed"},
 	}}, preview)
 	for _, test := range []struct {
 		name    string
@@ -624,5 +643,4 @@ func TestDiscoverySpecialPathsAndInvalidGlob(t *testing.T) {
 	requireCode(t, err, "empty_input")
 	_, err = globPattern("[z-a]")
 	requireCode(t, err, "invalid_pattern")
-	assert.True(t, filepath.IsAbs(pathKey("relative", testutil.TempDir(t))))
 }

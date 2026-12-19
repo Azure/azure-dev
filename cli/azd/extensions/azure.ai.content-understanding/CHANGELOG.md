@@ -1,5 +1,31 @@
 # Release History
 
+## 0.1.3-preview (2026-12-18)
+
+### Features Added
+
+- Save complete `azd ai cu analyze` responses by default, beside local inputs
+  or under `./cu-results/` for URLs. Use `--reuse` (`-u`) to render a saved
+  result without another analysis, analyzing only when none exists;
+  `--on-existing reuse-only` to never analyze; `--force` (`-f`) to analyze
+  again (charges may apply); or `--no-result-json` to opt out of automatic
+  result saving.
+- Write a per-input JSON report by default for batch analysis. Use
+  `--report-file` to choose a report path or request a report for a single input.
+
+### Breaking Changes
+
+- `--on-existing skip` and `CU_ON_EXISTS=skip` are removed and now fail with
+  guidance. Use `reuse` (`-u`), which also skips an existing output, renders a
+  missing output from a valid saved result, and analyzes when none exists.
+- By default, `azd ai cu analyze` now skips an input if its saved result already
+  exists, even if that file is also the requested JSON output. If a separate
+  requested output file already exists, the input still fails. Scripts that
+  expected an error for existing JSON output should check for `skipped` outcomes.
+- Analysis reports now use `cu-cli/analyze-report/v2`. Update scripts to accept
+  `analyzed` and `reused` in place of `succeeded`, and use
+  `counts.analyzed + counts.reused` for the total success count.
+
 ## 0.1.2-preview (2026-11-12)
 
 ### Features Added

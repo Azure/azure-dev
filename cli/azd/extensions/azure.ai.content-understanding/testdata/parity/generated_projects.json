@@ -48,7 +48,7 @@
     "native_hashes": {
       ".azure/dev/.env": "3074f54a6dbb53dc01244eaee639413f9a61ebede3f1d6b8d8e1d555852f41ee",
       ".azure/dev/config.json": "ec8b659dd4265e128c8bf99cca72327d80756421243d1f7b91127d542164dbac",
-      "README.md": "83441ef67872a01c420c3ad9adab496c33972953a5d97727e8217a5fd951dc10",
+      "README.md": "c7fb9da208e98029614a721115ed05ea3adc58195d62cd74519916dc5e2561f9",
       "infra/main.bicep": "b1174d9bf97276dc25e2aba92c184b01e34dd278c6ea3f830cf8ed86a4f554ae",
       "infra/main.parameters.json": "ea06442e923ef3ee298a4be488ef55122f1a51d58a726df9657b6d2b437827a1",
       "hooks/postprovision.ps1": "c52122fa5d528fc481c8d28a41ce652abad9c0562bfa707d4a8c83718cffead6",

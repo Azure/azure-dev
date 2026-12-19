@@ -369,6 +369,9 @@ func TestUserDefaultsPrecedenceAndSources(t *testing.T) {
 			assert.Equal(t, test.version, result.APIVersion)
 			assert.Equal(t, test.analyzer, result.DefaultAnalyzer)
 			for _, name := range SettingNames {
+				if name == "CU_ON_EXISTS" {
+					continue // Analyze resolves its local policy before opening the service session.
+				}
 				assert.Contains(t, result.Sources[name], test.source)
 			}
 		})

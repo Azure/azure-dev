@@ -99,9 +99,10 @@ func TestHelpColorAtRenderTime(t *testing.T) {
 	assert.Contains(t, styled, helpHeading("Examples"))
 	assert.Contains(t, styled, output.WithHighLightFormat("%s", "--analyzer"))
 	assert.Contains(t, styled, output.WithWarningFormat("%s", "[INPUTS...]"))
-	assert.Contains(t, styled, output.WithHighLightFormat("%s", "  azd ai cu analyze invoice.pdf"))
+	assert.Contains(t, styled, output.WithHighLightFormat("%s",
+		"  azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error"))
 	assert.Contains(t, styled, output.WithGrayFormat("%s",
-		"    Analyze one file using the configured analyzer, or prebuilt-layout if unset."))
+		"    Analyze one file with no saved result; creates invoice.pdf.result.json."))
 	assert.Contains(t, renderHelp(t, root), output.WithHighLightFormat("%s", "analyze"))
 
 	color.NoColor = true

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Coordinates analysis requests and prepares service responses for display or saving.
+
 package analysis
 
 import (
@@ -8,9 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -29,18 +29,22 @@ type RunOptions struct {
 }
 
 type Record struct {
-	Input    string          `json:"input"`
-	Status   string          `json:"status"`
-	Analyzer string          `json:"analyzerId,omitempty"`
-	Output   *string         `json:"output"`
-	Usage    json.RawMessage `json:"usage,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Input      string          `json:"input"`
+	Status     string          `json:"status"`
+	Analyzer   string          `json:"analyzerId,omitempty"`
+	Output     *string         `json:"output"`
+	ResultPath *string         `json:"result_json_path,omitempty"`
+	Usage      json.RawMessage `json:"usage,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	Stage      string          `json:"stage,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Warning    string          `json:"-"`
 }
 
 type Execution struct {
-	Records []Record
-	Stream  any
+	Records         []Record
+	Stream          any
+	SavedReportPath string
 }
 
 type outcome struct {
@@ -48,31 +52,6 @@ type outcome struct {
 	payload any
 	usage   json.RawMessage
 	err     error
-}
-
-type reportRecord struct {
-	Input    string          `json:"input"`
-	Status   string          `json:"status"`
-	Analyzer string          `json:"analyzer,omitempty"`
-	Output   *string         `json:"output"`
-	Usage    json.RawMessage `json:"usage,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	Error    string          `json:"error,omitempty"`
-}
-
-type reportCounts struct {
-	Succeeded int `json:"succeeded"`
-	Failed    int `json:"failed"`
-	Skipped   int `json:"skipped"`
-	Total     int `json:"total"`
-}
-
-type report struct {
-	Schema   string         `json:"schema"`
-	Analyzer string         `json:"analyzer"`
-	View     string         `json:"result_view"`
-	Counts   reportCounts   `json:"counts"`
-	Results  []reportRecord `json:"results"`
 }
 
 func Execute(ctx context.Context, client cuclient.Client, plan Plan, options RunOptions) (Execution, error) {
@@ -91,114 +70,10 @@ func Execute(ctx context.Context, client cuclient.Client, plan Plan, options Run
 	if options.Mode != cuclient.AnalysisModeAsync && options.Mode != cuclient.AnalysisModeInline {
 		return Execution{}, invalid("invalid_analysis_mode", "Select async or inline analysis.")
 	}
-	result := Execution{Records: make([]Record, len(plan.Outputs))}
-	inputs := make([]Input, len(plan.Outputs))
-	var jobs []int
-	for index, output := range plan.Outputs {
-		inputs[index] = output.Input
-		record := Record{
-			Input: output.Input.Reference, Output: output.Path,
-			Status: "failed", Error: "Analysis was stopped before completion.",
-		}
-		if output.Skipped {
-			record.Status, record.Error, record.Reason = "skipped", "", "result file already exists"
-		} else {
-			jobs = append(jobs, index)
-		}
-		result.Records[index] = record
+	if plan.targets == nil {
+		return Execution{}, invalid("invalid_analysis_plan", "Analyze inputs must be planned with result destinations.")
 	}
-	workCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	completed := analyzeInputs(workCtx, client, inputs, jobs, plan.LLMInput, options)
-	var publishErr error
-	for item := range completed {
-		record := &result.Records[item.index]
-		if item.err != nil {
-			record.Error = safeDiagnostic(item.err)
-			continue
-		}
-		if err := workCtx.Err(); err != nil {
-			record.Error = safeDiagnostic(err)
-			continue
-		}
-		output := plan.Outputs[item.index]
-		if output.Path != nil {
-			if err := savePayload(*output.Path, item.payload, plan.Existing == "reanalyze"); err != nil {
-				record.Error = "The analysis result could not be saved."
-				publishErr = errors.Join(publishErr, err)
-				cancel()
-				continue
-			}
-		} else {
-			result.Stream = item.payload
-			if options.Usage && !plan.LLMInput {
-				result.Stream = struct {
-					Result any             `json:"result"`
-					Usage  json.RawMessage `json:"usage"`
-				}{item.payload, item.usage}
-			}
-		}
-		record.Status, record.Error, record.Analyzer = "succeeded", "", options.Analyzer
-		record.Usage = json.RawMessage("null")
-		if options.Usage {
-			record.Usage = item.usage
-		}
-	}
-	summary := makeReport(options.Analyzer, plan.LLMInput, result.Records)
-	if plan.Report != "" {
-		if err := savePayload(plan.Report, summary, false); err != nil {
-			return result, &cuclient.Error{
-				Kind: cuclient.ErrorService, Code: "report_write_failed",
-				Message: "The analysis report could not be saved; completed result files were retained.", Cause: err,
-			}
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
-	if publishErr != nil {
-		return result, &cuclient.Error{
-			Kind: cuclient.ErrorService, Code: "result_write_failed",
-			Message: "An analysis result could not be saved; pending analyses were stopped.", Cause: publishErr,
-		}
-	}
-	if summary.Counts.Failed != 0 {
-		var message strings.Builder
-		fmt.Fprintf(&message, "%d analysis input(s) failed (analyzer: %s).", summary.Counts.Failed, options.Analyzer)
-		for _, record := range result.Records {
-			if record.Status == "succeeded" && record.Output != nil {
-				message.WriteString(" Successful result files were retained.")
-				break
-			}
-		}
-		fmt.Fprintf(&message, "\nSummary: %d succeeded, %d failed, %d skipped.",
-			summary.Counts.Succeeded, summary.Counts.Failed, summary.Counts.Skipped)
-		var details strings.Builder
-		shown := 0
-		for index, record := range result.Records {
-			if record.Status != "failed" {
-				continue
-			}
-			diagnostic := fmt.Sprintf("\nInput %d: %s", index+1, record.Error)
-			if details.Len()+len(diagnostic) > 1400 && shown != 0 {
-				fmt.Fprintf(&details, "\n%d additional failed input(s).", summary.Counts.Failed-shown)
-				break
-			}
-			if len(diagnostic) > 1400 {
-				runes := []rune(diagnostic)
-				diagnostic = string(runes[:min(len(runes), 300)]) + "..."
-			}
-			details.WriteString(diagnostic)
-			shown++
-		}
-		return result, &cuclient.Error{
-			Kind: cuclient.ErrorService, Code: "analysis_failed",
-			Message: message.String() + details.String(),
-			Suggestion: "Correct the reported input or analyzer problem before retrying. " +
-				"Use --report-file on future runs to save all per-input outcomes.",
-		}
-	}
-	return result, nil
+	return executeResults(ctx, client, &plan, options)
 }
 
 func analyzeInputs(
@@ -246,18 +121,28 @@ func analyzeWithProgress(
 func analyzeOne(
 	ctx context.Context, client cuclient.Client, input Input, llm bool, options RunOptions,
 ) (any, json.RawMessage, error) {
+	response, err := requestAnalysis(ctx, client, input, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	return presentResponse(response, llm, options.Usage)
+}
+
+func requestAnalysis(
+	ctx context.Context, client cuclient.Client, input Input, options RunOptions,
+) (cuclient.AnalyzeResponse, error) {
 	request := cuclient.AnalyzeRequest{
 		AnalyzerID: options.Analyzer, Mode: options.Mode, Input: cuclient.Input{URL: input.URL},
 	}
 	var file *os.File
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return cuclient.AnalyzeResponse{}, err
 	}
 	if input.Path != "" {
 		var err error
 		file, err = input.Open()
 		if err != nil {
-			return nil, nil, err
+			return cuclient.AnalyzeResponse{}, err
 		}
 		request.Input.Body, request.Input.ContentType = file, "application/octet-stream"
 	}
@@ -269,16 +154,31 @@ func analyzeOne(
 	if file != nil {
 		err = errors.Join(err, file.Close())
 	}
+	return response, err
+}
+
+func analysisEnvelope(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope == nil {
+		return nil, invalidAnalysisResponse()
+	}
+	if nested := bytes.TrimSpace(envelope["result"]); len(nested) == 0 || nested[0] != '{' {
+		return nil, invalidAnalysisResponse()
+	}
+	return envelope, nil
+}
+
+func presentResponse(response cuclient.AnalyzeResponse, llm, includeUsage bool) (any, json.RawMessage, error) {
+	envelope, err := analysisEnvelope(response.JSON)
 	if err != nil {
 		return nil, nil, err
 	}
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(response.JSON, &envelope); err != nil || envelope == nil {
-		return nil, nil, invalidAnalysisResponse()
-	}
-	if nested := bytes.TrimSpace(envelope["result"]); len(nested) == 0 || nested[0] != '{' {
-		return nil, nil, invalidAnalysisResponse()
-	}
+	return presentEnvelope(response, envelope, llm, includeUsage, false)
+}
+
+func presentEnvelope(
+	response cuclient.AnalyzeResponse, envelope map[string]json.RawMessage, llm, includeUsage, reused bool,
+) (any, json.RawMessage, error) {
 	usage := envelope["usage"]
 	if len(usage) == 0 {
 		var err error
@@ -289,10 +189,10 @@ func analyzeOne(
 	}
 	if llm {
 		var requestedUsage json.RawMessage
-		if options.Usage {
+		if includeUsage {
 			requestedUsage = usage
 		}
-		text, err := renderLLM(envelope["result"], requestedUsage)
+		text, err := renderLLM(envelope["result"], requestedUsage, reused)
 		return text, usage, err
 	}
 	return response.JSON, usage, nil
@@ -318,28 +218,6 @@ func savePayload(path string, payload any, replace bool) error {
 		body = append(body, '\n')
 	}
 	return localio.Write(path, body, replace)
-}
-
-func makeReport(analyzer string, llm bool, records []Record) report {
-	summary := report{
-		Schema: "cu-cli/analyze-report/v1", Analyzer: analyzer, View: "full",
-		Counts: reportCounts{Total: len(records)}, Results: make([]reportRecord, len(records)),
-	}
-	if llm {
-		summary.View = "llm-input"
-	}
-	for index, record := range records {
-		switch record.Status {
-		case "succeeded":
-			summary.Counts.Succeeded++
-		case "skipped":
-			summary.Counts.Skipped++
-		case "failed":
-			summary.Counts.Failed++
-		}
-		summary.Results[index] = reportRecord(record)
-	}
-	return summary
 }
 
 func safeDiagnostic(err error) string {

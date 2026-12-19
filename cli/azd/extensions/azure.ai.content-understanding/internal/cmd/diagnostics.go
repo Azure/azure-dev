@@ -25,11 +25,9 @@ func warningText(format, text string) string {
 	return output.WithWarningFormat("%s", text)
 }
 
-func errorText(format, text string) string {
-	if format == "json" || format == "none" || os.Getenv("NO_COLOR") != "" {
-		return text
-	}
-	return output.WithErrorFormat("%s", text)
+// noticeLabel matches azd's Suggestion label color for routine outcomes.
+func noticeLabel(format, label string) string {
+	return actionText(format, label)
 }
 
 func actionText(format, text string) string {
@@ -55,7 +53,16 @@ func commentText(format, text string) string {
 }
 
 func writeWarning(cmd *cobra.Command, format, message string) error {
-	_, err := fmt.Fprintln(cmd.ErrOrStderr(), warningText(format, "Warning: "+message))
+	_, err := fmt.Fprintln(cmd.ErrOrStderr(), warningMessage(format, message))
+	return err
+}
+
+func warningMessage(format, message string) string {
+	return warningText(format, "Warning:") + " " + message
+}
+
+func writeNotice(cmd *cobra.Command, format, label, message string) error {
+	_, err := fmt.Fprintln(cmd.ErrOrStderr(), noticeLabel(format, label), message)
 	return err
 }
 

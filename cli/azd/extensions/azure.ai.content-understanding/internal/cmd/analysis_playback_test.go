@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -80,8 +81,8 @@ func TestRecordedAnalysisCommands(t *testing.T) {
 							require.NoError(t, err)
 							assert.Equal(t, wanted, saved, "saved result retains the entire recorded envelope")
 							wanted = []any{map[string]any{
-								"input": input, "status": "succeeded", "analyzerId": test.analyzer,
-								"output": output, "usage": nil,
+								"input": input, "status": "analyzed", "analyzerId": test.analyzer,
+								"output": output, "result_json_path": output,
 							}}
 						}
 						actual, err := recordedJSON(stdout.Bytes())
@@ -101,22 +102,50 @@ func TestRecordedAnalysisDefaultLLMInput(t *testing.T) {
 		root := newRecordedCommand(t, transport, "prebuilt-layout")
 		input := filepath.Join(testutil.TempDir(t), "invoice.pdf")
 		require.NoError(t, os.WriteFile(input, []byte(recordedBinaryInput), 0o600))
-		root.SetArgs([]string{"analyze", input, "--analyzer", "prebuilt-layout", "--no-prompt", "--pretty=false",
-			"--endpoint", "https://sanitized.services.ai.azure.com", "--api-version", cuclient.DefaultAPIVersion})
+		args := []string{"analyze", input, "--analyzer", "prebuilt-layout", "--no-prompt",
+			"--endpoint", "https://sanitized.services.ai.azure.com", "--api-version", cuclient.DefaultAPIVersion}
+		root.SetArgs(append(args, "--pretty=false"))
 		var stdout, stderr bytes.Buffer
 		root.SetOut(&stdout)
 		root.SetErr(&stderr)
 		require.NoError(t, root.ExecuteContext(t.Context()))
 		require.NoError(t, transport.complete())
-		assert.Empty(t, stderr.String())
+		assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
 		var envelope struct {
 			Result json.RawMessage `json:"result"`
 		}
-		require.NoError(t, json.Unmarshal(fixture.Interactions[len(fixture.Interactions)-1].Response.Body, &envelope))
+		terminal := fixture.Interactions[len(fixture.Interactions)-1].Response.Body
+		require.NoError(t, json.Unmarshal(terminal, &envelope))
 		expected, err := analysis.RenderLLM(envelope.Result)
 		require.NoError(t, err)
 		assert.Equal(t, expected+"\n", stdout.String())
 		assert.False(t, json.Valid(stdout.Bytes()))
+
+		// #nosec G304 -- Reads the sidecar in the test's private directory.
+		saved, err := os.ReadFile(input + ".result.json")
+		require.NoError(t, err)
+		assert.Equal(t, []byte(terminal), saved, "the sidecar preserves the exact recorded response bytes")
+		wanted, err := recordedJSON(terminal)
+		require.NoError(t, err)
+		actual, err := recordedJSON(saved)
+		require.NoError(t, err)
+		assert.Equal(t, wanted, actual, "the sidecar preserves the complete response")
+
+		offline := &recordedTransport{} // No recorded interactions: any request fails.
+		reuse := newRecordedCommand(t, offline, "prebuilt-layout")
+		output := filepath.Join(filepath.Dir(input), "reused.md")
+		stdout.Reset()
+		stderr.Reset()
+		reuse.SetOut(&stdout)
+		reuse.SetErr(&stderr)
+		reuse.SetArgs(append(args, "-u", "--output-file", output))
+		require.NoError(t, reuse.ExecuteContext(t.Context()))
+		require.NoError(t, offline.complete())
+		assert.Contains(t, stderr.String(), "Reused saved result")
+		// #nosec G304 -- Reads the Markdown written in the test's private directory.
+		rendered, err := os.ReadFile(output)
+		require.NoError(t, err)
+		assert.Equal(t, expected, string(rendered))
 	})
 }
 
@@ -180,7 +209,7 @@ func TestAnalyzeServiceFailureReachesTerminalAndReport(t *testing.T) {
 					require.NoError(t, transport.complete())
 					assert.Empty(t, stdout.String())
 					assert.Empty(t, stderr.String())
-					expectedMessages := append([]string{"Input 1:", "0 succeeded, 1 failed, 0 skipped"}, sample.expected...)
+					expectedMessages := append([]string{"Input 1:", "1 analysis input(s) failed"}, sample.expected...)
 					for _, expected := range expectedMessages {
 						assert.Contains(t, err.Error(), expected)
 					}
@@ -202,7 +231,7 @@ func TestAnalyzeServiceFailureReachesTerminalAndReport(t *testing.T) {
 						} `json:"results"`
 					}
 					require.NoError(t, json.Unmarshal(body, &saved))
-					assert.Equal(t, "cu-cli/analyze-report/v1", saved.Schema)
+					assert.Equal(t, "cu-cli/analyze-report/v2", saved.Schema)
 					require.Len(t, saved.Results, 1)
 					assert.Equal(t, input, saved.Results[0].Input)
 					assert.Equal(t, "failed", saved.Results[0].Status)
@@ -236,7 +265,7 @@ func TestRecordedAnalysisDefaultPrettyInvoice(t *testing.T) {
 		root.SetErr(&stderr)
 		require.NoError(t, root.ExecuteContext(t.Context()))
 		require.NoError(t, transport.complete())
-		assert.Empty(t, stderr.String())
+		assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
 		actual := stdout.String()
 		assert.NotContains(t, actual, "\x1b")
 		assert.NotContains(t, actual, "<table>")
@@ -264,7 +293,7 @@ func TestRecordedAnalysisDefaultPrettyInvoice(t *testing.T) {
 		}
 		entries, err := os.ReadDir(filepath.Dir(input))
 		require.NoError(t, err)
-		assert.Len(t, entries, 1, "streamed previews must not create result files")
+		assert.Len(t, entries, 2, "analysis persists the complete JSON even when presentation is streamed")
 	})
 }
 
@@ -279,6 +308,9 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		first.Request.Headers["Content-Type"] = "application/json"
 		transport := &recordedTransport{fixture: fixture}
 		root := newRecordedCommand(t, transport, "prebuilt-layout")
+		t.Chdir(testutil.TempDir(t))
+		t.Setenv("XDG_CONFIG_HOME", testutil.TempDir(t))
+		t.Setenv("APPDATA", testutil.TempDir(t))
 		args := []string{"analyze", "--url", "https://example.com/sample_invoice.pdf",
 			"--analyzer", "prebuilt-layout", "-o", "json", "--no-prompt",
 			"--endpoint", "https://sanitized.services.ai.azure.com", "--api-version", cuclient.DefaultAPIVersion}
@@ -288,12 +320,64 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		require.NoError(t, ValidateInvocation(root, args))
 		root.SetArgs(args)
 		require.NoError(t, root.ExecuteContext(t.Context()))
+		require.NoError(t, transport.complete())
 		assert.Empty(t, stderr.String())
 		actual, err := recordedJSON(stdout.Bytes())
 		require.NoError(t, err)
 		wanted, err := recordedJSON(fixture.Interactions[len(fixture.Interactions)-1].Response.Body)
 		require.NoError(t, err)
 		assert.Equal(t, wanted, actual, "synthetic URL contract reuses recorded responses, not URL service evidence")
+		saved, err := os.ReadFile(filepath.Join("cu-results", "example_com_sample_invoice.pdf.result.json"))
+		require.NoError(t, err)
+		savedEnvelope, err := recordedJSON(saved)
+		require.NoError(t, err)
+		assert.Equal(t, wanted, savedEnvelope, "the indexed artifact retains the full response envelope")
+
+		offline := &recordedTransport{}
+		reuse := newRecordedCommand(t, offline, "prebuilt-layout")
+		var reusedStdout, reusedStderr bytes.Buffer
+		reuse.SetOut(&reusedStdout)
+		reuse.SetErr(&reusedStderr)
+		reuseArgs := append(slices.Clone(args), "-u")
+		reuse.SetArgs(reuseArgs)
+		require.NoError(t, reuse.ExecuteContext(t.Context()))
+		require.NoError(t, offline.complete())
+		assert.Contains(t, reusedStderr.String(), "Reused saved result")
+		reused, err := recordedJSON(reusedStdout.Bytes())
+		require.NoError(t, err)
+		assert.Equal(t, wanted, reused, "indexed URL reuse must not send another service request")
+
+		for _, test := range []struct {
+			name, notice string
+			flags        []string
+		}{
+			{name: "default does not analyze or render", notice: "result JSON already exists"},
+			{
+				name: "strict miss", notice: "no indexed URL result",
+				// Request a report so the per-input failure passes through the session path.
+				flags: []string{
+					"--on-existing", "reuse-only", "--result-json-dir", "unused", "--report-file", "strict-miss.json",
+				},
+			},
+		} {
+			disallowed := &recordedTransport{}
+			command := newRecordedCommand(t, disallowed, "prebuilt-layout")
+			stdout.Reset()
+			stderr.Reset()
+			command.SetOut(&stdout)
+			command.SetErr(&stderr)
+			command.SetArgs(append(slices.Clone(args), test.flags...))
+			err := command.ExecuteContext(t.Context())
+			if len(test.flags) == 0 {
+				require.NoError(t, err, test.name)
+				assert.Contains(t, stderr.String(), test.notice)
+			} else {
+				require.ErrorContains(t, err, test.notice, test.name)
+				assert.Empty(t, stdout.String())
+			}
+			require.NoError(t, disallowed.complete(), test.name)
+		}
+		assert.NoDirExists(t, "unused")
 	})
 }
 

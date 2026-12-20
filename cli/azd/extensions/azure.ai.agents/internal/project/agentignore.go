@@ -62,6 +62,9 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 type agentIgnoreMatcher struct {
 	ignore        gitignore.GitIgnore // from .agentignore file or defaults
 	hasUserIgnore bool
+	// installed holds files that pip installed into srcDir. The default .NET and Node
+	// rules don't apply to them. Nil when nothing is installed there.
+	installed *installedPackages
 }
 
 // newAgentIgnoreMatcher creates a matcher by reading .agentignore from srcDir.
@@ -90,18 +93,29 @@ func newAgentIgnoreMatcher(ctx context.Context, srcDir string) (*agentIgnoreMatc
 		)
 	}
 
+	m.installed = loadInstalledPackages(srcDir)
+
 	return m, nil
 }
 
 // ShouldExclude returns true if the given path should be excluded from the ZIP.
 // relPath is the path relative to srcDir using forward slashes.
 // isDir indicates whether the path is a directory.
+//
+// The default rules for other ecosystems (bin/, obj/, node_modules/, Dockerfile and so
+// on) have no leading slash, so they also match inside installed Python packages, where
+// they would break imports (onnx/bin/) or remove bundled tools (nodejs_wheel/bin/node).
+// Those rules are skipped for paths that a package's RECORD file lists. Everything else
+// still applies to them: secrets, user-written rules and the Python rules.
 func (m *agentIgnoreMatcher) ShouldExclude(relPath string, isDir bool) bool {
 	match := m.ignore.Relative(relPath, isDir)
-	if match != nil && match.Ignore() {
-		return true
+	if match == nil || !match.Ignore() {
+		return false
 	}
-	return false
+	if isForeignEcosystemPattern(match.String()) && m.installed.contains(relPath, isDir) {
+		return false
+	}
+	return true
 }
 
 // loadAgentIgnore reads an .agentignore file from srcDir.

@@ -202,6 +202,7 @@ func comparePreviewRequest(
 			result.Unknown = append(result.Unknown, previewStructuralText(path))
 		}
 	}
+	hasUnresolvedInputs := len(result.Unknown) > 0
 	if legacyRemoteMode {
 		result.Unknown = append(result.Unknown, "definition.egress_policy.mode")
 		result.Notes = append(result.Notes,
@@ -219,7 +220,7 @@ func comparePreviewRequest(
 	case len(result.Unknown) > 0:
 		result.Status = "unknown"
 	}
-	if len(result.Unknown) > 0 {
+	if hasUnresolvedInputs {
 		result.Notes = append(result.Notes,
 			"Resolve missing configuration inputs or select an image deployment strategy to compare these fields.")
 	}

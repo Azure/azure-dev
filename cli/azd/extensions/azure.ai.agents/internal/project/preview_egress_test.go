@@ -89,6 +89,7 @@ func TestTokenProtectionPreviewLegacyRemoteMode(t *testing.T) {
 				require.Equal(t, "unknown", result.Data.AsMap()["status"])
 			}
 			require.Contains(t, result.Message, "RAI policy")
+			require.NotContains(t, result.Message, "Resolve missing configuration inputs")
 			require.NotContains(t, result.Message, "private-value")
 		})
 	}

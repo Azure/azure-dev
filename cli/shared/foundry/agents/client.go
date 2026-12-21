@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,6 +43,14 @@ var (
 	agentNamePattern        = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	foundryHostLabelPattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	serviceErrorCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+	// Identify the SDK's private cache type from an empty body.
+	cachedResponseBodyType = func() reflect.Type {
+		resp := &http.Response{Body: http.NoBody}
+		if _, err := runtime.Payload(resp); err != nil {
+			panic(fmt.Sprintf("identify SDK cached response body: %v", err))
+		}
+		return reflect.TypeOf(resp.Body)
+	}()
 )
 
 // Client performs agent operations against one Foundry project endpoint.
@@ -383,7 +392,7 @@ type onceReadWriteCloser struct {
 
 // Track raw bodies before the SDK can close or cache them.
 func trackResponseBody(resp *http.Response) {
-	if resp == nil || resp.Body == nil {
+	if resp == nil || resp.Body == nil || reflect.TypeOf(resp.Body) == cachedResponseBodyType {
 		return
 	}
 	switch resp.Body.(type) {
@@ -400,13 +409,14 @@ func trackResponseBody(resp *http.Response) {
 
 type captureFailedResponse struct{}
 
-// Capture failures before bearer auth can discard the response.
+// Capture failures and protect raw bodies before retry cleanup.
 func (captureFailedResponse) Do(req *policy.Request) (*http.Response, error) {
 	var failed *failedResponse
 	if req.OperationValue(&failed) && failed != nil {
 		failed.response = nil
 	}
 	resp, err := req.Next()
+	trackResponseBody(resp)
 	if err != nil && resp != nil && failed != nil {
 		failed.response = resp
 	}

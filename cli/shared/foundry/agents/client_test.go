@@ -65,6 +65,12 @@ func (b *trackedBody) Close() error {
 	return b.closeErr
 }
 
+type closeFunc func() error
+
+func (f closeFunc) Close() error {
+	return f()
+}
+
 func bodyWithReadError(t *testing.T, prefix string, readErr error) *trackedBody {
 	t.Helper()
 	reader, writer := io.Pipe()
@@ -943,6 +949,130 @@ func TestPipelineClosesResponseReturnedByCallerPolicy(t *testing.T) {
 			require.ErrorIs(t, err, policyErr)
 			require.Equal(t, status == http.StatusNotFound, IsNotFound(err))
 			require.NotContains(t, err.Error(), "private response marker")
+		})
+	}
+}
+
+func TestPipelineClosesCallerBodyOnceOnRetryCancellation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		replace   bool
+		status    int
+		policyErr bool
+	}{
+		{"short circuit", false, http.StatusNotFound, true},
+		{"replace body", true, http.StatusNotFound, true},
+		{"short circuit retry status", false, http.StatusInternalServerError, false},
+		{"replace retry status body", true, http.StatusInternalServerError, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			body := &trackedBody{
+				Reader: strings.NewReader("error payload"),
+				closer: closeFunc(func() error {
+					cancel()
+					return nil
+				}),
+			}
+			attempts := 0
+			policyErr := errors.New("caller policy failed")
+			client, err := NewClient(testEndpoint, &testCredential{}, &policy.ClientOptions{
+				Transport: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					require.True(t, tc.replace)
+					return response(req, tc.status, `{"code":"NotFound"}`), nil
+				})},
+				PerRetryPolicies: []policy.Policy{policyFunc(func(req *policy.Request) (*http.Response, error) {
+					attempts++
+					resp := response(req.Raw(), tc.status, "")
+					if tc.replace {
+						var err error
+						resp, err = req.Next()
+						require.NoError(t, err)
+					}
+					resp.Body = body
+					if tc.policyErr {
+						return resp, policyErr
+					}
+					return resp, nil
+				})},
+				Retry: policy.RetryOptions{MaxRetries: 1, RetryDelay: time.Second},
+			})
+			require.NoError(t, err)
+
+			_, err = client.Delete(ctx, "agent", true)
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, tc.status == http.StatusNotFound, IsNotFound(err))
+			require.Equal(t, 1, attempts)
+			require.Equal(t, int32(1), body.closes.Load())
+		})
+	}
+}
+
+func TestPipelinePreservesCachedBodyWhenCallerPolicyReturnsError(t *testing.T) {
+	t.Parallel()
+
+	const payload = `{"code":"NotFound"}`
+	for _, source := range []string{"downstream", "replace body", "new response", "short circuit"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			policyErr := errors.New("caller policy failed")
+			var observed *http.Response
+			body := &trackedBody{Reader: strings.NewReader(payload)}
+			client, err := NewClient(testEndpoint, &testCredential{}, &policy.ClientOptions{
+				Transport: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					require.NotEqual(t, "short circuit", source)
+					return response(req, http.StatusNotFound, payload), nil
+				})},
+				PerRetryPolicies: []policy.Policy{policyFunc(func(req *policy.Request) (*http.Response, error) {
+					var resp *http.Response
+					if source != "short circuit" {
+						var err error
+						resp, err = req.Next()
+						require.NoError(t, err)
+					}
+					if source == "new response" || source == "short circuit" {
+						resp = response(req.Raw(), http.StatusNotFound, "")
+					}
+					if source != "downstream" {
+						resp.Body = body
+						data, err := runtime.Payload(resp)
+						require.NoError(t, err)
+						require.Equal(t, payload, string(data))
+					}
+					data, err := io.ReadAll(resp.Body)
+					require.NoError(t, err)
+					require.Equal(t, payload, string(data))
+					return resp, policyErr
+				})},
+				Retry: policy.RetryOptions{
+					MaxRetries: -1,
+					ShouldRetry: func(resp *http.Response, err error) bool {
+						require.ErrorIs(t, err, policyErr)
+						data, err := runtime.Payload(resp)
+						require.NoError(t, err)
+						require.Equal(t, payload, string(data))
+						observed = resp
+						return false
+					},
+				},
+			})
+			require.NoError(t, err)
+
+			_, err = client.Delete(t.Context(), "agent", true)
+			require.ErrorIs(t, err, policyErr)
+			require.NotNil(t, observed)
+			for range 2 {
+				data, err := runtime.Payload(observed)
+				require.NoError(t, err)
+				require.Equal(t, payload, string(data))
+			}
+			if source != "downstream" {
+				require.Equal(t, int32(1), body.closes.Load())
+			}
 		})
 	}
 }

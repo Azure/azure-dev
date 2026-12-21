@@ -476,6 +476,10 @@ overrides:
   - filename: extensions/azure.ai.models/internal/cmd/custom_create.go
     words:
       - Qwen
+  - filename: pkg/infra/provisioning/bicep/snapshot_scaffold.go
+    words:
+      - psqladmin
+      - rediss
   - filename: pkg/infra/provisioning/bicep/provision_validation.go
     words:
       - actioned

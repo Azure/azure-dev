@@ -43,16 +43,21 @@ type snapshotTemplateSchema struct {
 	} `json:"metadata"`
 	Parameters  map[string]*snapshotParameterSchema `json:"parameters"`
 	Definitions map[string]*snapshotParameterSchema `json:"definitions"`
+	Variables   map[string]json.RawMessage          `json:"variables"`
 	Resources   json.RawMessage                     `json:"resources"`
 }
 
 type snapshotDeploymentResource struct {
+	Name       string          `json:"name"`
 	Type       string          `json:"type"`
 	Resources  json.RawMessage `json:"resources"`
 	Properties json.RawMessage `json:"properties"`
 }
 
 type snapshotDeploymentProperties struct {
+	ExpressionEvaluationOptions struct {
+		Scope string `json:"scope"`
+	} `json:"expressionEvaluationOptions"`
 	Template     *snapshotTemplateSchema    `json:"template"`
 	TemplateLink json.RawMessage            `json:"templateLink"`
 	Parameters   map[string]json.RawMessage `json:"parameters"`
@@ -178,62 +183,52 @@ func prepareSnapshotInputs(
 	// shadow any declaration or actual deployment override.
 	generated := make(map[string]json.RawMessage)
 	nextInput := func() string {
-		for i := len(generated); ; i++ {
-			name := fmt.Sprintf("azdSnapshotSecure%d", i)
-			key := strings.ToLower(name)
-			if _, exists := index[key]; exists || overrides[key] {
-				continue
-			}
-			if _, exists := generated[name]; exists {
-				continue
-			}
-			generated[name] = json.RawMessage(`{"type":"secureString"}`)
-			unresolved[name] = true
-			return "[parameters('" + name + "')]"
-		}
+		name := declareSnapshotInput(index, overrides, generated)
+		unresolved[name] = true
+		return snapshotInputReference(name)
 	}
-	resources, err := prepareNestedSnapshotResources(schema.Resources, index, nextInput)
+	resources, err := prepareNestedSnapshotResources(schema.Resources, index, schema.Variables, nextInput)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if resources != nil {
-		var doc map[string]json.RawMessage
-		if err := json.Unmarshal(template, &doc); err != nil {
-			return nil, nil, nil, errUnsafeSnapshotParameters
-		}
-		resourceKey, err := snapshotFieldKey(doc, "resources")
+		template, err = snapshotTemplateInputs(template, resources, generated)
 		if err != nil {
 			return nil, nil, nil, err
-		}
-		parameterKey, err := snapshotFieldKey(doc, "parameters")
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		if snapshotNonNull(doc[parameterKey]) {
-			var original map[string]json.RawMessage
-			if err := json.Unmarshal(doc[parameterKey], &original); err != nil {
-				return nil, nil, nil, errUnsafeSnapshotParameters
-			}
-			maps.Copy(generated, original)
-		}
-		doc[resourceKey] = resources
-		doc[parameterKey], err = json.Marshal(generated)
-		if err != nil {
-			return nil, nil, nil, errUnsafeSnapshotParameters
-		}
-		template, err = json.Marshal(doc)
-		if err != nil {
-			return nil, nil, nil, errUnsafeSnapshotParameters
 		}
 	}
 	return template, sanitized, unresolved, nil
+}
+
+// Each declaration belongs to the template evaluating its binding. A nested
+// template receives the unresolved value through its immediate parent.
+func declareSnapshotInput(
+	index map[string]snapshotParameterInfo, overrides map[string]bool, generated map[string]json.RawMessage,
+) string {
+	for i := len(generated); ; i++ {
+		name := fmt.Sprintf("azdSnapshotSecure%d", i)
+		key := strings.ToLower(name)
+		if _, exists := index[key]; exists || overrides[key] {
+			continue
+		}
+		if _, exists := generated[name]; exists {
+			continue
+		}
+		generated[name] = json.RawMessage(`{"type":"secureString"}`)
+		return name
+	}
+}
+
+func snapshotInputReference(name string) string {
+	return "[parameters('" + name + "')]"
 }
 
 var snapshotParameterPassthrough = regexp.MustCompile(`(?i)^\[parameters\('([a-z_][a-z0-9_]*)'\)\]$`)
 
 // A nil result means the original collection is safe and unchanged.
 func prepareNestedSnapshotResources(
-	raw json.RawMessage, parent map[string]snapshotParameterInfo, nextInput func() string,
+	raw json.RawMessage, parent map[string]snapshotParameterInfo, variables map[string]json.RawMessage,
+	nextInput func() string,
 ) (json.RawMessage, error) {
 	raw = bytes.TrimSpace(raw)
 	if !snapshotNonNull(raw) {
@@ -245,8 +240,9 @@ func prepareNestedSnapshotResources(
 		if err := json.Unmarshal(raw, &resources); err != nil {
 			return nil, errUnsafeSnapshotParameters
 		}
+		modules := snapshotModuleOutputs(maps.Values(resources))
 		for _, name := range slices.Sorted(maps.Keys(resources)) {
-			resource, err := prepareNestedSnapshotResource(resources[name], parent, nextInput)
+			resource, err := prepareNestedSnapshotResource(resources[name], parent, variables, modules, nextInput)
 			if err != nil {
 				return nil, err
 			}
@@ -264,8 +260,9 @@ func prepareNestedSnapshotResources(
 	if err := json.Unmarshal(raw, &resources); err != nil {
 		return nil, errUnsafeSnapshotParameters
 	}
+	modules := snapshotModuleOutputs(slices.Values(resources))
 	for i, original := range resources {
-		resource, err := prepareNestedSnapshotResource(original, parent, nextInput)
+		resource, err := prepareNestedSnapshotResource(original, parent, variables, modules, nextInput)
 		if err != nil {
 			return nil, err
 		}
@@ -281,15 +278,16 @@ func prepareNestedSnapshotResources(
 }
 
 func prepareNestedSnapshotResource(
-	raw json.RawMessage, parent map[string]snapshotParameterInfo, nextInput func() string,
+	raw json.RawMessage, parent map[string]snapshotParameterInfo, variables map[string]json.RawMessage,
+	modules snapshotOutputIndex, nextInput func() string,
 ) (json.RawMessage, error) {
 	var resource snapshotDeploymentResource
 	if err := json.Unmarshal(raw, &resource); err != nil {
 		return nil, errUnsafeSnapshotParameters
 	}
-	// A synthetic root parameter may only be used in a root-level deployment's
-	// bindings. Do not refer to it across a child template's parameter scope.
-	if _, err := prepareNestedSnapshotResources(resource.Resources, parent, nil); err != nil {
+	// Nested resources share the surrounding deployment template's scope.
+	// Keep these on the existing validation-only path.
+	if _, err := prepareNestedSnapshotResources(resource.Resources, parent, variables, nil); err != nil {
 		return nil, err
 	}
 	if !strings.EqualFold(resource.Type, "Microsoft.Resources/deployments") {
@@ -318,14 +316,18 @@ func prepareNestedSnapshotResource(
 			return nil, errUnsafeSnapshotParameters
 		}
 		seen[key] = true
+		// Bicep can emit an expression for the entire binding, for example
+		// if(..., createObject('value', ...), ...). Only inspect sensitive inputs.
+		info, known := child[key]
+		if known && !info.sensitive {
+			continue
+		}
 		bindingRaw := deployment.Parameters[name]
 		var binding struct{ Value json.RawMessage }
 		if err := json.Unmarshal(bindingRaw, &binding); err != nil {
 			return nil, errUnsafeSnapshotParameters
 		}
-		info, known := child[key]
-		if !snapshotNonNull(binding.Value) ||
-			(known && (!info.sensitive || !snapshotChildConfidentialValue(binding.Value, info.schema))) {
+		if !snapshotNonNull(binding.Value) || (known && !snapshotChildConfidentialValue(binding.Value, info.schema)) {
 			continue
 		}
 		// A direct reference to an already classified secure parent carries no literal.
@@ -336,11 +338,31 @@ func prepareNestedSnapshotResource(
 				continue
 			}
 		}
-		if nextInput == nil || !known || key != "secrets" || deployment.Template.Metadata.Name != "Container Apps" ||
-			info.schema == nil || !strings.EqualFold(info.schema.Type, "secureObject") {
+		if nextInput == nil || !known || info.schema == nil {
 			return nil, errUnsafeSnapshotParameters
 		}
-		value, err := snapshotScaffoldSecrets(binding.Value, parent, nextInput)
+		var value json.RawMessage
+		switch {
+		case strings.EqualFold(name, "secretsToSet") && strings.EqualFold(info.schema.Type, "array") &&
+			snapshotVaultExports(expression):
+			continue
+		case strings.EqualFold(info.schema.Type, "secureString"):
+			if snapshotVaultIteration(expression, parent) {
+				continue
+			}
+			if !snapshotSecureStringExpression(expression, parent) {
+				return nil, errUnsafeSnapshotParameters
+			}
+			value, err = json.Marshal(nextInput())
+		case key == "secrets" && deployment.Template.Metadata.Name == "Container Apps" &&
+			strings.EqualFold(info.schema.Type, "secureObject"):
+			value, err = snapshotScaffoldSecrets(binding.Value, parent, variables, modules, nextInput)
+		case key == "secrets" && deployment.Template.Metadata.Name == "Key Vaults" &&
+			strings.EqualFold(info.schema.Type, "array") && snapshotVaultSecrets(binding.Value, parent):
+			continue
+		default:
+			return nil, errUnsafeSnapshotParameters
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -351,10 +373,28 @@ func prepareNestedSnapshotResource(
 		}
 		changed = true
 	}
-	if _, err := prepareNestedSnapshotResources(deployment.Template.Resources, child, nil); err != nil {
+	generated := make(map[string]json.RawMessage)
+	var nextChildInput func() string
+	// Outer evaluation would resolve the generated child name in the parent.
+	scope := deployment.ExpressionEvaluationOptions.Scope
+	if nextInput != nil && (scope == "" || strings.EqualFold(scope, "inner")) {
+		nextChildInput = func() string {
+			name := declareSnapshotInput(child, seen, generated)
+			binding := `{"value":"` + nextInput() + `"}`
+			if deployment.Parameters == nil {
+				deployment.Parameters = make(map[string]json.RawMessage)
+			}
+			deployment.Parameters[name] = json.RawMessage(binding)
+			return snapshotInputReference(name)
+		}
+	}
+	childResources, err := prepareNestedSnapshotResources(
+		deployment.Template.Resources, child, deployment.Template.Variables, nextChildInput,
+	)
+	if err != nil {
 		return nil, err
 	}
-	if !changed {
+	if !changed && childResources == nil {
 		return nil, nil
 	}
 	parameters, err := json.Marshal(deployment.Parameters)
@@ -365,7 +405,55 @@ func prepareNestedSnapshotResource(
 	if err != nil {
 		return nil, err
 	}
+	if childResources != nil {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(props, &fields) != nil {
+			return nil, errUnsafeSnapshotParameters
+		}
+		templateKey, err := snapshotFieldKey(fields, "template")
+		if err != nil {
+			return nil, err
+		}
+		fields[templateKey], err = snapshotTemplateInputs(fields[templateKey], childResources, generated)
+		if err != nil {
+			return nil, err
+		}
+		props, err = json.Marshal(fields)
+		if err != nil {
+			return nil, errUnsafeSnapshotParameters
+		}
+	}
 	return replaceSnapshotField(raw, "properties", props)
+}
+
+func snapshotTemplateInputs(
+	raw, resources json.RawMessage, generated map[string]json.RawMessage,
+) (json.RawMessage, error) {
+	var template map[string]json.RawMessage
+	if json.Unmarshal(raw, &template) != nil || template == nil {
+		return nil, errUnsafeSnapshotParameters
+	}
+	resourceKey, err := snapshotFieldKey(template, "resources")
+	if err != nil {
+		return nil, err
+	}
+	parameterKey, err := snapshotFieldKey(template, "parameters")
+	if err != nil {
+		return nil, err
+	}
+	if snapshotNonNull(template[parameterKey]) {
+		var original map[string]json.RawMessage
+		if json.Unmarshal(template[parameterKey], &original) != nil {
+			return nil, errUnsafeSnapshotParameters
+		}
+		maps.Copy(generated, original)
+	}
+	template[resourceKey] = resources
+	template[parameterKey], err = json.Marshal(generated)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(template)
 }
 
 func replaceSnapshotField(raw json.RawMessage, field string, value json.RawMessage) (json.RawMessage, error) {
@@ -374,7 +462,7 @@ func replaceSnapshotField(raw json.RawMessage, field string, value json.RawMessa
 		return nil, errUnsafeSnapshotParameters
 	}
 	key, err := snapshotFieldKey(doc, field)
-	if err != nil || doc[key] == nil {
+	if err != nil || doc == nil {
 		return nil, errUnsafeSnapshotParameters
 	}
 	doc[key] = value
@@ -397,73 +485,39 @@ func snapshotFieldKey(doc map[string]json.RawMessage, field string) (string, err
 	return key, nil
 }
 
-var snapshotSecretName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,253}$`)
-
-func snapshotScaffoldSecrets(
-	raw json.RawMessage, parent map[string]snapshotParameterInfo, nextInput func() string,
-) (json.RawMessage, error) {
-	var wrapper map[string]json.RawMessage
-	if json.Unmarshal(raw, &wrapper) != nil || len(wrapper) != 1 {
-		return nil, errUnsafeSnapshotParameters
-	}
-	var list []map[string]string
-	if json.Unmarshal(wrapper["secureList"], &list) != nil || len(list) == 0 {
-		return nil, errUnsafeSnapshotParameters
-	}
-	for _, entry := range list {
-		if !snapshotSecretName.MatchString(entry["name"]) {
-			return nil, errUnsafeSnapshotParameters
-		}
-		switch {
-		case len(entry) == 2 && snapshotScaffoldValue(entry["value"], parent):
-			entry["value"] = nextInput()
-		case len(entry) == 3 && snapshotScaffoldParam(entry["identity"], parent, false) &&
-			snapshotScaffoldParam(entry["keyVaultUrl"], parent, false):
-			entry["identity"], entry["keyVaultUrl"] = nextInput(), nextInput()
-		default:
-			return nil, errUnsafeSnapshotParameters
-		}
-	}
-	// Preserve entry order, count, and reference names. Values remain unknown,
-	// rather than becoming empty strings or otherwise misleading the evaluator.
-	return json.Marshal(map[string][]map[string]string{"secureList": list})
-}
-
-// Allow only expressions with known root parameter dependencies. Omitting
-// an expression does not remove template variables it might otherwise read.
 var (
-	snapshotScaffoldParamCall = regexp.MustCompile(`(?i)parameters\('([a-z_][a-z0-9_]*)'\)`)
-	snapshotScaffoldFormat    = regexp.MustCompile(
+	snapshotFormatParamCall = regexp.MustCompile(`(?i)parameters\('([a-z_][a-z0-9_]*)'\)`)
+	snapshotSecureFormat    = regexp.MustCompile(
 		`(?i)^\[format\('(?:[^']|'')*'((?:,\s*parameters\('[a-z_][a-z0-9_]*'\))+)\)\]$`,
 	)
 )
 
-func snapshotScaffoldValue(expression string, parent map[string]snapshotParameterInfo) bool {
-	if snapshotScaffoldParam(expression, parent, true) {
+func snapshotSecureStringExpression(expression string, parent map[string]snapshotParameterInfo) bool {
+	if snapshotStringReference(expression, parent, true) {
 		return true
 	}
-	format := snapshotScaffoldFormat.FindStringSubmatch(expression)
+	format := snapshotSecureFormat.FindStringSubmatch(expression)
 	if len(format) != 2 {
 		return false
 	}
 	// Inspect only the captured arguments. The format string and expression
 	// are both discarded, not staged.
-	for _, arg := range snapshotScaffoldParamCall.FindAllStringSubmatch(format[1], -1) {
-		if !snapshotScaffoldRootParam(arg[1], parent, true) {
+	for _, arg := range snapshotFormatParamCall.FindAllStringSubmatch(format[1], -1) {
+		if !snapshotStringParameter(arg[1], parent, true) {
 			return false
 		}
 	}
 	return true
 }
 
-func snapshotScaffoldParam(
+func snapshotStringReference(
 	expression string, parent map[string]snapshotParameterInfo, secure bool,
 ) bool {
 	match := snapshotParameterPassthrough.FindStringSubmatch(expression)
-	return len(match) == 2 && snapshotScaffoldRootParam(match[1], parent, secure)
+	return len(match) == 2 && snapshotStringParameter(match[1], parent, secure)
 }
 
-func snapshotScaffoldRootParam(name string, parent map[string]snapshotParameterInfo, secure bool) bool {
+func snapshotStringParameter(name string, parent map[string]snapshotParameterInfo, secure bool) bool {
 	info, known := parent[strings.ToLower(name)]
 	if !known || info.schema == nil {
 		return false

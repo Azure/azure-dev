@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azure/azure-dev/cli/azd/internal/scaffold"
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
 	azdexec "github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra"
@@ -257,13 +258,15 @@ func TestSnapshotBicepPreservesContainerAppsScaffoldGraph(t *testing.T) {
 metadata name = 'Container Apps'
 @secure()
 param secrets object
+@secure()
+param token string
 param location string
 resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(secrets.secureList)) {
   name: 'snapshot-app'
   location: location
   properties: {
     configuration: {
-      secrets: secrets.secureList
+      secrets: concat(secrets.secureList, [{ name: 'token', value: token }])
     }
   }
 }
@@ -278,6 +281,7 @@ module app './app.bicep' = {
   name: 'app'
   params: {
     location: location
+    token: '${password}-synthetic-suffix'
     secrets: {
       secureList: [
         {
@@ -320,6 +324,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 		require.NoError(t, err)
 		require.NotContains(t, string(data), "synthetic-password-marker")
 		require.NotContains(t, string(data), "postgresql://")
+		require.NotContains(t, string(data), "synthetic-suffix")
 	}
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
 	require.NoError(t, err)
@@ -354,4 +359,67 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 	require.True(t, ranCheck)
 	require.NotNil(t, results)
 	require.NotEmpty(t, valCtx.ResourcesSnapshot)
+}
+
+// Exercise the actual main -> resources -> Container Apps deployment graph.
+// Use the local module cache so the test does not require network access.
+func TestSnapshotScaffoldNestedAVMWithBicep(t *testing.T) {
+	binary := installedSnapshotBicep(t)
+	project := t.TempDir()
+	tmpl, err := scaffold.Load()
+	require.NoError(t, err)
+	spec := scaffold.InfraSpec{
+		KeyVault:      &scaffold.KeyVault{},
+		DbPostgres:    &scaffold.DatabasePostgres{DatabaseName: "appdb"},
+		DbMySql:       &scaffold.DatabaseMysql{DatabaseName: "mysqldb"},
+		DbCosmosMongo: &scaffold.DatabaseCosmosMongo{DatabaseName: "mongodb"},
+		DbRedis:       &scaffold.DatabaseRedis{},
+		Services: []scaffold.ServiceSpec{{
+			Name: "api", Port: 8080, Host: "containerapp",
+			DbPostgres:    &scaffold.DatabaseReference{DatabaseName: "appdb"},
+			DbMySql:       &scaffold.DatabaseReference{DatabaseName: "mysqldb"},
+			DbCosmosMongo: &scaffold.DatabaseReference{DatabaseName: "mongodb"},
+			DbRedis:       &scaffold.DatabaseReference{},
+		}},
+	}
+	require.NoError(t, scaffold.ExecInfra(tmpl, spec, project))
+	cmd := snapshotBicepCommand(t, binary, "build", filepath.Join(project, "main.bicep"), "--no-restore", "--stdout")
+	var diagnostics strings.Builder
+	cmd.Stderr = &diagnostics
+	raw, err := cmd.Output()
+	if err != nil && strings.Contains(diagnostics.String(), "BCP190") {
+		t.Skip("the Bicep module cache is missing scaffold dependencies")
+	}
+	require.NoError(t, err, "%s", diagnostics.String())
+	params := azure.ArmParameters{
+		"environmentName":          {Value: "snapshot"},
+		"location":                 {Value: "eastus"},
+		"principalId":              {Value: "11111111-1111-1111-1111-111111111111"},
+		"principalType":            {Value: "ServicePrincipal"},
+		"apiExists":                {Value: false},
+		"postgresDatabasePassword": {Value: "synthetic-postgres-secret"},
+		"mysqlDatabasePassword":    {Value: "synthetic-mysql-secret"},
+	}
+	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), params)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	out, err := snapshotBicepCommand(t, binary, "snapshot", path).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	staged, err := os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
+	require.NoError(t, err)
+	var result snapshotResult
+	require.NoError(t, json.Unmarshal(staged, &result))
+	var types []string
+	for _, resource := range result.PredictedResources {
+		types = append(types, resource.Type)
+	}
+	require.Contains(t, types, "Microsoft.App/containerApps")
+	require.Contains(t, types, "Microsoft.Authorization/roleAssignments")
+	require.Contains(t, types, "Microsoft.KeyVault/vaults/secrets")
+	for _, name := range []string{"template.json", "deployment.bicepparam", "deployment.snapshot.json"} {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "synthetic-postgres-secret")
+		require.NotContains(t, string(data), "synthetic-mysql-secret")
+	}
 }

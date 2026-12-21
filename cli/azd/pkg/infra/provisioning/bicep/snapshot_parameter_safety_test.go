@@ -6,6 +6,7 @@ package bicep
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azure"
@@ -227,4 +228,141 @@ func TestSnapshotScaffoldSecureLists(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSnapshotNestedScaffoldScopes(t *testing.T) {
+	t.Parallel()
+	raw := azure.RawArmTemplate(`{
+		"parameters":{"p":{"type":"secureString"},"AZDSNAPSHOTSECURE0":{"type":"string"}},
+		"resources":[{"type":"Microsoft.Resources/deployments","properties":{
+			"parameters":{"p":{"value":"[parameters('p')]"}},
+			"template":{
+				"parameters":{"p":{"type":"secureString"},"AZDSNAPSHOTSECURE1":{"type":"string"}},
+				"resources":{"app":{"type":"Microsoft.Resources/deployments","properties":{
+					"parameters":{"secrets":{"value":{"secureList":[{"name":"db-url","value":"[parameters('p')]"}]}}},
+					"template":{"metadata":{"name":"Container Apps"},"parameters":{"secrets":{"type":"secureObject"}}}
+				}}}
+			}
+		}}]
+	}`)
+	staged, _, unresolved, err := prepareSnapshotInputs(raw, nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"azdSnapshotSecure1": true}, unresolved)
+	var root struct {
+		Parameters map[string]json.RawMessage
+		Resources  []struct {
+			Properties struct {
+				Parameters map[string]json.RawMessage
+				Template   struct {
+					Parameters map[string]json.RawMessage
+					Resources  map[string]struct {
+						Properties struct {
+							Parameters map[string]json.RawMessage
+						}
+					}
+				}
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(staged, &root))
+	require.Len(t, root.Resources, 1)
+	outer := strings.Replace(string(raw), `"properties":{`,
+		`"properties":{"expressionEvaluationOptions":{"scope":"outer"},`, 1)
+	_, _, _, err = prepareSnapshotInputs(azure.RawArmTemplate(outer), nil)
+	require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+
+	child := root.Resources[0].Properties
+	require.JSONEq(t, `{"type":"secureString"}`, string(root.Parameters["azdSnapshotSecure1"]))
+	require.JSONEq(t, `{"value":"[parameters('azdSnapshotSecure1')]"}`, string(child.Parameters["azdSnapshotSecure0"]))
+	require.JSONEq(t, `{"type":"secureString"}`, string(child.Template.Parameters["azdSnapshotSecure0"]))
+	require.JSONEq(t, `{"value":{"secureList":[{"name":"db-url","value":"[parameters('azdSnapshotSecure0')]"}]}}`,
+		string(child.Template.Resources["app"].Properties.Parameters["secrets"]))
+}
+
+func TestSnapshotComputedBindings(t *testing.T) {
+	t.Parallel()
+	const template = `{
+		"parameters":{"adminPassword":{"type":"secureString"},"name":{"type":"string"}},
+		"resources":[{"type":"Microsoft.Resources/deployments","properties":{
+			"parameters":{"token":{"value":%q},"count":"[if(true(), createObject('value', 2), createObject())]"},
+			"template":{"parameters":{"token":{"type":"secureString"},"count":{"type":"int"}}}
+		}}]
+	}`
+	for _, tc := range []struct {
+		name, expression string
+		safe             bool
+	}{
+		{"formatted", "[format('{0}-suffix', parameters('adminPassword'))]", true},
+		{"variable", "[variables('connectionString')]", false},
+		{"mixed", "[format('{0}-{1}', parameters('adminPassword'), variables('connectionString'))]", false},
+		{"ordinary parameter", "[format('{0}', parameters('name'))]", false},
+		{"undeclared", "[format('{0}', parameters('other'))]", false},
+		{"literal", "synthetic-literal", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := fmt.Sprintf(template, tc.expression)
+			if !tc.safe {
+				raw = strings.Replace(raw, `"resources":`,
+					`"variables":{"connectionString":"synthetic-plaintext"},"resources":`, 1)
+			}
+			staged, _, unresolved, err := prepareSnapshotInputs(azure.RawArmTemplate(raw), nil)
+			if !tc.safe {
+				require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+				require.Nil(t, staged)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, map[string]bool{"azdSnapshotSecure0": true}, unresolved)
+			require.Contains(t, string(staged), `"token":{"value":"[parameters('azdSnapshotSecure0')]"}`)
+			require.Contains(t, string(staged), "createObject('value', 2)")
+			require.NotContains(t, string(staged), "suffix")
+		})
+	}
+}
+
+func TestSnapshotScaffoldOutputDependencies(t *testing.T) {
+	t.Parallel()
+	const db = `[format('postgresql://{0}:{1}@{2}:5432/{3}', variables('postgresDatabaseUser'), ` +
+		`parameters('postgresDatabasePassword'), reference(resourceId('Microsoft.Resources/deployments', ` +
+		`'postgresServer'), '2025-04-01').outputs.fqdn.value, variables('postgresDatabaseName'))]`
+	const raw = `{
+		"parameters":{"postgresDatabasePassword":{"type":"secureString"}},
+		"variables":{"postgresDatabaseUser":"psqladmin","postgresDatabaseName":"appdb"},
+		"resources":{
+			"db":{"type":"Microsoft.Resources/deployments","name":"postgresServer","properties":{"template":{
+				"outputs":{"fqdn":{"type":"string","value":"[reference('flexibleServer').fullyQualifiedDomainName]"}}
+			}}},
+			"app":{"type":"Microsoft.Resources/deployments","properties":{
+				"parameters":{"secrets":{"value":{"secureList":[{"name":"db-url","value":"` + db + `"}]}}},
+				"template":{"metadata":{"name":"Container Apps"},"parameters":{"secrets":{"type":"secureObject"}}}
+			}}
+		}
+	}`
+	staged, _, unresolved, err := prepareSnapshotInputs(azure.RawArmTemplate(raw), nil)
+	require.NoError(t, err)
+	require.Len(t, unresolved, 1)
+	require.NotContains(t, string(staged), "postgresql://")
+	for _, dep := range []string{
+		"psqladmin", "appdb", "[reference('flexibleServer').fullyQualifiedDomainName]", "postgresServer",
+	} {
+		bad := strings.Replace(raw, dep, "[variables('untrusted')]", 1)
+		staged, _, _, err := prepareSnapshotInputs(azure.RawArmTemplate(bad), nil)
+		require.ErrorIs(t, err, errUnsafeSnapshotParameters, dep)
+		require.Nil(t, staged)
+	}
+}
+
+func TestSnapshotKeyVaultExports(t *testing.T) {
+	t.Parallel()
+	const lookup = "listKeys(resourceId('Microsoft.Cache/redis', parameters('name')), '2024-03-01').primaryKey"
+	const export = "[union(createArray(), if(contains(parameters('secretsExportConfiguration'), " +
+		"'primaryAccessKeyName'), createArray(createObject('name', parameters('secretsExportConfiguration')." +
+		"primaryAccessKeyName, 'value', " + lookup + ")), createArray()))]"
+	require.True(t, snapshotVaultExports(export))
+	for _, replacement := range []string{"'literal'", "variables('connectionString')", "parameters('unprotected')"} {
+		require.False(t, snapshotVaultExports(strings.Replace(export, lookup, replacement, 1)))
+	}
+	require.False(t, snapshotVaultExports(strings.Replace(export, "primaryAccessKeyName", "other", 1)))
+	require.False(t, snapshotVaultExports(export+"trailing"))
 }

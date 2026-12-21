@@ -70,6 +70,11 @@ and configure enforcement in the policy referenced by `policies[].raiPolicyName`
 are rejected rather than silently discarded. Rule-level `mode: mask` / `real`
 is unchanged.
 
+`azd ai agent optimize deploy` copies the latest remote definition. If that
+remote version still contains inline mode, configure its RAI policy and deploy
+a new version without inline mode before retrying; editing local YAML alone
+does not migrate the remote version. azd does not silently drop policy intent.
+
 `mask` returns a placeholder and the platform injects the real token outside the
 sandbox for matching HTTPS requests on port 443. Path and method restrictions are
 best effort. Keep roles and destinations narrow: sandbox code can still use the

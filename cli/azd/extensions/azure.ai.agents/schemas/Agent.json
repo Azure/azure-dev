@@ -8,6 +8,9 @@
     { "$ref": "#/definitions/PromptAgent" },
     { "$ref": "FileRef.json" }
   ],
+  "properties": {
+    "egressPolicy": { "$ref": "#/definitions/HostedEgressPolicy" }
+  },
   "definitions": {
     "HostedEgressPolicy": {
       "type": "object", "additionalProperties": false,

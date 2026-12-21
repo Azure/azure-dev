@@ -85,6 +85,37 @@ func TestTokenProtectionRemovedModeMigration(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionRemovedModeReferenceLimit(t *testing.T) {
+	for _, count := range []int{32, 33} {
+		root := t.TempDir()
+		for i := 1; i <= count; i++ {
+			contents := "egressPolicy:\n  mode: audit\n"
+			if i < count {
+				contents = fmt.Sprintf("$ref: ./settings%d.yaml\n", i+1)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("settings%d.yaml", i)),
+				[]byte(contents), 0o600))
+		}
+		values := map[string]any{"kind": "hosted", "name": "test-agent", "$ref": "./settings1.yaml",
+			"egressPolicy": map[string]any{"credentialRules": []any{}}}
+		err := validateEgressReferenceChain(values, root)
+		if count == 32 {
+			require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+		} else {
+			require.NoError(t, err, "preflight must not follow the unsupported 33rd reference")
+		}
+	}
+}
+
+func TestTokenProtectionSchemaRejectsModeReferenceOverlay(t *testing.T) {
+	for _, mode := range []any{"audit", "enforced", "", nil} {
+		for name, schema := range tokenProtectionSchemas(t) {
+			require.Error(t, schema.Validate(map[string]any{"$ref": "./agent.yaml",
+				"egressPolicy": map[string]any{"mode": mode}}), name)
+		}
+	}
+}
+
 func TestTokenProtectionReferencedFragment(t *testing.T) {
 	root := t.TempDir()
 	fragment := []byte(`egressPolicy:

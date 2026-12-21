@@ -913,7 +913,7 @@ var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 // Inspect raw root documents before recursive expansion can overwrite rules.
 func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
 	directory := filepath.Clean(projectRoot)
-	for range 32 {
+	for depth := 0; depth <= 32; depth++ {
 		if err := agent_yaml.ValidateEgressPolicyMode(values["egressPolicy"]); err != nil {
 			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
 				"remove egressPolicy.mode and configure enforcement in the referenced RAI policy")
@@ -925,6 +925,9 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 		ref, ok := values["$ref"].(string)
 		if !ok || strings.TrimSpace(ref) == "" {
 			return nil // The existing resolver reports malformed directives.
+		}
+		if depth == 32 {
+			return nil // Check the final allowed document, but never follow reference 33.
 		}
 		// Match the published ResolveFileRefs path rules, not the stricter
 		// agent-add file picker: trusted includes may be absolute, padded,

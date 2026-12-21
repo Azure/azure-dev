@@ -1922,7 +1922,7 @@ func (p *AgentServiceTargetProvider) Deploy(
 			DisplayName:       result.agentName,
 			Tags:              botTags,
 		}
-		if err := client.EnsureBot(ctx, ensureCfg); err != nil {
+		if err := client.EnsureBot(ctx, ensureCfg, existingBot); err != nil {
 			// Recovery path: BotService enforces MsaAppID uniqueness. If a different
 			// bot name is already bound to this identity, switch to that bot and retry.
 			if isMsaAppIDAlreadyInUseError(err) {
@@ -1957,7 +1957,7 @@ func (p *AgentServiceTargetProvider) Deploy(
 						existingBot != nil,
 						existingTags,
 					)
-					if retryErr := client.EnsureBot(ctx, ensureCfg); retryErr == nil {
+					if retryErr := client.EnsureBot(ctx, ensureCfg, existingBot); retryErr == nil {
 						err = nil
 					} else {
 						return nil, classifyActivityBotError(retryErr, identity.ClientID)

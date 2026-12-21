@@ -380,7 +380,7 @@ func agentProjectIdentity(endpoint string) (string, string) {
 	if index < 0 {
 		return "", ""
 	}
-	projectName := strings.Split(strings.Trim(u.Path[index+len(segment):], "/"), "/")[0]
+	projectName, _, _ := strings.Cut(strings.Trim(u.Path[index+len(segment):], "/"), "/")
 	return u.Hostname(), projectName
 }
 

@@ -2,6 +2,10 @@
 
 This document provides detailed instructions for adding new commands or command groups to the Azure Developer CLI (azd). It's designed to enable both human developers and LLMs to systematically create new commands that integrate seamlessly with the existing azd architecture.
 
+> [!NOTE]
+> Start with [Adding a New Command](../../../../docs/guides/adding-a-new-command.md), the entry point for core-versus-extension
+> decisions and the quick-start steps. This guide is the full procedure.
+
 ## Table of Contents
 
 1. [Architecture Overview](#architecture-overview)
@@ -855,7 +859,7 @@ func RegisterMyServices(container *ioc.Container) {
 ```
 
 > **Warning**: A resolver must never register a new dependency into the container. Finish registering
-> before you resolve. See the [IoC container contract](../concurrency-model.md#pkgiocnestedcontainer).
+> before you resolve. See the [IoC container contract](../engineering/concurrency-model.md#pkgiocnestedcontainer).
 
 ### Using Services in Actions
 

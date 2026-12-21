@@ -251,28 +251,6 @@ func extractProjectDetails(projectResourceId string) (*FoundryProjectInfo, error
 	}, nil
 }
 
-// extractSubscriptionId extracts the subscription ID from an Azure resource ID.
-func extractSubscriptionId(resourceId string) string {
-	parts := strings.Split(resourceId, "/")
-	for i, part := range parts {
-		if strings.EqualFold(part, "subscriptions") && i+1 < len(parts) {
-			return parts[i+1]
-		}
-	}
-	return ""
-}
-
-// extractResourceGroup extracts the resource group name from an Azure resource ID.
-func extractResourceGroup(resourceId string) string {
-	parts := strings.Split(resourceId, "/")
-	for i, part := range parts {
-		if strings.EqualFold(part, "resourceGroups") && i+1 < len(parts) {
-			return parts[i+1]
-		}
-	}
-	return ""
-}
-
 func foundryProjectInfoFromResource(resource *armresources.GenericResourceExpanded) (*FoundryProjectInfo, bool) {
 	if resource == nil || resource.ID == nil || *resource.ID == "" {
 		return nil, false

@@ -301,13 +301,12 @@ func newMonitoringCloudFixture(t *testing.T, fixture *monitoringCloudFixture) *F
 	return &FoundryProvisioningProvider{
 		projectPath: t.TempDir(), subID: "sub", envName: "test", location: "westus3",
 		rgName: "adjunct-rg", foundryName: "project", credential: monitoringTestCredential{},
-		armClientOptions: &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+		armClientOptions: &arm.ClientOptions{
 			Transport: server.Client(),
 			Retry:     policy.RetryOptions{MaxRetries: -1},
 			Cloud: cloud.Configuration{Services: map[cloud.ServiceName]cloud.ServiceConfiguration{
 				cloud.ResourceManager: {Endpoint: server.URL, Audience: "https://management.azure.com/"},
-			}},
-		}},
+			}}},
 	}
 }
 

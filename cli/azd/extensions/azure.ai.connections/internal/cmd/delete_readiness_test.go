@@ -202,9 +202,7 @@ func TestConnectionDeleteRunWithContext(t *testing.T) {
 				credential := deleteReadinessCredential{}
 				client, err := armcognitiveservices.NewProjectConnectionsClient(
 					"11111111-1111-1111-1111-111111111111", credential, &arm.ClientOptions{
-						ClientOptions: policy.ClientOptions{
-							Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
-						},
+						Transport: transport, Retry: policy.RetryOptions{MaxRetries: -1},
 						DisableRPRegistration: true,
 					},
 				)

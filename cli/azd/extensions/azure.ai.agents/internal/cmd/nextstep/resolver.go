@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"azureaiagent/internal/pkg/servicekey"
+	"azureaiagent/internal/shellcmd"
 )
 
 const (
@@ -416,13 +417,7 @@ func ResolveAfterInit(state *State, readmeExists func(relativePath string) bool)
 		})
 	}
 
-	if state.EnvironmentName != "" {
-		for i := range out {
-			out[i].Command = qualifyCommandEnvironment(out[i].Command, state.EnvironmentName)
-		}
-	}
-
-	return out
+	return qualifyCommandEnvironment(out, state.EnvironmentName)
 }
 
 func appendToolboxDependencyGuidance(
@@ -576,11 +571,29 @@ func hasMissingToolboxSource(toolboxes []ResourceRef, source ToolboxSource) bool
 // qualifyCommandEnvironment targets an azd command at an explicitly selected
 // environment. Non-azd guidance (for example cd/edit/see commands) is returned
 // unchanged.
-func qualifyCommandEnvironment(command, environmentName string) string {
-	if environmentName == "" || !strings.HasPrefix(command, "azd ") {
-		return command
+func qualifyCommandEnvironment(suggestions []Suggestion, environmentName string) []Suggestion {
+	if environmentName == "" {
+		return suggestions
 	}
-	return fmt.Sprintf("azd --environment %q %s", environmentName, strings.TrimPrefix(command, "azd "))
+	prefix := shellcmd.Render("azd", "--environment", environmentName)
+	if prefix.Line == "" {
+		suggestions = slices.DeleteFunc(suggestions, func(s Suggestion) bool { return strings.HasPrefix(s.Command, "azd ") })
+		return append(suggestions, Suggestion{
+			Command:     "select the environment with --environment manually",
+			Description: "the environment name cannot be displayed safely",
+			Priority:    90,
+			Trailing:    true,
+		})
+	}
+	for i := range suggestions {
+		if command, ok := strings.CutPrefix(suggestions[i].Command, "azd "); ok {
+			suggestions[i].Command = prefix.Line + " " + command
+			if prefix.POSIXOnly {
+				suggestions[i].Description = "POSIX shell: " + suggestions[i].Description
+			}
+		}
+	}
+	return suggestions
 }
 
 // runFollowUpDescription picks the description for the
@@ -1180,5 +1193,5 @@ func localA2AInvokeCommand(state *State, serviceName string) string {
 // single-quoted string is represented by two consecutive apostrophes
 // instead. The suggestions are otherwise portable.
 func shellEscapeSingleQuoted(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return shellcmd.SingleQuote(s)
 }

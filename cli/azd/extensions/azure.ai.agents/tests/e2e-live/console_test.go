@@ -195,16 +195,16 @@ func nonEmptyLines(screen string) []string {
 // without choice rows is treated as stale.
 func activePrompt(screen string) string {
 	lines := nonEmptyLines(screen)
-	for i := len(lines) - 1; i >= 0; i-- {
-		if isGitHubAuthPrompt(lines[i]) {
-			return strings.ToLower(lines[i])
+	for i, line := range slices.Backward(lines) {
+		if isGitHubAuthPrompt(line) {
+			return strings.ToLower(line)
 		}
-		if strings.HasPrefix(lines[i], "?") {
+		if strings.HasPrefix(line, "?") {
 			after := lines[i+1:]
-			if hasInitProgressAfterPrompt(after) || isAnsweredTemplatePrompt(lines[i], after) {
+			if hasInitProgressAfterPrompt(after) || isAnsweredTemplatePrompt(line, after) {
 				return ""
 			}
-			return strings.ToLower(lines[i])
+			return strings.ToLower(line)
 		}
 	}
 	return ""

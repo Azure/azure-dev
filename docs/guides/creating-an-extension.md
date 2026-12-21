@@ -2,7 +2,7 @@
 
 # Creating an extension
 
-This guide covers how to create, build, and publish an Azure Developer CLI extension using Go 1.26 or later, which the `--internal` scaffold requires for Microsoft-authored extensions. The `azd x init` command also offers extension templates for .NET (C#), Python, and JavaScript.
+This guide covers how to create, build, and publish an Azure Developer CLI extension using Go. For Microsoft-authored extensions, use the Go version declared in the [repository's `go.mod`](../../cli/azd/go.mod), which the `--internal` scaffold matches. The `azd x init` command also offers extension templates for .NET (C#), Python, and JavaScript.
 
 ## Design before implementation
 
@@ -14,6 +14,8 @@ You can develop a community-authored or organization-internal extension in your 
 
 ## Overview
 
+This guide is the getting-started path. For a complete worked example that builds an extension with custom commands, an MCP server, and lifecycle event handlers, follow the [extension end-to-end walkthrough](../../cli/azd/docs/extensions/extension-e2e-walkthrough.md). For how the framework works, see the [extension framework architecture](../architecture/extension-framework.md).
+
 azd extensions use a gRPC-based framework to add functionality. The extension framework is [generally available (GA)](https://devblogs.microsoft.com/azure-sdk/azd-extension-framework-ga/); individual extensions you create may still be experimental or pre-release until you publish a stable version. Extensions can provide:
 
 - **Custom commands** — Expose new command groups and commands to azd
@@ -22,6 +24,7 @@ azd extensions use a gRPC-based framework to add functionality. The extension fr
 - **Framework service providers** — Add build/restore support for new languages
 - **Service target providers** — Add deployment support for new Azure hosting targets
 - **Provisioning providers** — Add custom infrastructure provisioning support
+- **Infrastructure generation providers (beta)** — Export source files through `azd infra generate`, independently of provisioning
 - **Metadata** — Provide metadata about commands and capabilities
 
 ## Prerequisites
@@ -69,18 +72,47 @@ Edit the generated `extension.yaml` manifest to reflect your extension's metadat
 
 ### 3. Implement the extension
 
-Implement the required interfaces for your declared capabilities. See the extension framework services documentation for interface details.
+Implement the required interfaces for your declared capabilities. See [capabilities and providers](../../cli/azd/docs/extensions/extension-capabilities.md) for registration guidance, the [SDK service target interface](../../cli/azd/docs/extensions/extension-sdk-reference.md#servicetargetprovider-interface) for current service target method signatures, and the [gRPC services reference](../../cli/azd/docs/extensions/extension-grpc-services.md) for host services your extension can call.
 
-If your extension creates role assignments, use the stable [`Account().GetCurrentPrincipal`](../../cli/azd/docs/extensions/extension-framework.md#getcurrentprincipal) method with the target subscription ID and request types from `azdext` or `contracts/v1`. The host resolves the resource-tenant object ID and principal type without returning an access token. Pin the published azd SDK to v1.36.0 or later and set `requiredAzdVersion: ">=1.36.0"` before replacing an existing lookup. The equivalent beta API is deprecated.
+If your extension creates role assignments, use the stable [`Account().GetCurrentPrincipal`](../../cli/azd/docs/extensions/extension-grpc-services.md#getcurrentprincipal) method with the target subscription ID and request types from `azdext` or `contracts/v1`. The host resolves the resource-tenant object ID and principal type without returning an access token. Pin the published azd SDK to v1.36.0 or later and set `requiredAzdVersion: ">=1.36.0"` before replacing an existing lookup. The equivalent beta API is deprecated.
 
 Extensions that resolve local Foundry configuration `$ref` files should use [`foundry.ResolveFileRefs`](../../cli/azd/pkg/foundry/includes.go). Each referenced file must contain exactly one YAML or JSON object; additional documents, trailing content, arrays, and scalars are rejected. Resolution retains YAML value types, aliases, and sibling overlays. Pass only the selected configuration when unrelated references should remain unopened. Extensions must consume an SDK release containing this validation before their binaries enforce it.
 
-The generated Go scaffold currently pins SDK v1.30.0 and uses the frozen legacy bridge. Before using the stable `v1` APIs described here, upgrade its `github.com/azure/azure-dev/cli/azd` dependency to a published SDK v1.34.1 or later that contains the APIs you need, run `go mod tidy`, and run `azd x build` to rebuild and reinstall. Keep `requiredAzdVersion` at `>=1.34.1` or raise it for APIs that need a newer host. With the updated SDK, `EventManager` uses stable `v1`.
+Go projects generated by `microsoft.azd.extensions` 0.15.0 or later use stable `v1` APIs. For older projects using the legacy bridge, [upgrade the azd SDK](../../cli/azd/docs/engineering/sdk-versioning.md#upgrading) to v1.34.1 or later and run `azd x build` to rebuild and reinstall. Set `requiredAzdVersion` to `>=1.34.1` or higher if your APIs require a newer host.
+
 Go extensions can return structured messages from service
 `predeploy`/`postdeploy` handlers with
 `ExtensionHost.WithServiceEventResponseHandler` (azd 1.40.0 or later). See
 [contract versioning](../../cli/azd/docs/extensions/contract-versioning.md)
 for compatibility and the deprecated beta route.
+
+For infrastructure generation, declare `infra-generation-provider` in both
+`capabilities` and the corresponding `providers[].type`, and register an
+`azdext.BetaInfraGenerationProvider` with `ExtensionHost.WithBetaInfraGenerationProvider`.
+Core includes `InfraGenerateOptions` in generation requests. Write source files
+inside `Generate`, honoring `InfraGenerateOptions.force`, and return the
+replacement provider entry after all writes succeed. Leave
+project configuration unchanged: core validates and saves the returned provider,
+path, module, and configuration while preserving hooks and dependency edges.
+See the [SDK reference](../../cli/azd/docs/extensions/extension-sdk-reference.md#infrastructure-generation-beta)
+for the beta contract and host/version requirements.
+
+For an add provider, declare `add-provider` in `capabilities` without adding a
+`providers` entry. In your `listen` command, register items on the SDK host
+before calling `Run`:
+
+```go
+// Import v1beta from github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta.
+host.WithBetaAddProvider("Data", []*v1beta.AddItem{
+    {Id: "storage", DisplayName: "Storage account"},
+}, func(ctx context.Context, itemID string) error {
+    return addStorage(ctx, itemID)
+})
+return host.Run(ctx)
+```
+
+This registers the [beta protocol](../../cli/azd/docs/extensions/extension-sdk-reference.md#add-providers-beta).
+[`azd add` command routing](https://github.com/Azure/azure-dev/pull/11014) is separate.
 
 ### 4. Build
 
@@ -100,7 +132,7 @@ go build
 Choose the publishing path for your extension:
 
 - **Microsoft-authored:** Submit to the azd dev registry first. Once the extension is stable and meets the quality bar, submit it to the main registry.
-- **Community-authored or organization-internal:** Host your own registry for now, or use a self-contained bundle for private distribution. For registry-backed publishing with publicly downloadable GitHub release assets, follow the [publishing workflow](../../cli/azd/docs/extensions/extension-framework.md#publishing-workflow) to package and release your extension. Create a registry file containing `{"schemaVersion":"1.0","extensions":[]}`, then replace the workflow's final command with `azd x publish --repo owner/repo --registry "<path-to-registry.json>"`. Host the updated file and provide its file path or URL to your users. See [extension sources](../../cli/azd/docs/extensions/extension-resolution-and-versioning.md#extension-sources) for source formats and registration.
+- **Community-authored or organization-internal:** Host your own registry for now, or use a self-contained bundle for private distribution. For registry-backed publishing with publicly downloadable GitHub release assets, follow the [publishing workflow](../../cli/azd/docs/extensions/extension-developer-workflow.md#publishing-workflow) to package and release your extension. Create a registry file containing `{"schemaVersion":"1.0","extensions":[]}`, then replace the workflow's final command with `azd x publish --repo owner/repo --registry "<path-to-registry.json>"`. Host the updated file and provide its file path or URL to your users. See [extension sources](../../cli/azd/docs/extensions/extension-resolution-and-versioning.md#extension-sources) for source formats and registration.
 
   The GitHub publishing path downloads release assets without GitHub credentials, even when `gh` is logged in. For private distribution, create a [self-contained bundle](../../cli/azd/docs/extensions/extension-resolution-and-versioning.md#self-contained-bundles) with `azd x pack --bundle`, share the `.zip` through an access-controlled channel, and have recipients install a local copy with `azd extension install "<path-to-bundle.zip>"`. Updating a bundle-installed extension requires installing a newer bundle.
 
@@ -200,7 +232,7 @@ to `>=1.35.0` for the current release line. See the
 for host compatibility, subscription errors, and how contributions from
 multiple handlers and workflow steps are resolved.
 
-## Extension Design Guidelines
+## Extension design guidelines
 
 - **Extend existing command categories** — Use verb-first structure (e.g., `azd add <resource>`)
 - **Reuse parameter patterns** — Use established flags like `--subscription`, `--name`, `--type`
@@ -212,13 +244,13 @@ multiple handlers and workflow steps are resolved.
 - **Deployment preview** — To support `azd deploy --preview`, register the host with
   `WithServiceTargetPreview` and implement `azdext.ServiceTargetPreviewProvider`
   using stable `azdext.ServiceConfig` and `azdext.ServiceDeployPreviewResult`.
-  This [stable v1 contract](../../cli/azd/docs/extensions/extension-framework.md#deployment-preview)
+  This [stable v1 contract](../../cli/azd/docs/extensions/extension-capabilities.md#deployment-preview)
   targets host and SDK 1.37.0. Once published, pin SDK v1.37.0 or later and set
   `requiredAzdVersion: ">=1.37.0"`. Deprecated beta APIs remain supported.
   A preview runs on a fresh provider without `Initialize` and must not build,
   deploy, or persist deployment state.
 
-## Detailed Reference
+## Detailed reference
 
 Commands that do not need the selected azd environment can emit
 `"launch": {"noAzdEnvironment": true}` on their command metadata. These launch
@@ -253,6 +285,7 @@ it does not replace a root-file comparison or ownership checks.
 
 For comprehensive extension development documentation, see:
 
-- [Extension Framework](../../cli/azd/docs/extensions/extension-framework.md) — Full framework guide
-- [Extension Framework Services](../../cli/azd/docs/extensions/extension-framework-services.md) — Adding language/framework support
+- [Extension Framework](../../cli/azd/docs/extensions/extension-framework.md) — Landing page for focused extension guides
+- [Extension End-to-End Walkthrough](../../cli/azd/docs/extensions/extension-e2e-walkthrough.md) — Complete worked example
+- [Custom Language Frameworks](../../cli/azd/docs/extensions/custom-language-frameworks.md) — Adding language/framework support
 - [Extensions Style Guide](../../cli/azd/docs/extensions/extensions-style-guide.md) — Design guidelines and best practices

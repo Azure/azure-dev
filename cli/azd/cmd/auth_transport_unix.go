@@ -112,6 +112,7 @@ func checkPathOwnedAndRestricted(path string, isDir bool) error {
 		return fmt.Errorf("path must be absolute")
 	}
 
+	// #nosec G703 -- The configured absolute socket path is checked here for ownership and permissions.
 	info, err := os.Stat(cleanPath)
 	if err != nil {
 		return fmt.Errorf("stat: %w", err)

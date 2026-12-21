@@ -1,6 +1,6 @@
 # Telemetry Data Reference — Understanding azd Telemetry
 
-> Schema reference for all azd telemetry events, fields, and data shapes.
+> Consumer reference for emitted azd telemetry, its data shape, feature mappings, and analysis nuances.
 > Use this to understand what data azd emits and how to work with it.
 
 > [!NOTE]
@@ -9,6 +9,20 @@
 > internal maintainers.
 
 Changing collection? Start with the [privacy review checklist](../specs/metrics-audit/privacy-review-checklist.md).
+
+## How this page relates to the telemetry schema
+
+azd has two telemetry reference pages with distinct roles:
+
+- **This page** is the consumer reference. It explains the emitted data shape, how events and fields appear in
+  Application Insights, feature-to-telemetry mappings, and data nuances to account for when analyzing telemetry.
+- The [telemetry schema](../specs/metrics-audit/telemetry-schema.md) is the contributor reference and source of truth
+  for event and field definitions, data classifications, purposes, hashing rules, and declaration contracts.
+
+Where event or field information overlaps, the telemetry schema is authoritative. Its core definitions come from
+`cli/azd/internal/tracing/events` and `cli/azd/internal/tracing/fields`; first-party extension `ext.*` field
+definitions come from `cli/azd/extensions/telemetry/fields.go`. Update the schema first when you add or change an event
+or field, then update this page so both pages stay in sync.
 
 ## Data Shape
 
@@ -170,8 +184,8 @@ attributes are separate and are not removed by this resource policy.
 | `os.type` | string | Operating system | `linux`, `windows`, `darwin` |
 | `os.version` | string | OS version | `10.0.22621`, `14.5` |
 | `host.arch` | string | CPU architecture | `amd64`, `arm64` |
-| `process.runtime.version` | string | Go runtime version | `go1.26.0` |
-| `machine.id` | string | MAC address hash (pseudonymized) | SHA-256 hash |
+| `process.runtime.version` | string | Go runtime version | `go1.27.5` |
+| `machine.id` | string | Cached pseudonymous machine ID, initially derived from a MAC address hash or a random UUID fallback | SHA-256 hash or UUID string |
 | `machine.devdeviceid` | string | SQM device ID | UUID string |
 | `execution.environment` | string | Where azd is running | See [Execution Environments](#execution-environments) |
 | `service.installer` | string | How azd was installed | `msi`, `brew`, `choco`, `rpm`, `deb` |
@@ -215,6 +229,7 @@ Valid values for `project.service.hosts` and `project.service.targets`:
 | `containerapp-dotnet` | Azure Container Apps (Aspire) |
 | `function` | Azure Functions |
 | `staticwebapp` | Azure Static Web Apps |
+| `storage` | Azure Storage static website |
 | `springapp` | Azure Spring Apps |
 | `aks` | Azure Kubernetes Service |
 | `ai.endpoint` | Azure AI endpoint |
@@ -992,5 +1007,5 @@ How to find telemetry for a given feature area. Start here if you know the featu
 
 - [Architecture](../architecture/telemetry.md) — End-to-end telemetry flow
 - [Feature Telemetry Guide](../guides/feature-telemetry.md) — How to add telemetry for new features
-- [Telemetry Schema (canonical)](../specs/metrics-audit/telemetry-schema.md) — Source-of-truth schema in the codebase
+- [Telemetry Schema (canonical)](../specs/metrics-audit/telemetry-schema.md) — Authoritative event and field definitions, classifications, and hashing rules
 - [Privacy Review Checklist](../specs/metrics-audit/privacy-review-checklist.md) — When and how to do privacy reviews

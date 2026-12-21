@@ -67,7 +67,7 @@ func TestRemoteInvokeUserAgent(t *testing.T) {
 
 					flags := &invokeFlags{
 						message: "hello", protocol: string(protocol.name), session: "sess_test",
-						userIdentityFlags: userIdentityFlags{userIdentity: "test-user"},
+						userIdentity: "test-user",
 					}
 					if protocol.name == agent_api.AgentProtocolResponses {
 						flags.conversation = "conv_test"

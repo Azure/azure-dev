@@ -19,6 +19,8 @@ import (
 const (
 	// BetaAccountService identifies the beta AccountService registration and its focused overrides.
 	BetaAccountService BetaService = "AccountService"
+	// BetaAddProviderService identifies the beta AddProviderService registration and its focused overrides.
+	BetaAddProviderService BetaService = "AddProviderService"
 	// BetaAiModelService identifies the beta AiModelService registration and its focused overrides.
 	BetaAiModelService BetaService = "AiModelService"
 	// BetaCommandResultService identifies the beta CommandResultService registration and its focused overrides.
@@ -39,6 +41,8 @@ const (
 	BetaExtensionService BetaService = "ExtensionService"
 	// BetaFrameworkService identifies the beta FrameworkService registration and its focused overrides.
 	BetaFrameworkService BetaService = "FrameworkService"
+	// BetaInfraGenerationService identifies the beta InfraGenerationService registration and its focused overrides.
+	BetaInfraGenerationService BetaService = "InfraGenerationService"
 	// BetaProjectService identifies the beta ProjectService registration and its focused overrides.
 	BetaProjectService BetaService = "ProjectService"
 	// BetaPromptService identifies the beta PromptService registration and its focused overrides.
@@ -601,6 +605,7 @@ func registerBetaServices(
 	for service := range overrides {
 		switch service {
 		case BetaAccountService:
+		case BetaAddProviderService:
 		case BetaAiModelService:
 		case BetaCommandResultService:
 		case BetaComposeService:
@@ -611,6 +616,7 @@ func registerBetaServices(
 		case BetaEventService:
 		case BetaExtensionService:
 		case BetaFrameworkService:
+		case BetaInfraGenerationService:
 		case BetaProjectService:
 		case BetaPromptService:
 		case BetaProvisioningService:
@@ -636,6 +642,15 @@ func registerBetaServices(
 		stable:   stableAccountService,
 		override: overrideAccountService,
 	})
+	overrideAddProviderService := overrides[BetaAddProviderService]
+	if overrideAddProviderService != nil {
+		return fmt.Errorf("beta-only service AddProviderService uses its native implementation and does not accept an override")
+	}
+	betaAddProviderService, ok := serviceImplementations[BetaAddProviderService].(v1beta.AddProviderServiceServer)
+	if !ok {
+		return fmt.Errorf("implementation for beta-only service AddProviderService does not satisfy v1beta.AddProviderServiceServer")
+	}
+	v1beta.RegisterAddProviderServiceServer(registrar, betaAddProviderService)
 	overrideAiModelService := overrides[BetaAiModelService]
 	if err := validateBetaAiModelServiceOverride(overrideAiModelService); err != nil {
 		return err
@@ -747,6 +762,15 @@ func registerBetaServices(
 		stable:   stableFrameworkService,
 		override: overrideFrameworkService,
 	})
+	overrideInfraGenerationService := overrides[BetaInfraGenerationService]
+	if overrideInfraGenerationService != nil {
+		return fmt.Errorf("beta-only service InfraGenerationService uses its native implementation and does not accept an override")
+	}
+	betaInfraGenerationService, ok := serviceImplementations[BetaInfraGenerationService].(v1beta.InfraGenerationServiceServer)
+	if !ok {
+		return fmt.Errorf("implementation for beta-only service InfraGenerationService does not satisfy v1beta.InfraGenerationServiceServer")
+	}
+	v1beta.RegisterInfraGenerationServiceServer(registrar, betaInfraGenerationService)
 	overrideProjectService := overrides[BetaProjectService]
 	if err := validateBetaProjectServiceOverride(overrideProjectService); err != nil {
 		return err

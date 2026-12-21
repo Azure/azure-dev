@@ -28,9 +28,9 @@ func TestCreateVoiceAgentAPIRequest_DefinitionGoldens(t *testing.T) {
 			name: "managed",
 			build: func() (*agent_api.CreateAgentRequest, error) {
 				return CreateVoiceAgentAPIRequest(VoiceAgent{
-					AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "managed-voice"},
-					ModelType:       VoiceModelTypeManaged,
-					Model:           &Model{Id: "gpt-realtime"},
+					Kind: AgentKindVoice, Name: "managed-voice",
+					ModelType: VoiceModelTypeManaged,
+					Model:     &Model{Id: "gpt-realtime"},
 					Audio: &VoiceAudio{Output: &VoiceAudioOutput{
 						Format: &VoiceAudioFormat{Type: "audio/pcm", Rate: new(24000)},
 						Speed:  &speed,
@@ -43,10 +43,10 @@ func TestCreateVoiceAgentAPIRequest_DefinitionGoldens(t *testing.T) {
 			name: "byom",
 			build: func() (*agent_api.CreateAgentRequest, error) {
 				return CreateVoiceAgentAPIRequest(VoiceAgent{
-					AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "byom-voice"},
-					ModelType:       VoiceModelTypeSelfDeployed,
-					Model:           &Model{Id: "realtime-deployment"},
-					Voice:           new("alloy"),
+					Kind: AgentKindVoice, Name: "byom-voice",
+					ModelType: VoiceModelTypeSelfDeployed,
+					Model:     &Model{Id: "realtime-deployment"},
+					Voice:     new("alloy"),
 					Audio: &VoiceAudio{
 						Input:  &VoiceAudioInput{Format: &VoiceAudioFormat{Type: "audio/pcmu"}},
 						Output: &VoiceAudioOutput{Format: &VoiceAudioFormat{Type: "audio/pcma"}},
@@ -59,7 +59,7 @@ func TestCreateVoiceAgentAPIRequest_DefinitionGoldens(t *testing.T) {
 			name: "hosted wrapper",
 			build: func() (*agent_api.CreateAgentRequest, error) {
 				return CreateHostedVoiceAgentAPIRequest(VoiceAgent{
-					AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "hosted-wrapper"},
+					Kind: AgentKindVoice, Name: "hosted-wrapper",
 					ConversationEngine: &VoiceConversationEngine{
 						Type: "hosted_agent", Name: "target-service",
 					},
@@ -151,10 +151,8 @@ func TestBuildVoiceConfig_Azure(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_Defaults(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{
-			Kind: AgentKindPromptVoice,
-			Name: "my-voice-agent",
-		},
+		Kind:  AgentKindPromptVoice,
+		Name:  "my-voice-agent",
 		Model: &Model{Id: "gpt-realtime"},
 	}
 
@@ -222,8 +220,8 @@ func TestCreateVoiceAgentAPIRequest_Defaults(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_DefinitionOverlay(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "voice"},
-		Model:           &Model{Id: "gpt-realtime"},
+		Kind: AgentKindVoice, Name: "voice",
+		Model: &Model{Id: "gpt-realtime"},
 		DefinitionOverlay: map[string]any{
 			"audio":     map[string]any{"input": map[string]any{"new_setting": true}},
 			"new_array": []any{"one", map[string]any{"two": 2}},
@@ -283,7 +281,7 @@ func TestCreateVoiceAgentAPIRequest_EmptyDefinitionOverlayPreservesTypedDefiniti
 	var baseline []byte
 	for _, overlay := range []map[string]any{nil, {}} {
 		req, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-			AgentDefinition:   AgentDefinition{Kind: AgentKindVoice, Name: "voice"},
+			Kind: AgentKindVoice, Name: "voice",
 			Model:             &Model{Id: "gpt-realtime"},
 			DefinitionOverlay: overlay,
 		})
@@ -321,7 +319,7 @@ func TestCreateVoiceAgentAPIRequest_DefinitionOverlayRejectsInvalidValues(t *tes
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-				AgentDefinition:   AgentDefinition{Kind: AgentKindVoice, Name: "voice"},
+				Kind: AgentKindVoice, Name: "voice",
 				Model:             &Model{Id: "gpt-realtime"},
 				DefinitionOverlay: tt.overlay,
 			})
@@ -337,14 +335,14 @@ func TestCreateVoiceAgentAPIRequest_DefinitionOverlayCaseSafety(t *testing.T) {
 		"conversation_engine", "CONVERSATION_ENGINE", "sub_protocol", "SUB_PROTOCOL", "subProtocol", "SUBPROTOCOL"} {
 		t.Run(key, func(t *testing.T) {
 			_, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "voice"},
-				Model:           &Model{Id: "gpt-realtime"}, DefinitionOverlay: map[string]any{key: true},
+				Kind: AgentKindVoice, Name: "voice",
+				Model: &Model{Id: "gpt-realtime"}, DefinitionOverlay: map[string]any{key: true},
 			})
 			require.ErrorContains(t, err, "reserved root key")
 		})
 	}
 	_, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "voice"}, Model: &Model{Id: "gpt-realtime"},
+		Kind: AgentKindVoice, Name: "voice", Model: &Model{Id: "gpt-realtime"},
 		DefinitionOverlay: map[string]any{"audio": map[string]any{"INPUT": map[string]any{"future": true}}},
 	})
 	require.ErrorContains(t, err, "$.audio.INPUT")
@@ -355,15 +353,15 @@ func TestCreateVoiceAgentAPIRequest_DefinitionOverlayCannotSelectLiveRuntime(t *
 	for _, key := range []string{"sub_protocol", "subProtocol"} {
 		t.Run(key, func(t *testing.T) {
 			req, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "voice"},
-				Model:           &Model{Id: "gpt-realtime"},
+				Kind: AgentKindVoice, Name: "voice",
+				Model: &Model{Id: "gpt-realtime"},
 			})
 			require.NoError(t, err)
 			definition := req.Definition.(agent_api.VoiceAgentDefinition)
 			require.Empty(t, definition.SubProtocol)
 
 			_, err = CreateVoiceAgentAPIRequest(VoiceAgent{
-				AgentDefinition:   AgentDefinition{Kind: AgentKindVoice, Name: "voice"},
+				Kind: AgentKindVoice, Name: "voice",
 				Model:             &Model{Id: "gpt-realtime"},
 				DefinitionOverlay: map[string]any{key: "live"},
 			})
@@ -376,7 +374,7 @@ func TestCreateVoiceAgentAPIRequest_DefinitionOverlayDeterministicError(t *testi
 	t.Parallel()
 	for range 20 {
 		_, err := CreateVoiceAgentAPIRequest(VoiceAgent{
-			AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "voice"}, Model: &Model{Id: "gpt-realtime"},
+			Kind: AgentKindVoice, Name: "voice", Model: &Model{Id: "gpt-realtime"},
 			DefinitionOverlay: map[string]any{"z": nil, "a": nil},
 		})
 		require.ErrorContains(t, err, "$.a")
@@ -385,10 +383,10 @@ func TestCreateVoiceAgentAPIRequest_DefinitionOverlayDeterministicError(t *testi
 
 func TestCreateVoiceAgentAPIRequest_GPTLiveDefinitionOverlay(t *testing.T) {
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "live"},
-		SubProtocol:     VoiceSubProtocolLive,
-		ModelType:       VoiceModelTypeSelfDeployed,
-		Model:           &Model{Id: "gpt-live-1"},
+		Kind: AgentKindVoice, Name: "live",
+		SubProtocol: VoiceSubProtocolLive,
+		ModelType:   VoiceModelTypeSelfDeployed,
+		Model:       &Model{Id: "gpt-live-1"},
 		DefinitionOverlay: map[string]any{
 			"future_live_setting": map[string]any{"enabled": true},
 		},
@@ -410,11 +408,11 @@ func TestCreateVoiceAgentAPIRequest_Overrides(t *testing.T) {
 	voice := "alloy"
 	store := true
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "concierge"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Instructions:    &instructions,
-		Voice:           &voice,
-		Store:           &store,
+		Kind: AgentKindPromptVoice, Name: "concierge",
+		Model:        &Model{Id: "gpt-realtime"},
+		Instructions: &instructions,
+		Voice:        &voice,
+		Store:        &store,
 	}
 
 	req, err := CreateVoiceAgentAPIRequest(agent)
@@ -438,9 +436,9 @@ func TestCreateVoiceAgentAPIRequest_UsesServiceOutputShape(t *testing.T) {
 	t.Parallel()
 	voice := "alloy"
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Voice:           &voice,
+		Kind: AgentKindPromptVoice, Name: "voice-agent",
+		Model: &Model{Id: "gpt-realtime"},
+		Voice: &voice,
 	}
 
 	req, err := CreateVoiceAgentAPIRequest(agent)
@@ -463,9 +461,9 @@ func TestCreateVoiceAgentAPIRequest_UsesAzureVoiceLocale(t *testing.T) {
 	t.Parallel()
 	voice := "en-US-Ava:DragonHDLatestNeural"
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Voice:           &voice,
+		Kind: AgentKindPromptVoice, Name: "voice-agent",
+		Model: &Model{Id: "gpt-realtime"},
+		Voice: &voice,
 	}
 
 	req, err := CreateVoiceAgentAPIRequest(agent)
@@ -498,9 +496,9 @@ func TestCreateVoiceAgentAPIRequest_UsesAzureVoiceLocaleVariants(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			agent := VoiceAgent{
-				AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-				Model:           &Model{Id: "gpt-realtime"},
-				Voice:           &tt.voice,
+				Kind: AgentKindPromptVoice, Name: "voice-agent",
+				Model: &Model{Id: "gpt-realtime"},
+				Voice: &tt.voice,
 			}
 
 			req, err := CreateVoiceAgentAPIRequest(agent)
@@ -525,8 +523,8 @@ func TestCreateVoiceAgentAPIRequest_PrefersExplicitVoiceLocale(t *testing.T) {
 	t.Parallel()
 	voiceLocale := "fr-FR"
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
+		Kind: AgentKindPromptVoice, Name: "voice-agent",
+		Model: &Model{Id: "gpt-realtime"},
 		Audio: &VoiceAudio{Output: &VoiceAudioOutput{Voice: &VoiceConfig{
 			Type: "azure_standard", Name: "en-US-AvaNeural", Locale: &voiceLocale,
 		}}},
@@ -545,8 +543,8 @@ func TestCreateVoiceAgentAPIRequest_PrefersExplicitVoiceLocale(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_ExplicitOpenAIVoiceLowercasesName(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
+		Kind: AgentKindPromptVoice, Name: "voice-agent",
+		Model: &Model{Id: "gpt-realtime"},
 		Audio: &VoiceAudio{Output: &VoiceAudioOutput{Voice: &VoiceConfig{
 			Type: "openai", Name: "Shimmer",
 		}}},
@@ -566,9 +564,9 @@ func TestCreateVoiceAgentAPIRequest_RejectsInvalidAdvancedConfig(t *testing.T) {
 	t.Parallel()
 	handoff := map[string]any{"target": "another-agent"}
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Handoff:         handoff,
+		Kind: AgentKindPromptVoice, Name: "voice-agent",
+		Model:   &Model{Id: "gpt-realtime"},
+		Handoff: handoff,
 	}
 	_, err := CreateVoiceAgentAPIRequest(agent)
 	if err == nil || !strings.Contains(err.Error(), "handoff is not supported by the GA voice agent API") {
@@ -580,9 +578,9 @@ func TestCreateVoiceAgentAPIRequest_LegacyHandoffAndRateBoundaries(t *testing.T)
 	t.Parallel()
 	blank := ""
 	base := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Handoff:         map[string]any{},
+		Kind: AgentKindVoice, Name: "voice-agent",
+		Model:   &Model{Id: "gpt-realtime"},
+		Handoff: map[string]any{},
 		Audio: &VoiceAudio{Output: &VoiceAudioOutput{Voice: &VoiceConfig{
 			Type: "openai", Name: "alloy", Rate: &blank,
 		}}},
@@ -603,8 +601,8 @@ func TestCreateVoiceAgentAPIRequest_LegacyHandoffAndRateBoundaries(t *testing.T)
 func TestCreateVoiceAgentAPIRequest_DoesNotInheritPcmRateForG711Formats(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
+		Kind: AgentKindPromptVoice, Name: "voice-agent",
+		Model: &Model{Id: "gpt-realtime"},
 		Audio: &VoiceAudio{
 			Input:  &VoiceAudioInput{Format: &VoiceAudioFormat{Type: "audio/pcmu"}},
 			Output: &VoiceAudioOutput{Format: &VoiceAudioFormat{Type: "audio/pcma"}},
@@ -628,9 +626,9 @@ func TestCreateVoiceAgentAPIRequest_MarshalServiceWireShape(t *testing.T) {
 	t.Parallel()
 	voice := "en-US-Ava:DragonHDLatestNeural"
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-agent"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Voice:           &voice,
+		Kind: AgentKindPromptVoice, Name: "voice-agent",
+		Model: &Model{Id: "gpt-realtime"},
+		Voice: &voice,
 	}
 
 	req, err := CreateVoiceAgentAPIRequest(agent)
@@ -688,9 +686,9 @@ func TestCreateVoiceAgentAPIRequest_AdvancedSettingsWireShape(t *testing.T) {
 	volume := "+0%"
 	parallelToolCalls := true
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-advanced"},
-		Model:           &Model{Id: "gpt-realtime"},
-		Instructions:    new("You are {{persona}}, a concise voice assistant."),
+		Kind: AgentKindPromptVoice, Name: "voice-advanced",
+		Model:        &Model{Id: "gpt-realtime"},
+		Instructions: new("You are {{persona}}, a concise voice assistant."),
 		StructuredInputs: map[string]any{
 			"persona": map[string]any{"description": "Assistant persona", "defaultValue": "Ada"},
 		},
@@ -807,9 +805,9 @@ func TestCreateVoiceAgentAPIRequest_AdvancedSettingsWireShape(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_ExplicitManaged(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "v"},
-		Model:           &Model{Id: "gpt-realtime"},
-		ModelType:       VoiceModelTypeManaged,
+		Kind: AgentKindPromptVoice, Name: "v",
+		Model:     &Model{Id: "gpt-realtime"},
+		ModelType: VoiceModelTypeManaged,
 	}
 	req, err := CreateVoiceAgentAPIRequest(agent)
 	if err != nil {
@@ -824,8 +822,8 @@ func TestCreateVoiceAgentAPIRequest_ExplicitManaged(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_MissingModel(t *testing.T) {
 	t.Parallel()
 	for _, agent := range []VoiceAgent{
-		{AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "v"}},
-		{AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "v"}, Model: &Model{}},
+		{Kind: AgentKindPromptVoice, Name: "v"},
+		{Kind: AgentKindPromptVoice, Name: "v", Model: &Model{}},
 	} {
 		if _, err := CreateVoiceAgentAPIRequest(agent); err == nil {
 			t.Errorf("expected error for missing model.id, agent=%+v", agent)
@@ -836,8 +834,8 @@ func TestCreateVoiceAgentAPIRequest_MissingModel(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_TrimsModelID(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "v"},
-		Model:           &Model{Id: "  my-realtime-deployment  "},
+		Kind: AgentKindPromptVoice, Name: "v",
+		Model: &Model{Id: "  my-realtime-deployment  "},
 	}
 	req, err := CreateVoiceAgentAPIRequest(agent)
 	if err != nil {
@@ -852,8 +850,8 @@ func TestCreateVoiceAgentAPIRequest_TrimsModelID(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_BlankModelID(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "v"},
-		Model:           &Model{Id: "   "},
+		Kind: AgentKindPromptVoice, Name: "v",
+		Model: &Model{Id: "   "},
 	}
 	if _, err := CreateVoiceAgentAPIRequest(agent); err == nil {
 		t.Error("expected error for blank model.id")
@@ -865,9 +863,9 @@ func TestCreateVoiceAgentAPIRequest_BlankModelID(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_SelfDeployedMapped(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "v"},
-		Model:           &Model{Id: "my-realtime-deployment"},
-		ModelType:       VoiceModelTypeSelfDeployed,
+		Kind: AgentKindPromptVoice, Name: "v",
+		Model:     &Model{Id: "my-realtime-deployment"},
+		ModelType: VoiceModelTypeSelfDeployed,
 	}
 	req, err := CreateVoiceAgentAPIRequest(agent)
 	if err != nil {
@@ -885,9 +883,9 @@ func TestCreateVoiceAgentAPIRequest_SelfDeployedMapped(t *testing.T) {
 func TestCreateVoiceAgentAPIRequest_InvalidModelType(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "v"},
-		Model:           &Model{Id: "gpt-realtime"},
-		ModelType:       VoiceModelType("unsupported"),
+		Kind: AgentKindPromptVoice, Name: "v",
+		Model:     &Model{Id: "gpt-realtime"},
+		ModelType: VoiceModelType("unsupported"),
 	}
 	if _, err := CreateVoiceAgentAPIRequest(agent); err == nil {
 		t.Error("expected error for unsupported model_type")
@@ -898,10 +896,10 @@ func TestCreateHostedVoiceAgentAPIRequest_LegacyAuthoringRejected(t *testing.T) 
 	t.Parallel()
 	store := false
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-wrapper"},
-		ModelType:       VoiceModelTypeHostedAgent,
-		TargetAgent:     &VoiceTargetAgent{Service: "voice-target", Version: "deployed"},
-		Store:           &store,
+		Kind: AgentKindPromptVoice, Name: "voice-wrapper",
+		ModelType:   VoiceModelTypeHostedAgent,
+		TargetAgent: &VoiceTargetAgent{Service: "voice-target", Version: "deployed"},
+		Store:       &store,
 	}
 	_, err := CreateHostedVoiceAgentAPIRequest(agent, agent_api.VoiceTargetAgentReference{
 		Name:    "deployed-target",
@@ -915,7 +913,7 @@ func TestCreateHostedVoiceAgentAPIRequest_LegacyAuthoringRejected(t *testing.T) 
 func TestCreateHostedVoiceAgentAPIRequest_ConversationEngineWireShape(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindVoice, Name: "voice"},
+		Kind: AgentKindVoice, Name: "voice",
 		ConversationEngine: &VoiceConversationEngine{
 			Type: "hosted_agent",
 			Name: "voice-target",
@@ -947,7 +945,7 @@ func TestCreateHostedVoiceAgentAPIRequest_ConversationEngineWireShape(t *testing
 func TestCreateHostedVoiceAgentAPIRequestRequiresResolvedTarget(t *testing.T) {
 	t.Parallel()
 	agent := VoiceAgent{
-		AgentDefinition: AgentDefinition{Kind: AgentKindPromptVoice, Name: "voice-wrapper"},
+		Kind: AgentKindPromptVoice, Name: "voice-wrapper",
 		ConversationEngine: &VoiceConversationEngine{
 			Type: "hosted_agent",
 			Name: "voice-target",

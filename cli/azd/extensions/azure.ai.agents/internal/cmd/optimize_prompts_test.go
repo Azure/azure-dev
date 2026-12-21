@@ -106,10 +106,8 @@ func TestResolveOptimizeSystemPrompt_NilClient_WithInstruction(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{
-				Instruction: optconfig.InstructionRef{Value: "Be helpful"},
-			},
+		Agent: optconfig.AgentRef{
+			Instruction: optconfig.InstructionRef{Value: "Be helpful"},
 		},
 	}
 
@@ -121,9 +119,7 @@ func TestResolveOptimizeSystemPrompt_NilClient_NoInstruction(t *testing.T) {
 	t.Parallel()
 
 	cfg := &OptimizeConfig{
-		Config: optconfig.Config{
-			Agent: optconfig.AgentRef{},
-		},
+		Agent: optconfig.AgentRef{},
 	}
 
 	err := resolveOptimizeSystemPrompt(t.Context(), nil, cfg, "", false, false)

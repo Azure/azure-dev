@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"azureaiagent/internal/project"
+	"azureaiagent/internal/shellcmd"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
@@ -363,22 +364,22 @@ func classifyRBACResult(res *project.DeveloperRBACResult, unredacted bool) Resul
 		principalArg = shellSafePlaceholderID
 		scopeArg = shellSafePlaceholderScope
 	}
+	assignment := shellcmd.Render("az", "role", "assignment", "create",
+		"--role", "53ca6127-db72-4b80-b1b0-d745d6d5456d", "--assignee", principalArg, "--scope", scopeArg)
+	suggestion := "Use the Azure portal to assign the Foundry User role to the developer."
+	if assignment.Line != "" {
+		suggestion = fmt.Sprintf("Assign the Foundry User role to the developer with%s:\n  %s",
+			assignment.ShellSuffix(), assignment.Line)
+	}
 	return Result{
 		Status: StatusFail,
 		Message: fmt.Sprintf(
 			"%s does not have the required role on project '%s' "+
 				"(Foundry User / Azure AI Developer / Contributor / Owner).",
 			displayName, scopeShort),
-		Suggestion: fmt.Sprintf(
-			"Assign the Foundry User role to the developer with:\n"+
-				"  # 53ca6127-db72-4b80-b1b0-d745d6d5456d is the Foundry User (formerly Azure AI User) role\n"+
-				"  az role assignment create \\\n"+
-				"    --role 53ca6127-db72-4b80-b1b0-d745d6d5456d \\\n"+
-				"    --assignee %s \\\n"+
-				"    --scope %q",
-			principalArg, scopeArg),
-		Links:   []string{rbacLearnLink},
-		Details: details,
+		Suggestion: suggestion,
+		Links:      []string{rbacLearnLink},
+		Details:    details,
 	}
 }
 

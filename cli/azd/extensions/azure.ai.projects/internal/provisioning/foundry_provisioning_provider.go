@@ -119,6 +119,7 @@ type FoundryProvisioningProvider struct {
 	acrDeferPromptedEnv       bool
 	acrPromptedEnv            map[string]string
 	acrRequest                func(context.Context, string, string, string, any) error
+	byoHostingEnabled         bool
 	modelPolicyCheck          func(
 		ctx context.Context,
 		cred azcore.TokenCredential,
@@ -1518,6 +1519,10 @@ func (p *FoundryProvisioningProvider) Deploy(
 	if err := p.validateTemplate(src); err != nil {
 		return nil, err
 	}
+	byoLocal, err := p.prepareBYOLocal(src)
+	if err != nil {
+		return nil, err
+	}
 	if err := p.validateExistingProjectTemplateIdentity(ctx, src); err != nil {
 		return nil, err
 	}
@@ -1544,11 +1549,16 @@ func (p *FoundryProvisioningProvider) Deploy(
 	if err := p.validateACRRemoteBuild(ctx, src); err != nil {
 		return nil, err
 	}
-	if err := p.prepareBYO(ctx, src, progress); err != nil {
+	if err := p.prepareBYOWithLocal(ctx, src, byoLocal, progress); err != nil {
 		return nil, err
 	}
 	if err := p.recoverDeployedACRBinding(ctx); err != nil {
 		return nil, err
+	}
+	if p.byoHostingEnabled && !byoLocal.standardHosting {
+		if err := p.rejectFallbackBYORegistry(src); err != nil {
+			return nil, err
+		}
 	}
 	if err := p.prepareACRAccess(ctx, src); err != nil {
 		return nil, err
@@ -1922,16 +1932,33 @@ func (p *FoundryProvisioningProvider) Preview(
 	if err != nil {
 		return nil, err
 	}
+	byoLocal, err := p.prepareBYOLocal(src)
+	if err != nil {
+		return nil, err
+	}
 	if err := p.validateExistingProjectTemplateIdentity(ctx, src); err != nil {
 		return nil, err
 	}
-	if err := p.prepareBYO(ctx, src, progress); err != nil {
+	if err := p.prepareBYOWithLocal(ctx, src, byoLocal, progress); err != nil {
 		return nil, err
 	}
-	if p.greenfieldAcrMode == "reuse-connect" {
-		if err := p.recoverDeployedACRBinding(ctx); err != nil {
+	fallbackBYO := p.byoHostingEnabled && !byoLocal.standardHosting
+	reuseACR := p.greenfieldAcrMode == "reuse-connect"
+	if fallbackBYO || reuseACR {
+		purpose := acrRecoveryProvision
+		if fallbackBYO {
+			purpose = acrRecoveryFallbackPreview
+		}
+		if err := p.recoverACRBinding(ctx, purpose); err != nil {
 			return nil, err
 		}
+	}
+	if fallbackBYO {
+		if err := p.rejectFallbackBYORegistry(src); err != nil {
+			return nil, err
+		}
+	}
+	if reuseACR {
 		if err := p.validateACRTemplate(src); err != nil {
 			return nil, err
 		}
@@ -2180,7 +2207,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 		existingProjectMissing = true
 		progress("Existing Foundry project or account was not found; leaving project connections untouched")
 	}
-	if err := p.recoverACRBinding(ctx, false); err != nil {
+	if err := p.recoverACRBinding(ctx, acrRecoveryDestroy); err != nil {
 		return nil, err
 	}
 	if err := p.cleanupACRAccess(ctx); err != nil {
@@ -2935,7 +2962,7 @@ func (p *FoundryProvisioningProvider) deploymentsClient(ctx context.Context) (*a
 		return nil, err
 	}
 	options := p.armClientOptions
-	if p.synthResult != nil && p.synthResult.Hosting != nil {
+	if p.byoHostingEnabled || p.synthResult != nil && p.synthResult.Hosting != nil {
 		options = byoARMOptions(options)
 	}
 	factory, err := armdeployments.NewClientFactory(p.subID, p.credential, options)

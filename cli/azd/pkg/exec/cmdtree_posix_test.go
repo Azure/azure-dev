@@ -21,8 +21,8 @@ import (
 
 func TestCmdTree_KillInteractiveProcess(t *testing.T) {
 	cmd := &CmdTree{
-		CmdTreeOptions: CmdTreeOptions{Interactive: true},
-		Cmd:            exec.Command("/bin/sh", "-c", "trap '' INT; echo ready; while :; do :; done"),
+		Interactive: true,
+		Cmd:         exec.Command("/bin/sh", "-c", "trap '' INT; echo ready; while :; do :; done"),
 	}
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
@@ -56,7 +56,7 @@ func TestCmdTree_KillInteractiveProcess(t *testing.T) {
 func TestCmdTree_ContextCancellationKillsInteractiveDescendants(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cmd := &CmdTree{
-		CmdTreeOptions: CmdTreeOptions{Interactive: true},
+		Interactive: true,
 		Cmd: exec.CommandContext(
 			ctx,
 			"/bin/sh",
@@ -112,7 +112,7 @@ func TestCmdTree_ContextCancellationKillsInteractiveDescendants(t *testing.T) {
 func TestCmdTree_CleanupKillsReparentedInteractiveDescendants(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cmd := &CmdTree{
-		CmdTreeOptions: CmdTreeOptions{Interactive: true},
+		Interactive: true,
 		Cmd: exec.CommandContext(
 			ctx,
 			"/bin/sh",

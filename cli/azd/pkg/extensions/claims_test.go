@@ -7,16 +7,13 @@ import (
 	"context"
 	"testing"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 )
 
 func Test_GetClaimsFromContext_WithValidClaims(t *testing.T) {
 	claims := &ExtensionClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject: "test-extension",
-			Issuer:  "azd",
-		},
+		Subject:      "test-extension",
+		Issuer:       "azd",
 		Capabilities: []CapabilityType{CustomCommandCapability},
 	}
 

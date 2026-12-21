@@ -5,6 +5,12 @@ and data pipeline details in the Azure Developer CLI (`azd`).
 
 For contributor steps and approval coverage, use the [privacy review checklist](privacy-review-checklist.md).
 
+This page is the contributor reference and source of truth for event and field definitions. The
+[telemetry data reference](../../reference/telemetry-data.md) is the consumer reference: it explains how emitted data
+appears in Application Insights, feature-to-telemetry mappings, and analysis nuances. Where the two pages overlap,
+this page is authoritative. When you add or change an event or field, update this page first, then update the data
+reference so both pages stay in sync.
+
 ## Events
 
 Events are defined in `cli/azd/internal/tracing/events/events.go`. Each event is emitted as an
@@ -47,8 +53,8 @@ OpenTelemetry span name or event name.
 ## Fields
 
 Core fields are defined in `cli/azd/internal/tracing/fields/fields.go`. Each field has classification
-and purpose metadata used by the data pipeline. First-party extension usage
-fields are declared separately in `cli/azd/extensions/telemetry/fields.go` and are documented under
+and purpose metadata used by the data pipeline. First-party extension `ext.*` usage fields are declared in
+`cli/azd/extensions/telemetry/fields.go` (not in the core fields directory) and are documented under
 [Extension-contributed usage attributes](#extension-contributed-usage-attributes).
 
 ### Application-Level (Resource Attributes)
@@ -67,7 +73,7 @@ Application Insights queue, `--trace-log-file`, or `--trace-log-url`. Span attri
 | OS version | `os.version` | SystemMetadata | PerformanceAndHealth | Kernel / build version |
 | Host architecture | `host.arch` | SystemMetadata | PerformanceAndHealth | e.g. `amd64`, `arm64` |
 | Runtime version | `process.runtime.version` | SystemMetadata | PerformanceAndHealth | Go version |
-| Machine ID | `machine.id` | EndUserPseudonymizedInformation | BusinessInsight | MAC address hash |
+| Machine ID | `machine.id` | EndUserPseudonymizedInformation | BusinessInsight | Cached MAC address hash, or a cached random UUID when no valid MAC address is available |
 | Dev Device ID | `machine.devdeviceid` | EndUserPseudonymizedInformation | BusinessInsight | SQM User ID |
 | Execution environment | `execution.environment` | SystemMetadata | BusinessInsight | Bounded execution-context value; see allowed values below |
 | Installer | `service.installer` | SystemMetadata | FeatureInsight | How azd was installed |

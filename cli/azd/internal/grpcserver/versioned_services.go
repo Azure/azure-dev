@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	v1beta "github.com/azure/azure-dev/cli/azd/pkg/azdext/contracts/v1beta"
 )
 
 const stableContractMessagePrefix = "azd.extensions.v1."
@@ -137,28 +138,41 @@ func (s *Server) registerServices() error {
 		return fmt.Errorf("register legacy extension services: %w", err)
 	}
 
+	var addService v1beta.AddProviderServiceServer = v1beta.UnimplementedAddProviderServiceServer{}
+	if s.addProviderRegistry != nil {
+		extensionService, ok := s.extensionService.(*ExtensionService)
+		if !ok {
+			return fmt.Errorf("add providers require the native extension service")
+		}
+		addService = &addProviderService{
+			registry:     s.addProviderRegistry,
+			getInstalled: extensionService.extensionManager.GetInstalled,
+		}
+	}
 	return registerBetaServices(
 		s.grpcServer,
 		map[BetaService]any{
-			BetaProjectService:       s.projectService,
-			BetaEnvironmentService:   s.environmentService,
-			BetaPromptService:        s.promptService,
-			BetaUserConfigService:    s.userConfigService,
-			BetaDeploymentService:    s.deploymentService,
-			BetaEventService:         s.eventService,
-			BetaCommandResultService: s.commandResultService,
-			BetaComposeService:       s.composeService,
-			BetaWorkflowService:      s.workflowService,
-			BetaExtensionService:     s.extensionService,
-			BetaServiceTargetService: s.serviceTargetService,
-			BetaFrameworkService:     s.frameworkService,
-			BetaContainerService:     s.containerService,
-			BetaAccountService:       s.accountService,
-			BetaAiModelService:       s.aiModelService,
-			BetaCopilotService:       s.copilotService,
-			BetaProvisioningService:  s.provisioningService,
-			BetaValidationService:    s.validationService,
-			BetaTelemetryService:     s.telemetryService,
+			BetaAddProviderService:     addService,
+			BetaProjectService:         s.projectService,
+			BetaEnvironmentService:     s.environmentService,
+			BetaPromptService:          s.promptService,
+			BetaUserConfigService:      s.userConfigService,
+			BetaDeploymentService:      s.deploymentService,
+			BetaEventService:           s.eventService,
+			BetaCommandResultService:   s.commandResultService,
+			BetaInfraGenerationService: s.infraGenerationService,
+			BetaComposeService:         s.composeService,
+			BetaWorkflowService:        s.workflowService,
+			BetaExtensionService:       s.extensionService,
+			BetaServiceTargetService:   s.serviceTargetService,
+			BetaFrameworkService:       s.frameworkService,
+			BetaContainerService:       s.containerService,
+			BetaAccountService:         s.accountService,
+			BetaAiModelService:         s.aiModelService,
+			BetaCopilotService:         s.copilotService,
+			BetaProvisioningService:    s.provisioningService,
+			BetaValidationService:      s.validationService,
+			BetaTelemetryService:       s.telemetryService,
 		},
 		betaServiceOverrides,
 	)

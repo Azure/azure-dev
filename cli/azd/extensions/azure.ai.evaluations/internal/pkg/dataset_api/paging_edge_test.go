@@ -45,9 +45,9 @@ func TestListDatasetsFollowsARelativeNextLink(t *testing.T) {
 // A relative link still has to stay on the endpoint. Resolving must not become
 // a way to reach another host by writing a protocol-relative link.
 func TestListDatasetsRefusesAProtocolRelativeLinkToAnotherHost(t *testing.T) {
-	var elsewhereHits int32
+	var elsewhereHits atomic.Int32
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&elsewhereHits, 1)
+		elsewhereHits.Add(1)
 		fmt.Fprint(w, `{"value":[{"name":"leaked"}]}`)
 	}))
 	t.Cleanup(elsewhere.Close)
@@ -61,16 +61,16 @@ func TestListDatasetsRefusesAProtocolRelativeLinkToAnotherHost(t *testing.T) {
 	_, err := c.ListDatasets(t.Context(), testAPIVersion)
 
 	require.Error(t, err, "a link resolving to another host must be refused")
-	assert.Zero(t, atomic.LoadInt32(&elsewhereHits), "the other host must never be contacted")
+	assert.Zero(t, elsewhereHits.Load(), "the other host must never be contacted")
 }
 
 // A cycle longer than one hop used to run to maxPages, because only a link
 // pointing at the page it came from ended the walk.
 func TestListDatasetsStopsOnATwoPageCycle(t *testing.T) {
-	var hits int32
+	var hits atomic.Int32
 	var base string
 	c, srv := pagingEdgeClient(t, func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		hits.Add(1)
 		// a -> b -> a, which never repeats the immediately previous link.
 		if r.URL.Query().Get("page") == "b" {
 			fmt.Fprintf(w, `{"value":[{"name":"b"}],"nextLink":%q}`, base+"/datasets?page=a")
@@ -83,6 +83,6 @@ func TestListDatasetsStopsOnATwoPageCycle(t *testing.T) {
 	list, err := c.ListDatasets(t.Context(), testAPIVersion)
 	require.Error(t, err, "an incomplete listing must not be reported as the listing")
 	assert.Nil(t, list, "a caller must not be handed the pages that happened to arrive")
-	assert.LessOrEqual(t, atomic.LoadInt32(&hits), int32(4),
+	assert.LessOrEqual(t, hits.Load(), int32(4),
 		"a two-page cycle must stop quickly, not run to maxPages")
 }

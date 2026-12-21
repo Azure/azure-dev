@@ -87,9 +87,9 @@ func TestPromptCreateOrUpdatePromptAgent(t *testing.T) {
 	}
 
 	managedWithPolicy := agent_yaml.PromptAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Name: agentName, Kind: agent_yaml.AgentKindPrompt},
-		Harness:         agent_yaml.NewPromptHarness(agent_api.ManagedAgentHarnessMicrosoftCopilot),
-		Policies:        []agent_yaml.Policy{{Type: agent_yaml.PolicyTypeRai, RaiPolicyName: raiPolicyID}},
+		Name: agentName, Kind: agent_yaml.AgentKindPrompt,
+		Harness:  agent_yaml.NewPromptHarness(agent_api.ManagedAgentHarnessMicrosoftCopilot),
+		Policies: []agent_yaml.Policy{{Type: agent_yaml.PolicyTypeRai, RaiPolicyName: raiPolicyID}},
 	}
 
 	tests := []struct {
@@ -239,15 +239,13 @@ func TestPromptCreateOrUpdatePromptAgent(t *testing.T) {
 			client := agent_api.NewAgentClient(projectEndpoint, hostedResourceErrorCredential{})
 			provider := &AgentServiceTargetProvider{}
 			req := &agent_api.CreateAgentRequest{
-				Name: agentName,
-				CreateAgentVersionRequest: agent_api.CreateAgentVersionRequest{
-					Description: new("prompt description"),
-					Metadata:    map[string]string{"env": "test"},
-					Definition: map[string]any{
-						"kind":         "prompt",
-						"model":        "gpt-4.1-mini",
-						"instructions": "Be helpful.",
-					},
+				Name:        agentName,
+				Description: new("prompt description"),
+				Metadata:    map[string]string{"env": "test"},
+				Definition: map[string]any{
+					"kind":         "prompt",
+					"model":        "gpt-4.1-mini",
+					"instructions": "Be helpful.",
 				},
 			}
 

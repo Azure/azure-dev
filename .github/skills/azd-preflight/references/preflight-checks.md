@@ -103,10 +103,13 @@ resolved owning config.
 Before running preflight, these tools must be installed:
 
 - **Go** (version matching `cli/azd/go.mod`)
-- **golangci-lint**: `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4`
+- **golangci-lint**: `GOTOOLCHAIN=go1.27.5 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`
 - **cspell**: `npm install -g cspell@8.13.1`
 - **GitHub CLI (`gh`)**: install from https://cli.github.com/
 - **bash or sh**: On Windows, Git for Windows provides this
+
+The versioned `go install` command does not use the repository's `go.mod` to select
+its toolchain. Set `GOTOOLCHAIN` explicitly so golangci-lint is built with Go 1.27.5.
 
 Mage is declared as a tool in `cli/azd/go.mod`; `go tool mage` downloads the pinned
 version when needed.

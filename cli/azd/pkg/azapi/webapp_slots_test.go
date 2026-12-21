@@ -27,14 +27,12 @@ func Test_GetAppServiceSlots(t *testing.T) {
 				strings.Contains(request.URL.Path, "/slots")
 		}).RespondFn(func(request *http.Request) (*http.Response, error) {
 			response := armappservice.WebAppsClientListSlotsResponse{
-				WebAppCollection: armappservice.WebAppCollection{
-					Value: []*armappservice.Site{
-						{
-							Name: new("WEB_APP_NAME/staging"),
-						},
-						{
-							Name: new("WEB_APP_NAME/production"),
-						},
+				Value: []*armappservice.Site{
+					{
+						Name: new("WEB_APP_NAME/staging"),
+					},
+					{
+						Name: new("WEB_APP_NAME/production"),
 					},
 				},
 			}
@@ -63,9 +61,7 @@ func Test_GetAppServiceSlots(t *testing.T) {
 				strings.Contains(request.URL.Path, "/slots")
 		}).RespondFn(func(request *http.Request) (*http.Response, error) {
 			response := armappservice.WebAppsClientListSlotsResponse{
-				WebAppCollection: armappservice.WebAppCollection{
-					Value: []*armappservice.Site{},
-				},
+				Value: []*armappservice.Site{},
 			}
 			return mocks.CreateHttpResponseWithBody(request, http.StatusOK, response)
 		})
@@ -94,17 +90,15 @@ func Test_DeployAppServiceSlotZip(t *testing.T) {
 				strings.Contains(request.URL.Path, "/slots/staging")
 		}).RespondFn(func(request *http.Request) (*http.Response, error) {
 			response := armappservice.WebAppsClientGetSlotResponse{
-				Site: armappservice.Site{
-					Location: new("eastus2"),
-					Kind:     new("app"),
-					Name:     new("WEB_APP_NAME/staging"),
-					Properties: &armappservice.SiteProperties{
-						DefaultHostName: new("WEB_APP_NAME-staging.azurewebsites.net"),
-						HostNameSSLStates: []*armappservice.HostNameSSLState{
-							{
-								HostType: to.Ptr(armappservice.HostTypeRepository),
-								Name:     new("WEB_APP_NAME_STAGING_SCM_HOST"),
-							},
+				Location: new("eastus2"),
+				Kind:     new("app"),
+				Name:     new("WEB_APP_NAME/staging"),
+				Properties: &armappservice.SiteProperties{
+					DefaultHostName: new("WEB_APP_NAME-staging.azurewebsites.net"),
+					HostNameSSLStates: []*armappservice.HostNameSSLState{
+						{
+							HostType: to.Ptr(armappservice.HostTypeRepository),
+							Name:     new("WEB_APP_NAME_STAGING_SCM_HOST"),
 						},
 					},
 				},
@@ -130,15 +124,13 @@ func Test_DeployAppServiceSlotZip(t *testing.T) {
 				strings.Contains(request.URL.Path, "/deployments/latest")
 		}).RespondFn(func(request *http.Request) (*http.Response, error) {
 			completeStatus := azsdk.DeployStatusResponse{
-				DeployStatus: azsdk.DeployStatus{
-					Id:         "deployment-id",
-					Status:     http.StatusOK,
-					StatusText: "OK",
-					Message:    "Deployment Complete",
-					Complete:   true,
-					Active:     true,
-					SiteName:   "WEB_APP_NAME",
-				},
+				Id:         "deployment-id",
+				Status:     http.StatusOK,
+				StatusText: "OK",
+				Message:    "Deployment Complete",
+				Complete:   true,
+				Active:     true,
+				SiteName:   "WEB_APP_NAME",
 			}
 			return mocks.CreateHttpResponseWithBody(request, http.StatusOK, completeStatus)
 		})

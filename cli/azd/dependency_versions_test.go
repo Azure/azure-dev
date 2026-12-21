@@ -8,6 +8,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"go/parser"
+	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,6 +167,95 @@ replace example.com/shared => ../../../shared
 	}
 	if len(mod.Require) != 1 || mod.Require[0].Version != "v1.2.0" {
 		t.Fatalf("expected synchronized v1.2.0 requirement, got %#v", mod.Require)
+	}
+}
+
+func TestRenderGoScaffold(t *testing.T) {
+	src := filepath.Join("extensions", "microsoft.azd.extensions", "internal", "resources", "languages", "go")
+	dir := t.TempDir()
+	if err := renderGoScaffold(os.DirFS(src), dir); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(mod, []byte("module "+scaffoldModule+"\n")) {
+		t.Fatal("rendered module does not match the scaffold extension ID")
+	}
+	for _, path := range []string{"main.go", filepath.Join("internal", "cmd", "root.go")} {
+		file := filepath.Join(dir, path)
+		if _, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestGoScaffoldDependencyRefresh(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "go.mod"), `module contoso.scaffold
+
+go 1.26.0
+
+require (
+	github.com/azure/azure-dev/cli/azd v1.30.0
+	example.com/shared v1.0.0
+	example.com/other v1.0.0
+)
+`)
+	core := &goModFile{Go: "1.27.0", Require: []goModRequirement{
+		{Path: testSharedDependency, Version: "v1.2.0"},
+		{Path: "example.com/other", Version: "v1.3.0", Indirect: true},
+	}}
+	var output bytes.Buffer
+	if err := pinGoScaffoldDependencies(dir, core, "v1.41.0", &output); err != nil {
+		t.Fatalf("pin scaffold dependencies: %v\n%s", err, output.String())
+	}
+	if err := checkGoScaffoldDependencies(dir, core, "v1.41.0"); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := loadGoModFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := mod.directVersions()
+	if got[azdSDKModule] != "v1.41.0" || got[testSharedDependency] != "v1.2.0" || got["example.com/other"] != "v1.0.0" {
+		t.Fatalf("unexpected scaffold dependencies: %v", got)
+	}
+}
+
+func TestGoScaffoldRejectsDependencyDrift(t *testing.T) {
+	core := &goModFile{Go: "1.27.0", Require: []goModRequirement{
+		{Path: testSharedDependency, Version: "v1.2.0"},
+	}}
+	const sdk = "require github.com/azure/azure-dev/cli/azd v1.41.0"
+	for _, tt := range []struct {
+		name    string
+		goMod   string
+		wantErr string
+	}{
+		{"Go version", "go 1.26.0\n" + sdk, "Go 1.27.0"},
+		{"toolchain directive", "go 1.27.0\ntoolchain go1.27.5\n" + sdk, "toolchain directive"},
+		{"missing SDK", "go 1.27.0", "direct azd SDK"},
+		{"indirect SDK", "go 1.27.0\n" + sdk + " // indirect", "direct azd SDK"},
+		{"SDK version", "go 1.27.0\nrequire github.com/azure/azure-dev/cli/azd v1.40.0", "direct azd SDK"},
+		{"shared dependency", "go 1.27.0\n" + sdk + "\nrequire example.com/shared v1.3.0", "example.com/shared"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTestFile(t, filepath.Join(dir, "go.mod"), "module contoso.scaffold\n\n"+tt.goMod+"\n")
+			err := checkGoScaffoldDependencies(dir, core, "v1.41.0")
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestGoScaffoldRejectsPrereleaseSDK(t *testing.T) {
+	err := pinGoScaffoldDependencies(t.TempDir(), &goModFile{}, "v1.42.0-beta.1", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "stable azd SDK") {
+		t.Fatalf("expected an unstable SDK error, got %v", err)
 	}
 }
 

@@ -94,17 +94,7 @@ func TestSSRFGuard_LocalhostExempt(t *testing.T) {
 
 func TestSSRFGuard_AllowsPublicURLs(t *testing.T) {
 	guard := NewSSRFGuard().BlockPrivateNetworks().BlockMetadataEndpoints()
-	// Mock DNS to avoid real network calls in tests.
-	guard.lookupHost = func(host string) ([]string, error) {
-		switch host {
-		case "api.github.com":
-			return []string{"140.82.121.6"}, nil
-		case "example.com":
-			return []string{"93.184.216.34"}, nil
-		default:
-			return nil, fmt.Errorf("unknown host: %s", host)
-		}
-	}
+	guard.lookupHost = stubLookupHost
 
 	allowed := []string{
 		"https://api.github.com/repos",
@@ -125,6 +115,7 @@ func TestSSRFGuard_AllowsPublicURLs(t *testing.T) {
 
 func TestSSRFGuard_EnforcesHTTPS(t *testing.T) {
 	guard := NewSSRFGuard().RequireHTTPS()
+	guard.lookupHost = stubLookupHost
 
 	// HTTP to external host should be blocked.
 	if err := guard.Check("http://example.com/api"); err == nil {
@@ -315,6 +306,7 @@ func TestSSRFGuard_AllowHostCaseInsensitive(t *testing.T) {
 
 func TestDefaultSSRFGuard(t *testing.T) {
 	guard := DefaultSSRFGuard()
+	guard.lookupHost = stubLookupHost
 
 	// Should block metadata.
 	if err := guard.Check("http://169.254.169.254/metadata"); err == nil {
@@ -348,6 +340,7 @@ func TestDefaultSSRFGuard(t *testing.T) {
 
 func TestSSRFGuard_EmptyGuardAllowsHTTP(t *testing.T) {
 	guard := NewSSRFGuard()
+	guard.lookupHost = stubLookupHost
 
 	// Empty guard should allow HTTP and HTTPS but still block exotic schemes.
 	if err := guard.Check("http://example.com/api"); err != nil {
@@ -409,6 +402,7 @@ func TestSSRFGuard_URLTruncation(t *testing.T) {
 
 func TestSSRFGuard_ConcurrentCheck(t *testing.T) {
 	guard := DefaultSSRFGuard()
+	guard.lookupHost = stubLookupHost
 
 	done := make(chan struct{})
 	for range 100 {
@@ -528,6 +522,19 @@ func TestExtractIPv4Translated(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+func stubLookupHost(host string) ([]string, error) {
+	switch host {
+	case "api.github.com":
+		return []string{"140.82.121.6"}, nil
+	case "example.com":
+		return []string{"93.184.216.34"}, nil
+	case "localhost":
+		return []string{"127.0.0.1"}, nil
+	default:
+		return nil, fmt.Errorf("unknown host: %s", host)
+	}
+}
 
 func parseIP(t *testing.T, s string) net.IP {
 	t.Helper()

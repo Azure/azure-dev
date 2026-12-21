@@ -63,15 +63,13 @@ func newRESTTransportWithCredential(
 	retryOptions := policy.RetryOptions{MaxRetries: 2, TryTimeout: settings.RequestTimeout}
 	clientOptions := &restclient.ClientOptions{
 		APIVersion: settings.APIVersion,
-		ClientOptions: azcore.ClientOptions{
-			Transport: &boundedErrorTransport{inner: transport},
-			Retry:     retryOptions,
-			PerCallPolicies: []policy.Policy{
-				&restPolicy{endpoint: normalized, apiVersion: settings.APIVersion, retry: retryOptions},
-				azsdk.NewMsClientRequestIdPolicy(),
-				azsdk.NewMsCorrelationPolicy(),
-				azsdk.NewUserAgentPolicy("azd-ext-azure-ai-content-understanding/" + settings.Version),
-			},
+		Transport:  &boundedErrorTransport{inner: transport},
+		Retry:      retryOptions,
+		PerCallPolicies: []policy.Policy{
+			&restPolicy{endpoint: normalized, apiVersion: settings.APIVersion, retry: retryOptions},
+			azsdk.NewMsClientRequestIdPolicy(),
+			azsdk.NewMsCorrelationPolicy(),
+			azsdk.NewUserAgentPolicy("azd-ext-azure-ai-content-understanding/" + settings.Version),
 		},
 	}
 	resourceEndpoint := strings.TrimSuffix(normalized, "/contentunderstanding")

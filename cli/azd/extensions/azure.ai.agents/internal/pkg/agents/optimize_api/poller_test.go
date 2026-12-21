@@ -34,9 +34,9 @@ func newPollerTestClient(serverURL string) *OptimizeClient {
 func TestPoller_PollsUntilCompleted(t *testing.T) {
 	t.Parallel()
 
-	var callCount int32
+	var callCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := atomic.AddInt32(&callCount, 1)
+		n := callCount.Add(1)
 		status := StatusInProgress
 		if n >= 3 {
 			status = StatusSucceeded
@@ -50,21 +50,21 @@ func TestPoller_PollsUntilCompleted(t *testing.T) {
 	}))
 	defer server.Close()
 
-	var progressCalls int32
+	var progressCalls atomic.Int32
 	poller := &Poller{
 		Client:      newPollerTestClient(server.URL),
 		OperationID: "op-1",
 		Interval:    10 * time.Millisecond,
 		OnProgress: func(_ *OptimizeJobStatus) {
-			atomic.AddInt32(&progressCalls, 1)
+			progressCalls.Add(1)
 		},
 	}
 
 	result, err := poller.PollUntilDone(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, StatusSucceeded, result.Status)
-	assert.GreaterOrEqual(t, atomic.LoadInt32(&callCount), int32(3))
-	assert.GreaterOrEqual(t, atomic.LoadInt32(&progressCalls), int32(3))
+	assert.GreaterOrEqual(t, callCount.Load(), int32(3))
+	assert.GreaterOrEqual(t, progressCalls.Load(), int32(3))
 }
 
 func TestPoller_LoadsGACandidates(t *testing.T) {
@@ -91,9 +91,9 @@ func TestPoller_LoadsGACandidates(t *testing.T) {
 func TestPoller_PollsUntilFailed(t *testing.T) {
 	t.Parallel()
 
-	var callCount int32
+	var callCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := atomic.AddInt32(&callCount, 1)
+		n := callCount.Add(1)
 		status := StatusInProgress
 		if n >= 2 {
 			status = StatusFailed
@@ -149,9 +149,9 @@ func TestPoller_ContextCancellation(t *testing.T) {
 func TestPoller_OnProgressCalled(t *testing.T) {
 	t.Parallel()
 
-	var callCount int32
+	var callCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := atomic.AddInt32(&callCount, 1)
+		n := callCount.Add(1)
 		status := StatusInProgress
 		if n >= 2 {
 			status = StatusSucceeded
@@ -183,9 +183,9 @@ func TestPoller_OnProgressCalled(t *testing.T) {
 func TestPoller_TransientRetryThenSuccess(t *testing.T) {
 	t.Parallel()
 
-	var callCount int32
+	var callCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := atomic.AddInt32(&callCount, 1)
+		n := callCount.Add(1)
 		if n <= 3 {
 			// First 3 calls return 500 (transient).
 			w.WriteHeader(http.StatusInternalServerError)
@@ -208,7 +208,7 @@ func TestPoller_TransientRetryThenSuccess(t *testing.T) {
 	result, err := poller.PollUntilDone(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, StatusSucceeded, result.Status)
-	assert.GreaterOrEqual(t, atomic.LoadInt32(&callCount), int32(4))
+	assert.GreaterOrEqual(t, callCount.Load(), int32(4))
 }
 
 func TestPoller_TransientRetryExhausted(t *testing.T) {

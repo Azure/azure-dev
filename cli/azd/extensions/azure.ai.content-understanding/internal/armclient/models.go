@@ -84,15 +84,14 @@ func NewManagement(
 	base := "/subscriptions/" + scope.SubscriptionID
 	account := base + "/resourceGroups/" + scope.ResourceGroup + "/providers/Microsoft.CognitiveServices/accounts/" +
 		scope.ResourceName
-	options := &arm.ClientOptions{DisableRPRegistration: true, ClientOptions: policy.ClientOptions{
+	options := &arm.ClientOptions{DisableRPRegistration: true,
 		Transport: boundedTransport{inner: managementTransport{
 			inner: transport, origin: origin.Host, account: account,
 			operations: base + "/providers/Microsoft.CognitiveServices/locations/",
 		}},
 		// Writes are not automatically replayed; SDK poller GETs also respect caller cancellation.
 		Retry:           policy.RetryOptions{MaxRetries: -1, TryTimeout: 2 * time.Minute},
-		PerCallPolicies: []policy.Policy{createOnlyPolicy{}},
-	}}
+		PerCallPolicies: []policy.Policy{createOnlyPolicy{}}}
 	accounts, err := armcognitiveservices.NewAccountsClient(
 		scope.SubscriptionID, discoveryCredential{inner: credential}, options)
 	if err != nil {

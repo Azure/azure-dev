@@ -36,9 +36,7 @@ func MockDevCenterGraphQuery(mockContext *mocks.MockContext, devCenters []*devce
 		}
 
 		body := armresourcegraph.ClientResourcesResponse{
-			QueryResponse: armresourcegraph.QueryResponse{
-				Data: resources,
-			},
+			Data: resources,
 		}
 
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, body)

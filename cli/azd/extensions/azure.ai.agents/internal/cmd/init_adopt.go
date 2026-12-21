@@ -1234,14 +1234,6 @@ func downloadAzdTemplateRepository(
 			"Install GitHub CLI from https://cli.github.com and run `gh auth login`.",
 		)
 	}
-	console := input.NewConsole(
-		false,
-		true,
-		input.Writers{Output: io.Discard},
-		input.ConsoleHandles{Stderr: io.Discard, Stdin: os.Stdin, Stdout: io.Discard},
-		nil,
-		nil,
-	)
 	if err := downloadDirectoryContents(
 		ctx,
 		source.Hostname,
@@ -1251,7 +1243,6 @@ func downloadAzdTemplateRepository(
 		source.Branch,
 		stagingDir,
 		ghCli,
-		console,
 	); err != nil {
 		if exterrors.IsCancellation(err) {
 			return exterrors.Cancelled("repository template download was cancelled")
@@ -1872,8 +1863,12 @@ func folderDisplayForSubdir(dir string) string {
 }
 
 func projectManifestExists(dir string) bool {
-	return fileExists(filepath.Join(dir, "azure.yaml")) ||
-		fileExists(filepath.Join(dir, "azure.yml"))
+	for _, name := range []string{"azure.yaml", "azure.yml"} {
+		if info, err := fs.Stat(os.DirFS(dir), name); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // stageAzureYamlTemplate produces a local directory that azd-core can adopt as a
@@ -2067,7 +2062,7 @@ func stageRemoteAzureYaml(
 	}
 	dirPath := parentDirOf(urlInfo.FilePath)
 	if err := downloadDirectoryContents(
-		ctx, urlInfo.Hostname, urlInfo.RepoSlug, dirPath, dirPath, urlInfo.Branch, staging, ghCli, console,
+		ctx, urlInfo.Hostname, urlInfo.RepoSlug, dirPath, dirPath, urlInfo.Branch, staging, ghCli,
 	); err != nil {
 		return exterrors.Dependency(
 			exterrors.CodeGitHubDownloadFailed,
@@ -2130,13 +2125,6 @@ func parentDirOf(filePath string) string {
 	return strings.Join(parts[:len(parts)-1], "/")
 }
 
-// stagedAzureYamlExists reports whether the staging directory contains an
-// adopted azure.yaml (or azure.yml) at its root.
-func stagedAzureYamlExists(staging string) bool {
-	return fileExists(filepath.Join(staging, "azure.yaml")) ||
-		fileExists(filepath.Join(staging, "azure.yml"))
-}
-
 // ensureFoundryProviderDeclared stamps `infra.provider: microsoft.foundry` onto
 // the adopted azure.yaml when the sample didn't already declare it, keeping
 // provisioning bicep-less by default.
@@ -2181,23 +2169,6 @@ func printAdoptionNextSteps(
 		return
 	}
 	_ = printAllNextIfTerminal(os.Stdout, nextstep.ResolveAfterInit(state, readmeExistsForProject(ctx, azdClient)))
-}
-
-// applyDeployModeToAdoptedProject locates the azure.ai.agent service in the
-// adopted project and applies deploy-mode configuration (code or container)
-// based on the --deploy-mode, --runtime, and --entry-point flags. When no
-// explicit flag is passed and the service already has a codeConfiguration or
-// docker property, the service is left unchanged (the sample is pre-configured).
-//
-// It reports whether any agent service requires an Azure Container Registry
-// for a source-container build.
-func applyDeployModeToAdoptedProject(
-	ctx context.Context,
-	flags *initFlags,
-	azdClient *azdext.AzdClient,
-) (bool, error) {
-	projectNeedsACR, _, err := applyDeployModeToAdoptedProjectWithSources(ctx, flags, azdClient)
-	return projectNeedsACR, err
 }
 
 func applyDeployModeToAdoptedProjectWithSources(

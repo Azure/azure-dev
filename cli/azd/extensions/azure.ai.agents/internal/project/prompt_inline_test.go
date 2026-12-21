@@ -28,10 +28,8 @@ func TestPromptAgentInlineRoundTripPreservesMemory(t *testing.T) {
 	t.Parallel()
 
 	original := agent_yaml.PromptAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindPrompt,
-			Name: "memory-agent",
-		},
+		Kind:         agent_yaml.AgentKindPrompt,
+		Name:         "memory-agent",
 		Model:        "gpt-4.1-mini",
 		Instructions: "You are a helpful AI assistant.",
 		Memory: &agent_yaml.PromptMemory{
@@ -78,10 +76,8 @@ func TestPromptAgentInlineRoundTripPreservesDefinition(t *testing.T) {
 	temperature := 0.0
 	topP := 0.9
 	original := agent_yaml.PromptAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindPrompt,
-			Name: "full-agent",
-		},
+		Kind:         agent_yaml.AgentKindPrompt,
+		Name:         "full-agent",
 		Model:        "gpt-4.1-mini",
 		Instructions: "Be concise.",
 		Harness: &agent_yaml.PromptHarness{
@@ -141,11 +137,11 @@ func TestPromptAgentLegacyHarnessPreservedThroughServiceAdoption(t *testing.T) {
 
 	root := t.TempDir()
 	original := agent_yaml.PromptAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{Kind: agent_yaml.AgentKindPrompt, Name: "legacy-agent"},
-		Model:           "gpt-4.1-mini",
-		Instructions:    "Be helpful.",
-		Harness:         agent_yaml.NewPromptHarness(agent_api.ManagedAgentHarnessGitHubCopilot),
-		Tools:           []any{map[string]any{"type": "github_copilot_toolset_preview"}},
+		Kind: agent_yaml.AgentKindPrompt, Name: "legacy-agent",
+		Model:        "gpt-4.1-mini",
+		Instructions: "Be helpful.",
+		Harness:      agent_yaml.NewPromptHarness(agent_api.ManagedAgentHarnessGitHubCopilot),
+		Tools:        []any{map[string]any{"type": "github_copilot_toolset_preview"}},
 	}
 	props, err := PromptAgentDefinitionToServiceProperties(original)
 	require.NoError(t, err)

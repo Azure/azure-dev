@@ -312,8 +312,8 @@ func convertUsageMetrics(usage agent.UsageMetrics) *azdext.CopilotUsageMetrics {
 		InputTokens:     usage.InputTokens,
 		OutputTokens:    usage.OutputTokens,
 		TotalTokens:     usage.TotalTokens(),
-		BillingRate:     usage.BillingRate,
-		PremiumRequests: usage.PremiumRequests,
+		BillingRate:     usage.BillingRate,     //nolint:staticcheck // Preserve the retained beta wire field.
+		PremiumRequests: usage.PremiumRequests, //nolint:staticcheck // Preserve the retained beta wire field.
 		DurationMs:      usage.DurationMS,
 		AiCredits:       usage.AICredits,
 	}

@@ -1171,10 +1171,9 @@ func (i *initAction) initializeExtensions(ctx context.Context, azdCtx *azdcontex
 
 		extensionMatches, err := i.extensionsManager.FindInstallableExtensions(
 			ctx,
-			&extensions.InstallResolutionOptions{FilterOptions: extensions.FilterOptions{
+			&extensions.InstallResolutionOptions{
 				Id:      extensionId,
-				Version: installConstraint,
-			}},
+				Version: installConstraint},
 		)
 		if err != nil {
 			i.console.StopSpinner(ctx, stepMessage, input.StepFailed)

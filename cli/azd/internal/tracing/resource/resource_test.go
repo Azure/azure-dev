@@ -5,12 +5,14 @@ package resource
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/internal/runcontext/agentdetect"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk"
@@ -231,6 +233,104 @@ func TestIsValidMacAddress(t *testing.T) {
 			if result != tt.isValid {
 				t.Fatalf("isValidMacAddress(%q) = %v, want %v", tt.addr, result, tt.isValid)
 			}
+		})
+	}
+}
+
+func TestLoadOrCalculate(t *testing.T) {
+	const cacheFileName = "test-machine-id.cache"
+	cachedHash := fields.Sha256Hash("cached")
+	const cachedUUID = "123e4567-e89b-42d3-a456-426614174000"
+	calculatedID := fields.Sha256Hash("calculated")
+	tests := []struct {
+		name      string
+		cached    *string
+		wantValue string
+		wantCalls int
+		wantCache string
+	}{
+		{
+			name:      "reuses cached hash",
+			cached:    new(cachedHash + "\n"),
+			wantValue: cachedHash,
+			wantCalls: 0,
+			wantCache: cachedHash + "\n",
+		},
+		{
+			name:      "reuses cached UUID",
+			cached:    new(cachedUUID),
+			wantValue: cachedUUID,
+			wantCalls: 0,
+			wantCache: cachedUUID,
+		},
+		{
+			name:      "writes and returns calculated value",
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces empty cache",
+			cached:    new(" \n"),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces raw MAC address",
+			cached:    new("01:23:45:67:89:ab"),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces truncated hash",
+			cached:    new(cachedHash[:63]),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces noncanonical UUID",
+			cached:    new("{" + cachedUUID + "}"),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+		{
+			name:      "replaces version 1 UUID",
+			cached:    new("123e4567-e89b-12d3-a456-426614174000"),
+			wantValue: calculatedID,
+			wantCalls: 1,
+			wantCache: calculatedID,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configDir := t.TempDir()
+			t.Setenv("AZD_CONFIG_DIR", configDir)
+			cacheFile := filepath.Join(configDir, cacheFileName)
+			if tt.cached != nil {
+				require.NoError(t, os.WriteFile(cacheFile, []byte(*tt.cached), 0600))
+			}
+
+			calls := 0
+			calc := func() string {
+				calls++
+				if calls == 1 {
+					return calculatedID
+				}
+				return uuid.NewString()
+			}
+
+			require.Equal(t, tt.wantValue, loadOrCalculate(calc, cacheFileName))
+			require.Equal(t, tt.wantValue, loadOrCalculate(calc, cacheFileName))
+			require.Equal(t, tt.wantCalls, calls)
+
+			cache, err := os.ReadFile(cacheFile)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantCache, string(cache))
 		})
 	}
 }

@@ -26,12 +26,13 @@ import (
 	"azureaiagent/internal/featureflags"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/useragent"
+	"azureaiagent/internal/shellcmd"
 	"azureaiagent/internal/telemetry"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
-	foundryTelemetry "github.com/azure/azure-dev/cli/azd/pkg/foundry/telemetry"
+	foundryTelemetry "github.com/azure/azure-dev/cli/shared/foundry/telemetry"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
@@ -839,7 +840,7 @@ func (a *InvokeAction) reportInvokeUsage(
 		return
 	}
 	if rc.azdClient != nil {
-		foundryTelemetry.NewReporter(rc.azdClient.Telemetry(), nil).Report(ctx, event)
+		telemetry.NewReporter(rc.azdClient.Telemetry()).Report(ctx, event)
 		return
 	}
 
@@ -849,7 +850,7 @@ func (a *InvokeAction) reportInvokeUsage(
 		return
 	}
 	defer azdClient.Close()
-	foundryTelemetry.NewReporter(azdClient.Telemetry(), nil).Report(ctx, event)
+	telemetry.NewReporter(azdClient.Telemetry()).Report(ctx, event)
 }
 
 func (a *InvokeAction) closeResolvedRemoteContextClient() {
@@ -1012,31 +1013,24 @@ func (a *InvokeAction) resolveDeployedProtocol(
 		return selectRemoteInvokeProtocol(protocols, rc.invocableProtocols)
 	}
 
-	if rc.deployedProtocolMetadataIncomplete {
-		return "", exterrors.Compatibility(
-			exterrors.CodeIncompleteAgentProtocolMetadata,
-			fmt.Sprintf(
-				"deployed protocol metadata for agent service %q is incomplete",
-				rc.serviceName,
-			),
-			fmt.Sprintf(
-				"wait for the deployment to finish, run `azd deploy %s` "+
-					"to refresh protocol metadata, or pass --protocol explicitly",
-				strconv.Quote(rc.serviceName),
-			),
-		)
-	}
-	if rc.deployedProtocolMetadataStale {
+	if rc.deployedProtocolMetadataIncomplete || rc.deployedProtocolMetadataStale {
+		deploy := shellcmd.Render("azd", "deploy", rc.serviceName)
+		suggestion := "run " + deploy.Inline("`azd deploy` with the original service name as an argument") +
+			" to refresh protocol metadata, or pass --protocol explicitly"
+		if rc.deployedProtocolMetadataIncomplete {
+			return "", exterrors.Compatibility(
+				exterrors.CodeIncompleteAgentProtocolMetadata,
+				fmt.Sprintf("deployed protocol metadata for agent service %q is incomplete", rc.serviceName),
+				"wait for the deployment to finish, "+suggestion,
+			)
+		}
 		return "", exterrors.Compatibility(
 			exterrors.CodeLegacyAgentProtocolMetadata,
 			fmt.Sprintf(
 				"deployed protocol metadata for agent service %q was created by an older extension version",
 				rc.serviceName,
 			),
-			fmt.Sprintf(
-				"run `azd deploy %s` to refresh protocol metadata, or pass --protocol explicitly",
-				strconv.Quote(rc.serviceName),
-			),
+			suggestion,
 		)
 	}
 
@@ -2011,7 +2005,6 @@ func (a *InvokeAction) responsesRemote(ctx context.Context) error {
 			},
 		},
 	)
-	followCommand := a.responseLifecycleCommand(rc, tracker.responseID, invocationFollow)
 	if a.flags.noWait && tracker.responseID != "" {
 		if errors.Is(streamErr, errBackgroundNoWait) {
 			streamErr = nil
@@ -2021,13 +2014,20 @@ func (a *InvokeAction) responsesRemote(ctx context.Context) error {
 				return err
 			}
 		}
-		_, guidanceErr := fmt.Fprintf(os.Stdout, "\nNext:\n  %s\n", followCommand)
+		follow := a.responseLifecycleCommand(rc, tracker.responseID, invocationFollow)
+		var guidanceErr error
+		if follow.Line != "" {
+			_, guidanceErr = fmt.Fprintf(os.Stdout, "\nNext%s:\n  %s\n", follow.ShellSuffix(), follow.Line)
+		} else {
+			_, guidanceErr = fmt.Fprint(os.Stdout, "\nNext:\n  Run "+responseFollowFallback+".\n")
+		}
 		return errors.Join(streamErr, guidanceErr)
 	}
 	if streamErr != nil {
 		if a.flags.longRunning && tracker.responseID != "" &&
 			errors.Is(streamErr, errResponsesStreamDisconnected) {
-			return fmt.Errorf("%w; replay and follow it with `%s`", streamErr, followCommand)
+			follow := a.responseLifecycleCommand(rc, tracker.responseID, invocationFollow)
+			return fmt.Errorf("%w; replay and follow it with %s", streamErr, follow.Inline(responseFollowFallback))
 		}
 		return streamErr
 	}

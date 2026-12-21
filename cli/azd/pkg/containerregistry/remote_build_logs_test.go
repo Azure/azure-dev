@@ -89,10 +89,9 @@ func logBlobClient(t *testing.T, responses ...logBlobResponse) *blockblob.Client
 	)
 	t.Cleanup(func() { require.Equal(t, len(responses), next, "log requests consumed") })
 	client, err := blockblob.NewClientWithNoCredential("https://logs.example.test/run.log",
-		&blockblob.ClientOptions{ClientOptions: azcore.ClientOptions{
+		&blockblob.ClientOptions{
 			Transport: transport,
-			Retry:     policy.RetryOptions{MaxRetries: -1},
-		}})
+			Retry:     policy.RetryOptions{MaxRetries: -1}})
 	require.NoError(t, err)
 	return client
 }

@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +29,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 	"github.com/azure/azure-dev/cli/azd/test/azdcli"
 	"github.com/azure/azure-dev/cli/azd/test/mocks"
+	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
@@ -160,6 +163,112 @@ func Test_CLI_Telemetry_AgencyAttribution(t *testing.T) {
 			require.NoError(t, scanner.Err())
 			require.True(t, commandFound, "expected an exported config list command span")
 		})
+	}
+}
+
+// Verifies telemetry reuses the persisted machine ID across separate CLI processes.
+func Test_CLI_Telemetry_MachineIdPersistsAcrossCommands(t *testing.T) {
+	cli := azdcli.NewCLI(t)
+	dir := tempDirWithDiagnostics(t)
+	configDir := filepath.Join(dir, "config")
+	require.NoError(t, os.MkdirAll(configDir, osutil.PermissionDirectory))
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+
+	// Seed a valid ID that cannot match a value calculated from the host.
+	const seededId = "8c1d6f5e-2b7a-4e3c-9f1d-0a2b3c4d5e6f"
+	cachePath := filepath.Join(configDir, "machine-id.cache")
+	require.NoError(t, os.WriteFile(cachePath, []byte(seededId), osutil.PermissionFile))
+
+	// Route the background uploader to a local proxy that rejects every request, so test telemetry never leaves
+	// the host. Each request signals that an uploader is transmitting, which it only does while holding its lock.
+	uploadAttempts := make(chan struct{}, 16)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Host, ".in.applicationinsights.azure.com") {
+			select {
+			case uploadAttempts <- struct{}{}:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	lockPath := filepath.Join(configDir, "telemetry", "upload.lock")
+
+	for i := range 2 {
+		tracePath := filepath.Join(dir, fmt.Sprintf("trace-%d.json", i))
+		/* #nosec G204 - Executes the harness-selected test binary with fixed arguments and a temporary trace path. */
+		cmd := exec.CommandContext(ctx, cli.AzdPath, "config", "list", "--trace-log-file", tracePath)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), cli.Env...)
+		cmd.Env = append(cmd.Env,
+			"AZD_CONFIG_DIR="+configDir,
+			// Trace-file export requires telemetry to be enabled.
+			"AZURE_DEV_COLLECT_TELEMETRY=yes",
+			"AZD_IN_CLOUDSHELL=",
+			"AZD_SKIP_UPDATE_CHECK=true",
+			"HTTPS_PROXY="+proxy.URL, "https_proxy="+proxy.URL,
+			"HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL,
+			"NO_PROXY=", "no_proxy=",
+			"NO_COLOR=1",
+		)
+
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		waitForTelemetryUpload(ctx, t, uploadAttempts, lockPath)
+
+		traceContent, err := os.ReadFile(tracePath)
+		require.NoError(t, err)
+
+		scanner := bufio.NewScanner(bytes.NewReader(traceContent))
+		machineId := ""
+		for scanner.Scan() {
+			if scanner.Text() == "" {
+				continue
+			}
+			var span Span
+			require.NoError(t, json.Unmarshal(scanner.Bytes(), &span))
+			if span.Name == "cmd.config.list" {
+				id, ok := attributesMap(span.Resource)[fields.MachineIdKey.Key].(string)
+				require.True(t, ok, "expected machine ID to be string type")
+				machineId = id
+			}
+		}
+		require.NoError(t, scanner.Err())
+		require.Equal(t, seededId, machineId)
+	}
+
+	cachedId, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	require.Equal(t, seededId, string(cachedId))
+}
+
+// waitForTelemetryUpload waits until a background uploader has transmitted, which proves it holds the upload lock,
+// and then until that uploader releases the lock.
+func waitForTelemetryUpload(ctx context.Context, t *testing.T, uploadAttempts <-chan struct{}, lockPath string) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	select {
+	case <-uploadAttempts:
+	case <-waitCtx.Done():
+		t.Fatalf("background telemetry upload did not start: %v", waitCtx.Err())
+	}
+
+	lock := flock.New(lockPath)
+	locked, err := lock.TryLockContext(waitCtx, 100*time.Millisecond)
+	require.NoError(t, err)
+	require.True(t, locked)
+	require.NoError(t, lock.Unlock())
+
+	// Drop additional attempts from the same uploader so the next wait observes the next command's uploader.
+	for {
+		select {
+		case <-uploadAttempts:
+		default:
+			return
+		}
 	}
 }
 

@@ -140,101 +140,6 @@ func TestSanitizeAgentName(t *testing.T) {
 	}
 }
 
-func TestExtractSubscriptionId(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		resourceId string
-		expected   string
-	}{
-		{
-			name:       "standard resource id",
-			resourceId: "/subscriptions/12345-abcde/resourceGroups/myRg/providers/Microsoft.CognitiveServices/accounts/myAccount",
-			expected:   "12345-abcde",
-		},
-		{
-			name:       "project resource id",
-			resourceId: "/subscriptions/sub-id-123/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acct/projects/proj",
-			expected:   "sub-id-123",
-		},
-		{
-			name:       "case insensitive subscriptions",
-			resourceId: "/Subscriptions/CASE-ID/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acct",
-			expected:   "CASE-ID",
-		},
-		{
-			name:       "empty string",
-			resourceId: "",
-			expected:   "",
-		},
-		{
-			name:       "no subscriptions segment",
-			resourceId: "/resourceGroups/myRg/providers/Microsoft.CognitiveServices/accounts/myAccount",
-			expected:   "",
-		},
-		{
-			name:       "subscriptions at end with no value",
-			resourceId: "/subscriptions",
-			expected:   "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractSubscriptionId(tt.resourceId)
-			if result != tt.expected {
-				t.Errorf("extractSubscriptionId(%q) = %q, want %q", tt.resourceId, result, tt.expected)
-			}
-		})
-	}
-}
-
-func TestExtractResourceGroup(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		resourceId string
-		expected   string
-	}{
-		{
-			name:       "standard resource id",
-			resourceId: "/subscriptions/sub-123/resourceGroups/myResourceGroup/providers/Microsoft.CognitiveServices/accounts/myAccount",
-			expected:   "myResourceGroup",
-		},
-		{
-			name:       "case insensitive resourceGroups",
-			resourceId: "/subscriptions/sub-123/ResourceGroups/MyRG/providers/Microsoft.CognitiveServices/accounts/acct",
-			expected:   "MyRG",
-		},
-		{
-			name:       "empty string",
-			resourceId: "",
-			expected:   "",
-		},
-		{
-			name:       "no resourceGroups segment",
-			resourceId: "/subscriptions/sub-123/providers/Microsoft.CognitiveServices/accounts/acct",
-			expected:   "",
-		},
-		{
-			name:       "resourceGroups at end with no value",
-			resourceId: "/subscriptions/sub-123/resourceGroups",
-			expected:   "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := extractResourceGroup(tt.resourceId)
-			if result != tt.expected {
-				t.Errorf("extractResourceGroup(%q) = %q, want %q", tt.resourceId, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestWriteAgentIgnoreToSrcDir(t *testing.T) {
 	t.Parallel()
 
@@ -279,10 +184,8 @@ func TestInitFromCodeAddToProjectRejectsUnqualifiedImage(t *testing.T) {
 		flags:     &initFlags{noPrompt: true},
 	}
 	definition := &agent_yaml.ContainerAgent{
-		AgentDefinition: agent_yaml.AgentDefinition{
-			Kind: agent_yaml.AgentKindHosted,
-			Name: "my-agent",
-		},
+		Kind:  agent_yaml.AgentKindHosted,
+		Name:  "my-agent",
 		Image: "agent:v1",
 	}
 
@@ -292,6 +195,34 @@ func TestInitFromCodeAddToProjectRejectsUnqualifiedImage(t *testing.T) {
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	require.Empty(t, server.added)
+}
+
+func TestInitFromCodeAddToProjectRebasesDotRelativeToProjectRoot(t *testing.T) {
+	projectRoot := resolvedTempDir(t)
+	cwd := filepath.Join(projectRoot, "src", "chat")
+	require.NoError(t, os.MkdirAll(cwd, 0o700))
+	t.Chdir(cwd)
+
+	server := &recordingProjectServer{}
+	client := newProjectRecorderClient(t, server)
+	action := &InitFromCodeAction{
+		azdClient:     client,
+		projectConfig: &azdext.ProjectConfig{Path: projectRoot},
+		environment:   &azdext.Environment{Name: "dev"},
+		flags:         &initFlags{noPrompt: true},
+	}
+	definition := &agent_yaml.ContainerAgent{
+		Kind: agent_yaml.AgentKindHosted,
+		Name: "chat-agent",
+	}
+
+	err := action.addToProject(t.Context(), ".", definition, true)
+	require.NoError(t, err)
+
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	require.Len(t, server.added, 1)
+	require.Equal(t, "src/chat", server.added[0].GetRelativePath())
 }
 
 func TestCreateDefinitionFromLocalAgent_NoPromptMissingAzureContextDefers(t *testing.T) {
@@ -521,7 +452,7 @@ func TestInitFromCodeValidatesACRBeforeSetupWrites(t *testing.T) {
 			manifest := []byte("name: test\nservices: {}\n")
 			projects := &recordingProjectServer{projectPath: root}
 			if tt.freshProject {
-				projects.getProjectErr = status.Error(codes.NotFound, initScopeNoProject)
+				projects.getProjectErr = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), manifest, 0o600))
 			}
@@ -531,16 +462,13 @@ func TestInitFromCodeValidatesACRBeforeSetupWrites(t *testing.T) {
 			}
 			before := maps.Clone(values)
 			environments := &initACREnvironmentServer{
-				testEnvironmentServiceServer: testEnvironmentServiceServer{
-					environments: map[string]*azdext.Environment{"test": {Name: "test"}},
-					values:       map[string]map[string]string{"test": values},
-				},
+				environments: map[string]*azdext.Environment{"test": {Name: "test"}},
+				values:       map[string]map[string]string{"test": values},
 			}
-			prompts := &sourceInitACRPromptServer{initACRPromptServer: initACRPromptServer{
+			prompts := &sourceInitACRPromptServer{
 				subscription: &azdext.Subscription{
 					Id: tt.promptedSubscription, TenantId: "resource-tenant", UserTenantId: "user-tenant",
-				},
-			}}
+				}}
 			account := &sourceInitACRAccountServer{}
 			workflow := &recordingProjectWorkflowServer{}
 			if tt.freshProject {
@@ -548,6 +476,7 @@ func TestInitFromCodeValidatesACRBeforeSetupWrites(t *testing.T) {
 			}
 			server := grpc.NewServer()
 			azdext.RegisterProjectServiceServer(server, projects)
+			registerInitBetaProject(server, projects)
 			azdext.RegisterEnvironmentServiceServer(server, environments)
 			azdext.RegisterPromptServiceServer(server, prompts)
 			azdext.RegisterAccountServiceServer(server, account)
@@ -694,11 +623,10 @@ func TestInitFromCodeAgentDerivedEnvironmentBeforeWrites(t *testing.T) {
 			source := []byte("print('hello')\n")
 			require.NoError(t, os.WriteFile("azure.yaml", manifest, 0o600))
 			require.NoError(t, os.WriteFile("main.py", source, 0o600))
-			environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			environments := &reuseInitACREnvironmentServer{
 				environments: map[string]*azdext.Environment{},
 				values:       map[string]map[string]string{},
-				configErr:    errors.New("unexpected binding read before environment creation"),
-			}}
+				configErr:    errors.New("unexpected binding read before environment creation")}
 			projects := &recordingProjectServer{projectPath: root}
 			workflow := &recordingProjectWorkflowServer{}
 			workflow.runHook = func(call int) error {
@@ -713,9 +641,9 @@ func TestInitFromCodeAgentDerivedEnvironmentBeforeWrites(t *testing.T) {
 				return nil
 			}
 			prompts := &sourceInitACRPromptServer{
-				initACRPromptServer: initACRPromptServer{subscription: &azdext.Subscription{
+				subscription: &azdext.Subscription{
 					Id: "sub", UserTenantId: "user-tenant",
-				}},
+				},
 				agentName: tt.promptedName,
 			}
 			if tt.cancelName {
@@ -794,19 +722,18 @@ func TestInitFromCodeMissingEnvironmentACRScopeBeforeWrites(t *testing.T) {
 			}
 			projects := &recordingProjectServer{projectPath: root}
 			if tt.fresh {
-				projects.getProjectErr = status.Error(codes.NotFound, initScopeNoProject)
+				projects.getProjectErr = initTestProjectError(t, codes.Unknown, initScopeNoProject, "PROJECT_NOT_FOUND")
 			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), content, 0o600))
 			}
-			environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+			environments := &reuseInitACREnvironmentServer{
 				environments: map[string]*azdext.Environment{"current": {Name: "current"}},
 				current:      &azdext.Environment{Name: "current"},
 				values: map[string]map[string]string{"current": {
 					"AZURE_SUBSCRIPTION_ID": "other", "AZURE_RESOURCE_GROUP": "registry-rg",
 					"AZURE_FOUNDRY_RESOURCE_GROUP": "registry-rg",
 				}},
-				config: map[string][]byte{"keep": []byte(`"unchanged"`)},
-			}}
+				config: map[string][]byte{"keep": []byte(`"unchanged"`)}}
 			if tt.existing {
 				environments.environments["dev"] = &azdext.Environment{Name: "dev"}
 				environments.values["dev"] = map[string]string{
@@ -822,11 +749,10 @@ func TestInitFromCodeMissingEnvironmentACRScopeBeforeWrites(t *testing.T) {
 			beforeCurrent := proto.Clone(environments.current)
 			beforeConfig := maps.Clone(environments.config)
 			beforeEnvironments := maps.Clone(environments.environments)
-			prompts := &sourceInitACRPromptServer{initACRPromptServer: initACRPromptServer{
+			prompts := &sourceInitACRPromptServer{
 				subscription: &azdext.Subscription{
 					Id: "sub", TenantId: "resource-tenant", UserTenantId: "user-tenant",
-				},
-			}}
+				}}
 			workflow := &recordingProjectWorkflowServer{}
 			workflow.runHook = func(call int) error {
 				args := workflow.requests[call-1].GetWorkflow().GetSteps()[0].GetCommand().GetArgs()
@@ -924,12 +850,11 @@ func TestInitFromCodeEffectiveACRSelection(t *testing.T) {
 					"AZURE_CONTAINER_REGISTRY_RESOURCE_ID": testInitACRID,
 					"AZD_AGENT_SKIP_ACR":                   "true",
 				}
-				environments := &reuseInitACREnvironmentServer{testEnvironmentServiceServer: testEnvironmentServiceServer{
+				environments := &reuseInitACREnvironmentServer{
 					environments: map[string]*azdext.Environment{"test": {Name: "test"}},
 					current:      &azdext.Environment{Name: "test"},
 					values:       map[string]map[string]string{"test": values},
-					config:       map[string][]byte{},
-				}}
+					config:       map[string][]byte{}}
 				if canonical {
 					binding, err := json.Marshal(synthesis.ACRBinding{
 						Version: 1, Mode: "reuse-connect", RegistryResourceID: testInitACRID,

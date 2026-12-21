@@ -31,7 +31,7 @@ There are no push, PR, or scheduled triggers.
 An internal pipeline administrator must register this YAML, explicitly authorize
 the pipeline on an approved test service connection, and configure maintainer
 approval/checks on that connection before use. The `serviceConnection` parameter
-defaults to the existing repository convention, `azure-sdk-tests`; this file
+defaults to `azure-sdk-tests-public`, the TME test subscription; this file
 does not create or authorize a connection. Provide these pipeline variables:
 
 | Variable | Purpose |

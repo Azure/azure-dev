@@ -32,15 +32,15 @@ func writeStateStoreTable(writer io.Writer, result any) error {
 	var hasMore bool
 	var itemDetail *agent_api.StateStoreItem
 	storeColumns := []output.PrettyColumn{
-		{Column: output.Column{Heading: "NAME", ValueTemplate: "{{.Name}}"}, CardTitle: true, Wrappable: true},
-		{Column: output.Column{Heading: "USER ISOLATION", ValueTemplate: "{{.Isolated}}"}, Priority: 2},
-		{Column: output.Column{Heading: "TTL", ValueTemplate: "{{.TTL}}"}, Priority: 3},
-		{Column: output.Column{Heading: "UPDATED", ValueTemplate: "{{.Updated}}"}, Priority: 2},
+		{Heading: "NAME", ValueTemplate: "{{.Name}}", CardTitle: true, Wrappable: true},
+		{Heading: "USER ISOLATION", ValueTemplate: "{{.Isolated}}", Priority: 2},
+		{Heading: "TTL", ValueTemplate: "{{.TTL}}", Priority: 3},
+		{Heading: "UPDATED", ValueTemplate: "{{.Updated}}", Priority: 2},
 	}
 	itemColumns := []output.PrettyColumn{
-		{Column: output.Column{Heading: "KEY", ValueTemplate: "{{.Name}}"}, CardTitle: true, Wrappable: true},
-		{Column: output.Column{Heading: "ETAG", ValueTemplate: "{{.ETag}}"}, Priority: 3, Truncatable: true},
-		{Column: output.Column{Heading: "UPDATED", ValueTemplate: "{{.Updated}}"}, Priority: 2},
+		{Heading: "KEY", ValueTemplate: "{{.Name}}", CardTitle: true, Wrappable: true},
+		{Heading: "ETAG", ValueTemplate: "{{.ETag}}", Priority: 3, Truncatable: true},
+		{Heading: "UPDATED", ValueTemplate: "{{.Updated}}", Priority: 2},
 	}
 	switch v := result.(type) {
 	case *agent_api.StateStorePage[agent_api.StateStore]:
@@ -63,8 +63,8 @@ func writeStateStoreTable(writer io.Writer, result any) error {
 		itemDetail = v
 	case *agent_api.DeletedStateStoreItem:
 		columns = []output.PrettyColumn{
-			{Column: output.Column{Heading: "KEY", ValueTemplate: "{{.Name}}"}, CardTitle: true, Wrappable: true},
-			{Column: output.Column{Heading: "DELETED", ValueTemplate: "{{.Deleted}}"}},
+			{Heading: "KEY", ValueTemplate: "{{.Name}}", CardTitle: true, Wrappable: true},
+			{Heading: "DELETED", ValueTemplate: "{{.Deleted}}"},
 		}
 		rows = []stateStoreTableRow{{Name: stateStoreDisplayText(v.Key), Deleted: v.Deleted}}
 	default:

@@ -13,7 +13,6 @@ import (
 
 	"azure.resources/internal/environment"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/cloud"
@@ -73,7 +72,7 @@ func (p *Provider) ensureEnv(ctx context.Context) error {
 	}
 	if p.azure == nil {
 		p.azure, err = newBackend(resolved.subscriptionID, credential,
-			&arm.ClientOptions{ClientOptions: azcore.ClientOptions{Cloud: azureCloud.Configuration}})
+			&arm.ClientOptions{Cloud: azureCloud.Configuration})
 		if err != nil {
 			return err
 		}

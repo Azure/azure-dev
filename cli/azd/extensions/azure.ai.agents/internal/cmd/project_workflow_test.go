@@ -79,6 +79,7 @@ func newProjectWorkflowClient(
 
 	grpcServer := grpc.NewServer()
 	azdext.RegisterProjectServiceServer(grpcServer, projectServer)
+	registerInitBetaProject(grpcServer, projectServer)
 	azdext.RegisterWorkflowServiceServer(grpcServer, workflowServer)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

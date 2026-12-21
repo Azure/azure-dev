@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -251,8 +252,29 @@ func (e *customCancellationEnvelope) GetCancellationError(msg *TestMessage) erro
 	return msg.Error
 }
 
+type cancelOnResponseEnvelope struct {
+	SimpleMessageEnvelope
+	cancel context.CancelFunc
+}
+
+func (e *cancelOnResponseEnvelope) GetError(msg *TestMessage) error {
+	// Cancel after the caller picks the reply instead of racing its select.
+	e.cancel()
+	return e.SimpleMessageEnvelope.GetError(msg)
+}
+
 type persistentTestMessageEnvelope struct {
 	SimpleMessageEnvelope
+}
+
+type pausedWaitContext struct {
+	context.Context
+	resume <-chan struct{}
+}
+
+func (c pausedWaitContext) Done() <-chan struct{} {
+	<-c.resume
+	return c.Context.Done()
 }
 
 func (e *persistentTestMessageEnvelope) PreserveHandlerContext(
@@ -409,6 +431,412 @@ func TestSendAndWait_NoRequestId(t *testing.T) {
 	_, err := clientBroker.SendAndWait(ctx, requestMsg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "message must have a RequestId")
+}
+
+func TestSendAndWaitWithProgress_NoRequestId(t *testing.T) {
+	stream := &errorBidiStream{sendErr: errors.New("unexpected stream send")}
+	broker := NewMessageBroker(stream, &SimpleMessageEnvelope{}, "client", nil)
+
+	response, err := broker.SendAndWaitWithProgress(t.Context(), &TestMessage{Data: "request"}, nil)
+
+	require.EqualError(t, err, "message must have a RequestId")
+	require.Nil(t, response)
+}
+
+func TestSendAndWaitWithProgress_RegisterOnClosedBroker(t *testing.T) {
+	tests := []struct {
+		name     string
+		canceled bool
+		wantErr  error
+	}{
+		{name: "active context returns registration error", wantErr: errMessageBrokerClosed},
+		{name: "canceled context takes precedence", canceled: true, wantErr: context.Canceled},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			broker := NewMessageBroker(&errorBidiStream{}, &SimpleMessageEnvelope{}, "client", nil)
+			broker.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			if tt.canceled {
+				cancel()
+			}
+
+			response, err := broker.SendAndWaitWithProgress(ctx, &TestMessage{RequestId: "request"}, nil)
+
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Nil(t, response)
+		})
+	}
+}
+
+func TestSendAndWaitWithProgress_SendFailure(t *testing.T) {
+	tests := []struct {
+		name          string
+		sendErr       error
+		wantSizeLimit bool
+	}{
+		{name: "transport error", sendErr: errors.New("send failed")},
+		{
+			name:          "message size limit",
+			sendErr:       status.Error(codes.ResourceExhausted, "message too large"),
+			wantSizeLimit: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			broker := NewMessageBroker(&errorBidiStream{sendErr: tt.sendErr}, &SimpleMessageEnvelope{}, "client", nil)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
+			response, err := broker.SendAndWaitWithProgress(ctx, &TestMessage{RequestId: "request"}, nil)
+
+			require.Nil(t, response)
+			require.ErrorIs(t, err, tt.sendErr)
+			require.Equal(t, tt.wantSizeLimit, errors.Is(err, ErrResourceExhausted))
+		})
+	}
+}
+
+func TestSendAndWaitWithProgress_CanceledWhileReadingFinalResponse(t *testing.T) {
+	handlerErr := errors.New("handler failed")
+	tests := []struct {
+		name           string
+		responseErr    error
+		wantHandlerErr bool
+	}{
+		{name: "cancellation takes precedence over success"},
+		{name: "preserves handler failure", responseErr: handlerErr, wantHandlerErr: true},
+		{name: "caller cancellation takes precedence over remote deadline", responseErr: context.DeadlineExceeded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sim := NewSimulatedBidiStream()
+				defer sim.Close()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				envelope := &cancelOnResponseEnvelope{cancel: cancel}
+				broker := NewMessageBroker(sim.ClientStream(), envelope, "client", nil)
+				request := &TestMessage{RequestId: "request", InnerMsg: &TestRequest{}}
+				final := &TestMessage{
+					RequestId: request.RequestId,
+					InnerMsg:  &TestResponse{Result: "done"},
+					Error:     tt.responseErr,
+				}
+
+				var response *TestMessage
+				var err error
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					response, err = broker.SendAndWaitWithProgress(ctx, request, nil)
+				}()
+
+				require.Same(t, request, <-sim.clientToServer)
+				broker.processMessage(t.Context(), final)
+				<-done
+
+				require.Nil(t, response)
+				require.ErrorIs(t, err, context.Canceled)
+				require.NotErrorIs(t, err, context.DeadlineExceeded)
+				require.Equal(t, tt.wantHandlerErr, errors.Is(err, handlerErr))
+			})
+		})
+	}
+}
+
+func TestSendAndWait_PreCanceledContextDoesNotSend(t *testing.T) {
+	for _, withProgress := range []bool{false, true} {
+		name := "without progress"
+		if withProgress {
+			name = "with progress"
+		}
+		t.Run(name, func(t *testing.T) {
+			// synctest is super cool :)
+			//
+			// It advances when all remaining goroutines are durably blocked, meaning they
+			// can only be woken from within the bubble. Once that happens it auto-advances
+			// the "clock", which triggers our timer that normally we'd be blocked on, saving
+			// time and money.
+			synctest.Test(t, func(t *testing.T) {
+				sim := NewSimulatedBidiStream()
+				defer sim.Close()
+				broker := NewMessageBroker(sim.ClientStream(), &SimpleMessageEnvelope{}, "client", nil)
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				request := &TestMessage{RequestId: "request", InnerMsg: &TestRequest{}}
+
+				var err error
+				if withProgress {
+					_, err = broker.SendAndWaitWithProgress(ctx, request, nil)
+				} else {
+					_, err = broker.SendAndWait(ctx, request)
+				}
+
+				synctest.Wait()
+				require.Empty(t, sim.clientToServer)
+				require.ErrorIs(t, err, context.Canceled)
+			})
+		})
+	}
+}
+
+func TestSendAndWait_ResponseThenEOF(t *testing.T) {
+	handlerErr := errors.New("handler failed")
+	tests := []struct {
+		name            string
+		noFinalResponse bool
+		responseErr     error
+		cancelCause     error
+		wantErr         error
+	}{
+		{name: "success"},
+		{name: "handler error", responseErr: handlerErr, wantErr: handlerErr},
+		{name: "no final response", noFinalResponse: true, wantErr: errMessageBrokerClosed},
+		{name: "caller canceled", cancelCause: context.Canceled, wantErr: context.Canceled},
+		{name: "caller deadline", cancelCause: context.DeadlineExceeded, wantErr: context.DeadlineExceeded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, withProgress := range []bool{false, true} {
+				name := "without progress"
+				if withProgress {
+					name = "with progress"
+				}
+				t.Run(name, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						sim := NewSimulatedBidiStream()
+						defer sim.Close()
+						broker := NewMessageBroker(sim.ClientStream(), &SimpleMessageEnvelope{}, "client", nil)
+						callerCtx, cancel := context.WithCancelCause(t.Context())
+						defer cancel(nil)
+						resume := make(chan struct{})
+						ctx := pausedWaitContext{Context: callerCtx, resume: resume}
+						request := &TestMessage{RequestId: "request", InnerMsg: &TestRequest{}}
+						final := &TestMessage{
+							RequestId: request.RequestId,
+							InnerMsg:  &TestResponse{Result: "done"},
+							Error:     tt.responseErr,
+						}
+
+						var response *TestMessage
+						var responseErr error
+						done := make(chan struct{})
+						go func() {
+							defer close(done)
+							if withProgress {
+								response, responseErr = broker.SendAndWaitWithProgress(ctx, request, nil)
+							} else {
+								response, responseErr = broker.SendAndWait(ctx, request)
+							}
+						}()
+
+						require.Same(t, request, <-sim.clientToServer)
+						runDone := make(chan error, 1)
+						go func() {
+							runDone <- broker.Run(t.Context())
+						}()
+						if !tt.noFinalResponse {
+							sim.serverToClient <- final
+						}
+						// Let the broker queue any reply before EOF closes the waiter.
+						synctest.Wait()
+						sim.Close()
+						require.NoError(t, <-runDone)
+						if tt.cancelCause != nil {
+							cancel(tt.cancelCause)
+						}
+						close(resume)
+						<-done
+
+						if tt.wantErr != nil {
+							require.ErrorIs(t, responseErr, tt.wantErr)
+							require.Nil(t, response)
+						} else {
+							require.NoError(t, responseErr)
+							require.Same(t, final, response)
+						}
+					})
+				})
+			}
+		})
+	}
+}
+
+func TestResponseWaiter_ClosePreservesQueuedFinalResponse(t *testing.T) {
+	waiter := newResponseWaiter[TestMessage](1)
+
+	final := &TestMessage{RequestId: "request", Data: "final"}
+	require.True(t, waiter.send(final, false))
+
+	waiter.close()
+
+	resp, ok := waiter.receive()
+	require.True(t, ok)
+	require.Same(t, final, resp)
+
+	_, ok = waiter.receive()
+	require.False(t, ok)
+}
+
+func TestReceiveQueuedOrClosed(t *testing.T) {
+	broker := NewMessageBroker(&errorBidiStream{}, &SimpleMessageEnvelope{}, "client", nil)
+	progress := &TestMessage{RequestId: "request", IsProgress: true, ProgressText: "working"}
+	final := &TestMessage{RequestId: "request", InnerMsg: &TestResponse{Result: "done"}}
+
+	t.Run("empty queue", func(t *testing.T) {
+		waiter := newResponseWaiter[TestMessage](0)
+		waiter.close()
+
+		resp, err := broker.receiveQueuedOrClosed(t.Context(), waiter)
+
+		require.ErrorIs(t, err, errMessageBrokerClosed)
+		require.Nil(t, resp)
+	})
+
+	t.Run("progress only", func(t *testing.T) {
+		waiter := newResponseWaiter[TestMessage](1)
+		require.True(t, waiter.send(progress, true))
+		waiter.close()
+
+		resp, err := broker.receiveQueuedOrClosed(t.Context(), waiter)
+
+		require.ErrorIs(t, err, errMessageBrokerClosed)
+		require.Nil(t, resp)
+	})
+
+	t.Run("final response", func(t *testing.T) {
+		waiter := newResponseWaiter[TestMessage](1)
+		require.True(t, waiter.send(final, false))
+		waiter.close()
+
+		resp, err := broker.receiveQueuedOrClosed(t.Context(), waiter)
+
+		require.NoError(t, err)
+		require.Same(t, final, resp)
+	})
+
+	t.Run("skips progress before final response", func(t *testing.T) {
+		waiter := newResponseWaiter[TestMessage](2)
+		require.True(t, waiter.send(progress, true))
+		require.True(t, waiter.send(progress, true))
+		require.True(t, waiter.send(final, false))
+		waiter.close()
+
+		resp, err := broker.receiveQueuedOrClosed(t.Context(), waiter)
+
+		require.NoError(t, err)
+		require.Same(t, final, resp)
+	})
+
+	t.Run("error takes precedence over response", func(t *testing.T) {
+		handlerErr := errors.New("handler failed")
+		failed := &TestMessage{RequestId: "request", InnerMsg: final.InnerMsg, Error: handlerErr}
+		waiter := newResponseWaiter[TestMessage](1)
+		require.True(t, waiter.send(failed, false))
+		waiter.close()
+
+		resp, err := broker.receiveQueuedOrClosed(t.Context(), waiter)
+
+		require.ErrorIs(t, err, handlerErr)
+		require.Nil(t, resp)
+	})
+
+	t.Run("canceled context with a queued final response", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		waiter := newResponseWaiter[TestMessage](1)
+		require.True(t, waiter.send(final, false))
+		waiter.close()
+		cancel()
+
+		resp, err := broker.receiveQueuedOrClosed(ctx, waiter)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Nil(t, resp)
+	})
+}
+
+func TestMergeResponseError(t *testing.T) {
+	handlerErr := errors.New("handler failed")
+
+	t.Run("nil errors", func(t *testing.T) {
+		err := mergeResponseError(nil, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("response error only", func(t *testing.T) {
+		err := mergeResponseError(nil, handlerErr)
+		require.ErrorIs(t, err, handlerErr)
+	})
+
+	t.Run("context error only", func(t *testing.T) {
+		err := mergeResponseError(context.Canceled, nil)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("response context error only", func(t *testing.T) {
+		err := mergeResponseError(nil, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("prefers caller context error", func(t *testing.T) {
+		err := mergeResponseError(context.Canceled, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, errors.Is(err, context.DeadlineExceeded))
+	})
+
+	t.Run("joins handler and context errors", func(t *testing.T) {
+		err := mergeResponseError(context.Canceled, handlerErr)
+		require.ErrorIs(t, err, handlerErr)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestSendRequest_CloseBeforeQueuedSendSkipsDispatch(t *testing.T) {
+	tests := []struct {
+		name        string
+		closeBroker bool
+		wantErr     error
+	}{
+		{name: "broker closed", closeBroker: true, wantErr: errMessageBrokerClosed},
+		{name: "context canceled", wantErr: context.Canceled},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sim := NewSimulatedBidiStream()
+			defer sim.Close()
+			broker := NewMessageBroker(sim.ClientStream(), &SimpleMessageEnvelope{}, "client", nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			request := &TestMessage{RequestId: "request", InnerMsg: &TestRequest{Value: "queued"}}
+
+			// Block the send until cancellation or broker closure has taken effect.
+			broker.sendMu.Lock()
+			started := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				close(started)
+				done <- broker.sendRequest(ctx, request)
+			}()
+			<-started
+			if tt.closeBroker {
+				broker.Close()
+			} else {
+				cancel()
+			}
+			broker.sendMu.Unlock()
+
+			require.ErrorIs(t, <-done, tt.wantErr)
+			require.Empty(t, sim.clientToServer)
+		})
+	}
 }
 
 // TestEndToEnd_ClientSendsServerResponds tests full bidirectional flow
@@ -870,14 +1298,18 @@ func TestResponseWaiter_FullProgressQueueKeepsFinalResponse(t *testing.T) {
 	require.Same(t, final, actualFinal)
 }
 
-func TestResponseWaiter_CloseDiscardsQueuedResponses(t *testing.T) {
+func TestResponseWaiter_ClosePreservesQueuedResponses(t *testing.T) {
 	waiter := newResponseWaiter[TestMessage](1)
-	require.True(t, waiter.send(&TestMessage{RequestId: "request"}, false))
+	final := &TestMessage{RequestId: "request", InnerMsg: &TestResponse{Result: "done"}}
+	require.True(t, waiter.send(final, false))
 
 	waiter.close()
 
 	require.False(t, waiter.send(&TestMessage{RequestId: "request"}, false))
 	response, ok := waiter.receive()
+	require.True(t, ok)
+	require.Same(t, final, response)
+	response, ok = waiter.receive()
 	require.False(t, ok)
 	require.Nil(t, response)
 }

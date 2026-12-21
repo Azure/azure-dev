@@ -17,7 +17,7 @@
 #
 # Required ADO setup (one-time, admin):
 #   - Register this YAML as an ADO pipeline in `azure-sdk/internal`.
-#   - Authorize the pipeline on the `serviceConnection` (default `azure-sdk-tests`),
+#   - Authorize the pipeline on the `serviceConnection` (default `azure-sdk-tests-public`),
 #     which must map to the shared TME test subscription via Workload Identity
 #     Federation with Contributor + the RBAC needed to create Foundry projects
 #     and deploy models/agents.
@@ -40,7 +40,7 @@ parameters:
   - name: serviceConnection
     displayName: "Azure service connection (TME subscription)"
     type: string
-    default: azure-sdk-tests
+    default: azure-sdk-tests-public
 
 extends:
   template: /eng/pipelines/templates/stages/1es-redirect.yml

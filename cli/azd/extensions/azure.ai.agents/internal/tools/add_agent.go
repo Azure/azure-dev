@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 
+	"azureaiagent/internal/shellcmd"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -67,9 +69,13 @@ func NewAddAgentTool() server.ServerTool {
 }
 
 func unifiedInitGuidance(azureYamlLocation string) string {
+	init := shellcmd.Render("azd", "ai", "agent", "init", "-t", azureYamlLocation)
+	if init.Line == "" {
+		return "No files or resources were changed. Run `azd ai agent init -t` " +
+			"with the original azure.yaml location as one argument."
+	}
 	return fmt.Sprintf(
-		"No files or resources were changed. To initialize this project from azure.yaml, run:\n\n"+
-			"azd ai agent init -t %q",
-		azureYamlLocation,
+		"No files or resources were changed. To initialize this project from azure.yaml, run%s:\n\n%s",
+		init.ShellSuffix(), init.Line,
 	)
 }

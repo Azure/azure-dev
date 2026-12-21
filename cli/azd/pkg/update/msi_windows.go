@@ -31,6 +31,9 @@ const installScriptURL = "https://aka.ms/install-azd.ps1"
 // msiConfigurationURL documents the MSI properties that control install scope and location.
 const msiConfigurationURL = "https://github.com/Azure/azure-dev/blob/main/cli/installer/README.md#msi-configuration"
 
+// wingetUpdateNotApplicable is winget's no-applicable-upgrade exit code, returned before installer startup.
+const wingetUpdateNotApplicable uint32 = 0x8A15002B
+
 // expectedPerUserInstallDir is the default per-user MSI install directory (ALLUSERS=2).
 func expectedPerUserInstallDir() string {
 	localAppData := os.Getenv("LOCALAPPDATA")
@@ -294,6 +297,82 @@ func (m *Manager) updateViaMSI(ctx context.Context, target *VersionInfo, writer 
 		return err
 	}
 	return m.updateMSI(ctx, target, install, writer)
+}
+
+func (m *Manager) updateViaWinget(ctx context.Context, writer io.Writer) error {
+	exePath, err := currentExePath()
+	if err != nil {
+		return newUpdateError(CodeReplaceFailed, err)
+	}
+	return m.updateWinget(ctx, exePath, writer)
+}
+
+func (m *Manager) updateWinget(ctx context.Context, exePath string, writer io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return newUpdateError(CodeReplaceFailed, err)
+	}
+	installDir := filepath.Dir(exePath)
+	unlock, err := lockMSIInstallation(installDir)
+	if err != nil {
+		return newUpdateError(CodeReplaceFailed, err)
+	}
+	defer unlock()
+
+	// Release the installed image before winget starts MSI, otherwise Restart Manager
+	// interrupts the updater to replace it. Keep the backup on the same volume and ACL.
+	backupPath, err := backupExe(exePath, installDir)
+	if err != nil {
+		return newWingetBackupError(err, installDir, windows.GetCurrentProcessToken().IsElevated())
+	}
+
+	if err := m.updateViaPackageManager(ctx, "winget", []string{"upgrade", "Microsoft.Azd"}, writer); err != nil {
+		//nolint:gosec // Preserve the Windows exit code's 32-bit pattern, including signed int values.
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok &&
+			uint32(exitErr.ExitCode) == wingetUpdateNotApplicable {
+			cleanMSIBackup(backupPath, writer)
+			return err
+		}
+
+		// Leave rollback to the package manager. Its installer may have committed or
+		// still be running even when the winget process fails or is interrupted.
+		// Copying azd.exe back does not restore MSI registration or PATH, so direct
+		// recovery to winget reinstall while keeping the backup for temporary access.
+		code := CodePackageManagerFailed
+		innerErr := err
+		if updateErr, ok := errors.AsType[*UpdateError](err); ok {
+			code = updateErr.Code
+			innerErr = updateErr.Err
+		}
+		return newUpdateError(code, &internal.ErrorWithSuggestion{
+			Err:     innerErr,
+			Message: "Failed to update azd via winget.",
+			Suggestion: fmt.Sprintf(
+				"Original executable backup retained in \"%s\" for temporary access only. "+
+					"After the installer finishes, if azd is missing in a new terminal, reinstall with %s "+
+					"using your original scope (--scope user, or --scope machine from an administrator terminal). "+
+					"Confirm %s works in a new terminal before removing that directory.",
+				filepath.Dir(backupPath),
+				output.WithHighLightFormat("winget install --id Microsoft.Azd --exact"),
+				output.WithHighLightFormat("azd version"),
+			),
+		})
+	}
+
+	cleanMSIBackup(backupPath, writer)
+	return nil
+}
+
+func newWingetBackupError(err error, installDir string, elevated bool) *UpdateError {
+	if errors.Is(err, os.ErrPermission) && !elevated {
+		return &UpdateError{Code: CodeElevationRequired, Err: &internal.ErrorWithSuggestion{
+			Err:     err,
+			Message: fmt.Sprintf("Permission denied while preparing %s for update.", installDir),
+			Suggestion: fmt.Sprintf(
+				"Open a terminal with 'Run as administrator' and run %s, or contact your administrator.",
+				output.WithHighLightFormat("azd update")),
+		}}
+	}
+	return newUpdateError(CodeReplaceFailed, err)
 }
 
 // updateMSI replaces install with target. Per-user installations run install-azd.ps1, which

@@ -46,9 +46,9 @@ var (
 	)
 	// accountNamePattern matches a single DNS-safe Azure Cognitive Services account label.
 	accountNamePattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
-	// projectNamePattern matches a single path-safe Azure Foundry project identifier.
-	// Azure Foundry allows trailing '-', '_', and '.' characters; ValidateProjectName separately rejects "..".
-	projectNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+	// projectNamePattern matches Azure Foundry's Projects API contract (2-64 chars, starting with
+	// alphanumeric, allowing '.', '_', and '-'), which also rejects standalone "." and ".." segments.
+	projectNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$`)
 )
 
 // userAgent is the user agent string included in all HTTP calls
@@ -107,7 +107,7 @@ func GetOpenAIClientFromAzdClient(ctx context.Context, azdClient *azdext.AzdClie
 // ValidateProjectName validates that a Foundry project identifier is a single safe path segment.
 func ValidateProjectName(projectName string) error {
 	trimmed := strings.TrimSpace(projectName)
-	if trimmed == "" || strings.Contains(trimmed, "..") || !projectNamePattern.MatchString(trimmed) {
+	if trimmed == "" || !projectNamePattern.MatchString(trimmed) {
 		return fmt.Errorf(
 			"invalid %s: must be a valid Azure AI project name without path or URL delimiters",
 			utils.EnvAzureOpenAIProjectName,

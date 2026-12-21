@@ -300,6 +300,18 @@ func TestParseProjectEndpoint(t *testing.T) {
 				expectedAccount: "my-account",
 				expectedProject: "project_",
 			},
+			{
+				name:            "ProjectNameWithTrailingDot",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project.",
+				expectedAccount: "my-account",
+				expectedProject: "project.",
+			},
+			{
+				name:            "ProjectNameWithConsecutiveDots",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project..v1",
+				expectedAccount: "my-account",
+				expectedProject: "project..v1",
+			},
 		}
 
 		for _, tt := range tests {

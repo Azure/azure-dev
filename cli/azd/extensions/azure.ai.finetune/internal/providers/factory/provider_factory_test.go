@@ -178,6 +178,22 @@ func TestResolveFineTuningEndpoint_Valid(t *testing.T) {
 			},
 			expected: "https://my-account.services.ai.azure.com/api/projects/project_",
 		},
+		{
+			name: "DerivedWithTrailingDotProjectName",
+			env: map[string]string{
+				utils.EnvAzureAccountName:       "my-account",
+				utils.EnvAzureOpenAIProjectName: "project.",
+			},
+			expected: "https://my-account.services.ai.azure.com/api/projects/project.",
+		},
+		{
+			name: "DerivedWithConsecutiveDotsProjectName",
+			env: map[string]string{
+				utils.EnvAzureAccountName:       "my-account",
+				utils.EnvAzureOpenAIProjectName: "project..v1",
+			},
+			expected: "https://my-account.services.ai.azure.com/api/projects/project..v1",
+		},
 	}
 
 	for _, tt := range tests {
@@ -264,7 +280,7 @@ func TestResolveFineTuningEndpoint_RejectedAccountAndProjectNames(t *testing.T) 
 		{name: "ProjectPercentInjection", account: "my-account", project: "proj%2F-private"},
 		{name: "ProjectSingleDot", account: "my-account", project: "."},
 		{name: "ProjectDoubleDot", account: "my-account", project: ".."},
-		{name: "ProjectEmbeddedDoubleDot", account: "my-account", project: "proj..private"},
+		{name: "ProjectSingleCharacter", account: "my-account", project: "a"},
 	}
 
 	for _, tt := range tests {

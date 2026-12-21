@@ -55,33 +55,23 @@ type Package struct {
 	totalBytes int64
 }
 
-// OpenPackage inventories a local directory without following symbolic links or junctions.
+// OpenPackage resolves ancestor paths and inventories a local directory without following links inside it.
 func OpenPackage(ctx context.Context, source string) (*Package, error) {
 	abs, err := filepath.Abs(source)
 	if err != nil {
 		return nil, fmt.Errorf("resolve source folder: %w", err)
 	}
-	// Comparing paths before and after EvalSymlinks also detects ordinary Windows
-	// short-name expansion. Inspect the entries themselves to detect actual links.
-	var sourceInfo fs.FileInfo
-	for path := abs; ; path = filepath.Dir(path) {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return nil, fmt.Errorf("inspect source folder: %w", err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("--source must not traverse a symbolic link or junction")
-		}
-		if path == abs {
-			if !info.IsDir() {
-				return nil, errors.New("--source must be a local directory")
-			}
-			sourceInfo = info
-		}
-		if filepath.Dir(path) == path {
-			break
-		}
+	sourceInfo, err := os.Lstat(abs)
+	if err != nil {
+		return nil, fmt.Errorf("inspect source folder: %w", err)
 	}
+	if sourceInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("--source must not be a symbolic link or junction")
+	}
+	if !sourceInfo.IsDir() {
+		return nil, errors.New("--source must be a local directory")
+	}
+	// Ancestors can be aliases, such as /var on macOS. Pin the resolved source directory.
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return nil, fmt.Errorf("resolve source folder: %w", err)

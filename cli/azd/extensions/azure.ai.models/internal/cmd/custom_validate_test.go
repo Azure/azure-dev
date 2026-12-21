@@ -100,6 +100,59 @@ func TestValidateJSONOutcomes(t *testing.T) {
 	}
 }
 
+func TestValidateRetainsPinnedBaseWhenCompareOmitsIt(t *testing.T) {
+	dir := t.TempDir()
+	pkg, err := preflight.OpenPackage(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pkg.Close()
+
+	for _, tc := range []struct {
+		status string
+		code   int
+	}{
+		{"mismatch", 3},
+		{"unverified", 4},
+	} {
+		for _, output := range []string{"text", "json"} {
+			t.Run(tc.status+"/"+output, func(t *testing.T) {
+				api := &fakeValidationAPI{
+					prepared: preflight.PrepareResponse{Ready: new(true), ResolvedBase: baseFixture},
+					assessed: preflight.AssessResponse{Assessed: new(true), Result: json.RawMessage(
+						`{"status":"` + tc.status + `","additionalServerField":{"retained":true}}`,
+					)},
+				}
+				var out bytes.Buffer
+				err := runValidation(t.Context(), &out, io.Discard, api, pkg, validationFlags{
+					baseModel: labelFixture, source: dir, output: output,
+				}, "")
+				if code, ok := ValidationExitCode(err); !ok || code != tc.code {
+					t.Fatalf("want exit %d, got %v", tc.code, err)
+				}
+				if output == "text" {
+					if !strings.Contains(out.String(), "Requested base: "+labelFixture+"\n") ||
+						!strings.Contains(out.String(), "Resolved base:  "+baseFixture+"\n") {
+						t.Fatalf("expected both bases in report:\n%s", out.String())
+					}
+					return
+				}
+				var report struct {
+					RequestedBase string `json:"requestedBase"`
+					Result        struct {
+						ResolvedBase          string          `json:"resolvedBase"`
+						AdditionalServerField map[string]bool `json:"additionalServerField"`
+					} `json:"result"`
+				}
+				if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.RequestedBase != labelFixture ||
+					report.Result.ResolvedBase != baseFixture || !report.Result.AdditionalServerField["retained"] {
+					t.Fatalf("expected both bases and the unknown server field in JSON: %s (%v)", out.String(), err)
+				}
+			})
+		}
+	}
+}
+
 func TestValidateTextReport(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o600); err != nil {

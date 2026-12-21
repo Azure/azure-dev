@@ -123,6 +123,35 @@ func TestOpenPackageRejectsSymbolicLinkTraversal(t *testing.T) {
 	}
 }
 
+func TestOpenPackageAcceptsSymbolicLinkAncestor(t *testing.T) {
+	dir := t.TempDir()
+	writeFixture(t, dir, "model/config.json", []byte("{}"))
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	source := filepath.Join(link, "model")
+	p, err := OpenPackage(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if p.FileCount() != 1 {
+		t.Fatalf("want one file, got %d", p.FileCount())
+	}
+	payload, err := p.BuildPayload(t.Context(), PrepareResponse{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, parts := decodePayload(t, payload)
+	if string(parts["file0"]) != "{}" {
+		t.Fatalf("unexpected config evidence: %q", parts["file0"])
+	}
+	if _, err := p.PayloadDestination(filepath.Join(source, "evidence")); err == nil {
+		t.Fatal("accepted save path inside the aliased source")
+	}
+}
+
 func TestEncodeMultipartRejectsMismatchedEvidenceParts(t *testing.T) {
 	_, err := encodeMultipart(manifest{
 		Evidence: []evidenceItem{{Part: "file0"}},
@@ -151,6 +180,29 @@ func TestReadSafeTensorsHeaderRejectsUnsafeLengthsAndStructures(t *testing.T) {
 			data := append(binary.LittleEndian.AppendUint64(nil, tc.length), tc.header+"AA"...)
 			if _, err := readSafeTensorsHeader(bytes.NewReader(data), int64(len(data)), 4096); err == nil {
 				t.Fatal("unsafe evidence accepted")
+			}
+		})
+	}
+}
+
+func TestValidateSafeTensorsHeaderChecksTensorSize(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		header      string
+		tensorBytes int64
+		valid       bool
+	}{
+		{"wrong span", `{"a":{"dtype":"U8","shape":[8],"data_offsets":[0,4]}}`, 4, false},
+		{"unknown dtype", `{"a":{"dtype":"unknown","shape":[1],"data_offsets":[0,1]}}`, 1, false},
+		{"overflow", `{"a":{"dtype":"U8","shape":[1152921504606846976,2],"data_offsets":[0,0]}}`, 0, false},
+		{"scalar", `{"a":{"dtype":"F32","shape":[],"data_offsets":[0,4]}}`, 4, true},
+		{"empty tensor", `{"a":{"dtype":"F32","shape":[9223372036854775807,0],"data_offsets":[0,0]}}`, 0, true},
+		{"packed tensor", `{"a":{"dtype":"F6_E2M3","shape":[4],"data_offsets":[0,3]}}`, 3, true},
+		{"partial byte", `{"a":{"dtype":"F4","shape":[3],"data_offsets":[0,2]}}`, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateSafeTensorsHeader([]byte(tc.header), tc.tensorBytes); (err == nil) != tc.valid {
+				t.Fatalf("expected valid=%t, got %v", tc.valid, err)
 			}
 		})
 	}

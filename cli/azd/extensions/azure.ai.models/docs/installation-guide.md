@@ -146,12 +146,16 @@ For unattended runs, add `--no-prompt` so the command fails instead of prompting
 project cannot be resolved. Supply the endpoint if it is not configured.
 You can give `--base-model` a registry version or a label such as `labels/latest`. For upload
 and registration, use the same project and source with the concrete version reported by validation.
+If Compare omits the version from a mismatch or unverified result, the report uses the version
+pinned by Resolve.
 
 The command sends a file inventory, selected config, index and tokenizer metadata, and the
-SafeTensors headers. It does not send tensor data, create a model, or deploy it. The Assess
+SafeTensors headers after checking tensor byte ranges against their shapes and data types. It
+does not send tensor data, create a model, or deploy it. The Assess
 request is capped at 64 MiB including multipart overhead and has a five-minute deadline.
-Source folders containing symlinks, junctions or special files are not supported. Validation
-is a pre-check; registration still validates the uploaded package.
+The source path may have symlinked ancestors (such as `/tmp` on macOS), but the source folder
+itself cannot be a symlink or junction, and the package cannot contain links or special files.
+Validation is a pre-check; registration still validates the uploaded package.
 
 | Exit code | Meaning |
 |---|---|

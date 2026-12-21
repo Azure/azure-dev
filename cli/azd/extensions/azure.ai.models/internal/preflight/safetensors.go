@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"slices"
 	"unicode/utf8"
 )
@@ -86,20 +87,39 @@ func validateSafeTensorsHeader(header []byte, tensorBytes int64) error {
 		if dtype == "" || shape == nil || len(offsets) != 2 || offsets[0] == nil || offsets[1] == nil {
 			return invalid
 		}
+		start, end := *offsets[0], *offsets[1]
+		if start < 0 || end < start || end > tensorBytes {
+			return invalid
+		}
+		bits := safeTensorsDtypeBits(dtype)
+		if bits == 0 {
+			return errors.New("SafeTensors header contains an unsupported tensor dtype")
+		}
+		empty := false
 		for _, dim := range shape {
 			if dim == nil || *dim < 0 {
 				return invalid
 			}
+			empty = empty || *dim == 0
 		}
-		start, end := *offsets[0], *offsets[1]
-		if start < 0 || end < start || end > tensorBytes {
+		if empty {
+			bits = 0
+		} else {
+			for _, dim := range shape {
+				if bits > math.MaxInt64 / *dim {
+					return invalid
+				}
+				bits *= *dim
+			}
+		}
+		if bits%8 != 0 || bits/8 != end-start {
 			return invalid
 		}
 		ranges = append(ranges, interval{start, end})
 		return nil
 	})
 	if err != nil {
-		return invalid
+		return err
 	}
 	slices.SortFunc(ranges, func(a, b interval) int {
 		if order := cmp.Compare(a.start, b.start); order != 0 {
@@ -118,6 +138,26 @@ func validateSafeTensorsHeader(header []byte, tensorBytes int64) error {
 		return invalid
 	}
 	return nil
+}
+
+// Keep supported widths in sync with the service's FoundryBaseModelComparison.
+func safeTensorsDtypeBits(dtype string) int64 {
+	switch dtype {
+	case "F4":
+		return 4
+	case "F6_E2M3", "F6_E3M2":
+		return 6
+	case "BOOL", "U8", "I8", "F8_E4M3", "F8_E5M2", "F8_E8M0", "F8_E4M3FNUZ", "F8_E5M2FNUZ":
+		return 8
+	case "I16", "U16", "F16", "BF16":
+		return 16
+	case "I32", "U32", "F32":
+		return 32
+	case "I64", "U64", "F64", "C64":
+		return 64
+	default:
+		return 0
+	}
 }
 
 // jsonObject rejects duplicate properties and trailing data before bytes can be sent as a header.

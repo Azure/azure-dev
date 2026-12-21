@@ -215,6 +215,24 @@ func runValidation(
 	}
 	result.Assessed = true
 	result.Result = assessed.Result
+	if summary.ResolvedBase == "" {
+		summary.ResolvedBase = prepared.ResolvedBase
+		if flags.output == "json" {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(assessed.Result, &fields); err != nil {
+				return fmt.Errorf("decode compatibility result fields: %w", err)
+			}
+			base, err := json.Marshal(summary.ResolvedBase)
+			if err != nil {
+				return fmt.Errorf("encode resolved base: %w", err)
+			}
+			fields["resolvedBase"] = base
+			result.Result, err = json.Marshal(fields)
+			if err != nil {
+				return fmt.Errorf("encode compatibility result: %w", err)
+			}
+		}
+	}
 	result.ArtifactProfile = assessed.ArtifactProfile
 	return writeValidationResult(out, flags.output, result, summary)
 }

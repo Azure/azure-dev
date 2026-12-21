@@ -26,7 +26,7 @@ We propose a two-phase rollout.
 
 ### Why we defer Bicep and Terraform to Phase 2
 
-The Foundry extension orchestrates managed Foundry projects under `infra.provider: microsoft.foundry`. It runs the confirmation prompt and deletion steps before deleting the resource group, so agent deletion runs after the user confirms.
+With `infra.provider: microsoft.foundry`, `azd down` calls `Destroy` directly on the provisioning provider in `azure.ai.projects`, which handles its own confirmation prompt. After confirmation, `Destroy` will use a shared Foundry agent cleanup client to delete agents before removing Azure resources. Phase 1 needs neither a post-confirmation hook in `azd` core nor a callback to `azure.ai.agents`.
 
 Custom `bicep` and `terraform` projects skip the Foundry extension. They run through `azd` core's built-in infrastructure providers, which have no Foundry agent logic. Three `azd` core limitations prevent safe cleanup for those providers:
 

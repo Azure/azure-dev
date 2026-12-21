@@ -5,8 +5,12 @@ package cmd
 
 import (
 	"bytes"
+	"io"
+	"os"
 	"sync"
 	"testing"
+
+	"azure.ai.content-understanding/internal/exterrors"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
@@ -175,4 +179,61 @@ func TestArgumentAndPreRunErrorsDoNotEchoCustomerValues(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "private")
 	require.NoError(t, ValidateInvocation(root, []string{"analyze", "--help"}))
+}
+
+func TestEchoRedirectedErrorWritesToSeparateStderr(t *testing.T) {
+	t.Setenv("AZD_SERVER", "localhost:0")
+	openFile := func() *os.File {
+		file, err := os.CreateTemp(t.TempDir(), "stream-*")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = file.Close() })
+		return file
+	}
+	contents := func(file *os.File) string {
+		_, err := file.Seek(0, io.SeekStart)
+		require.NoError(t, err)
+		written, err := io.ReadAll(file)
+		require.NoError(t, err)
+		return string(written)
+	}
+	failure := exterrors.FromError(commandError("analyzer_mismatch", "The saved result used another analyzer.",
+		"Use `--force` to analyze again."))
+
+	tests := []struct {
+		name       string
+		args       []string
+		sameFile   bool
+		standalone bool
+		want       string
+	}{
+		{name: "redirected stdout", args: []string{"analyze", "a.pdf"},
+			want: "ERROR: The saved result used another analyzer.\nSuggestion: Use `--force` to analyze again.\n"},
+		{name: "stdout and stderr share a file", args: []string{"analyze", "a.pdf"}, sameFile: true},
+		{name: "host JSON mode already uses stderr", args: []string{"analyze", "a.pdf", "-o", "json"}},
+		{name: "host JSON mode long flag", args: []string{"analyze", "--output=JSON", "a.pdf"}},
+		{name: "standalone run already prints to stderr", args: []string{"analyze", "a.pdf"}, standalone: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.standalone {
+				t.Setenv("AZD_SERVER", "")
+			}
+			stdout := openFile()
+			stderr := stdout
+			if !tt.sameFile {
+				stderr = openFile()
+			}
+			command := &cobra.Command{}
+			command.SetOut(stdout)
+			command.SetErr(stderr)
+
+			require.Same(t, failure, EchoRedirectedError(command, tt.args, failure))
+
+			assert.Equal(t, tt.want, contents(stderr))
+			if !tt.sameFile {
+				assert.Empty(t, contents(stdout))
+			}
+		})
+	}
+	assert.NoError(t, EchoRedirectedError(&cobra.Command{}, nil, nil))
 }

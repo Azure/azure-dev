@@ -27,6 +27,12 @@
   `analyzed` and `reused` in place of `succeeded`, and use
   `counts.analyzed + counts.reused` for the total success count.
 
+### Bugs Fixed
+
+- Show command errors on the terminal when stdout is redirected, for example
+  `azd ai cu analyze invoice.pdf > out.md`. azd still writes its text-mode
+  copy of the error to stdout.
+
 ## 0.1.2-preview (2026-11-12)
 
 ### Features Added

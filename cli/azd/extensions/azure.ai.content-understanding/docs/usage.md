@@ -796,6 +796,12 @@ easier to copy into PowerShell, bash, or zsh. The gray analysis spinner
 appears only on interactive stderr, outside JSON and debug modes. Redirect
 stderr to disable it without affecting result output.
 
+In text mode, azd prints command errors to stdout. When stdout is redirected
+to a different destination than stderr, such as `> out.md`, CU also writes the
+`ERROR:` and `Suggestion:` lines to stderr so they remain visible. The
+redirected file still receives azd's copy of the error. With `--output json`,
+azd 1.40.0 or later already writes errors to stderr, so CU does not repeat them.
+
 Follow-up actions in infrastructure generation and doctor reports use
 azd's blue highlight; infrastructure inline comments use gray. Explicit JSON
 and `none` modes leave CU diagnostics uncolored. Command failures exit

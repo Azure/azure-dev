@@ -18,6 +18,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func warningText(format, text string) string {
@@ -109,49 +110,95 @@ func argumentError(err error) error {
 	return safe
 }
 
+// EchoRedirectedError copies a failure to stderr when stdout is redirected. In text mode the azd host
+// (AZD_SERVER) prints reported extension errors to stdout, so `> out.md` would hide them from the terminal.
+func EchoRedirectedError(cmd *cobra.Command, args []string, err error) error {
+	if err == nil || os.Getenv("AZD_SERVER") == "" {
+		return err
+	}
+	stdout, stdoutOK := cmd.OutOrStdout().(*os.File)
+	stderr, stderrOK := cmd.ErrOrStderr().(*os.File)
+	if !stdoutOK || !stderrOK || azdext.IsInteractiveTerminal(stdout) || hostOutputIsJSON(args) {
+		return err
+	}
+	if stdoutInfo, statErr := stdout.Stat(); statErr == nil {
+		if stderrInfo, statErr := stderr.Stat(); statErr == nil && os.SameFile(stdoutInfo, stderrInfo) {
+			return err
+		}
+	}
+	message := azdext.ErrorMessage(err)
+	if message == "" {
+		message = err.Error()
+	}
+	_, _ = fmt.Fprintln(stderr, diagnosticLabel("", "ERROR:", color.FgRed, writerIsTerminal(stderr)), message)
+	if suggestion := azdext.ErrorSuggestion(err); suggestion != "" {
+		_, _ = fmt.Fprintln(stderr, diagnosticLabel("", "Suggestion:", color.FgHiBlue, writerIsTerminal(stderr)),
+			strings.TrimPrefix(suggestion, "Suggestion: "))
+	}
+	return err
+}
+
+// hostOutputIsJSON mirrors azd's pre-parse of --output; JSON-mode hosts already print errors to stderr.
+func hostOutputIsJSON(args []string) bool {
+	flags := pflag.NewFlagSet("azd", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.ParseErrorsAllowlist = pflag.ParseErrorsAllowlist{UnknownFlags: true}
+	value := flags.StringP("output", "o", "", "")
+	_ = flags.Parse(args)
+	return strings.EqualFold(strings.TrimSpace(*value), "json")
+}
+
 func protectCommandErrors(command *cobra.Command) {
-	command.SetFlagErrorFunc(func(*cobra.Command, error) error { return invalidArguments() })
+	command.SetFlagErrorFunc(func(cmd *cobra.Command, _ error) error {
+		return EchoRedirectedError(cmd, os.Args[1:], invalidArguments())
+	})
 	if validate := command.Args; validate != nil {
 		command.Args = func(cmd *cobra.Command, args []string) error {
-			return argumentError(validate(cmd, args))
+			return EchoRedirectedError(cmd, os.Args[1:], argumentError(validate(cmd, args)))
 		}
 	}
 	for _, callback := range []*func(*cobra.Command, []string) error{
 		&command.PersistentPreRunE, &command.PreRunE,
 	} {
 		if run := *callback; run != nil {
-			*callback = func(cmd *cobra.Command, args []string) error { return argumentError(run(cmd, args)) }
+			*callback = func(cmd *cobra.Command, args []string) error {
+				return EchoRedirectedError(cmd, os.Args[1:], argumentError(run(cmd, args)))
+			}
 		}
 	}
 	if run := command.RunE; run != nil {
 		command.RunE = func(cmd *cobra.Command, args []string) error {
-			if cmd.Flags().Lookup("endpoint") != nil && cmd.Flags().Changed("environment") {
-				environment, err := cmd.Flags().GetString("environment")
-				if err != nil {
-					return invalidArguments()
-				}
-				if environment == "" {
-					return exterrors.FromError(commandError("empty_setting", "--environment must not be empty.",
-						"Select an existing environment, or omit --environment for projectless use."))
-				}
-			}
-			for flag, setting := range map[string]string{"endpoint": "CU_ENDPOINT", "api-version": "CU_API_VERSION"} {
-				if cmd.Flags().Changed(flag) {
-					value, err := cmd.Flags().GetString(flag)
-					if err != nil {
-						return invalidArguments()
-					}
-					if err := config.ValidateSetting(setting, value); err != nil {
-						return exterrors.FromError(err)
-					}
-				}
-			}
-			return exterrors.FromError(run(cmd, args))
+			return EchoRedirectedError(cmd, os.Args[1:], protectedRun(cmd, args, run))
 		}
 	}
 	for _, child := range command.Commands() {
 		protectCommandErrors(child)
 	}
+}
+
+func protectedRun(cmd *cobra.Command, args []string, run func(*cobra.Command, []string) error) error {
+	if cmd.Flags().Lookup("endpoint") != nil && cmd.Flags().Changed("environment") {
+		environment, err := cmd.Flags().GetString("environment")
+		if err != nil {
+			return invalidArguments()
+		}
+		if environment == "" {
+			return exterrors.FromError(commandError("empty_setting", "--environment must not be empty.",
+				"Select an existing environment, or omit --environment for projectless use."))
+		}
+	}
+	for flag, setting := range map[string]string{"endpoint": "CU_ENDPOINT", "api-version": "CU_API_VERSION"} {
+		if cmd.Flags().Changed(flag) {
+			value, err := cmd.Flags().GetString(flag)
+			if err != nil {
+				return invalidArguments()
+			}
+			if err := config.ValidateSetting(setting, value); err != nil {
+				return exterrors.FromError(err)
+			}
+		}
+	}
+	return exterrors.FromError(run(cmd, args))
 }
 
 // SDKLogListener retains event categories, not SDK messages containing customer URLs or headers.

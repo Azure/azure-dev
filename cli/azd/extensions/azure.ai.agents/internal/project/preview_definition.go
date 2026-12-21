@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 	"azureaiagent/internal/pkg/paths"
 
@@ -68,6 +69,11 @@ func resolvePreviewSource(service *azdext.ServiceConfig, projectRoot string) (*a
 		}
 		resolved, err := resolveServiceProps(props, service.Name, projectRoot)
 		if err != nil {
+			if strings.Contains(err.Error(), agent_api.InlineEgressModeUnsupportedMessage) {
+				return nil, exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+					agent_api.InlineEgressModeUnsupportedMessage,
+					"remove egressPolicy.mode and configure enforcement in the referenced RAI policy")
+			}
 			return nil, previewConfigurationError()
 		}
 		service.AdditionalProperties = resolved

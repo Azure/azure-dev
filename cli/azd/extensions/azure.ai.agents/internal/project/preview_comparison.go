@@ -68,6 +68,26 @@ func comparePreviewRequest(
 	before := map[string]any{}
 	if existing != nil {
 		latest := existing.Versions.Latest
+		// Inspect raw read-back before the typed projection omits removed fields.
+		data, marshalErr := json.Marshal(latest.Definition)
+		var raw struct {
+			Kind   string                     `json:"kind"`
+			Egress map[string]json.RawMessage `json:"egress_policy"`
+		}
+		if marshalErr == nil && json.Unmarshal(data, &raw) == nil && raw.Kind == "hosted" {
+			for key := range raw.Egress {
+				if strings.EqualFold(key, "mode") {
+					return previewResponse(agentPreviewResult{
+						Service: previewStructuralText(service), Agent: previewStructuralText(desired.Name),
+						Status: "unknown", Changes: []previewChange{},
+						Unknown: []string{"definition.egress_policy.mode"},
+						Notes: []string{"The latest remote version contains removed egress_policy.mode. " +
+							"Configure enforcement in its RAI policy and deploy a new latest version without inline mode. " +
+							"Preview cannot treat this as unchanged or migrate policy intent automatically."},
+					})
+				}
+			}
+		}
 		remote := &agent_api.CreateAgentRequest{
 			Name:        existing.Name,
 			Description: latest.Description, Metadata: latest.Metadata, Definition: latest.Definition,

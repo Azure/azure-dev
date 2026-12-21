@@ -382,7 +382,7 @@ func validateOptimizationEgressMode(agentName, version string, definition map[st
 	for key := range policy {
 		if strings.EqualFold(key, "mode") {
 			return fmt.Errorf("remote agent %q version %q contains removed egress_policy.mode. "+
-				"Configure enforcement in its referenced RAI policy and deploy/select a new agent version "+
+				"Configure enforcement in its referenced RAI policy and deploy a new latest agent version "+
 				"without inline mode before retrying optimize deploy; editing local azure.yaml alone "+
 				"does not update the remote version. Policy intent will not be dropped automatically", agentName, version)
 		}

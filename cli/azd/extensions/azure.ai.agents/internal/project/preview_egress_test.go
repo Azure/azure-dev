@@ -61,3 +61,29 @@ func TestTokenProtectionPreviewChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenProtectionPreviewLegacyRemoteMode(t *testing.T) {
+	request := previewRequest(t)
+	data, err := json.Marshal(remotePreviewAgent(request))
+	require.NoError(t, err)
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(data, &raw))
+	definition := raw["versions"].(map[string]any)["latest"].(map[string]any)["definition"].(map[string]any)
+	definition["egress_policy"] = map[string]any{"mode": "private-value-must-not-leak"}
+	data, err = json.Marshal(raw)
+	require.NoError(t, err)
+	var remote agent_api.AgentObject
+	require.NoError(t, json.Unmarshal(data, &remote))
+	result, err := comparePreviewRequest("agent", request, &remote, previewInputs{})
+	require.NoError(t, err)
+	require.Equal(t, "unknown", result.Data.AsMap()["status"])
+	require.Contains(t, result.Message, "RAI policy")
+	require.NotContains(t, result.Message, "private-value")
+}
+
+func TestTokenProtectionPreviewInlineModeMessage(t *testing.T) {
+	service := previewService(t)
+	service.AdditionalProperties.Fields["egressPolicy"], _ = structpb.NewValue(map[string]any{"mode": "audit"})
+	_, _, err := resolvePreviewDefinition(service, t.TempDir())
+	require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+}

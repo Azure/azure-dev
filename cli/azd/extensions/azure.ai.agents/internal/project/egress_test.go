@@ -107,6 +107,16 @@ func TestTokenProtectionRemovedModeReferenceLimit(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionRemovedModeMixedYAMLKeys(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"),
+		[]byte("kind: hosted\nname: test-agent\negressPolicy: {mode: audit, 1: legacy}\n"), 0o600))
+	svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+		map[string]any{"$ref": "./agent.yaml", "egressPolicy": map[string]any{"credentialRules": []any{}}})}
+	_, err := ValidateAgentServiceDefinition(svc, root)
+	require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+}
+
 func TestTokenProtectionSchemaRejectsModeReferenceOverlay(t *testing.T) {
 	for _, mode := range []any{"audit", "enforced", "", nil} {
 		for name, schema := range tokenProtectionSchemas(t) {

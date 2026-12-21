@@ -195,9 +195,16 @@ func ValidateEgressReferenceShape(value any) error {
 // ValidateEgressPolicyMode checks presence, not value, before decoding or overlays
 // can discard a removed enforcement setting. Rule-level mode is unrelated.
 func ValidateEgressPolicyMode(value any) error {
-	if policy, ok := value.(map[string]any); ok {
+	switch policy := value.(type) {
+	case map[string]any:
 		for key := range policy {
 			if strings.EqualFold(key, "mode") {
+				return fmt.Errorf("%s", agent_api.InlineEgressModeUnsupportedMessage)
+			}
+		}
+	case map[any]any:
+		for key := range policy {
+			if name, ok := key.(string); ok && strings.EqualFold(name, "mode") {
 				return fmt.Errorf("%s", agent_api.InlineEgressModeUnsupportedMessage)
 			}
 		}

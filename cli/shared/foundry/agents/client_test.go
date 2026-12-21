@@ -153,7 +153,7 @@ func TestGetUsesProjectRouteAndOptionalDigitalWorkerPreview(t *testing.T) {
 			client, credential := testClient(t, func(req *http.Request) (*http.Response, error) {
 				requests++
 				require.Equal(t, http.MethodGet, req.Method)
-				require.Equal(t, "/api/projects/project/agents/my-agent_1", req.URL.Path)
+				require.Equal(t, "/api/projects/project/agents/my-agent-1", req.URL.Path)
 				require.Equal(t, urlValues("v1"), req.URL.Query())
 				require.Equal(t, "Bearer test-token", req.Header.Get("Authorization"))
 				if include {
@@ -162,7 +162,7 @@ func TestGetUsesProjectRouteAndOptionalDigitalWorkerPreview(t *testing.T) {
 					require.Empty(t, req.Header.Get("Foundry-Features"))
 				}
 				return response(req, http.StatusOK, `{
-					"id":"agent-id","name":"my-agent_1","kind":"hosted","digital_worker_type":"m365",
+					"id":"agent-id","name":"my-agent-1","kind":"hosted","digital_worker_type":"m365",
 					"instance_identity":{"client_id":"instance","principal_id":"instance-principal"},
 					"blueprint":{"client_id":"blueprint","principal_id":"blueprint-principal"},
 					"blueprint_reference":{"type":"ManagedAgentIdentityBlueprint","blueprint_id":"blueprint-id"},
@@ -172,12 +172,12 @@ func TestGetUsesProjectRouteAndOptionalDigitalWorkerPreview(t *testing.T) {
 						"blueprint_reference":{"type":"shared","blueprint_id":"version-blueprint-id"}}}
 				}`), nil
 			})
-			agent, err := client.Get(t.Context(), "my-agent_1", GetOptions{IncludeDigitalWorker: include})
+			agent, err := client.Get(t.Context(), "my-agent-1", GetOptions{IncludeDigitalWorker: include})
 			require.NoError(t, err)
 			require.Equal(t, 1, requests)
 			require.Equal(t, []string{foundryScope}, credential.scopes)
 			require.Equal(t, "agent-id", agent.ID)
-			require.Equal(t, "my-agent_1", agent.Name)
+			require.Equal(t, "my-agent-1", agent.Name)
 			require.Equal(t, KindVoice, agent.EffectiveKind())
 			require.True(t, agent.IsDigitalWorker())
 			require.Equal(t, &Identity{ClientID: "instance", PrincipalID: "instance-principal"}, agent.InstanceIdentity)
@@ -195,7 +195,10 @@ func TestGetUsesProjectRouteAndOptionalDigitalWorkerPreview(t *testing.T) {
 func TestGetValidatesAgentNameAndResponse(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"", ".", "..", "a/b", `a\b`, "a%2fb", "a?b", "a#b", "a b"} {
+	for _, name := range []string{
+		"", ".", "..", "a/b", `a\b`, "a%2fb", "a?b", "a#b", "a b",
+		"my_agent", "my.agent", "-agent", "agent-", strings.Repeat("a", 64),
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			client, _ := testClient(t, func(*http.Request) (*http.Response, error) {
@@ -221,6 +224,22 @@ func TestGetValidatesAgentNameAndResponse(t *testing.T) {
 			})
 			_, err := client.Get(t.Context(), "agent", GetOptions{})
 			require.ErrorContains(t, err, tc.message)
+		})
+	}
+}
+
+func TestGetAcceptsValidAgentNames(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"a", strings.Repeat("a", 63), "My-Agent-1"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			client, _ := testClient(t, func(req *http.Request) (*http.Response, error) {
+				return response(req, http.StatusOK, fmt.Sprintf(`{"name":%q}`, name)), nil
+			})
+			agent, err := client.Get(t.Context(), name, GetOptions{})
+			require.NoError(t, err)
+			require.Equal(t, name, agent.Name)
 		})
 	}
 }
@@ -405,7 +424,7 @@ func TestDeleteForcesAllVersionsAndHandlesEmptySuccess(t *testing.T) {
 		{"empty 200", "", http.StatusOK, false},
 		{"whitespace 200", " \n", http.StatusOK, true},
 		{"no content", "", http.StatusNoContent, true},
-		{"name omitted", `{"deleted":true}`, http.StatusOK, true},
+		{"name and object omitted", `{"deleted":true}`, http.StatusOK, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -440,6 +459,8 @@ func TestDeleteRejectsUnexpectedResponses(t *testing.T) {
 		{"explicit false", `{"name":"agent","deleted":false}`, "did not delete", http.StatusOK},
 		{"missing flag", `{"name":"agent"}`, "missing deleted", http.StatusOK},
 		{"wrong name", `{"name":"other","deleted":true}`, "does not match", http.StatusOK},
+		{"unexpected object", `{"object":"agent.version.deleted","name":"agent","deleted":true}`,
+			"deletion response has an unexpected object", http.StatusOK},
 		{"invalid JSON", `not-json`, "decode Foundry agent deletion", http.StatusOK},
 		{"not found", `{"error":{"code":"NotFound","message":"missing"}}`, "delete Foundry agent", http.StatusNotFound},
 		{"forbidden", `{"error":{"code":"Forbidden","message":"no access"}}`, "delete Foundry agent", http.StatusForbidden},

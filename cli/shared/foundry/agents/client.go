@@ -40,7 +40,7 @@ const (
 )
 
 var (
-	agentNamePattern        = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	agentNamePattern        = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	foundryHostLabelPattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	serviceErrorCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 	// Identify the SDK's private cache type from an empty body.
@@ -321,6 +321,9 @@ func (c *Client) Delete(ctx context.Context, name string, force bool) (*DeleteRe
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("decode Foundry agent deletion: %w", err)
+	}
+	if result.Object != "" && result.Object != "agent.deleted" {
+		return nil, errors.New("foundry agent deletion response has an unexpected object")
 	}
 	if result.Deleted == nil {
 		return nil, errors.New("foundry agent deletion response is missing deleted")

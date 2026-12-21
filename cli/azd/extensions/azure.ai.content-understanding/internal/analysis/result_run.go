@@ -268,7 +268,8 @@ func executeResult(
 	switch status {
 	case "reused":
 		payload, usage, err = reuseSavedResult(
-			ctx, *target.resultPath, out.Input, options.Analyzer, p.reservation, plan.LLMInput, options.Usage,
+			ctx, *target.resultPath, out.Input, options.Analyzer, options.APIVersion, p.reservation, plan.LLMInput,
+			options.Usage,
 		)
 		if err != nil {
 			return fail("", errors.New(safeDiagnostic(err)))

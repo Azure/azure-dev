@@ -121,7 +121,7 @@ func TestAnalyzeInlineSavedResultRequiresMatchingAnalyzerID(t *testing.T) {
 	for _, tt := range []struct {
 		name, analyzerField string
 	}{
-		{"matching ID", `"analyzerId":"prebuilt-layout",`},
+		{"matching ID", `"analyzerId":"prebuilt-layout","apiVersion":"` + cuclient.PreviewAPIVersion + `",`},
 		{"missing ID", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,7 +171,7 @@ func TestAnalyzeInlineSavedResultRequiresMatchingAnalyzerID(t *testing.T) {
 			assert.Equal(t, terminal, string(body))
 
 			reusing = true
-			stdout, err = execute("-u", "--output-file", output)
+			stdout, err = execute("-u", "--output-file", output, "--api-version", cuclient.PreviewAPIVersion)
 			if tt.analyzerField == "" {
 				require.ErrorContains(t, err, "not a complete")
 				assert.ErrorContains(t, err, "-f/--force")

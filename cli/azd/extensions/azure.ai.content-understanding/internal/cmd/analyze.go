@@ -258,8 +258,8 @@ func runAnalyzeCommand(
 	execution, err := executeAnalysis(ctx, progressWriter, extCtx.OutputFormat,
 		func(ctx context.Context, progress func(int, analysis.Input, bool) error) (analysis.Execution, error) {
 			return analysis.Execute(ctx, session.client, plan, analysis.RunOptions{
-				Analyzer: session.analyzer, Mode: mode, Concurrency: options.concurrency, Usage: options.usage,
-				Progress: progress,
+				Analyzer: session.analyzer, APIVersion: session.apiVersion, Mode: mode,
+				Concurrency: options.concurrency, Usage: options.usage, Progress: progress,
 			})
 		})
 	if err != nil && len(execution.Records) > 1 && execution.SavedReportPath != "" {

@@ -20,7 +20,9 @@ import (
 )
 
 type RunOptions struct {
-	Analyzer    string
+	Analyzer string
+	// APIVersion is the selected service version; saved results from another version are not reused.
+	APIVersion  string
 	Mode        cuclient.AnalysisMode
 	Concurrency int
 	Usage       bool

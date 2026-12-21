@@ -1120,7 +1120,7 @@ func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
 		Existing: "error", Directory: "out", LLMInput: true,
 		ResultDirectory: "results",
 	}
-	old := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"prebuilt-invoice",`, 1)
+	old := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"prebuilt-invoice","apiVersion":"2025-11-01",`, 1)
 	replacement := strings.Replace(old, `"Succeeded",`, `"Succeeded","replacement":true,`, 1)
 	require.NotEqual(t, old, replacement)
 	var calls int
@@ -1210,7 +1210,7 @@ func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
 }
 
 func TestPendingURLRecoveryRejectsMalformedSavedEnvelopes(t *testing.T) {
-	const prefix = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","contents":`
+	const prefix = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","apiVersion":"2025-11-01","contents":`
 	type testCase struct {
 		name, body, want string
 		markdown         bool
@@ -1768,7 +1768,8 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 	}
 	plan.targets[0].remote.index = index
 
-	wantResult := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"prebuilt-invoice",`, 1)
+	wantResult := strings.Replace(terminal, `"result":{`,
+		`"result":{"analyzerId":"prebuilt-invoice","apiVersion":"2025-11-01",`, 1)
 	var calls atomic.Int32
 	client := fakeAnalysisClient{analyze: func(
 		context.Context, cuclient.AnalyzeRequest,

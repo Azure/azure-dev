@@ -368,9 +368,12 @@ alone does not suppress it. It is never saved in result or report files.
 - Use `--on-existing reuse-only` to require a saved result: a missing result
   fails instead of being analyzed.
 - `--on-existing skip` was removed; use `reuse` instead.
-- The saved result must contain an `analyzerId` that matches the selected analyzer.
-  For local inputs, reuse rejects results older than the source file. An invalid,
-  stale, or mismatched result fails under either reuse policy without sending an
+- The saved result must contain an `analyzerId` that matches the selected
+  analyzer and an `apiVersion` that matches the selected API version
+  (`--api-version`, `CU_API_VERSION`, or the default). The result filename does
+  not include the API version. For local inputs, reuse rejects results older
+  than the source file. An invalid, stale, or mismatched result, including one
+  without an `apiVersion`, fails under either reuse policy without sending an
   analysis request. Use `-f` / `--force` (equivalent to
   `--on-existing reanalyze`) to analyze again and replace the saved result
   after success. This may incur charges; it does not control service-side

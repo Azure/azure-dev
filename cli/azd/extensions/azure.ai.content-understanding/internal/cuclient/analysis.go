@@ -38,33 +38,35 @@ func parseAnalysisResult(body json.RawMessage, analyzerID, apiVersion string) (A
 	return result, nil
 }
 
-// SavedAnalysisAnalyzer validates saved CLI data with the fresh response decoders.
-// The saved response need not come from the currently selected API version.
+// SavedAnalysisIdentity validates saved CLI data with the fresh response decoders
+// and returns its analyzer ID and API version; the API version may be empty.
 // envelope is the exact-key view of raw that will be used for rendering.
-func SavedAnalysisAnalyzer(raw json.RawMessage, envelope map[string]json.RawMessage) (string, error) {
+func SavedAnalysisIdentity(
+	raw json.RawMessage, envelope map[string]json.RawMessage,
+) (analyzerID, apiVersion string, err error) {
 	var wire restclient.AnalyzeResponse
 	if !exactAnalysisFields(envelope, "status", "result") || json.Unmarshal(raw, &wire) != nil {
-		return "", malformedResponse()
+		return "", "", malformedResponse()
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(wire.Result, &fields) != nil || !exactAnalysisFields(fields, "analyzerId", "contents") {
-		return "", malformedResponse()
+		return "", "", malformedResponse()
 	}
 	result, err := decodeAnalysisResult(wire.Result)
 	if err != nil || result.AnalyzerID == "" {
-		return "", malformedResponse()
+		return "", "", malformedResponse()
 	}
-	if _, err := parseUsage(wire.Usage); err != nil {
-		return "", err
+	if _, err = parseUsage(wire.Usage); err != nil {
+		return "", "", err
 	}
 	// If a case-variant key also appeared, validate the exact usage value
 	// that presentation reads, even if it wasn't the one the decoder selected.
 	if usage := envelope["usage"]; usage != nil && !bytes.Equal(usage, wire.Usage) {
-		if _, err := parseUsage(usage); err != nil {
-			return "", err
+		if _, err = parseUsage(usage); err != nil {
+			return "", "", err
 		}
 	}
-	return result.AnalyzerID, nil
+	return result.AnalyzerID, result.APIVersion, nil
 }
 
 // Required fields must be present at their exact spelling, and a tagged Go

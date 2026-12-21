@@ -361,7 +361,7 @@ func TestAnalysisTypedFieldsInSuccessfulResponse(t *testing.T) {
 			var envelope map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal([]byte(malformed.Body), &envelope))
 			require.Error(t, err, "fresh response")
-			_, err = SavedAnalysisAnalyzer(json.RawMessage(malformed.Body), envelope)
+			_, _, err = SavedAnalysisIdentity(json.RawMessage(malformed.Body), envelope)
 			require.Error(t, err, "saved response")
 		})
 	}

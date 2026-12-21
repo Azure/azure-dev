@@ -215,7 +215,10 @@ func planWithoutSavedResult(t *testing.T, inputs []Input, options OutputOptions)
 }
 
 func runOptions() RunOptions {
-	return RunOptions{Analyzer: "prebuilt-invoice", Mode: cuclient.AnalysisModeAsync, Concurrency: 4, Usage: true}
+	return RunOptions{
+		Analyzer: "prebuilt-invoice", APIVersion: cuclient.DefaultAPIVersion, Mode: cuclient.AnalysisModeAsync,
+		Concurrency: 4, Usage: true,
+	}
 }
 
 func successfulClient() fakeAnalysisClient {

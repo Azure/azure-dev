@@ -17,7 +17,8 @@ import (
 const maxSavedResultBytes = 256 * 1024 * 1024
 
 func reuseSavedResult(
-	ctx context.Context, path string, input Input, analyzer string, reservation *urlReservation, llm, includeUsage bool,
+	ctx context.Context, path string, input Input, analyzer, apiVersion string, reservation *urlReservation,
+	llm, includeUsage bool,
 ) (any, json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -40,12 +41,19 @@ func reuseSavedResult(
 	if err != nil {
 		return nil, nil, savedResultError(path, "is not a complete CU analysis response", nil)
 	}
-	savedAnalyzer, err := cuclient.SavedAnalysisAnalyzer(data, envelope)
+	savedAnalyzer, savedVersion, err := cuclient.SavedAnalysisIdentity(data, envelope)
 	if err != nil {
 		return nil, nil, savedResultError(path, "is not a complete CU analysis response", nil)
 	}
 	if savedAnalyzer != analyzer {
 		return nil, nil, savedResultError(path, "was produced by a different analyzer", nil)
+	}
+	if savedVersion == "" {
+		return nil, nil, savedResultError(path, "does not record the API version it was produced with", nil)
+	}
+	if savedVersion != apiVersion {
+		return nil, nil, savedResultError(path,
+			fmt.Sprintf("was produced with API version %s, not the selected %s", savedVersion, apiVersion), nil)
 	}
 	if input.Path != "" {
 		file, err := input.Open()

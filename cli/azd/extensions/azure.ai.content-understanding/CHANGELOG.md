@@ -9,7 +9,8 @@
   result without another analysis, analyzing only when none exists;
   `--on-existing reuse-only` to never analyze; `--force` (`-f`) to analyze
   again (charges may apply); or `--no-result-json` to opt out of automatic
-  result saving.
+  result saving. A saved result is reused only when its `analyzerId` and
+  `apiVersion` match the current selection.
 - Write a per-input JSON report by default for batch analysis. Use
   `--report-file` to choose a report path or request a report for a single input.
 

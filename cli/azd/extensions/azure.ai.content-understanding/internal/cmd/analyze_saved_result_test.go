@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const savedEnvelope = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-image",` +
+const savedEnvelope = `{"status":"Succeeded","result":{"analyzerId":"prebuilt-image","apiVersion":"2025-11-01",` +
 	`"contents":[{"kind":"image","mimeType":"image/png","markdown":"Picture"}]},` +
 	`"usage":{"imageUnits":1},"unknown":true}`
 
@@ -132,6 +132,16 @@ func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
 			name: "wrong analyzer",
 			data: strings.Replace(savedEnvelope, "prebuilt-image", "prebuilt-invoice", 1),
 			want: "different analyzer",
+		},
+		{
+			name: "wrong API version",
+			data: strings.Replace(savedEnvelope, `"apiVersion":"2025-11-01"`, `"apiVersion":"2026-06-01-preview"`, 1),
+			want: "API version 2026-06-01-preview, not the selected 2025-11-01",
+		},
+		{
+			name: "missing API version",
+			data: strings.Replace(savedEnvelope, `"apiVersion":"2025-11-01",`, "", 1),
+			want: "does not record the API version",
 		},
 		{name: "stale", data: savedEnvelope, want: "older than the source", stale: true},
 	} {
@@ -269,7 +279,7 @@ func TestAnalyzeDocumentedReuseWithConfiguredDefaults(t *testing.T) {
 	require.NoError(t, localio.Write("invoice.pdf", []byte("offline example"), false))
 	// Deliberate formatting and unknown fields must survive JSON copying.
 	body := []byte(" \n" + strings.Replace(savedEnvelope, `"analyzerId":"prebuilt-image"`,
-		`"analyzerId":"prebuilt-layout","apiVersion":"2024-12-01-preview"`, 1) + "\n")
+		`"analyzerId":"prebuilt-layout"`, 1) + "\n")
 	f.client.call = func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
 		assert.Equal(t, "prebuilt-layout", request.AnalyzerID)
 		return cuclient.AnalyzeResponse{JSON: body}, nil
@@ -408,12 +418,13 @@ func TestAnalyzeNestedLocalJSONOutputRoundTrip(t *testing.T) {
 	result := filepath.Join("saved", "one", "two", "invoice.pdf.result.json")
 	output := filepath.Join("rendered", "one", "two", "invoice.pdf.result.md")
 	require.NoError(t, localio.Write(source, []byte("%PDF-1.7\n"), false))
-	// A different API version is allowed in a saved result, and unknown fields survive.
-	raw := strings.Replace(savedEnvelope, `"analyzerId":`, `"apiVersion":"2026-06-01-preview","analyzerId":`, 1)
+	// A saved result matching a non-default selected API version is reused, and unknown fields survive.
+	raw := strings.Replace(savedEnvelope, `"apiVersion":"2025-11-01"`, `"apiVersion":"2026-06-01-preview"`, 1)
 	f.client.call = func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
 		return cuclient.AnalyzeResponse{JSON: json.RawMessage(raw)}, nil
 	}
-	_, _, err := f.execute(t.Context(), "--source", "docs", "--recursive", "--output", "json", "--output-dir", "saved")
+	_, _, err := f.execute(t.Context(), "--source", "docs", "--recursive", "--output", "json", "--output-dir", "saved",
+		"--api-version", "2026-06-01-preview")
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, f.client.calls.Load())
 	body, err := localio.Read(result)
@@ -424,7 +435,7 @@ func TestAnalyzeNestedLocalJSONOutputRoundTrip(t *testing.T) {
 	assert.ElementsMatch(t, []string{source, result}, analyzeArtifactPaths(t))
 
 	stdout, stderr, err := f.execute(t.Context(), "--source", "docs", "--recursive", "-u",
-		"--result-json-dir", "saved", "--output-dir", "rendered")
+		"--result-json-dir", "saved", "--output-dir", "rendered", "--api-version", "2026-06-01-preview")
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, f.client.calls.Load(), "reuse must not call the client")
 	assert.Contains(t, stderr, "Reused saved result")

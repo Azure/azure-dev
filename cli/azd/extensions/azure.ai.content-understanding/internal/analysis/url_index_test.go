@@ -365,8 +365,10 @@ func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.entry.Path, second.entry.Path)
 
-	firstResult := []byte(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"A"}}`)
-	secondResult := []byte(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice","contents":[],"id":"B"}}`)
+	firstResult := []byte(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice",` +
+		`"apiVersion":"2025-11-01","contents":[],"id":"A"}}`)
+	secondResult := []byte(`{"status":"Succeeded","result":{"analyzerId":"prebuilt-invoice",` +
+		`"apiVersion":"2025-11-01","contents":[],"id":"B"}}`)
 	_, err = first.publishResult(ctx, firstResult, false)
 	require.NoError(t, err)
 	_, err = second.publishResult(ctx, secondResult, false)
@@ -378,19 +380,21 @@ func TestURLPendingRecoveryRequiresExpectedResult(t *testing.T) {
 	state, _, err := secondIndex.load()
 	require.NoError(t, err)
 	pending := state.Entries[second.id]
-	_, _, err = reuseSavedResult(ctx, first.entry.Path, Input{}, "prebuilt-invoice", &second, false, false)
+	_, _, err = reuseSavedResult(ctx, first.entry.Path, Input{}, "prebuilt-invoice", "2025-11-01", &second, false, false)
 	require.ErrorContains(t, err, "does not match the indexed result")
 	_, err = (urlEntry{}).verifyResult(saved)
 	require.Error(t, err)
 
 	// Simulate publication success followed by an interrupted index completion.
 	require.NoError(t, localio.Write(second.entry.Path, secondResult, true))
-	_, _, err = reuseSavedResult(ctx, second.entry.Path, Input{}, "wrong-analyzer", &second, false, false)
+	_, _, err = reuseSavedResult(ctx, second.entry.Path, Input{}, "wrong-analyzer", "2025-11-01", &second, false, false)
 	require.ErrorContains(t, err, "different analyzer")
 	state, _, err = secondIndex.load()
 	require.NoError(t, err)
 	assert.Equal(t, pending, state.Entries[second.id])
-	loaded, _, err := reuseSavedResult(ctx, second.entry.Path, Input{}, "prebuilt-invoice", &second, false, false)
+	loaded, _, err := reuseSavedResult(
+		ctx, second.entry.Path, Input{}, "prebuilt-invoice", "2025-11-01", &second, false, false,
+	)
 	require.NoError(t, err)
 	raw, ok := loaded.(json.RawMessage)
 	require.True(t, ok)

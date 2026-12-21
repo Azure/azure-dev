@@ -164,9 +164,12 @@ func verifySnapshotWindowsDescriptor(sd *windows.SECURITY_DESCRIPTOR, user *wind
 	return nil
 }
 
+// The Windows Modules Installer service can own system directory ancestors.
+const snapshotWindowsInstallerSID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+
 func trustedSnapshotWindowsSID(sid, user *windows.SID) bool {
 	return sid != nil && (sid.Equals(user) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
-		sid.IsWellKnown(windows.WinLocalSystemSid))
+		sid.IsWellKnown(windows.WinLocalSystemSid) || sid.String() == snapshotWindowsInstallerSID)
 }
 
 func requirePersistentACLs(parent string) error {

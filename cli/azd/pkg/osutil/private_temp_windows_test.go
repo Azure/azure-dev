@@ -54,3 +54,16 @@ func TestVerifiedSnapshotWindowsDescriptor(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, verifySnapshotWindowsDescriptor(sd, user.User.Sid, errors.New("not trusted")))
 }
+
+func TestVerifiedSnapshotWindowsDescriptorWithServicingOwner(t *testing.T) {
+	t.Parallel()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	require.NoError(t, err)
+	// The service may own an ancestor and have a DACL entry without owning
+	// the process-private staging directory created beneath it.
+	sd, err := windows.SecurityDescriptorFromString(
+		"O:" + snapshotWindowsInstallerSID + "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" +
+			snapshotWindowsInstallerSID + ")(A;;FR;;;AU)")
+	require.NoError(t, err)
+	require.NoError(t, verifySnapshotWindowsDescriptor(sd, user.User.Sid, errors.New("not trusted")))
+}

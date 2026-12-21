@@ -131,26 +131,28 @@ func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.Infra
 
 	seen := make(map[string]struct{})
 	for _, target := range resolveInfraOutputTargets(projectPath, fallback) {
-		module := strings.TrimPrefix(filepath.ToSlash(target.Module), "./")
-		if !isValidOutputModuleName(module) {
-			continue
+		provider := target.Provider
+		var entries []os.DirEntry
+		if provider == "" || provider == "terraform" {
+			infraDir, err := paths.JoinAllowRoot(projectPath, target.Path)
+			if err != nil {
+				continue
+			}
+			entries, err = os.ReadDir(infraDir)
+			if err != nil {
+				continue
+			}
+			if provider == "" {
+				provider = inferRootOutputProvider(entries)
+			}
 		}
-		infraDir, err := paths.JoinAllowRoot(projectPath, target.Path)
-		if err != nil {
+		if provider == "bicep" || provider == "microsoft.foundry" {
+			appendBicepModuleOutputs(projectPath, target.Path, target.Module, seen)
+		}
+		if provider != "terraform" {
 			continue
 		}
 
-		if target.Provider == "" || target.Provider == "bicep" || target.Provider == "microsoft.foundry" {
-			appendBicepModuleOutputs(projectPath, target.Path, module, seen)
-		}
-		if target.Provider != "" && target.Provider != "terraform" {
-			continue
-		}
-
-		entries, err := os.ReadDir(infraDir)
-		if err != nil {
-			continue
-		}
 		for _, entry := range entries {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".tf") {
 				continue
@@ -177,7 +179,36 @@ func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.Infra
 	return sortedKeys(seen)
 }
 
+// inferRootOutputProvider mirrors Core's file-based root provider selection:
+// mixed Bicep and Terraform files require an explicit provider.
+func inferRootOutputProvider(entries []os.DirEntry) string {
+	var provider string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		var detected string
+		switch filepath.Ext(entry.Name()) {
+		case ".bicep", ".bicepparam":
+			detected = "bicep"
+		case ".tf", ".tfvars":
+			detected = "terraform"
+		default:
+			continue
+		}
+		if provider != "" && provider != detected {
+			return ""
+		}
+		provider = detected
+	}
+	return provider
+}
+
 func appendBicepModuleOutputs(projectPath, relDir, module string, seen map[string]struct{}) {
+	module = strings.TrimPrefix(filepath.ToSlash(module), "./")
+	if !isValidOutputModuleName(module) {
+		return
+	}
 	bicepPath, err := paths.JoinAllowRoot(projectPath, relDir, module+".bicep")
 	if err != nil {
 		return
@@ -245,12 +276,11 @@ func resolveInfraOutputTargets(
 		return nil
 	}
 
-	rootProvider := strings.TrimSpace(doc.Infra.Provider)
-	if rootProvider == "" {
-		rootProvider = fallbackProvider
-	}
-
 	if len(doc.Infra.Layers) == 0 {
+		rootProvider := strings.TrimSpace(doc.Infra.Provider)
+		if rootProvider == "" {
+			rootProvider = fallbackProvider
+		}
 		targetPath := strings.TrimSpace(doc.Infra.Path)
 		if targetPath == "" {
 			targetPath = fallbackPath
@@ -270,7 +300,7 @@ func resolveInfraOutputTargets(
 	for _, layer := range doc.Infra.Layers {
 		layerProvider := strings.TrimSpace(layer.Provider)
 		if layerProvider == "" {
-			layerProvider = rootProvider
+			layerProvider = "bicep"
 		}
 		layerPath := strings.TrimSpace(layer.Path)
 		if layerPath == "" {

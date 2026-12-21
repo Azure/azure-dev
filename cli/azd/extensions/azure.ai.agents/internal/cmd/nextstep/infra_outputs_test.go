@@ -368,15 +368,16 @@ func TestDiscoverInfraOutputs(t *testing.T) {
 		want         []string
 	}{
 		{
-			name:         "terraform provider scans *.tf and ignores stale bicep, .tf.json, and subdirs",
+			name:         "terraform scans the root directory even when the module names a nested parameter file",
 			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  provider: terraform\n",
+			manifest:     "name: demo\ninfra:\n  provider: terraform\n  module: params/dev\n",
 			files: map[string]string{
 				"infra/outputs.tf":             "output \"FOUNDRY_PROJECT_ENDPOINT\" { value = \"x\" }\n",
 				"infra/main.tf":                "output \"AZURE_AI_PROJECT_ID\" { value = \"y\" }\n",
 				"infra/main.bicep":             "output STALE_BICEP string = ''\n",
 				"infra/ignored.tf.json":        `{"output":{"JSON_IGNORED":{"value":"z"}}}`,
 				"infra/modules/sub/outputs.tf": "output \"CHILD_IGNORED\" { value = \"w\" }\n",
+				"infra/params/dev.tfvars.json": "{}",
 			},
 			want: []string{"AZURE_AI_PROJECT_ID", "FOUNDRY_PROJECT_ENDPOINT"},
 		},
@@ -391,20 +392,29 @@ func TestDiscoverInfraOutputs(t *testing.T) {
 			want: []string{"BICEP_ONLY"},
 		},
 		{
-			name:         "custom root infra.path and module in azure.yml",
+			name:         "root without a provider infers terraform from its configured directory",
 			manifestName: "azure.yml",
 			manifest:     "name: demo\ninfra:\n  path: deploy/tf\n  module: custom\n",
 			files: map[string]string{
-				"deploy/tf/outputs.tf":   "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
-				"deploy/tf/custom.bicep": "output CUSTOM_BICEP_OUT string = ''\n",
+				"deploy/tf/outputs.tf": "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
 			},
-			want: []string{"AKS_CLUSTER_ID", "CUSTOM_BICEP_OUT"},
+			want: []string{"AKS_CLUSTER_ID"},
 		},
 		{
-			name:         "infra.layers aggregates terraform and bicep layer outputs",
+			name:         "mixed root files without a provider do not count as outputs",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\n",
+			files: map[string]string{
+				"infra/main.bicep": "output BICEP_OUT string = ''\n",
+				"infra/outputs.tf": "output \"TF_OUT\" { value = \"x\" }\n",
+			},
+		},
+		{
+			name:         "each layer uses its own provider and defaults to bicep when omitted",
 			manifestName: "azure.yaml",
 			manifest: `name: demo
 infra:
+  provider: terraform
   layers:
     - name: aks
       path: infra/aks
@@ -412,13 +422,13 @@ infra:
     - name: shared
       path: infra/shared
       module: network
-      provider: bicep
     - name: foundry
       provider: microsoft.foundry
 `,
 			files: map[string]string{
 				"infra/aks/outputs.tf":       "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
 				"infra/shared/network.bicep": "output VNET_ID string = ''\n",
+				"infra/shared/outputs.tf":    "output \"STALE_TF\" { value = \"x\" }\n",
 				"infra/main.bicep":           "output FOUNDRY_PROJECT_ENDPOINT string = ''\n",
 			},
 			want: []string{"AKS_CLUSTER_ID", "FOUNDRY_PROJECT_ENDPOINT", "VNET_ID"},
@@ -441,7 +451,7 @@ infra:
 		{
 			name:         "escaping module returns nil",
 			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  module: ../outside\n",
+			manifest:     "name: demo\ninfra:\n  provider: bicep\n  module: ../../outside/main\n",
 			outsideFiles: map[string]string{"main.bicep": "output ESCAPED_BICEP string = ''\n"},
 		},
 		{

@@ -335,9 +335,14 @@ func TestWithTokenCredential_FailsBeforeTokenAcquisition(t *testing.T) {
 			scope:   DefaultAzureFinetuningScope,
 		},
 		{
-			name:    "UserInfoInURL",
-			baseURL: "https://private-user:private-pass@my-account.services.ai.azure.com/api/projects/my-project",
-			scope:   DefaultAzureFinetuningScope,
+			name: "UserInfoInURL",
+			baseURL: (&url.URL{
+				Scheme: "https",
+				User:   url.UserPassword("private-user", "private-value"),
+				Host:   "my-account.services.ai.azure.com",
+				Path:   "/api/projects/my-project",
+			}).String(),
+			scope: DefaultAzureFinetuningScope,
 		},
 		{
 			name:    "AlternateARMScope",

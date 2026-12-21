@@ -261,7 +261,7 @@ func sanitizeURLError(err error) error {
 	}
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		urlErr.URL = redactURLString(urlErr.URL)
-		sanitizeURLError(urlErr.Err)
+		urlErr.Err = sanitizeURLError(urlErr.Err)
 	}
 	return err
 }

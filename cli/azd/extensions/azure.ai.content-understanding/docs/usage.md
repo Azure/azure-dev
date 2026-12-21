@@ -220,10 +220,13 @@ Keep these limitations in mind:
 ### Complete JSON response
 
 For the complete JSON response envelope, including the result, service warnings,
-and usage when present, use `--output json`.
+and usage when present, use `--output json`. When the CLI saves the result
+JSON, which it does by default, it prints one line naming the saved file to
+stderr and does not repeat the JSON on stdout. Open or parse that file instead.
+JSON is printed to stdout only with `--no-result-json` and no `--output-file`.
 
 ```bash
-# Display JSON, reusing a saved result if available.
+# Save JSON, reusing a saved result if available; prints only the saved path.
 azd ai cu analyze invoice.pdf -u --output json
 # Export a saved result without sending a new analysis request.
 azd ai cu analyze invoice.pdf --on-existing reuse-only \
@@ -235,26 +238,27 @@ azd ai cu analyze invoice.pdf --on-existing reuse-only \
 export example, `--result-json-file` is the source and `--output-file` is the
 destination. To analyze again, use `-f` / `--force`; charges may apply.
 
-`--output json` selects the complete response for both console and saved results.
+`--output json` selects the complete response for saved results and stdout.
 The view determines the result content, not the filename extension: naming a
 file `.json` alone does not change its content.
 In Markdown mode, `--usage` adds operation-level usage to YAML front matter,
 once per analysis result, for both stdout and saved Markdown. It does not add
 a document-body section or wrap the Markdown in JSON. Without the flag, Markdown
 contains no additional CLI usage metadata. For reused Markdown, `usageNote`
-identifies the usage as historical. JSON stdout with `--usage` retains the
-existing `{result, usage}` wrapper; saved JSON retains the complete service
-response, including any service-provided usage regardless of the flag.
+identifies the usage as historical. JSON stdout and `--output-file` with
+`--usage` retain the existing `{result, usage}` wrapper; saved result JSON
+retains the complete service response, including any service-provided usage
+regardless of the flag.
 Execution summaries and requested outcome reports include usage when requested
 and present in the service response. V2 reports omit missing or `null` usage
 while retaining zero-valued usage objects.
 
 To extract only the first content's Markdown body, without YAML front matter,
-install `jq` and use:
+install `jq` and read the saved result:
 
 ```bash
-azd ai cu analyze invoice.pdf -u --output json --pretty=false \
-  | jq -r '.result.contents[0].markdown'
+azd ai cu analyze invoice.pdf -u --output json \
+  && jq -r '.result.contents[0].markdown' invoice.pdf.result.json
 ```
 
 This extracts only the first content, not all segments of a multi-content result.

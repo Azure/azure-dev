@@ -212,7 +212,7 @@ terminal. It's on by default for a single result printed to the terminal. Use
 [pretty-print behavior and limitations](docs/usage.md#pretty-print-results-in-the-terminal).
 
 See [complete JSON response](docs/usage.md#complete-json-response) for how to
-display or copy a saved response.
+find or copy a saved response.
 
 ### Choose a domain-specific analyzer
 

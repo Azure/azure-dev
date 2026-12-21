@@ -16,6 +16,11 @@
 
 ### Breaking Changes
 
+- `azd ai cu analyze --output json` no longer prints a single result's JSON to
+  stdout when the result JSON is saved, which is the default. It prints one
+  `SAVED:` or `REUSED:` line naming the file to stderr instead. Scripts that
+  parsed stdout should read the saved `*.result.json` file. JSON is still
+  printed to stdout with `--no-result-json` and no `--output-file`.
 - `--on-existing skip` and `CU_ON_EXISTS=skip` are removed and now fail with
   guidance. Use `reuse` (`-u`), which also skips an existing output, renders a
   missing output from a valid saved result, and analyzes when none exists.

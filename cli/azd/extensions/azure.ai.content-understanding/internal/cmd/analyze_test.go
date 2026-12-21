@@ -420,7 +420,7 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 			assert.NotContains(t, stdout, tt.label)
 			assert.NotContains(t, stdout, "\x1b")
 			if tt.format == "json" {
-				assert.JSONEq(t, savedEnvelope, stdout)
+				assert.Empty(t, stdout, "reused JSON stays in the saved file")
 			} else if tt.reuse {
 				assert.Contains(t, stdout, "Picture")
 			} else {
@@ -810,7 +810,8 @@ func TestAnalyzeResultWriteFailure(t *testing.T) {
 			root := f.root()
 			root.SetOut(failingWriter{})
 			root.SetErr(&bytes.Buffer{})
-			args := []string{"analyze", "https://example.com/a.pdf"}
+			// Without a saved result, stdout is the only result destination in both formats.
+			args := []string{"analyze", "https://example.com/a.pdf", "--no-result-json"}
 			if full {
 				args = append(args, "--output", "json")
 			}

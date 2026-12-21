@@ -16,6 +16,7 @@ import (
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -68,26 +69,36 @@ func TestRecordedAnalysisCommands(t *testing.T) {
 						require.NoError(t, transport.complete())
 						assert.Equal(t, time.Duration(test.interactions-2)*time.Second, time.Since(start),
 							"virtual time preserves every polling interval, not shortened cassette playback")
-						assert.Empty(t, stderr.String())
 						terminal := fixture.Interactions[len(fixture.Interactions)-1].Response.Body
 						wanted, err := recordedJSON(terminal)
 						require.NoError(t, err)
-						if test.directory {
-							output = filepath.Join(output, "sample_invoice.pdf.result.json")
+						if !test.directory {
+							saved := input + ".result.json"
+							assert.Equal(t, "SAVED: Result JSON: "+localio.QuotePath(saved)+"\n", stderr.String())
+							assert.Empty(t, stdout.String(), "saved JSON is not repeated on stdout")
 							// #nosec G304 -- Reads only this test's private temporary output.
-							body, err := os.ReadFile(output)
+							body, err := os.ReadFile(saved)
 							require.NoError(t, err)
-							saved, err := recordedJSON(body)
+							actual, err := recordedJSON(body)
 							require.NoError(t, err)
-							assert.Equal(t, wanted, saved, "saved result retains the entire recorded envelope")
-							wanted = []any{map[string]any{
-								"input": input, "status": "analyzed", "analyzerId": test.analyzer,
-								"output": output, "result_json_path": output,
-							}}
+							assert.Equal(t, wanted, actual, "preserve all fields, warnings, usage and exact numbers")
+							return
 						}
+						assert.Empty(t, stderr.String())
+						output = filepath.Join(output, "sample_invoice.pdf.result.json")
+						// #nosec G304 -- Reads only this test's private temporary output.
+						body, err := os.ReadFile(output)
+						require.NoError(t, err)
+						saved, err := recordedJSON(body)
+						require.NoError(t, err)
+						assert.Equal(t, wanted, saved, "saved result retains the entire recorded envelope")
+						wanted = []any{map[string]any{
+							"input": input, "status": "analyzed", "analyzerId": test.analyzer,
+							"output": output, "result_json_path": output,
+						}}
 						actual, err := recordedJSON(stdout.Bytes())
 						require.NoError(t, err)
-						assert.Equal(t, wanted, actual, "preserve all fields, warnings, usage and exact numbers")
+						assert.Equal(t, wanted, actual, "batch summary lists every saved result")
 					})
 				})
 			}
@@ -321,13 +332,14 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		root.SetArgs(args)
 		require.NoError(t, root.ExecuteContext(t.Context()))
 		require.NoError(t, transport.complete())
-		assert.Empty(t, stderr.String())
-		actual, err := recordedJSON(stdout.Bytes())
+		resultPath := filepath.Join("cu-results", "example_com_sample_invoice.pdf.result.json")
+		absolute, err := filepath.Abs(resultPath)
 		require.NoError(t, err)
+		assert.Equal(t, "SAVED: Result JSON: "+localio.QuotePath(absolute)+"\n", stderr.String())
+		assert.Empty(t, stdout.String(), "saved JSON is not repeated on stdout")
 		wanted, err := recordedJSON(fixture.Interactions[len(fixture.Interactions)-1].Response.Body)
 		require.NoError(t, err)
-		assert.Equal(t, wanted, actual, "synthetic URL contract reuses recorded responses, not URL service evidence")
-		saved, err := os.ReadFile(filepath.Join("cu-results", "example_com_sample_invoice.pdf.result.json"))
+		saved, err := os.ReadFile(resultPath)
 		require.NoError(t, err)
 		savedEnvelope, err := recordedJSON(saved)
 		require.NoError(t, err)
@@ -343,9 +355,7 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		require.NoError(t, reuse.ExecuteContext(t.Context()))
 		require.NoError(t, offline.complete())
 		assert.Contains(t, reusedStderr.String(), "Reused saved result")
-		reused, err := recordedJSON(reusedStdout.Bytes())
-		require.NoError(t, err)
-		assert.Equal(t, wanted, reused, "indexed URL reuse must not send another service request")
+		assert.Empty(t, reusedStdout.String(), "indexed URL reuse names the saved file instead of printing it")
 
 		for _, test := range []struct {
 			name, notice string

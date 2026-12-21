@@ -83,18 +83,20 @@ func TestInlineAnalysisWithoutMIMETypeThroughCommand(t *testing.T) {
 				root.SetErr(&stderr)
 				require.NoError(t, root.ExecuteContext(t.Context()))
 				assert.Equal(t, 1, requests, "inline success must not poll or fall back to async")
-				if view == "full" {
-					assert.Empty(t, stderr.String())
-				} else {
-					assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
-				}
+				require.True(t, strings.HasPrefix(stderr.String(), "SAVED: Result JSON: "), stderr.String())
 				switch view {
 				case "llm":
 					assert.Contains(t, stdout.String(), "mimeType: unknown\n")
 					assert.Contains(t, stdout.String(), "# Invoice")
 				case "full":
-					assert.JSONEq(t, terminal, stdout.String())
-					assert.NotContains(t, stdout.String(), "mimeType")
+					assert.Empty(t, stdout.String(), "saved JSON is not repeated on stdout")
+					saved := strings.Trim(strings.TrimSuffix(
+						strings.TrimPrefix(stderr.String(), "SAVED: Result JSON: "), "\n"), `"`)
+					// #nosec G304 -- Reads the result JSON this test just saved.
+					body, err := os.ReadFile(saved)
+					require.NoError(t, err)
+					assert.JSONEq(t, terminal, string(body))
+					assert.NotContains(t, string(body), "mimeType")
 				case "usage":
 					assert.Contains(t, stdout.String(), "# Invoice")
 					assert.Contains(t, stdout.String(), "usage:")

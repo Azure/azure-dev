@@ -52,13 +52,14 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 			"Single-result terminal output is pretty by default, including when redirected.\n" +
 			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +
 			"--llm-input is removed: use --output markdown or json. --output none is no longer supported.\n" +
-			"Use --output json for complete JSON, or --dry-run to inspect the plan without service calls.",
+			"Use --output json for complete JSON; when result JSON is saved, only its path is printed (to stderr).\n" +
+			"Use --dry-run to inspect the plan without service calls.",
 		Example: `  azd ai cu analyze invoice.pdf -a prebuilt-layout --on-existing error
     Analyze one file with no saved result; creates invoice.pdf.result.json.
 
   azd ai cu analyze invoice.pdf -a prebuilt-invoice --output json --on-existing error \
     --result-json-file invoice.fields.result.json
-    Analyze with a different analyzer and an unused result filename; prints complete JSON.
+    Analyze with a different analyzer and an unused result filename; saves complete JSON without printing it.
 
   azd ai cu analyze --url "https://example.com/document.pdf" -a prebuilt-layout --on-existing error
     Analyze a URL not yet indexed in this working directory, without downloading it locally.
@@ -292,18 +293,23 @@ func runAnalyzeCommand(
 		return err
 	}
 	if execution.Stream != nil {
+		var savedResult *string
+		if len(execution.Records) == 1 {
+			record := execution.Records[0]
+			savedResult = record.ResultPath
+			if record.Status == "analyzed" && record.ResultPath != nil {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := writeNotice(cmd, extCtx.OutputFormat, "SAVED:",
+					"Result JSON: "+localio.QuotePath(*record.ResultPath)); err != nil {
+					return fmt.Errorf("write saved result notice: %w", err)
+				}
+			}
+		}
 		if text, ok := execution.Stream.(string); ok && options.output.LLMInput {
 			if err := ctx.Err(); err != nil {
 				return err
-			}
-			if len(execution.Records) == 1 {
-				record := execution.Records[0]
-				if record.Status == "analyzed" && record.ResultPath != nil {
-					if err := writeNotice(cmd, extCtx.OutputFormat, "SAVED:",
-						"Result JSON: "+localio.QuotePath(*record.ResultPath)); err != nil {
-						return fmt.Errorf("write saved result notice: %w", err)
-					}
-				}
 			}
 			if options.pretty {
 				width, useColor := 80, false
@@ -320,6 +326,10 @@ func runAnalyzeCommand(
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), text); err != nil {
 				return fmt.Errorf("write CU result: %w", err)
 			}
+			return nil
+		}
+		if savedResult != nil {
+			// The saved file is the JSON destination; the notice above or the REUSED notice names it.
 			return nil
 		}
 		return writeAnalyzeJSON(cmd, execution.Stream, options.pretty)

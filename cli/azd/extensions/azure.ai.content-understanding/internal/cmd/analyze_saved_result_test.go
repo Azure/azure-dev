@@ -68,9 +68,10 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"reused": 1`)
 	assert.NotContains(t, string(body), `"succeeded"`)
-	stdout, _, err = f.execute(t.Context(), input, "-u", "-o", "json")
+	stdout, stderr, err = f.execute(t.Context(), input, "-u", "-o", "json")
 	require.NoError(t, err)
-	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.Empty(t, stdout, "reused JSON stays in the saved file")
+	assert.Contains(t, stderr, "Reused saved result "+localio.QuotePath(path))
 
 	for _, tt := range []struct {
 		name, data, want string
@@ -174,13 +175,14 @@ func TestAnalyzeLocalReuseRejectsMissingInvalidAndStaleResults(t *testing.T) {
 func TestAnalyzeLocalReuseAnalyzesMissingResult(t *testing.T) {
 	f := savedResultFixture(t)
 	input := schemaFile(t, "input")
-	stdout, _, err := f.execute(t.Context(), input, "-u", "-o", "json")
+	stdout, stderr, err := f.execute(t.Context(), input, "-u", "-o", "json")
 	require.NoError(t, err)
-	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "SAVED: Result JSON: "+localio.QuotePath(input+".result.json")+"\n", stderr)
 	assert.EqualValues(t, 1, f.client.calls.Load())
 	assert.FileExists(t, input+".result.json")
 
-	_, stderr, err := f.execute(t.Context(), input, "-u", "-o", "json")
+	_, stderr, err = f.execute(t.Context(), input, "-u", "-o", "json")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "Reused saved result")
 	assert.EqualValues(t, 1, f.client.calls.Load())
@@ -516,12 +518,16 @@ func TestAnalyzeForceReplacesUnverifiedReservedResultAfterSuccess(t *testing.T) 
 	f.client.call = analyze
 	stdout, stderr, err := f.execute(t.Context(), source, "--result-json-file", path, "--force", "-o", "json")
 	require.NoError(t, err)
-	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "Warning: Replaced unverified URL result")
 	assert.Contains(t, stderr, filepath.Base(path))
-	stdout, _, err = f.execute(t.Context(), source, "--result-json-file", path, "--reuse", "-o", "json")
+	body, err = os.ReadFile(path) // #nosec G304 -- Reads from the test's private directory.
 	require.NoError(t, err)
-	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.JSONEq(t, savedEnvelope, string(body))
+	stdout, stderr, err = f.execute(t.Context(), source, "--result-json-file", path, "--reuse", "-o", "json")
+	require.NoError(t, err)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "Reused saved result")
 	assert.EqualValues(t, 3, f.client.calls.Load())
 }
 
@@ -656,13 +662,13 @@ func TestAnalyzeIndexedURLBatchAndReuse(t *testing.T) {
 
 	stdout, stderr, err := f.execute(t.Context(), second, "-u", "--result-json-dir", dir, "-o", "json")
 	require.NoError(t, err)
-	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "example_com_invoice_1.pdf.result.json")
 	assert.Contains(t, stderr, "freshness was not checked")
 	t.Setenv("CU_ON_EXISTS", "reuse")
-	stdout, _, err = f.execute(t.Context(), second, "--result-json-dir", dir, "-o", "json")
+	_, stderr, err = f.execute(t.Context(), second, "--result-json-dir", dir, "-o", "json")
 	require.NoError(t, err, "configured reuse applies to URLs")
-	assert.JSONEq(t, savedEnvelope, stdout)
+	assert.Contains(t, stderr, "Reused saved result")
 	assert.EqualValues(t, 2, f.client.calls.Load())
 
 	const other = "https://example.com/invoice.pdf?sig=different"

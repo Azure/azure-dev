@@ -67,9 +67,9 @@ type snapshotParameterInfo struct {
 func snapshotParameterIndex(schema *snapshotTemplateSchema) (map[string]snapshotParameterInfo, error) {
 	entries := make(map[string]snapshotParameterInfo, len(schema.Parameters))
 	classifier := snapshotSchemaClassifier{
-		definitions: schema.Definitions,
-		active:      make(map[string]bool),
-		nonsecure:   make(map[string]bool),
+		definitions:    schema.Definitions,
+		active:         make(map[string]bool),
+		knownNonSecure: make(map[string]bool),
 	}
 	for name, param := range schema.Parameters {
 		key := strings.ToLower(name)
@@ -340,7 +340,7 @@ func prepareNestedSnapshotResource(
 			info.schema == nil || !strings.EqualFold(info.schema.Type, "secureObject") {
 			return nil, errUnsafeSnapshotParameters
 		}
-		value, err := snapshotScaffoldSecrets(binding.Value, nextInput)
+		value, err := snapshotScaffoldSecrets(binding.Value, parent, nextInput)
 		if err != nil {
 			return nil, err
 		}
@@ -399,7 +399,9 @@ func snapshotFieldKey(doc map[string]json.RawMessage, field string) (string, err
 
 var snapshotSecretName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,253}$`)
 
-func snapshotScaffoldSecrets(raw json.RawMessage, nextInput func() string) (json.RawMessage, error) {
+func snapshotScaffoldSecrets(
+	raw json.RawMessage, parent map[string]snapshotParameterInfo, nextInput func() string,
+) (json.RawMessage, error) {
 	var wrapper map[string]json.RawMessage
 	if json.Unmarshal(raw, &wrapper) != nil || len(wrapper) != 1 {
 		return nil, errUnsafeSnapshotParameters
@@ -413,9 +415,10 @@ func snapshotScaffoldSecrets(raw json.RawMessage, nextInput func() string) (json
 			return nil, errUnsafeSnapshotParameters
 		}
 		switch {
-		case len(entry) == 2 && snapshotARMExpression(entry["value"]):
+		case len(entry) == 2 && snapshotScaffoldValue(entry["value"], parent):
 			entry["value"] = nextInput()
-		case len(entry) == 3 && snapshotARMExpression(entry["identity"]) && snapshotARMExpression(entry["keyVaultUrl"]):
+		case len(entry) == 3 && snapshotScaffoldParam(entry["identity"], parent, false) &&
+			snapshotScaffoldParam(entry["keyVaultUrl"], parent, false):
 			entry["identity"], entry["keyVaultUrl"] = nextInput(), nextInput()
 		default:
 			return nil, errUnsafeSnapshotParameters
@@ -426,10 +429,57 @@ func snapshotScaffoldSecrets(raw json.RawMessage, nextInput func() string) (json
 	return json.Marshal(map[string][]map[string]string{"secureList": list})
 }
 
-// This checks only the expression envelope. We discard the expression text;
-// merely looking like ARM is not evidence that an expression is safe to stage.
-func snapshotARMExpression(value string) bool {
-	return len(value) > 2 && value[0] == '[' && value[1] != '[' && value[len(value)-1] == ']'
+// Allow only expressions with known root parameter dependencies. Omitting
+// an expression does not remove template variables it might otherwise read.
+var (
+	snapshotScaffoldParamCall = regexp.MustCompile(`(?i)parameters\('([a-z_][a-z0-9_]*)'\)`)
+	snapshotScaffoldFormat    = regexp.MustCompile(
+		`(?i)^\[format\('(?:[^']|'')*'((?:,\s*parameters\('[a-z_][a-z0-9_]*'\))+)\)\]$`,
+	)
+)
+
+func snapshotScaffoldValue(expression string, parent map[string]snapshotParameterInfo) bool {
+	if snapshotScaffoldParam(expression, parent, true) {
+		return true
+	}
+	format := snapshotScaffoldFormat.FindStringSubmatch(expression)
+	if len(format) != 2 {
+		return false
+	}
+	// Inspect only the captured arguments. The format string and expression
+	// are both discarded, not staged.
+	for _, arg := range snapshotScaffoldParamCall.FindAllStringSubmatch(format[1], -1) {
+		if !snapshotScaffoldRootParam(arg[1], parent, true) {
+			return false
+		}
+	}
+	return true
+}
+
+func snapshotScaffoldParam(
+	expression string, parent map[string]snapshotParameterInfo, secure bool,
+) bool {
+	match := snapshotParameterPassthrough.FindStringSubmatch(expression)
+	return len(match) == 2 && snapshotScaffoldRootParam(match[1], parent, secure)
+}
+
+func snapshotScaffoldRootParam(name string, parent map[string]snapshotParameterInfo, secure bool) bool {
+	info, known := parent[strings.ToLower(name)]
+	if !known || info.schema == nil {
+		return false
+	}
+	protectedString := info.sensitive && strings.EqualFold(info.schema.Type, "secureString")
+	ordinaryString := !info.sensitive && strings.EqualFold(info.schema.Type, "string")
+	if !protectedString && (secure || !ordinaryString) {
+		return false
+	}
+	// Leave bindings with potentially computed defaults to server validation.
+	if !snapshotNonNull(info.schema.Default) {
+		return true
+	}
+	var literal string
+	return json.Unmarshal(info.schema.Default, &literal) == nil &&
+		(!strings.HasPrefix(literal, "[") || strings.HasPrefix(literal, "[["))
 }
 
 func snapshotNonNull(raw json.RawMessage) bool {
@@ -510,9 +560,9 @@ func snapshotEmptyContainer(decoder *json.Decoder, schema *snapshotParameterSche
 }
 
 type snapshotSchemaClassifier struct {
-	definitions map[string]*snapshotParameterSchema
-	active      map[string]bool
-	nonsecure   map[string]bool
+	definitions    map[string]*snapshotParameterSchema
+	active         map[string]bool
+	knownNonSecure map[string]bool
 }
 
 func (c *snapshotSchemaClassifier) mayBeSecure(schema *snapshotParameterSchema) bool {
@@ -538,7 +588,7 @@ func (c *snapshotSchemaClassifier) mayBeSecure(schema *snapshotParameterSchema) 
 		if c.active[name] {
 			return true
 		}
-		if !c.nonsecure[name] {
+		if !c.knownNonSecure[name] {
 			c.active[name] = true
 			secure := c.mayBeSecure(c.definitions[name])
 			delete(c.active, name)
@@ -546,7 +596,7 @@ func (c *snapshotSchemaClassifier) mayBeSecure(schema *snapshotParameterSchema) 
 				return true
 			}
 			// Cache only fully checked definitions, not the schema that references them.
-			c.nonsecure[name] = true
+			c.knownNonSecure[name] = true
 		}
 	}
 	for _, members := range []map[string]*snapshotParameterSchema{schema.Properties, schema.PatternProperties} {
@@ -564,10 +614,8 @@ func (c *snapshotSchemaClassifier) mayBeSecure(schema *snapshotParameterSchema) 
 		}
 	}
 	for _, variants := range [][]*snapshotParameterSchema{schema.PrefixItems, schema.AllOf, schema.AnyOf, schema.OneOf} {
-		for _, variant := range variants {
-			if c.mayBeSecure(variant) {
-				return true
-			}
+		if slices.ContainsFunc(variants, c.mayBeSecure) {
+			return true
 		}
 	}
 	for _, raw := range []json.RawMessage{schema.Items, schema.AdditionalProperties} {
@@ -580,10 +628,8 @@ func (c *snapshotSchemaClassifier) mayBeSecure(schema *snapshotParameterSchema) 
 			if json.Unmarshal(raw, &items) != nil {
 				return true
 			}
-			for _, item := range items {
-				if c.mayBeSecure(item) {
-					return true
-				}
+			if slices.ContainsFunc(items, c.mayBeSecure) {
+				return true
 			}
 			continue
 		}

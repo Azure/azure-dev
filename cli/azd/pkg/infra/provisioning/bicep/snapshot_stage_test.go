@@ -57,6 +57,12 @@ func TestStageSnapshotPreservesResolvedParameters(t *testing.T) {
 	require.Equal(t, []byte(template), original)
 }
 
+func snapshotBicepCommand(t *testing.T, binary string, args ...string) *exec.Cmd {
+	t.Helper()
+	//nolint:gosec // G204: tests find Bicep on PATH and supply their own arguments.
+	return exec.CommandContext(t.Context(), binary, args...)
+}
+
 func installedSnapshotBicep(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
@@ -66,7 +72,7 @@ func installedSnapshotBicep(t *testing.T) string {
 	if err != nil {
 		t.Skip("Bicep CLI not found on PATH")
 	}
-	versionOutput, err := exec.CommandContext(t.Context(), binary, "--version").Output()
+	versionOutput, err := snapshotBicepCommand(t, binary, "--version").Output()
 	if err != nil {
 		t.Skipf("cannot determine the installed Bicep CLI version: %v", err)
 	}
@@ -101,7 +107,7 @@ param name = readEnvironmentVariable('AZD_TEST_SNAPSHOT_STORE')
 param metadata = loadJsonContent('./values.json')
 `), 0o600))
 	t.Setenv("AZD_TEST_SNAPSHOT_STORE", "mystorageexample")
-	cmd := exec.CommandContext(t.Context(), binary, "build-params", sourceParameter, "--stdout")
+	cmd := snapshotBicepCommand(t, binary, "build-params", sourceParameter, "--stdout")
 	out, err := cmd.Output()
 	require.NoError(t, err)
 	var compiled compiledBicepParamResult
@@ -113,7 +119,7 @@ param metadata = loadJsonContent('./values.json')
 	staged, cleanup, err := stageSnapshot(azure.RawArmTemplate(compiled.TemplateJson), params.Parameters)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
-	cmd = exec.CommandContext(t.Context(), binary, "snapshot", staged)
+	cmd = snapshotBicepCommand(t, binary, "snapshot", staged)
 	out, err = cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	snapshot, err := os.ReadFile(filepath.Join(filepath.Dir(staged), "deployment.snapshot.json"))
@@ -157,7 +163,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
 }
 `), 0o600))
-	cmd := exec.CommandContext(t.Context(), binary, "build", source, "--stdout")
+	cmd := snapshotBicepCommand(t, binary, "build", source, "--stdout")
 	raw, err := cmd.Output()
 	require.NoError(t, err)
 	data := func(letter string) []string {
@@ -176,7 +182,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), params)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
-	cmd = exec.CommandContext(t.Context(), binary, "snapshot", path)
+	cmd = snapshotBicepCommand(t, binary, "snapshot", path)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	raw, err = os.ReadFile(filepath.Join(filepath.Dir(path), "deployment.snapshot.json"))
@@ -211,7 +217,7 @@ output unresolvedPassword string = password
 output unresolvedCredentials object = credentials
 output unresolvedDefault string = privateDefault
 `), 0o600))
-	raw, err := exec.CommandContext(t.Context(), binary, "build", source, "--stdout").Output()
+	raw, err := snapshotBicepCommand(t, binary, "build", source, "--stdout").Output()
 	require.NoError(t, err)
 	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), azure.ArmParameters{
 		"password":    {Value: "synthetic-password-marker"},
@@ -220,7 +226,7 @@ output unresolvedDefault string = privateDefault
 	})
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
-	out, err := exec.CommandContext(t.Context(), binary, "snapshot", path).CombinedOutput()
+	out, err := snapshotBicepCommand(t, binary, "snapshot", path).CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	for _, name := range []string{"template.json", "deployment.bicepparam", "deployment.snapshot.json"} {
 		content, err := os.ReadFile(filepath.Join(filepath.Dir(path), name))
@@ -294,7 +300,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   kind: 'StorageV2'
 }
 `), 0o600))
-	raw, err := exec.CommandContext(t.Context(), binary, "build", source, "--stdout").Output()
+	raw, err := snapshotBicepCommand(t, binary, "build", source, "--stdout").Output()
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "postgresql://")
 	params := azure.ArmParameters{
@@ -306,7 +312,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 	path, cleanup, err := stageSnapshot(azure.RawArmTemplate(raw), params)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
-	out, err := exec.CommandContext(t.Context(), binary, "snapshot", path).CombinedOutput()
+	out, err := snapshotBicepCommand(t, binary, "snapshot", path).CombinedOutput()
 	require.NoError(t, err, "%s", out)
 
 	for _, name := range []string{"template.json", "deployment.bicepparam", "deployment.snapshot.json"} {

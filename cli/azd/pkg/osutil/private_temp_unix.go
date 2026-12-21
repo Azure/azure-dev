@@ -27,7 +27,7 @@ func MkdirPrivateTemp() (string, error) {
 	info, err := os.Lstat(dir)
 	if err == nil {
 		owner, ok := info.Sys().(*syscall.Stat_t)
-		if !info.IsDir() || !ok || owner.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+		if !info.IsDir() || !ok || owner.Uid != snapshotEffectiveUID() || info.Mode().Perm()&0o077 != 0 {
 			err = errors.New("snapshot staging requires an owner-only temporary directory")
 		}
 	}
@@ -53,11 +53,11 @@ func trustedSnapshotTempParent(path string) (string, error) {
 	// Check from the root down so each component is inspected only after
 	// verifying the directory that controls its name.
 	current := string(filepath.Separator)
-	uid := uint32(os.Geteuid())
+	uid := snapshotEffectiveUID()
 	if err := checkSnapshotTempComponent(current, uid); err != nil {
 		return "", err
 	}
-	for _, name := range strings.Split(strings.TrimPrefix(resolved, current), current) {
+	for name := range strings.SplitSeq(strings.TrimPrefix(resolved, current), current) {
 		if name == "" {
 			continue
 		}
@@ -67,6 +67,12 @@ func trustedSnapshotTempParent(path string) (string, error) {
 		}
 	}
 	return resolved, nil
+}
+
+func snapshotEffectiveUID() uint32 {
+	// Compare the kernel's UID in the same representation as syscall.Stat_t.Uid.
+	//nolint:gosec // G115: Geteuid returns the kernel's unsigned 32-bit UID as int.
+	return uint32(os.Geteuid())
 }
 
 func checkSnapshotTempComponent(path string, uid uint32) error {

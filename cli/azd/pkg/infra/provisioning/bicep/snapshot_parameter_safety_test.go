@@ -75,13 +75,13 @@ func TestSnapshotSchemaClassifierReusesCompletedDefinitions(t *testing.T) {
 
 	const ref = "#/definitions/label"
 	classifier := snapshotSchemaClassifier{
-		definitions: map[string]*snapshotParameterSchema{"label": {Type: "string"}},
-		active:      make(map[string]bool),
-		nonsecure:   make(map[string]bool),
+		definitions:    map[string]*snapshotParameterSchema{"label": {Type: "string"}},
+		active:         make(map[string]bool),
+		knownNonSecure: make(map[string]bool),
 	}
 
 	require.False(t, classifier.mayBeSecure(&snapshotParameterSchema{Ref: ref}))
-	require.Equal(t, map[string]bool{"label": true}, classifier.nonsecure)
+	require.Equal(t, map[string]bool{"label": true}, classifier.knownNonSecure)
 	require.Empty(t, classifier.active)
 
 	// A sibling schema still needs checking even when the reference is cached.
@@ -175,7 +175,13 @@ func TestSnapshotScaffoldSecureLists(t *testing.T) {
 		name, metadata, entries string
 		unresolved              int
 	}{
-		{"computed value", "Container Apps", `[{"name":"db-url","value":"[parameters('p')]"}]`, 1},
+		{"protected parameter", "Container Apps", `[{"name":"db-url","value":"[parameters('p')]"}]`, 1},
+		{"protected format arguments", "Container Apps",
+			`[{"name":"db-url","value":"[format('synthetic:{0}', parameters('p'))]"}]`, 1},
+		{"unclassified expression", "Container Apps",
+			`[{"name":"db-url","value":"[resourceGroup().location]"}]`, -1},
+		{"unknown parameter", "Container Apps", `[{"name":"db-url","value":"[parameters('unknown')]"}]`, -1},
+		{"ordinary parameter in value", "Container Apps", `[{"name":"db-url","value":"[parameters('identity')]"}]`, -1},
 		{"key vault references", "Container Apps",
 			`[{"name":"db-url","identity":"[parameters('identity')]","keyVaultUrl":"[parameters('uri')]"}]`, 2},
 		{"genuinely empty list", "Container Apps", `[]`, 0},
@@ -190,7 +196,12 @@ func TestSnapshotScaffoldSecureLists(t *testing.T) {
 					"template":{"metadata":{"name":%q},"parameters":{"secrets":{"type":"secureObject"}}}
 				}}`, tc.entries, tc.metadata)
 				raw := azure.RawArmTemplate(fmt.Sprintf(`{
-					"parameters":{"AZDSNAPSHOTSECURE0":{"type":"string","defaultValue":"original"}},
+					"parameters":{
+						"AZDSNAPSHOTSECURE0":{"type":"string","defaultValue":"original"},
+						"p":{"type":"secureString"},
+						"identity":{"type":"string"},
+						"uri":{"type":"string"}
+					},
 					"resources":%s}`, fmt.Sprintf(collection, child)))
 				staged, _, unresolved, err := prepareSnapshotInputs(raw, nil)
 				if tc.unresolved < 0 {
@@ -209,6 +220,7 @@ func TestSnapshotScaffoldSecureLists(t *testing.T) {
 				require.Contains(t, string(staged), `"AZDSNAPSHOTSECURE0":{"type":"string","defaultValue":"original"}`)
 				require.Contains(t, string(staged), `"azdSnapshotSecure1":{"type":"secureString"}`)
 				require.NotContains(t, string(staged), "parameters('p')")
+				require.NotContains(t, string(staged), "synthetic:{0}")
 				require.NotContains(t, string(staged), "parameters('identity')")
 				require.NotContains(t, string(staged), "parameters('uri')")
 				require.Contains(t, string(raw), tc.entries)

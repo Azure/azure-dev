@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -39,6 +41,7 @@ const (
 var (
 	agentNamePattern        = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	foundryHostLabelPattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+	serviceErrorCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 )
 
 // Client performs agent operations against one Foundry project endpoint.
@@ -47,12 +50,13 @@ type Client struct {
 	pipeline runtime.Pipeline
 }
 
-// NewClient creates a client for an HTTPS Foundry project endpoint of the form
-// https://<subdomain>.services.ai.azure.com/api/projects/<project> (or
-// /projects/<project>). The caller can provide transport, retry, logging, and
-// other policies. Request and response bodies are never logged. HTTP redirects
-// are disabled for the default transport and supplied *http.Client values;
-// other custom transports must not follow redirects themselves.
+// NewClient creates a client for an HTTPS Foundry project endpoint:
+// https://<subdomain>.services.ai.azure.com/api/projects/<project>
+// or /projects/<project>. The caller can provide transport, retry,
+// logging, and other policies. Request and response bodies are never
+// logged. HTTP redirects are disabled for the default transport and
+// supplied *http.Client values; other transports must not follow
+// redirects themselves.
 func NewClient(endpoint string, credential azcore.TokenCredential, options *policy.ClientOptions) (*Client, error) {
 	u, err := parseEndpoint(endpoint)
 	if err != nil {
@@ -72,11 +76,15 @@ func NewClient(endpoint string, credential azcore.TokenCredential, options *poli
 	clientOptions.PerCallPolicies = append([]policy.Policy{
 		runtime.NewBearerTokenPolicy(credential, []string{foundryScope}, nil),
 	}, clientOptions.PerCallPolicies...)
-	clientOptions.Transport = withoutRedirects(clientOptions.Transport)
+	// Capture failures that caller retry policies may discard.
+	clientOptions.PerRetryPolicies = append(clientOptions.PerRetryPolicies, captureFailedResponse{})
+	clientOptions.Transport = responseBodyTransport{next: withoutRedirects(clientOptions.Transport)}
 
 	return &Client{
 		endpoint: u,
-		pipeline: runtime.NewPipeline("azd-foundry-agents", "v0.3.0", runtime.PipelineOptions{}, &clientOptions),
+		pipeline: runtime.NewPipeline("azd-foundry-agents", "v0.3.0", runtime.PipelineOptions{
+			PerRetry: []policy.Policy{captureFailedResponse{}},
+		}, &clientOptions),
 	}, nil
 }
 
@@ -186,11 +194,11 @@ func (c *Client) Get(ctx context.Context, name string, options GetOptions) (*Age
 	return &agent, nil
 }
 
-// List returns one page of agents. Pass the page's LastID as After to fetch the
-// next page when HasMore is true.
+// List returns one page of agents. Pass the page's LastID as After to
+// fetch the next page when HasMore is true. IDs are required.
 func (c *Client) List(ctx context.Context, options ListOptions) (*Page, error) {
-	if options.Limit < 0 {
-		return nil, errors.New("foundry agent list limit must not be negative")
+	if options.Limit < 0 || options.Limit > 100 {
+		return nil, errors.New("foundry agent list limit must be between 1 and 100, or omitted")
 	}
 	query := url.Values{}
 	if options.Kind != "" {
@@ -229,6 +237,9 @@ func (c *Client) List(ctx context.Context, options ListOptions) (*Page, error) {
 		if err := validateAgentName(agent.Name); err != nil {
 			return nil, fmt.Errorf("invalid Foundry agent list response: %w", err)
 		}
+		if strings.TrimSpace(agent.ID) == "" {
+			return nil, fmt.Errorf("invalid Foundry agent list response: missing id for agent %q", agent.Name)
+		}
 	}
 	return &Page{Data: *page.Data, FirstID: page.FirstID, LastID: page.LastID, HasMore: *page.HasMore}, nil
 }
@@ -250,7 +261,7 @@ func (c *Client) ListAll(ctx context.Context, options ListOptions) ([]Agent, err
 		}
 		for _, agent := range page.Data {
 			if index, ok := seenAgents[agent.Name]; ok {
-				if agent.ID != "" && agents[index].ID != "" && agent.ID != agents[index].ID {
+				if agent.ID != agents[index].ID {
 					return nil, fmt.Errorf("foundry agent list returned conflicting IDs for %q", agent.Name)
 				}
 				continue
@@ -269,10 +280,12 @@ func (c *Client) ListAll(ctx context.Context, options ListOptions) ([]Agent, err
 	}
 }
 
-// Delete deletes an agent and all its versions. Force terminates active sessions.
-// A 404 is returned as an azcore.ResponseError so callers can choose whether an
-// already-deleted agent is acceptable. A 200/204 means the agent delete was
-// acknowledged; it does not prove that identity cleanup has finished.
+// Delete deletes an agent and all its versions.
+// Force ends active sessions only for hosted agents.
+// A 404 is returned as an azcore.ResponseError so callers can choose
+// whether an already-deleted agent is acceptable. A 200/204 means
+// the agent delete was acknowledged; it does not prove that identity
+// cleanup has finished.
 func (c *Client) Delete(ctx context.Context, name string, force bool) (*DeleteResult, error) {
 	address, err := c.agentURL(name)
 	if err != nil {
@@ -314,8 +327,8 @@ func (c *Client) Delete(ctx context.Context, name string, force bool) (*DeleteRe
 	return deletion, nil
 }
 
-// IsNotFound reports whether an operation returned HTTP 404, including wrapped
-// errors. It does not prove that an identity was removed.
+// IsNotFound reports HTTP 404, including wrapped errors and failures
+// reading the response body. It does not prove identity removal.
 func IsNotFound(err error) bool {
 	responseErr, ok := errors.AsType[*azcore.ResponseError](err)
 	return ok && responseErr != nil && responseErr.StatusCode == http.StatusNotFound
@@ -338,23 +351,160 @@ func (c *Client) request(ctx context.Context, method, address string, query url.
 	return req, nil
 }
 
+type failedResponse struct {
+	response *http.Response
+}
+
+type responseBodyTransport struct {
+	next policy.Transporter
+}
+
+func (t responseBodyTransport) Do(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.Do(req)
+	trackResponseBody(resp)
+	return resp, err
+}
+
+type onceReadCloser struct {
+	io.ReadCloser
+	once sync.Once
+	err  error
+}
+
+func (b *onceReadCloser) Close() error {
+	b.once.Do(func() { b.err = b.ReadCloser.Close() })
+	return b.err
+}
+
+type onceReadWriteCloser struct {
+	*onceReadCloser
+	io.Writer
+}
+
+// Track raw bodies before the SDK can close or cache them.
+func trackResponseBody(resp *http.Response) {
+	if resp == nil || resp.Body == nil {
+		return
+	}
+	switch resp.Body.(type) {
+	case *onceReadCloser, *onceReadWriteCloser:
+		return
+	}
+	body := &onceReadCloser{ReadCloser: resp.Body}
+	if writer, ok := resp.Body.(io.Writer); ok {
+		resp.Body = &onceReadWriteCloser{onceReadCloser: body, Writer: writer}
+	} else {
+		resp.Body = body
+	}
+}
+
+type captureFailedResponse struct{}
+
+// Capture failures before bearer auth can discard the response.
+func (captureFailedResponse) Do(req *policy.Request) (*http.Response, error) {
+	var failed *failedResponse
+	if req.OperationValue(&failed) && failed != nil {
+		failed.response = nil
+	}
+	resp, err := req.Next()
+	if err != nil && resp != nil && failed != nil {
+		failed.response = resp
+	}
+	return resp, err
+}
+
 func (c *Client) do(req *policy.Request, statuses ...int) ([]byte, error) {
+	failed := &failedResponse{}
+	req.SetOperationValue(failed)
 	resp, err := c.pipeline.Do(req)
+	if err != nil && resp == nil {
+		resp = failed.response
+	}
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			defer resp.Body.Close()
+		}
+		if resp != nil && !runtime.HasStatusCode(resp, statuses...) {
+			return nil, serviceError(resp, err)
+		}
 		return nil, err
 	}
 	if resp.Body == nil {
 		resp.Body = http.NoBody
 	}
-	defer resp.Body.Close()
 	if !runtime.HasStatusCode(resp, statuses...) {
-		return nil, runtime.NewResponseError(resp)
+		return nil, serviceError(resp, nil)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := runtime.Payload(resp)
 	if err != nil {
 		return nil, fmt.Errorf("read Foundry agent response: %w", err)
 	}
 	return body, nil
+}
+
+func serviceError(resp *http.Response, readErr error) error {
+	code := resp.Header.Get("x-ms-error-code")
+	if !serviceErrorCodePattern.MatchString(code) {
+		code = ""
+		if readErr == nil {
+			var body []byte
+			body, readErr = runtime.Payload(resp)
+			if readErr == nil {
+				code = responseErrorCode(body)
+			}
+		}
+	} else if readErr == nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
+	if !serviceErrorCodePattern.MatchString(code) {
+		code = ""
+	}
+	// Keep status and headers; never send the body to SDK logs.
+	safe := *resp
+	safe.Header = resp.Header.Clone()
+	safe.Body = http.NoBody
+	safe.ContentLength = 0
+	result := runtime.NewResponseErrorWithErrorCode(&safe, code)
+	if readErr != nil {
+		return errors.Join(result, fmt.Errorf("read Foundry agent error response: %w", readErr))
+	}
+	return result
+}
+
+func responseErrorCode(body []byte) string {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(body, &object) == nil {
+		wrapped, ok := object["error"]
+		if !ok {
+			wrapped, ok = object["odata.error"]
+		}
+		if ok {
+			var inner map[string]json.RawMessage
+			if json.Unmarshal(wrapped, &inner) != nil {
+				return ""
+			}
+			object = inner
+		}
+		var code string
+		if json.Unmarshal(object["code"], &code) == nil {
+			return code
+		}
+		return ""
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(body))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		if start, ok := token.(xml.StartElement); ok && strings.EqualFold(start.Name.Local, "code") {
+			var code string
+			if decoder.DecodeElement(&code, &start) == nil {
+				return strings.TrimSpace(code)
+			}
+			return ""
+		}
+	}
 }
 
 func validateAgentName(name string) error {

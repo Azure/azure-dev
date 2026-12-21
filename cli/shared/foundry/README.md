@@ -51,10 +51,15 @@ Use `ListAll` to collect the entire inventory before making any deletion, and
 Call `Get` with `GetOptions{IncludeDigitalWorker: true}` when deciding whether
 an agent is safe to delete: an absent `digital_worker_type` on a list page does
 not prove that the agent is not a Digital Worker. Call `Delete` with `force=true`
-when teardown must end active sessions; a 404 can be treated as idempotent with
-`IsNotFound`. The caller owns project selection, shared-blueprint safety,
-warnings, and any context deadline. The module does not directly delete identities
-or wait for Foundry's asynchronous identity cleanup.
+when teardown must end active sessions for hosted agents; `force` has no effect
+on other agent kinds. A final 404 can be treated as idempotent with `IsNotFound`,
+even when its response body cannot be read.
+Returned service errors retain HTTP status, safe error codes, and headers but
+omit raw response bodies. After a successful operation, callers can use
+`policy.WithCaptureResponse` and `runtime.Payload` to reread the response body.
+The caller owns project selection, shared-blueprint safety,
+warnings, and any context deadline. The module does not directly delete
+identities or wait for Foundry's asynchronous identity cleanup.
 
 ## Telemetry integration
 

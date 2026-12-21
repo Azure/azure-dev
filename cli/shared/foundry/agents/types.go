@@ -85,7 +85,7 @@ type GetOptions struct {
 }
 
 // ListOptions selects one page of agents. After is an opaque value from LastID.
-// Limit zero uses the service default.
+// Limit accepts 1 to 100; zero uses the service default.
 type ListOptions struct {
 	Kind  string
 	Limit int

@@ -4,9 +4,20 @@
 package factory
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"azure.ai.finetune/internal/utils"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
 )
 
@@ -87,4 +98,376 @@ func TestDefaultConstants_AreConsistent(t *testing.T) {
 		require.Contains(t, DefaultAzureFinetuningScope, "ai.azure.com",
 			"Scope should be for Azure AI services")
 	})
+}
+
+type spyTokenCredential struct {
+	calls      atomic.Int32
+	lastScopes []string
+}
+
+func (s *spyTokenCredential) GetToken(_ context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	s.calls.Add(1)
+	s.lastScopes = append([]string(nil), opts.Scopes...)
+	return azcore.AccessToken{
+		Token:     "test-access-token",
+		ExpiresOn: time.Now().Add(time.Hour),
+	}, nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestResolveFineTuningEndpoint_Valid(t *testing.T) {
+	tests := []struct {
+		name     string
+		env      map[string]string
+		expected string
+	}{
+		{
+			name: "ExplicitFoundryProjectRoute",
+			env: map[string]string{
+				utils.EnvFinetuningRoute: "https://my-account.services.ai.azure.com/api/projects/my-project",
+			},
+			expected: "https://my-account.services.ai.azure.com/api/projects/my-project",
+		},
+		{
+			name: "ExplicitRouteNormalizesHostCaseAndDefaultPort",
+			env: map[string]string{
+				utils.EnvFinetuningRoute: "  https://MY-ACCOUNT.SERVICES.AI.AZURE.COM:443/api/projects/my-project  ",
+			},
+			expected: "https://my-account.services.ai.azure.com/api/projects/my-project",
+		},
+		{
+			name: "ExplicitAzureOpenAIRoute",
+			env: map[string]string{
+				utils.EnvFinetuningRoute: "https://my-openai.openai.azure.com/openai/v1",
+			},
+			expected: "https://my-openai.openai.azure.com/openai/v1",
+		},
+		{
+			name: "ExplicitCognitiveServicesRoute",
+			env: map[string]string{
+				utils.EnvFinetuningRoute: "https://my-cog.cognitiveservices.azure.com/openai/v1",
+			},
+			expected: "https://my-cog.cognitiveservices.azure.com/openai/v1",
+		},
+		{
+			name: "DerivedFromAccountAndProject",
+			env: map[string]string{
+				utils.EnvAzureAccountName:       "My-Account-01",
+				utils.EnvAzureOpenAIProjectName: "my_project.v2",
+			},
+			expected: "https://my-account-01.services.ai.azure.com/api/projects/my_project.v2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoint, parsed, err := resolveFineTuningEndpoint(tt.env)
+			require.NoError(t, err)
+			require.NotNil(t, parsed)
+			require.Equal(t, tt.expected, endpoint)
+		})
+	}
+}
+
+func TestResolveFineTuningEndpoint_RejectedRoutes(t *testing.T) {
+	rejectedRoutes := []string{
+		"http://my-account.services.ai.azure.com/api/projects/my-project",
+		"https://private-attacker.example/v1",
+		"https://my-account.services.ai.azure.com.private-attacker.example/api/projects/p",
+		"https://my-account.openai.azure.com.private-attacker.example/openai/v1",
+		"https://my-account.cognitiveservices.azure.com.private-attacker.example/openai/v1",
+		"https://my-account-services.ai.azure.com/api/projects/p",
+		"https://my-account-openai.azure.com/openai/v1",
+		"https://my-account-cognitiveservices.azure.com/openai/v1",
+		"https://services.ai.azure.com/api/projects/p",
+		"https://openai.azure.com/openai/v1",
+		"https://cognitiveservices.azure.com/openai/v1",
+		"https://nested.my-account.services.ai.azure.com/api/projects/p",
+		"https://my-account.services.ai.azure.com./api/projects/p",
+		"https://my-account..services.ai.azure.com/api/projects/p",
+		"https://-my-account.services.ai.azure.com/api/projects/p",
+		"https://my-account-.services.ai.azure.com/api/projects/p",
+		"https://localhost/v1",
+		"https://127.0.0.1/v1",
+		"https://[::1]/v1",
+		"https://my-account.services.ai.azure.com:8443/api/projects/p",
+		"https://my-account.services.ai.azure.com:0443/api/projects/p",
+		"https://my-account.services.ai.azure.com:/api/projects/p",
+		"https://private-user:private-pass@my-account.services.ai.azure.com/api/projects/p",
+		"https://my-account.services.ai.azure.com/api/projects/p?sig=private-secret",
+		"https://my-account.services.ai.azure.com/api/projects/p?",
+		"https://my-account.services.ai.azure.com/api/projects/p#private-fragment",
+		"https://my-account.services.ai.azure.com/api/projects/../private",
+		"https://my-account.services.ai.azure.com/api/projects/%2e%2e/private",
+		"https://my-account.services.ai.azure.com/api/projects/a%2F-private",
+		`https://my-account.services.ai.azure.com/api/projects\private`,
+		"https:my-account.services.ai.azure.com/api/projects/p",
+		"https://private-user:private-pass@[invalid",
+	}
+
+	for _, route := range rejectedRoutes {
+		t.Run(route, func(t *testing.T) {
+			endpoint, parsed, err := resolveFineTuningEndpoint(map[string]string{
+				utils.EnvFinetuningRoute: route,
+			})
+			require.Error(t, err)
+			require.Empty(t, endpoint)
+			require.Nil(t, parsed)
+			require.NotContains(t, err.Error(), "private", "error must not leak untrusted URL components")
+		})
+	}
+}
+
+func TestResolveFineTuningEndpoint_RejectedAccountAndProjectNames(t *testing.T) {
+	tests := []struct {
+		name    string
+		account string
+		project string
+	}{
+		{name: "EmptyAccount", account: "", project: "my-project"},
+		{name: "EmptyProject", account: "my-account", project: ""},
+		{name: "AccountAuthorityFragmentInjection", account: "private-attacker.example/#", project: "my-project"},
+		{name: "AccountAuthorityQueryInjection", account: "private-attacker.example/?", project: "my-project"},
+		{name: "AccountUserInfoInjection", account: "private-user@private-attacker.example/#", project: "my-project"},
+		{name: "AccountPortInjection", account: "my-account:8443", project: "my-project"},
+		{name: "AccountDotInjection", account: "nested.my-account", project: "my-project"},
+		{name: "AccountSlashInjection", account: "my-account/private", project: "my-project"},
+		{name: "AccountBackslashInjection", account: `my-account\private`, project: "my-project"},
+		{name: "AccountLeadingHyphen", account: "-my-account", project: "my-project"},
+		{name: "AccountTrailingHyphen", account: "my-account-", project: "my-project"},
+		{name: "ProjectDotDotTraversal", account: "my-account", project: "../private"},
+		{name: "ProjectPathInjection", account: "my-account", project: "proj/private"},
+		{name: "ProjectQueryInjection", account: "my-account", project: "proj?sig=private"},
+		{name: "ProjectFragmentInjection", account: "my-account", project: "proj#private"},
+		{name: "ProjectAtInjection", account: "my-account", project: "proj@private"},
+		{name: "ProjectPercentInjection", account: "my-account", project: "proj%2F-private"},
+		{name: "ProjectSingleDot", account: "my-account", project: "."},
+		{name: "ProjectDoubleDot", account: "my-account", project: ".."},
+		{name: "ProjectEmbeddedDoubleDot", account: "my-account", project: "proj..private"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoint, parsed, err := resolveFineTuningEndpoint(map[string]string{
+				utils.EnvAzureAccountName:       tt.account,
+				utils.EnvAzureOpenAIProjectName: tt.project,
+			})
+			require.Error(t, err)
+			require.Empty(t, endpoint)
+			require.Nil(t, parsed)
+			require.NotContains(t, err.Error(), "private", "error must not leak untrusted values")
+		})
+	}
+}
+
+func TestResolveFineTuningTokenScope(t *testing.T) {
+	t.Run("DefaultsToAzureAIScope", func(t *testing.T) {
+		scope, err := resolveFineTuningTokenScope(map[string]string{})
+		require.NoError(t, err)
+		require.Equal(t, DefaultAzureFinetuningScope, scope)
+	})
+
+	t.Run("AllowsKnownAzureAIScopes", func(t *testing.T) {
+		for _, allowed := range []string{
+			DefaultAzureFinetuningScope,
+			CognitiveServicesScope,
+			"  " + CognitiveServicesScope + "  ",
+		} {
+			scope, err := resolveFineTuningTokenScope(map[string]string{
+				utils.EnvFinetuningTokenScope: allowed,
+			})
+			require.NoError(t, err)
+			require.Equal(t, strings.TrimSpace(allowed), scope)
+		}
+	})
+
+	t.Run("RejectsArbitraryScopes", func(t *testing.T) {
+		for _, rejected := range []string{
+			"https://management.azure.com/.default",
+			"https://graph.microsoft.com/.default",
+			"https://vault.azure.net/.default",
+			"https://storage.azure.com/.default",
+			"https://ai.azure.com/.default https://management.azure.com/.default",
+			"https://ai.azure.com/user_impersonation",
+			"https://private-attacker.example/.default",
+			"http://ai.azure.com/.default",
+		} {
+			scope, err := resolveFineTuningTokenScope(map[string]string{
+				utils.EnvFinetuningTokenScope: rejected,
+			})
+			require.Error(t, err)
+			require.Empty(t, scope)
+			require.NotContains(t, err.Error(), "private")
+		}
+	})
+}
+
+func TestWithTokenCredential_FailsBeforeTokenAcquisition(t *testing.T) {
+	tests := []struct {
+		name         string
+		baseURL      string
+		scope        string
+		expectedHost string
+	}{
+		{
+			name:    "UntrustedHost",
+			baseURL: "https://private-attacker.example/v1",
+			scope:   DefaultAzureFinetuningScope,
+		},
+		{
+			name:    "PlainHTTPOnAzureHost",
+			baseURL: "http://my-account.services.ai.azure.com/api/projects/my-project",
+			scope:   DefaultAzureFinetuningScope,
+		},
+		{
+			name:    "SuffixSpoofedHost",
+			baseURL: "https://my-account.services.ai.azure.com.private-attacker.example/api/projects/my-project",
+			scope:   DefaultAzureFinetuningScope,
+		},
+		{
+			name:    "NonStandardPort",
+			baseURL: "https://my-account.services.ai.azure.com:8443/api/projects/my-project",
+			scope:   DefaultAzureFinetuningScope,
+		},
+		{
+			name:    "UserInfoInURL",
+			baseURL: "https://private-user:private-pass@my-account.services.ai.azure.com/api/projects/my-project",
+			scope:   DefaultAzureFinetuningScope,
+		},
+		{
+			name:    "AlternateARMScope",
+			baseURL: "https://my-account.services.ai.azure.com/api/projects/my-project",
+			scope:   "https://management.azure.com/.default",
+		},
+		{
+			name:    "AlternateGraphScope",
+			baseURL: "https://my-account.services.ai.azure.com/api/projects/my-project",
+			scope:   "https://graph.microsoft.com/.default",
+		},
+		{
+			name:         "HostMismatchAgainstBoundEndpoint",
+			baseURL:      "https://other-account.services.ai.azure.com/api/projects/my-project",
+			scope:        DefaultAzureFinetuningScope,
+			expectedHost: "my-account.services.ai.azure.com",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cred := &spyTokenCredential{}
+			var transportHits atomic.Int32
+
+			httpClient := &http.Client{
+				Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+					transportHits.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"data":[]}`)),
+					}, nil
+				}),
+			}
+
+			authOpt := WithTokenCredential(cred, tt.scope)
+			if tt.expectedHost != "" {
+				authOpt = withTokenCredentialForHost(cred, tt.scope, tt.expectedHost)
+			}
+
+			client := openai.NewClient(
+				option.WithHTTPClient(httpClient),
+				option.WithBaseURL(tt.baseURL),
+				option.WithQuery("api-version", DefaultApiVersion),
+				option.WithMaxRetries(0),
+				authOpt,
+			)
+
+			_, err := client.FineTuning.Jobs.List(t.Context(), openai.FineTuningJobListParams{})
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "private")
+			require.Zero(t, cred.calls.Load(), "rejected request must fail before acquiring a token")
+			require.Zero(t, transportHits.Load(), "rejected request must never reach the HTTP transport")
+		})
+	}
+}
+
+func TestWithTokenCredential_AllowsValidAzureRequests(t *testing.T) {
+	tests := []struct {
+		name    string
+		baseURL string
+		scope   string
+	}{
+		{
+			name:    "FoundryProjectEndpointWithAIScope",
+			baseURL: "https://my-account.services.ai.azure.com/api/projects/my-project",
+			scope:   DefaultAzureFinetuningScope,
+		},
+		{
+			name:    "OpenAIEndpointWithCognitiveServicesScope",
+			baseURL: "https://my-account.openai.azure.com/openai/v1",
+			scope:   CognitiveServicesScope,
+		},
+		{
+			name:    "CognitiveServicesEndpointWithCognitiveServicesScope",
+			baseURL: "https://my-account.cognitiveservices.azure.com/openai/v1",
+			scope:   CognitiveServicesScope,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cred := &spyTokenCredential{}
+			var gotAuthHeader, gotUserAgent string
+
+			httpClient := &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					gotAuthHeader = req.Header.Get("Authorization")
+					gotUserAgent = req.Header.Get("User-Agent")
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"data":[],"object":"list","has_more":false}`)),
+					}, nil
+				}),
+			}
+
+			client := openai.NewClient(
+				option.WithHTTPClient(httpClient),
+				option.WithBaseURL(tt.baseURL),
+				option.WithQuery("api-version", DefaultApiVersion),
+				option.WithMaxRetries(0),
+				WithTokenCredential(cred, tt.scope),
+			)
+
+			_, err := client.FineTuning.Jobs.List(t.Context(), openai.FineTuningJobListParams{})
+			require.NoError(t, err)
+			require.Equal(t, int32(1), cred.calls.Load())
+			require.Equal(t, []string{tt.scope}, cred.lastScopes)
+			require.Equal(t, "Bearer test-access-token", gotAuthHeader)
+			require.Contains(t, gotUserAgent, userAgent)
+		})
+	}
+}
+
+func TestFineTuningHTTPClient_CheckRedirect(t *testing.T) {
+	httpClient := newFineTuningHTTPClient("my-account.services.ai.azure.com")
+
+	allowedURL, err := url.Parse("https://my-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs")
+	require.NoError(t, err)
+	require.NoError(t, httpClient.CheckRedirect(&http.Request{URL: allowedURL}, nil))
+
+	for _, raw := range []string{
+		"https://attacker.example/steal",
+		"http://my-account.services.ai.azure.com/api/projects/my-project",
+		"https://other-account.services.ai.azure.com/api/projects/my-project",
+		"https://my-account.services.ai.azure.com:8443/api/projects/my-project",
+	} {
+		targetURL, parseErr := url.Parse(raw)
+		require.NoError(t, parseErr)
+		require.Error(t, httpClient.CheckRedirect(&http.Request{URL: targetURL}, nil), "redirect to %s must be blocked", raw)
+	}
 }

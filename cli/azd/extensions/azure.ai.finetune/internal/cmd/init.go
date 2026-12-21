@@ -26,6 +26,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 
+	"azure.ai.finetune/internal/providers/factory"
 	"azure.ai.finetune/internal/services"
 )
 
@@ -196,15 +197,15 @@ func extractProjectDetails(projectResourceId string) (*FoundryProject, error) {
 // parseProjectEndpoint extracts account name and project name from an endpoint URL
 // Example: https://account-name.services.ai.azure.com/api/projects/project-name
 func parseProjectEndpoint(endpoint string) (accountName string, projectName string, err error) {
-	parsedURL, err := url.Parse(endpoint)
+	_, parsedURL, err := factory.ValidateFineTuningEndpoint(endpoint)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to parse endpoint URL: %w", err)
+		return "", "", fmt.Errorf("invalid endpoint URL: %w", err)
 	}
 
-	// Extract account name from hostname (e.g., "account-name.services.ai.azure.com")
+	// Extract account name from validated hostname (e.g., "account-name.services.ai.azure.com")
 	hostname := parsedURL.Hostname()
 	hostParts := strings.Split(hostname, ".")
-	if len(hostParts) < 1 || hostParts[0] == "" {
+	if len(hostParts) < 2 || hostParts[0] == "" {
 		return "", "", fmt.Errorf("invalid endpoint URL: cannot extract account name from hostname")
 	}
 	accountName = hostParts[0]
@@ -212,10 +213,16 @@ func parseProjectEndpoint(endpoint string) (accountName string, projectName stri
 	// Extract project name from path (e.g., "/api/projects/project-name")
 	pathParts := strings.Split(strings.Trim(parsedURL.Path, "/"), "/")
 	// Expected path: api/projects/{project-name}
-	if len(pathParts) >= 3 && pathParts[0] == "api" && pathParts[1] == "projects" {
+	if len(pathParts) >= 3 && pathParts[0] == "api" && pathParts[1] == "projects" && pathParts[2] != "" {
 		projectName = pathParts[2]
 	} else {
-		return "", "", fmt.Errorf("invalid endpoint URL: cannot extract project name from path. Expected format: /api/projects/{project-name}")
+		return "", "", fmt.Errorf(
+			"invalid endpoint URL: cannot extract project name from path. Expected format: /api/projects/{project-name}",
+		)
+	}
+
+	if err := factory.ValidateProjectName(projectName); err != nil {
+		return "", "", fmt.Errorf("invalid endpoint URL: %w", err)
 	}
 
 	return accountName, projectName, nil

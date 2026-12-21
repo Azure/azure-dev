@@ -260,3 +260,65 @@ func TestInitAction_IsGitHubUrl(t *testing.T) {
 func TestAiFineTuningHost_Constant(t *testing.T) {
 	require.Equal(t, "azure.ai.finetune", AiFineTuningHost)
 }
+
+func TestParseProjectEndpoint(t *testing.T) {
+	t.Run("ValidEndpoints", func(t *testing.T) {
+		tests := []struct {
+			name            string
+			endpoint        string
+			expectedAccount string
+			expectedProject string
+		}{
+			{
+				name:            "StandardFoundryEndpoint",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/my-project",
+				expectedAccount: "my-account",
+				expectedProject: "my-project",
+			},
+			{
+				name:            "UppercaseHostAndPort443",
+				endpoint:        "https://MY-ACCOUNT.SERVICES.AI.AZURE.COM:443/api/projects/project_v2/",
+				expectedAccount: "my-account",
+				expectedProject: "project_v2",
+			},
+			{
+				name:            "EndpointWithSubpath",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/my-project/openai/v1",
+				expectedAccount: "my-account",
+				expectedProject: "my-project",
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				account, project, err := parseProjectEndpoint(tt.endpoint)
+				require.NoError(t, err)
+				require.Equal(t, tt.expectedAccount, account)
+				require.Equal(t, tt.expectedProject, project)
+			})
+		}
+	})
+
+	t.Run("InvalidEndpoints", func(t *testing.T) {
+		for _, endpoint := range []string{
+			"",
+			"http://my-account.services.ai.azure.com/api/projects/my-project",
+			"https://private-attacker.example/api/projects/my-project",
+			"https://my-account.services.ai.azure.com.private-attacker.example/api/projects/my-project",
+			"https://private-user:private-pass@my-account.services.ai.azure.com/api/projects/my-project",
+			"https://my-account.services.ai.azure.com/api/projects/my-project?sig=private",
+			"https://my-account.services.ai.azure.com:8443/api/projects/my-project",
+			"https://my-account.services.ai.azure.com/api/projects/",
+			"https://my-account.services.ai.azure.com/api/projects/../other",
+			"https://my-account.services.ai.azure.com/other/path",
+		} {
+			t.Run(endpoint, func(t *testing.T) {
+				account, project, err := parseProjectEndpoint(endpoint)
+				require.Error(t, err)
+				require.Empty(t, account)
+				require.Empty(t, project)
+				require.NotContains(t, err.Error(), "private")
+			})
+		}
+	})
+}

@@ -27,7 +27,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/braydonk/yaml"
-	refyaml "go.yaml.in/yaml/v3"
+	referenceYAML "go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -949,12 +949,12 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 		}
 		// Match ResolveFileRefs' map-target decoding. Decoding via any rejects
 		// mixed root keys that the resolver accepts, hiding mode before overlays.
-		decoder := refyaml.NewDecoder(bytes.NewReader(data))
+		decoder := referenceYAML.NewDecoder(bytes.NewReader(data))
 		var document map[string]any
 		if err := decoder.Decode(&document); err != nil || document == nil {
 			return nil
 		}
-		var trailing refyaml.Node
+		var trailing referenceYAML.Node
 		if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 			return nil // Preserve existing resolver's invalid/trailing document errors.
 		}

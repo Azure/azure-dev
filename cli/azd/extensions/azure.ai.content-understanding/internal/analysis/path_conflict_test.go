@@ -209,7 +209,7 @@ func TestAbsentNormalizedLocalDestinations(t *testing.T) {
 			assert.Equal(t, 1, calls)
 			body, err := localio.Read(opts.ResultFile)
 			require.NoError(t, err)
-			assert.Equal(t, terminal, string(body))
+			assert.JSONEq(t, terminal, string(body))
 			body, err = localio.Read(opts.File)
 			require.NoError(t, err)
 			assert.NotEmpty(t, body)

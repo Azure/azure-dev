@@ -138,7 +138,7 @@ func TestCaseFoldedAbsentLocalDestinations(t *testing.T) {
 	assert.Equal(t, 1, calls)
 	body, err := localio.Read(opts.ResultFile)
 	require.NoError(t, err)
-	assert.Equal(t, terminal, string(body))
+	assert.JSONEq(t, terminal, string(body))
 	body, err = localio.Read(opts.File)
 	require.NoError(t, err)
 	assert.False(t, json.Valid(body), "case-distinct Markdown output must not overwrite saved JSON")
@@ -1107,7 +1107,10 @@ func TestURLIndexCapacityBeforeAnalysis(t *testing.T) {
 			assert.Equal(t, maxURLIndexBytes, largestWrite, "simultaneous digest transitions fit the limit")
 			later, _, err := index.load()
 			require.NoError(t, err)
-			assert.Equal(t, resultDigest(newResult), later.Entries[id].Digest)
+			saved, err := localio.Read(opts.ResultFile)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(newResult), string(saved))
+			assert.Equal(t, resultDigest(saved), later.Entries[id].Digest)
 		})
 	}
 }
@@ -1164,13 +1167,16 @@ func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
 	assert.Equal(t, 2, calls)
 	oldBytes, err := localio.Read(resultPath)
 	require.NoError(t, err)
-	assert.Equal(t, old, string(oldBytes))
+	assert.JSONEq(t, old, string(oldBytes))
 	state, key, err := index.load()
 	require.NoError(t, err)
 	remote := plan.targets[0].remote
 	id := urlEntryID(key, remote.source, remote.scope)
 	pending := state.Entries[id]
-	assert.Equal(t, resultDigest([]byte(replacement)), pending.Expected)
+	formattedReplacement, err := json.MarshalIndent(json.RawMessage(replacement), "", "  ")
+	require.NoError(t, err)
+	formattedReplacement = append(formattedReplacement, '\n')
+	assert.Equal(t, resultDigest(formattedReplacement), pending.Expected)
 	assert.Empty(t, pending.Digest)
 
 	// Older writers left both digests. The pending one must still take precedence.
@@ -1194,7 +1200,7 @@ func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
 	state, _, err = index.load()
 	require.NoError(t, err)
 	assert.Equal(t, prior, state.Entries[id], "old bytes cannot complete the pending entry")
-	require.NoError(t, localio.Write(resultPath, []byte(replacement), true))
+	require.NoError(t, localio.Write(resultPath, formattedReplacement, true))
 	reused, err := run(opts)
 	require.NoError(t, err)
 	require.Len(t, reused.Records, 1)
@@ -1202,7 +1208,7 @@ func TestPendingURLReplacementRejectsOldCompletion(t *testing.T) {
 	state, _, err = index.load()
 	require.NoError(t, err)
 	assert.True(t, state.Entries[id].completed())
-	assert.Equal(t, resultDigest([]byte(replacement)), state.Entries[id].Digest)
+	assert.Equal(t, resultDigest(formattedReplacement), state.Entries[id].Digest)
 	output, err := localio.Read(outputPath)
 	require.NoError(t, err)
 	assert.Equal(t, priorOutput, output)
@@ -1790,7 +1796,7 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 
 	saved, err := os.ReadFile(*record.ResultPath) // #nosec G304 -- Reads the test's private result.
 	require.NoError(t, err)
-	assert.Equal(t, wantResult, string(saved))
+	assert.JSONEq(t, wantResult, string(saved))
 	body, err := os.ReadFile(report) // #nosec G304 -- Reads the test's private report.
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"failed": 1`)

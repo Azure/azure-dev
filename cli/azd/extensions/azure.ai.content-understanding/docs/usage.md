@@ -342,7 +342,8 @@ alone does not suppress it. It is never saved in result or report files.
 ### Save and reuse analysis results
 
 - Analysis saves the complete service response as `<input>.result.json` by
-  default, even when Markdown is printed. For URLs the default directory is
+  default, even when Markdown is printed. Newly saved results use two-space
+  indentation and end with a newline. For URLs the default directory is
   `./cu-results/`. Use `--result-json-file` for an exact single-input path,
   `--result-json-dir` for a directory, or `--no-result-json` to opt out. JSON
   written to an explicit output destination also serves as the saved result

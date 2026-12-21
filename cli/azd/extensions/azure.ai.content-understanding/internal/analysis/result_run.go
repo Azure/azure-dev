@@ -302,10 +302,16 @@ func executeResult(
 			return fail("", err)
 		}
 		if target.resultPath != nil {
+			// Indent preserves the response's keys and number literals without re-marshaling.
+			var formatted bytes.Buffer
+			if err := json.Indent(&formatted, bytes.TrimRight(response.JSON, " \t\r\n"), "", "  "); err != nil {
+				return fail("", invalidAnalysisResponse())
+			}
+			data := append(formatted.Bytes(), '\n')
 			if p.reservation != nil {
-				record.Warning, err = p.reservation.publishResult(ctx, response.JSON, replace)
+				record.Warning, err = p.reservation.publishResult(ctx, data, replace)
 			} else {
-				err = localio.Write(*target.resultPath, response.JSON, replace)
+				err = localio.Write(*target.resultPath, data, replace)
 			}
 			if err != nil {
 				return fail("save-result-json",

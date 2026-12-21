@@ -170,7 +170,7 @@ func TestAnalyzeInlineSavedResultRequiresMatchingAnalyzerID(t *testing.T) {
 			require.Equal(t, 1, requests)
 			body, err := localio.Read(result)
 			require.NoError(t, err)
-			assert.Equal(t, terminal, string(body))
+			assert.JSONEq(t, terminal, string(body))
 
 			reusing = true
 			stdout, err = execute("-u", "--output-file", output, "--api-version", cuclient.PreviewAPIVersion)

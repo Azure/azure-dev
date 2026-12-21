@@ -34,7 +34,7 @@ func savedResultFixture(t *testing.T) *analyzeFixture {
 	f := newAnalyzeFixture(t)
 	f.persist = true
 	f.client.call = func(context.Context, cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
-		return cuclient.AnalyzeResponse{JSON: json.RawMessage(savedEnvelope)}, nil
+		return cuclient.AnalyzeResponse{JSON: json.RawMessage(savedEnvelope + " \r\n\n")}, nil
 	}
 	return f
 }
@@ -47,7 +47,24 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
 	path := input + ".result.json"
 	body, err := os.ReadFile(path) // #nosec G304 -- Reads the test's private saved result.
 	require.NoError(t, err)
-	assert.Equal(t, savedEnvelope, string(body))
+	assert.Equal(t, `{
+  "status": "Succeeded",
+  "result": {
+    "analyzerId": "prebuilt-image",
+    "apiVersion": "2025-11-01",
+    "contents": [
+      {
+        "kind": "image",
+        "mimeType": "image/png",
+        "markdown": "Picture"
+      }
+    ]
+  },
+  "usage": {
+    "imageUnits": 1
+  },
+  "unknown": true
+}`+"\n", string(body))
 	skipReport := filepath.Join(testutil.TempDir(t), "skip-report.json")
 	_, stderr, err := f.execute(t.Context(), input, "-o", "json", "-a", "prebuilt-invoice", "--report-file", skipReport)
 	require.NoError(t, err)
@@ -279,7 +296,6 @@ func TestAnalyzeDocumentedReuseWithConfiguredDefaults(t *testing.T) {
 	t.Setenv("CU_DEFAULT_ANALYZER", "prebuilt-invoice")
 	t.Setenv("CU_ON_EXISTS", "reuse-only")
 	require.NoError(t, localio.Write("invoice.pdf", []byte("offline example"), false))
-	// Deliberate formatting and unknown fields must survive JSON copying.
 	body := []byte(" \n" + strings.Replace(savedEnvelope, `"analyzerId":"prebuilt-image"`,
 		`"analyzerId":"prebuilt-layout"`, 1) + "\n")
 	f.client.call = func(_ context.Context, request cuclient.AnalyzeRequest) (cuclient.AnalyzeResponse, error) {
@@ -288,6 +304,9 @@ func TestAnalyzeDocumentedReuseWithConfiguredDefaults(t *testing.T) {
 	}
 	_, _, err := f.execute(t.Context(), "invoice.pdf", "-a", "prebuilt-layout", "--on-existing", "error")
 	require.NoError(t, err)
+	saved, err := localio.Read("invoice.pdf.result.json")
+	require.NoError(t, err)
+	assert.JSONEq(t, string(body), string(saved))
 	t.Setenv("CU_ON_EXISTS", "reanalyze")
 	_, stderr, err := f.execute(t.Context(), "--file", "invoice.pdf", "--analyzer", "prebuilt-layout", "-u",
 		"--output", "markdown", "--output-file", "invoice.result.md")
@@ -302,7 +321,7 @@ func TestAnalyzeDocumentedReuseWithConfiguredDefaults(t *testing.T) {
 	for _, path := range []string{"invoice.pdf.result.json", "invoice.result.json"} {
 		got, err := localio.Read(path)
 		require.NoError(t, err)
-		assert.Equal(t, body, got)
+		assert.Equal(t, saved, got, "JSON copying preserves the saved formatting and unknown fields")
 	}
 	assert.EqualValues(t, 1, f.client.calls.Load())
 }
@@ -335,7 +354,7 @@ func TestAnalyzeDocumentedInlineRequestUsesSeparateResult(t *testing.T) {
 	assert.Equal(t, asyncResult, got)
 	got, err = localio.Read("invoice.inline.result.json")
 	require.NoError(t, err)
-	assert.Equal(t, inlineResult, string(got))
+	assert.JSONEq(t, inlineResult, string(got))
 }
 
 func TestAnalyzeEarlyURLFailureKeepsDeterministicPaths(t *testing.T) {
@@ -429,9 +448,9 @@ func TestAnalyzeNestedLocalJSONOutputRoundTrip(t *testing.T) {
 		"--api-version", "2026-06-01-preview")
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, f.client.calls.Load())
-	body, err := localio.Read(result)
+	saved, err := localio.Read(result)
 	require.NoError(t, err)
-	require.Equal(t, raw, string(body))
+	require.JSONEq(t, raw, string(saved))
 	before, err := os.Stat(result)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{source, result}, analyzeArtifactPaths(t))
@@ -442,12 +461,12 @@ func TestAnalyzeNestedLocalJSONOutputRoundTrip(t *testing.T) {
 	assert.EqualValues(t, 1, f.client.calls.Load(), "reuse must not call the client")
 	assert.Contains(t, stderr, "Reused saved result")
 	assert.Contains(t, stdout, `"status": "reused"`)
-	body, err = localio.Read(output)
+	body, err := localio.Read(output)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "Picture")
 	body, err = localio.Read(result)
 	require.NoError(t, err)
-	assert.Equal(t, raw, string(body))
+	assert.Equal(t, saved, body)
 	after, err := os.Stat(result)
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(before, after), "the saved file was not replaced")
@@ -648,6 +667,8 @@ func TestAnalyzeIndexedURLBatchAndReuse(t *testing.T) {
 		body, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- Reads a fixed test file.
 		require.NoError(t, err)
 		assert.JSONEq(t, savedEnvelope, string(body))
+		assert.True(t, strings.HasPrefix(string(body), "{\n  "))
+		assert.True(t, strings.HasSuffix(string(body), "}\n"))
 	}
 	reports, err := filepath.Glob(filepath.Join(dir, "cu-analyze-report-*.json"))
 	require.NoError(t, err)
@@ -1168,7 +1189,7 @@ func TestAnalyzeReportPublicationFailureKeepsResultAndOutput(t *testing.T) {
 	for _, path := range []string{result, output} {
 		saved, err := localio.Read(path)
 		require.NoError(t, err)
-		assert.Equal(t, savedEnvelope, string(saved), path)
+		assert.JSONEq(t, savedEnvelope, string(saved), path)
 	}
 	body, err := localio.Read(report)
 	require.NoError(t, err)

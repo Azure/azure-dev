@@ -135,7 +135,10 @@ func TestRecordedAnalysisDefaultLLMInput(t *testing.T) {
 		// #nosec G304 -- Reads the sidecar in the test's private directory.
 		saved, err := os.ReadFile(input + ".result.json")
 		require.NoError(t, err)
-		assert.Equal(t, []byte(terminal), saved, "the sidecar preserves the exact recorded response bytes")
+		var compactSaved, compactTerminal bytes.Buffer
+		require.NoError(t, json.Compact(&compactSaved, saved))
+		require.NoError(t, json.Compact(&compactTerminal, terminal))
+		assert.Equal(t, compactTerminal.String(), compactSaved.String(), "the sidecar changes only JSON whitespace")
 		wanted, err := recordedJSON(terminal)
 		require.NoError(t, err)
 		actual, err := recordedJSON(saved)

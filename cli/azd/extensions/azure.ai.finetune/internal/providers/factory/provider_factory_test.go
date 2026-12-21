@@ -162,6 +162,22 @@ func TestResolveFineTuningEndpoint_Valid(t *testing.T) {
 			},
 			expected: "https://my-account-01.services.ai.azure.com/api/projects/my_project.v2",
 		},
+		{
+			name: "DerivedWithTrailingHyphenProjectName",
+			env: map[string]string{
+				utils.EnvAzureAccountName:       "my-account",
+				utils.EnvAzureOpenAIProjectName: "project-",
+			},
+			expected: "https://my-account.services.ai.azure.com/api/projects/project-",
+		},
+		{
+			name: "DerivedWithTrailingUnderscoreProjectName",
+			env: map[string]string{
+				utils.EnvAzureAccountName:       "my-account",
+				utils.EnvAzureOpenAIProjectName: "project_",
+			},
+			expected: "https://my-account.services.ai.azure.com/api/projects/project_",
+		},
 	}
 
 	for _, tt := range tests {
@@ -463,7 +479,7 @@ func TestFineTuningHTTPClient_CheckRedirect(t *testing.T) {
 
 	allowedURL, err := url.Parse("https://my-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs")
 	require.NoError(t, err)
-	require.NoError(t, httpClient.CheckRedirect(&http.Request{URL: allowedURL}, nil))
+	require.NoError(t, httpClient.client.CheckRedirect(&http.Request{URL: allowedURL}, nil))
 
 	for _, raw := range []string{
 		"https://attacker.example/steal",
@@ -473,6 +489,91 @@ func TestFineTuningHTTPClient_CheckRedirect(t *testing.T) {
 	} {
 		targetURL, parseErr := url.Parse(raw)
 		require.NoError(t, parseErr)
-		require.Error(t, httpClient.CheckRedirect(&http.Request{URL: targetURL}, nil), "redirect to %s must be blocked", raw)
+		require.Error(
+			t,
+			httpClient.client.CheckRedirect(&http.Request{URL: targetURL}, nil),
+			"redirect to %s must be blocked",
+			raw,
+		)
 	}
+}
+
+func TestFineTuningHTTPClient_DoRedactsRedirectErrors(t *testing.T) {
+	t.Run("RejectedRedirectRedactsUserInfoQueryAndFragment", func(t *testing.T) {
+		redirectLocation := (&url.URL{
+			Scheme:   "https",
+			User:     url.UserPassword("private-user", "private-value"),
+			Host:     "attacker.example",
+			Path:     "/steal",
+			RawQuery: "sig=private-signature&token=private-token",
+			Fragment: "private-fragment",
+		}).String()
+
+		var transportCalls atomic.Int32
+		httpClient := newFineTuningHTTPClient("my-account.services.ai.azure.com")
+		httpClient.client.Transport = roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			transportCalls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header:     http.Header{"Location": []string{redirectLocation}},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
+		})
+
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodGet,
+			"https://my-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs?api-version=2025-11-15-preview",
+			nil,
+		)
+		require.NoError(t, err)
+
+		resp, err := httpClient.Do(req)
+		require.Error(t, err)
+		require.Nil(t, resp)
+		require.Equal(t, int32(1), transportCalls.Load(), "rejected redirect target must never be requested")
+		require.Contains(t, err.Error(), "refusing redirect to untrusted fine-tuning endpoint")
+		require.Contains(t, err.Error(), "https://attacker.example/steal")
+		require.NotContains(t, err.Error(), "private")
+		require.NotContains(t, err.Error(), "sig=")
+		require.NotContains(t, err.Error(), "token=")
+	})
+
+	t.Run("AllowedSameHostRedirectSucceeds", func(t *testing.T) {
+		var transportCalls atomic.Int32
+		httpClient := newFineTuningHTTPClient("my-account.services.ai.azure.com")
+		httpClient.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			call := transportCalls.Add(1)
+			if call == 1 {
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header: http.Header{
+						"Location": []string{"https://my-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs"},
+					},
+					Body: io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"data":[]}`)),
+				Request:    req,
+			}, nil
+		})
+
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodGet,
+			"https://my-account.services.ai.azure.com/api/projects/my-project/jobs",
+			nil,
+		)
+		require.NoError(t, err)
+
+		resp, err := httpClient.Do(req)
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, int32(2), transportCalls.Load())
+	})
 }

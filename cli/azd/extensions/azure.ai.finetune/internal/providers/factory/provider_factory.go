@@ -5,6 +5,7 @@ package factory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -46,7 +47,8 @@ var (
 	// accountNamePattern matches a single DNS-safe Azure Cognitive Services account label.
 	accountNamePattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	// projectNamePattern matches a single path-safe Azure Foundry project identifier.
-	projectNamePattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]{0,62}[a-zA-Z0-9])?$`)
+	// Azure Foundry allows trailing '-', '_', and '.' characters; ValidateProjectName separately rejects "..".
+	projectNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 )
 
 // userAgent is the user agent string included in all HTTP calls
@@ -238,16 +240,57 @@ func validateFineTuningRequestURLForHost(u *url.URL, expectedHost string) error 
 	return nil
 }
 
-func newFineTuningHTTPClient(expectedHost string) *http.Client {
-	return &http.Client{
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return fmt.Errorf("stopped after 10 redirects")
-			}
-			if err := validateFineTuningRequestURLForHost(req.URL, expectedHost); err != nil {
-				return fmt.Errorf("refusing redirect to untrusted fine-tuning endpoint: %w", err)
-			}
-			return nil
+type fineTuningHTTPClient struct {
+	client *http.Client
+}
+
+func (c *fineTuningHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.client.Do(req)
+	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, sanitizeURLError(err)
+	}
+	return resp, nil
+}
+
+func sanitizeURLError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		urlErr.URL = redactURLString(urlErr.URL)
+		sanitizeURLError(urlErr.Err)
+	}
+	return err
+}
+
+func redactURLString(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Opaque != "" {
+		return "<redacted-url>"
+	}
+	parsed.User = nil
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	parsed.RawFragment = ""
+	return parsed.String()
+}
+
+func newFineTuningHTTPClient(expectedHost string) *fineTuningHTTPClient {
+	return &fineTuningHTTPClient{
+		client: &http.Client{
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return fmt.Errorf("stopped after 10 redirects")
+				}
+				if err := validateFineTuningRequestURLForHost(req.URL, expectedHost); err != nil {
+					return fmt.Errorf("refusing redirect to untrusted fine-tuning endpoint: %w", err)
+				}
+				return nil
+			},
 		},
 	}
 }

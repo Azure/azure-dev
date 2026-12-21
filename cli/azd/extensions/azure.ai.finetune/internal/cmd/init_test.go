@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -287,6 +288,18 @@ func TestParseProjectEndpoint(t *testing.T) {
 				expectedAccount: "my-account",
 				expectedProject: "my-project",
 			},
+			{
+				name:            "ProjectNameWithTrailingHyphen",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project-",
+				expectedAccount: "my-account",
+				expectedProject: "project-",
+			},
+			{
+				name:            "ProjectNameWithTrailingUnderscore",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project_",
+				expectedAccount: "my-account",
+				expectedProject: "project_",
+			},
 		}
 
 		for _, tt := range tests {
@@ -321,4 +334,26 @@ func TestParseProjectEndpoint(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestEnsureAzureContext_ValidatesProjectEndpointBeforeProjectSetup(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+
+	azureCtx, projectCfg, env, err := ensureAzureContext(
+		t.Context(),
+		&initFlags{projectEndpoint: "https://private-attacker.example/api/projects/my-project"},
+		nil,
+	)
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "failed to parse project endpoint")
+	require.NotContains(t, err.Error(), "private")
+	require.Nil(t, azureCtx)
+	require.Nil(t, projectCfg)
+	require.Nil(t, env)
+
+	entries, readErr := os.ReadDir(tempDir)
+	require.NoError(t, readErr)
+	require.Empty(t, entries, "invalid --project-endpoint must fail before creating project files")
 }

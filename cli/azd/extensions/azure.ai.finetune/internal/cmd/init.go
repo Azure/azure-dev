@@ -563,6 +563,12 @@ func ensureAzureContext(
 	flags *initFlags,
 	azdClient *azdext.AzdClient,
 ) (*azdext.AzureContext, *azdext.ProjectConfig, *azdext.Environment, error) {
+	if flags != nil && flags.projectEndpoint != "" {
+		if _, _, err := parseProjectEndpoint(flags.projectEndpoint); err != nil {
+			return nil, nil, nil, fmt.Errorf("failed to parse project endpoint: %w", err)
+		}
+	}
+
 	project, err := ensureProject(ctx, flags, azdClient)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to ensure project: %w", err)

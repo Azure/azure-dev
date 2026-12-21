@@ -726,21 +726,10 @@ func loadServiceProtocolFromBytes(data []byte) (string, bool) {
 // is not required. `extractEnvironmentRefs` filters defaulted refs
 // out.
 //
-// Classification rule for ${VAR}: a variable is an infra var iff its
-// name is declared as a top-level `output` in the project's configured
-// infrastructure (`<module>.bicep` or root-module `*.tf` under root
-// `infra` or `infra.layers[]`). azd's Bicep and Terraform providers
-// write those output names verbatim into `.azure/<env>/.env` after
-// `azd provision` succeeds, so set membership is a precise signal of
-// "this variable is provided by `azd provision`." Everything else is
-// treated as a user-supplied manual variable that the user must set
-// via `azd env set`.
-//
-// When no infrastructure files exist or no outputs are declared, the
-// infra-output set is empty and every unresolved bare ref lands in the
-// manual bucket. This is the conservative answer: the resolver will
-// emit `azd env set <NAME> <value>` hints, which a user can always
-// follow.
+// A missing ${VAR} is classified as infrastructure-provided when the best-effort
+// scan finds a matching output declaration in the configured infrastructure.
+// Otherwise it is reported as manual. An empty or partial scan can therefore
+// suggest `azd env set` for a variable that `azd provision` will populate.
 //
 // {{NAME}} placeholders are reported separately because the user cannot
 // fix them with `azd env set` — the placeholder would land in the

@@ -1361,6 +1361,8 @@ routine `action.input`; and toolbox `endpoint` and `tools`. Generated service
 toolbox descriptions, connection `category` and `authType`, hooks, and other
 hosts stay literal.
 
+For user-managed Terraform, `azd ai agent doctor` checks output declarations on a best-effort basis before provisioning. If it reports a missing variable that you know Terraform provides, check again after your normal `azd provision` run before setting the variable manually.
+
 ## Migrating Legacy Agent Configuration
 
 New Foundry agent projects keep the agent definition directly on the

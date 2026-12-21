@@ -121,6 +121,9 @@ func discoverInfraOutputsForProject(project *azdext.ProjectConfig) []string {
 	return discoverInfraOutputsWithFallback(project.GetPath(), project.GetInfra())
 }
 
+// discoverInfraOutputsWithFallback scans the configured infrastructure targets.
+// For Terraform it reads only project-contained root-module .tf files, not
+// .tf.json or files in child modules.
 func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.InfraOptions) []string {
 	if strings.TrimSpace(projectPath) == "" {
 		return nil
@@ -297,8 +300,10 @@ func isValidOutputModuleName(module string) bool {
 		!strings.ContainsAny(module, `/\:`)
 }
 
-// parseTerraformOutputs walks a `.tf` reader line-by-line, stripping comments,
-// skipping heredoc bodies, and matching `output "<NAME>"` headers.
+// parseTerraformOutputs finds ordinary `output "<NAME>"` headers line by line,
+// skipping comments and heredoc bodies without evaluating expressions.
+// This is best-effort, not an HCL parser: nested quotes inside interpolation
+// can hide later declarations. Use these results for diagnostics, not deployment ordering.
 func parseTerraformOutputs(r io.Reader) []string {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)

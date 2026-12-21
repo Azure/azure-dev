@@ -62,10 +62,13 @@ is not supported. The example is configuration only, not a runnable agent image.
 
 The agent identity still needs permission on the target, such as **Storage Blob
 Data Reader**. The attached RAI policy must separately allow the network request.
-Credential rules do not open network access or grant target permissions. By
-default the egress policy mode is `enforced`; explicitly set
-`egressPolicy.mode: audit` to preserve auditing when the RAI policy is in Audit
-mode. A RAI policy in Enforce mode still enforces requests.
+Credential rules do not open network access or grant target permissions.
+Enforcement mode is configured only in the referenced RAI policy.
+`egressPolicy.mode` is no longer supported: remove it from existing definitions
+and configure enforcement in the policy referenced by `policies[].raiPolicyName`
+(REST `rai_config.rai_policy_name`). Explicit old values, including `enforced`,
+are rejected rather than silently discarded. Rule-level `mode: mask` / `real`
+is unchanged.
 
 `mask` returns a placeholder and the platform injects the real token outside the
 sandbox for matching HTTPS requests on port 443. Path and method restrictions are
@@ -85,8 +88,7 @@ are separate from this preview and are not enabled by these settings.
 
 Omitted or empty `credentialRules` preserve the existing token-delivery behavior
 and do not enable token protection. An otherwise empty `egressPolicy` is omitted
-from the deployment request. Explicit `egressPolicy.mode` is still sent, with the
-preview header, even without credential rules.
+from the deployment request. Do not configure inline `egressPolicy.mode`.
 
 ### Other preview capabilities
 

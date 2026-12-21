@@ -11,12 +11,13 @@ import (
 	"azureaiagent/internal/pkg/agents/agent_api"
 
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 func testEgressPolicy(t *testing.T) *HostedEgressPolicy {
 	t.Helper()
 	var policy HostedEgressPolicy
-	require.NoError(t, json.Unmarshal([]byte(`{"mode":"audit","credentialRules":[{
+	require.NoError(t, json.Unmarshal([]byte(`{"credentialRules":[{
 		"name":"storage","type":"entra","identity":"agent","mode":"mask",
 		"resource":"https://storage.azure.com","destinations":[{"inject":false,
 		"match":[{"host":"example.blob.core.windows.net","path":"/reports/*","methods":["GET"]}],
@@ -42,7 +43,7 @@ func TestTokenProtectionMapping(t *testing.T) {
 			require.Equal(t, agent.EgressPolicy.CredentialRules, definition.EgressPolicy.CredentialRules)
 			encoded, err := json.Marshal(definition)
 			require.NoError(t, err)
-			require.Contains(t, string(encoded), `"egress_policy":{"mode":"audit","credential_rules"`)
+			require.Contains(t, string(encoded), `"egress_policy":{"credential_rules"`)
 			require.Contains(t, string(encoded), `"inject":false`)
 			require.NotContains(t, string(encoded), "credentialRules")
 			var readBack agent_api.HostedAgentDefinition
@@ -58,8 +59,19 @@ func TestTokenProtectionMapping(t *testing.T) {
 	}
 }
 
+func TestTokenProtectionRejectsInlineEnforcementMode(t *testing.T) {
+	for _, value := range []string{`"audit"`, `"enforced"`, `""`, `null`, `false`} {
+		for _, key := range []string{"mode", "Mode"} {
+			data := []byte(`{"` + key + `":` + value + `,"credentialRules":[]}`)
+			var policy HostedEgressPolicy
+			require.ErrorContains(t, json.Unmarshal(data, &policy), agent_api.InlineEgressModeUnsupportedMessage)
+			require.ErrorContains(t, yaml.Unmarshal(data, &policy), agent_api.InlineEgressModeUnsupportedMessage)
+		}
+	}
+}
+
 func TestTokenProtectionEmptyRulesPreserveBaseline(t *testing.T) {
-	for _, raw := range []string{`{}`, `{"mode":"audit"}`, `{"credentialRules":[]}`} {
+	for _, raw := range []string{`{}`, `{"credentialRules":[]}`} {
 		t.Run(raw, func(t *testing.T) {
 			var policy HostedEgressPolicy
 			require.NoError(t, json.Unmarshal([]byte(raw), &policy))
@@ -72,14 +84,7 @@ func TestTokenProtectionEmptyRulesPreserveBaseline(t *testing.T) {
 			require.NoError(t, err)
 			definition, ok := request.Definition.(agent_api.HostedAgentDefinition)
 			require.True(t, ok)
-			if policy.Mode == "" {
-				require.Nil(t, definition.EgressPolicy)
-			} else {
-				require.NotNil(t, definition.EgressPolicy)
-				wire, err := json.Marshal(definition.EgressPolicy)
-				require.NoError(t, err)
-				require.JSONEq(t, `{"mode":"audit"}`, string(wire))
-			}
+			require.Nil(t, definition.EgressPolicy)
 		})
 	}
 }
@@ -91,7 +96,6 @@ func TestTokenProtectionValidation(t *testing.T) {
 		want string
 	}{
 		{"valid", func(*HostedEgressPolicy) {}, ""},
-		{"mode", func(p *HostedEgressPolicy) { p.Mode = "disabled" }, "mode"},
 		{"empty", func(p *HostedEgressPolicy) { p.CredentialRules = nil }, ""},
 		{"too many rules", func(p *HostedEgressPolicy) {
 			p.CredentialRules = make([]agent_api.CredentialRule, 51)
@@ -195,7 +199,7 @@ func TestTokenProtectionRejectsUnknownFields(t *testing.T) {
 		`{"credentialRules":[{"destinations":[{"match":[{"host":"example.com","path":""}]}]}]}`),
 		&emptyPath), "path must not be empty")
 	var emptyMode HostedEgressPolicy
-	require.ErrorContains(t, json.Unmarshal([]byte(`{"mode":""}`), &emptyMode), "mode must not be empty")
+	require.ErrorContains(t, json.Unmarshal([]byte(`{"mode":""}`), &emptyMode), "configure enforcement in the RAI policy")
 	for _, kind := range []string{"prompt", "voice", "workflow"} {
 		raw := "kind: " + kind + "\nname: test-agent\negressPolicy:\n  credentialRules: []\n"
 		require.ErrorContains(t, ValidateAgentDefinition([]byte(raw)), "only supported on hosted")

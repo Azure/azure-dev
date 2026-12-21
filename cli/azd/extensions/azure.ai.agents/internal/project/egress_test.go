@@ -6,6 +6,7 @@ package project
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,7 +23,7 @@ import (
 
 func TestTokenProtectionDefinitionRoundTrip(t *testing.T) {
 	agent := sampleContainerAgent()
-	agent.EgressPolicy = &agent_yaml.HostedEgressPolicy{Mode: "audit", CredentialRules: []agent_api.CredentialRule{
+	agent.EgressPolicy = &agent_yaml.HostedEgressPolicy{CredentialRules: []agent_api.CredentialRule{
 		{Name: "storage", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://storage.azure.com"},
 	}}
 	props, err := AgentDefinitionToServiceProperties(agent, nil)
@@ -40,7 +41,6 @@ protocols:
   - protocol: responses
     version: 2.0.0
 egressPolicy:
-  mode: audit
   credentialRules:
     - name: storage
       type: entra
@@ -53,6 +53,36 @@ egressPolicy:
 	require.NoError(t, err)
 	require.True(t, hosted)
 	require.Equal(t, agent.EgressPolicy, actual.EgressPolicy)
+}
+
+func TestTokenProtectionRemovedModeMigration(t *testing.T) {
+	for _, mode := range []any{"audit", "enforced", "", nil, false} {
+		for _, source := range []string{"inline", "root", "overridden-root"} {
+			t.Run(fmt.Sprintf("%s/%v", source, mode), func(t *testing.T) {
+				root := t.TempDir()
+				values := map[string]any{"kind": "hosted", "name": "test-agent",
+					"egressPolicy": map[string]any{"mode": mode, "credentialRules": []any{}}}
+				if source != "inline" {
+					data, err := json.Marshal(values)
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), data, 0o600))
+					values = map[string]any{"$ref": "./agent.yaml"}
+					if source == "overridden-root" {
+						values["egressPolicy"] = map[string]any{"credentialRules": []any{}}
+					}
+				}
+				svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, values)}
+				_, err := ValidateAgentServiceDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+				_, _, _, err = LoadHostedAgentDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+			})
+		}
+		for name, schema := range tokenProtectionSchemas(t) {
+			require.Error(t, schema.Validate(map[string]any{"kind": "hosted", "name": "test-agent",
+				"egressPolicy": map[string]any{"mode": mode}}), name)
+		}
+	}
 }
 
 func TestTokenProtectionReferencedFragment(t *testing.T) {

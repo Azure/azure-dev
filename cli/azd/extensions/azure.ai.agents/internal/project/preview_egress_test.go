@@ -29,16 +29,17 @@ func TestTokenProtectionPreviewChanges(t *testing.T) {
 				hosted.EgressPolicy = nil
 				remote.Versions.Latest.Definition = hosted
 			case "update":
-				hosted.EgressPolicy = &agent_api.HostedEgressPolicy{Mode: "audit"}
+				hosted.EgressPolicy = &agent_api.HostedEgressPolicy{CredentialRules: []agent_api.CredentialRule{
+					{Name: "other", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://other.example.com"},
+				}}
 				remote.Versions.Latest.Definition = hosted
 			case "remove":
 				delete(service.AdditionalProperties.Fields, "egressPolicy")
 				request, inputs = preparePresencePreview(t, service, t.TempDir())
 			case "clear":
-				hosted.EgressPolicy.Mode = "audit"
 				remote.Versions.Latest.Definition = hosted
 				service.AdditionalProperties.Fields["egressPolicy"], _ = structpb.NewValue(map[string]any{
-					"mode": "audit", "credentialRules": []any{},
+					"credentialRules": []any{},
 				})
 				request, inputs = preparePresencePreview(t, service, t.TempDir())
 			}

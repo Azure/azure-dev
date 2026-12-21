@@ -168,7 +168,7 @@ func setCredentialRulesPreview(req *policy.Request, payload []byte) {
 	}
 }
 
-// marshalAgentWrite removes policies with no explicit mode and absent/empty rules.
+// marshalAgentWrite rejects removed inline enforcement and omits empty rules-only policies.
 // Keep raw JSON fields intact so map-backed read/modify/write flows do not lose
 // forward-compatible definition properties or numeric precision.
 func marshalAgentWrite(value any) ([]byte, error) {
@@ -188,8 +188,10 @@ func marshalAgentWrite(value any) ([]byte, error) {
 	if json.Unmarshal(definition["egress_policy"], &egress) != nil || egress == nil {
 		return payload, nil
 	}
-	if _, exists := egress["mode"]; exists {
-		return payload, nil
+	for key := range egress {
+		if strings.EqualFold(key, "mode") {
+			return nil, fmt.Errorf("%s", InlineEgressModeUnsupportedMessage)
+		}
 	}
 	for key := range egress {
 		if key != "credential_rules" {

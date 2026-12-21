@@ -6,6 +6,7 @@ package agent_api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -24,7 +25,7 @@ func TestTokenProtectionRequests(t *testing.T) {
 				client := newTestClient("https://example.com/api/projects/test", transport)
 				definition := HostedAgentDefinition{Kind: AgentKindHosted}
 				if enabled {
-					definition.EgressPolicy = &HostedEgressPolicy{Mode: "audit", CredentialRules: []CredentialRule{
+					definition.EgressPolicy = &HostedEgressPolicy{CredentialRules: []CredentialRule{
 						{Name: "storage", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://storage.azure.com"},
 					}}
 				}
@@ -67,6 +68,13 @@ func TestTokenProtectionRequests(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(body, &payload))
 				require.Equal(t, definition.EgressPolicy, payload.Definition.EgressPolicy)
+				if enabled {
+					var raw map[string]any
+					require.NoError(t, json.Unmarshal(body, &raw))
+					policy := raw["definition"].(map[string]any)["egress_policy"].(map[string]any)
+					require.NotContains(t, policy, "mode")
+					require.Equal(t, "real", policy["credential_rules"].([]any)[0].(map[string]any)["mode"])
+				}
 			})
 		}
 	}
@@ -106,21 +114,9 @@ func TestTokenProtectionPreviewHeaderDeduplicates(t *testing.T) {
 		transport.requests[0].Header.Get("Foundry-Features"))
 }
 
-func TestTokenProtectionModeOnlyOptsIn(t *testing.T) {
-	client, transport := newCaptureClient(http.StatusOK, `{"name":"agent","version":"1"}`)
-	_, err := client.CreateAgentVersion(t.Context(), "agent", &CreateAgentVersionRequest{
-		Definition: HostedAgentDefinition{
-			AgentDefinition: AgentDefinition{Kind: AgentKindHosted},
-			EgressPolicy:    &HostedEgressPolicy{Mode: "audit"},
-		},
-	}, "v1")
-	require.NoError(t, err)
-	require.Contains(t, transport.requests[0].Header.Get("Foundry-Features"), "EgressCredentialRules=V1Preview")
-}
-
 func TestTokenProtectionMapEmptyPolicyNormalization(t *testing.T) {
 	for _, operation := range []string{"version", "zip"} {
-		for _, policy := range []string{`{}`, `{"credential_rules":[]}`, `{"mode":"audit","credential_rules":[]}`} {
+		for _, policy := range []string{`{}`, `{"credential_rules":[]}`} {
 			t.Run(operation+policy, func(t *testing.T) {
 				var definition map[string]any
 				require.NoError(t, json.Unmarshal([]byte(
@@ -137,13 +133,39 @@ func TestTokenProtectionMapEmptyPolicyNormalization(t *testing.T) {
 				}
 				require.NoError(t, err)
 				require.Contains(t, string(transport.lastBody), `"future_field":"keep"`)
-				if strings.Contains(policy, "mode") {
-					require.Contains(t, string(transport.lastBody), "egress_policy")
-					require.Contains(t, transport.lastReq.Header.Get("Foundry-Features"), "EgressCredentialRules=V1Preview")
-				} else {
-					require.NotContains(t, string(transport.lastBody), "egress_policy")
-					require.Empty(t, transport.lastReq.Header.Get("Foundry-Features"))
+				require.NotContains(t, string(transport.lastBody), "egress_policy")
+				require.Empty(t, transport.lastReq.Header.Get("Foundry-Features"))
+			})
+		}
+	}
+}
+
+func TestTokenProtectionWritesRejectInlineMode(t *testing.T) {
+	for _, operation := range []string{"create", "version", "update", "zip create", "zip update"} {
+		for _, value := range []any{"audit", "enforced", "", nil, false} {
+			t.Run(fmt.Sprintf("%s/%v", operation, value), func(t *testing.T) {
+				transport := &capturingTransport{statusCode: http.StatusOK, respBody: `{"name":"agent","version":"1"}`}
+				client := newTestClient("https://example.com/api/projects/test", transport)
+				definition := map[string]any{"kind": "hosted", "egress_policy": map[string]any{
+					"mode": value, "credential_rules": []any{}, "future_field": "preserve",
+				}}
+				request := &CreateAgentVersionRequest{Definition: definition}
+				var err error
+				switch operation {
+				case "create":
+					_, err = client.CreateAgent(t.Context(), &CreateAgentRequest{Name: "agent", Definition: definition}, "v1")
+				case "version":
+					_, err = client.CreateAgentVersion(t.Context(), "agent", request, "v1")
+				case "update":
+					_, err = client.UpdateAgent(t.Context(), "agent", &UpdateAgentRequest{Definition: definition}, "v1")
+				case "zip create":
+					_, err = client.CreateAgentFromZip(t.Context(), "agent", request, []byte("zip"), "hash", "v1")
+				case "zip update":
+					_, err = client.UpdateAgentFromZip(t.Context(), "agent", request, []byte("zip"), "hash", "v1")
 				}
+				require.ErrorContains(t, err, InlineEgressModeUnsupportedMessage)
+				require.Zero(t, transport.requestCount)
+				require.Contains(t, definition["egress_policy"], "mode", "do not mutate caller-owned configuration")
 			})
 		}
 	}

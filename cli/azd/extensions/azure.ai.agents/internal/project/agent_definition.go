@@ -914,6 +914,10 @@ var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
 	directory := filepath.Clean(projectRoot)
 	for range 32 {
+		if err := agent_yaml.ValidateEgressPolicyMode(values["egressPolicy"]); err != nil {
+			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
+				"remove egressPolicy.mode and configure enforcement in the referenced RAI policy")
+		}
 		if err := agent_yaml.ValidateEgressReferenceShape(values["egressPolicy"]); err != nil {
 			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
 				"declare egressPolicy inline; only service-root references are supported")

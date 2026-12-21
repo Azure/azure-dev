@@ -19,7 +19,6 @@ import (
 // HostedEgressPolicy declares agent-identity token protection. Public inline and
 // root-$ref definitions use the same camelCase keys.
 type HostedEgressPolicy struct {
-	Mode            string                     `json:"mode,omitempty" yaml:"mode,omitempty"`
 	CredentialRules []agent_api.CredentialRule `json:"credentialRules,omitzero" yaml:"credentialRules,omitempty"`
 }
 
@@ -27,6 +26,9 @@ type HostedEgressPolicy struct {
 func (p *HostedEgressPolicy) UnmarshalJSON(data []byte) error {
 	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if err := ValidateEgressPolicyMode(raw); err != nil {
 		return err
 	}
 	if err := rejectNullCredentialSetting(raw, "egressPolicy"); err != nil {
@@ -101,7 +103,7 @@ func validateCredentialKeys(value any, field, path string) error {
 	var allowed []string
 	switch field {
 	case "egressPolicy":
-		allowed = []string{"mode", "credentialRules"}
+		allowed = []string{"credentialRules"}
 	case "credentialRules":
 		allowed = []string{"name", "type", "resource", "identity", "mode", "destinations"}
 	case "destinations":
@@ -190,15 +192,25 @@ func ValidateEgressReferenceShape(value any) error {
 	return nil
 }
 
+// ValidateEgressPolicyMode checks presence, not value, before decoding or overlays
+// can discard a removed enforcement setting. Rule-level mode is unrelated.
+func ValidateEgressPolicyMode(value any) error {
+	if policy, ok := value.(map[string]any); ok {
+		for key := range policy {
+			if strings.EqualFold(key, "mode") {
+				return fmt.Errorf("%s", agent_api.InlineEgressModeUnsupportedMessage)
+			}
+		}
+	}
+	return nil
+}
+
 var credentialRuleName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 var credentialProtocolVersion = regexp.MustCompile(`^([2-9]|[1-9][0-9]+)\.[0-9]+\.[0-9]+$`)
 
 func validateEgressPolicy(policy *HostedEgressPolicy, protocols []ProtocolVersionRecord) error {
 	if policy == nil {
 		return nil
-	}
-	if policy.Mode != "" && policy.Mode != "audit" && policy.Mode != "enforced" {
-		return fmt.Errorf("egressPolicy.mode must be audit or enforced")
 	}
 	if len(policy.CredentialRules) > 50 {
 		return fmt.Errorf("egressPolicy.credentialRules must contain at most 50 rules")
@@ -309,10 +321,10 @@ func mapEgressPolicy(agent ContainerAgent) (*agent_api.HostedEgressPolicy, error
 	if err := validateEgressPolicy(agent.EgressPolicy, agent.Protocols); err != nil {
 		return nil, err
 	}
-	if agent.EgressPolicy == nil || (len(agent.EgressPolicy.CredentialRules) == 0 && agent.EgressPolicy.Mode == "") {
+	if agent.EgressPolicy == nil || len(agent.EgressPolicy.CredentialRules) == 0 {
 		return nil, nil
 	}
 	return &agent_api.HostedEgressPolicy{
-		Mode: agent.EgressPolicy.Mode, CredentialRules: agent.EgressPolicy.CredentialRules,
+		CredentialRules: agent.EgressPolicy.CredentialRules,
 	}, nil
 }

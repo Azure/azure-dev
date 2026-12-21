@@ -855,8 +855,15 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 	require.ErrorContains(t, err, "existing-project container registry routing")
 
 	// Both Deploy and Preview recover previous external ACR bindings before submission.
-	for _, preview := range []bool{false, true} {
-		p, fake, _ = customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
+	for _, tc := range []struct {
+		preview             bool
+		snapshotUnavailable bool
+	}{{}, {preview: true}, {snapshotUnavailable: true}, {preview: true, snapshotUnavailable: true}} {
+		p, fake, source = customTemplateWithoutAgentHosting(t, 7, customBYOProperties(offlineClusterID))
+		if tc.snapshotUnavailable {
+			p.bicepCliInstance = &stubCompiler{snapshotErr: errors.New("bicep snapshot unavailable")}
+			delete(source.armTemplate["parameters"].(map[string]any), "federatedIdentityRoleDefinitionId")
+		}
 		env := &resolveEnvStubEnvServer{envName: "test"}
 		p.azdClient = newResolveEnvTestClient(t, env, &resolveEnvStubPromptServer{})
 		p.acrRequest = func(_ context.Context, method, path, _ string, out any) error {
@@ -878,7 +885,7 @@ func TestBYOCustomTemplateGateAndNonAKSIsolation(t *testing.T) {
 				return acrTestReply(out, map[string]any{"value": []any{}})
 			}
 		}
-		if preview {
+		if tc.preview {
 			_, err = p.Preview(t.Context(), func(string) {})
 		} else {
 			_, err = p.Deploy(t.Context(), func(string) {})

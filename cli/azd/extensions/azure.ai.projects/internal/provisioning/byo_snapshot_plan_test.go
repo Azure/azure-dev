@@ -137,7 +137,31 @@ func TestTemplateMayContainBYOHosting(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, templateMayContainBYOHosting(tt.tmpl))
+			assert.Equal(t, tt.want, templateMayContainBYOHosting(&templateSource{armTemplate: tt.tmpl}))
+		})
+	}
+}
+
+func TestActiveLiteralBYOHostingWithPropertyCopy(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		copyName string
+		want     int
+	}{
+		{name: "unrelated property", copyName: "networkInjections", want: 1},
+		{name: "hosting property", copyName: "AgentHostingConfigurations"},
+		{name: "unresolved property", copyName: "[parameters('propertyName')]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			properties := customBYOProperties(offlineClusterID)
+			properties["copy"] = []any{map[string]any{"name": tt.copyName, "count": 1.0, "input": map[string]any{}}}
+			resources := []any{map[string]any{
+				"type":       "Microsoft.CognitiveServices/accounts",
+				"properties": properties,
+			}}
+			assert.Equal(t, tt.want, countActiveLiteralBYOHosting(resources, 0))
 		})
 	}
 }
@@ -299,13 +323,14 @@ func TestRealBicepSnapshotStagingWithHyphenatedKeysAndEnvVars(t *testing.T) {
 	const validSubUUID = "00000000-0000-0000-0000-000000000010"
 
 	t.Run("bicep loadJsonContent handles hyphenated keys while preserving main.snapshot.json", func(t *testing.T) {
+		t.Setenv(synthesis.BYOAKSEnvVar, "true")
 		infraDir := filepath.Join(t.TempDir(), "infra")
 		require.NoError(t, os.MkdirAll(infraDir, 0o750))
 
 		bicepBody := `targetScope = 'resourceGroup'
 param location string = 'eastus2'
 param tags object = {}
-param aksClusterId string
+param accountProperties object
 
 resource acc 'Microsoft.CognitiveServices/accounts@2026-07-15-preview' = {
   name: 'acc-${tags['azd-env-name']}'
@@ -313,18 +338,7 @@ resource acc 'Microsoft.CognitiveServices/accounts@2026-07-15-preview' = {
   tags: tags
   kind: 'AIServices'
   sku: { name: 'S0' }
-  properties: {
-    agentHostingConfigurations: [
-      {
-        hostingType: 'ManagedCluster'
-        name: 'default'
-        clusterResourceId: aksClusterId
-        storageAccountResourceId: '` + suppliedStorageID + `'
-        hostingManagementIdentityResourceId: '` + suppliedHostingID + `'
-        workloadIdentityResourceId: '` + suppliedWorkloadID + `'
-      }
-    ]
-  }
+  properties: accountProperties
 }
 
 output AZURE_AI_ACCOUNT_NAME string = acc.name
@@ -337,6 +351,7 @@ output AZURE_AI_ACCOUNT_NAME string = acc.name
 		cli := newProvisioningBicepCompiler()
 		built, err := cli.Build(t.Context(), bicepPath)
 		require.NoError(t, err)
+		assert.NotContains(t, built.Compiled, "agentHostingConfigurations")
 		armTmpl, err := unmarshalARMTemplate(built.Compiled, bicepPath)
 		require.NoError(t, err)
 
@@ -355,7 +370,10 @@ output AZURE_AI_ACCOUNT_NAME string = acc.name
 			sourcePath:  bicepPath,
 			armTemplate: armTmpl,
 			parameters: map[string]any{
-				"aksClusterId": map[string]any{"value": offlineClusterID},
+				"accountProperties": map[string]any{
+					"value":    customBYOProperties(offlineClusterID),
+					"metadata": map[string]any{"description": "Account properties"},
+				},
 				"tags": map[string]any{"value": map[string]any{
 					"azd-env-name": "myenv",
 					"note":         "single'quote-and-${dollar}",
@@ -363,8 +381,10 @@ output AZURE_AI_ACCOUNT_NAME string = acc.name
 			},
 		}
 
-		plan, err := p.identifyBYOTemplatePlan(t.Context(), src)
+		local, err := p.prepareBYOLocal(t.Context(), src)
 		require.NoError(t, err)
+		require.NotNil(t, local, "hosting supplied only through a parameter must reach Snapshot")
+		plan := local.plan
 		assert.Equal(t, offlineClusterID, plan.Cluster.ID)
 		assert.True(t, plan.Cluster.Supplied)
 		assert.Equal(t, suppliedStorageID, plan.Storage.ID)
@@ -997,30 +1017,7 @@ output used string = '${workloadPrinc}${kubeletPrinc}${acrPrinc}${length(existin
 	})
 }
 
-func TestFallbackSkippedSnapshotAllowsNonBYODeploy(t *testing.T) {
-	t.Setenv(synthesis.BYOAKSEnvVar, "false")
-	rawTemplate := map[string]any{
-		"$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
-		"parameters": map[string]any{
-			"includeAcr":     map[string]any{"type": "bool", "defaultValue": true},
-			"monitoringMode": map[string]any{"type": "string", "defaultValue": "none"},
-			"secretSetting":  map[string]any{"type": "securestring", "defaultValue": "placeholder"},
-			"agentHosting": map[string]any{
-				"type":         "object",
-				"defaultValue": map[string]any{"enabled": false, "clusterResourceId": ""},
-			},
-		},
-		"resources": []any{map[string]any{
-			"type": "Microsoft.CognitiveServices/accounts",
-			"name": "standard-acc",
-			"properties": map[string]any{
-				"agentHostingConfigurations": "[if(bool(parameters('agentHosting').enabled), createArray(), createArray())]",
-			},
-		}},
-	}
-	compiledTemplate, err := json.Marshal(rawTemplate)
-	require.NoError(t, err)
-
+func TestFallbackSnapshotUnavailable(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		paramsJSON  string
@@ -1039,35 +1036,69 @@ func TestFallbackSkippedSnapshotAllowsNonBYODeploy(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, fake := offlineBYOProvider(t)
-			t.Setenv(synthesis.BYOAKSEnvVar, "false")
-			nonBYOYAML := "services:\n  project:\n    host: azure.ai.project\n    monitoring: {enabled: false}\n"
-			synthRes, synthErr := synthesis.Synthesize(synthesis.Input{
-				ServiceName: "project", RawAzureYAML: []byte(nonBYOYAML),
-			})
-			require.NoError(t, synthErr)
-			p.synthResult = synthRes
+			for _, scenario := range []struct {
+				name      string
+				condition any
+				enabled   string
+			}{
+				{name: "active with preview flag off", condition: true, enabled: "false"},
+				{name: "active with managed ACR", condition: true, enabled: "true"},
+				{name: "inactive", condition: false, enabled: "false"},
+				{name: "unresolved", condition: "[reference('runtimeSource').enabled]", enabled: "false"},
+			} {
+				for _, operation := range []string{"deploy", "preview"} {
+					t.Run(scenario.name+"/"+operation, func(t *testing.T) {
+						p, fake, src := customTemplateWithoutAgentHosting(t, 0, customBYOProperties(offlineClusterID))
+						resources := src.armTemplate["resources"].(map[string]any)
+						if operation == "preview" {
+							src.armTemplate["resources"] = []any{map[string]any{
+								"type":      "Microsoft.Resources/deployments",
+								"condition": scenario.condition,
+								"properties": map[string]any{"template": map[string]any{
+									"resources": resources,
+								}},
+							}}
+						} else {
+							resources["customAccount"].(map[string]any)["condition"] = scenario.condition
+						}
+						definitions := src.armTemplate["parameters"].(map[string]any)
+						definitions["secretSetting"] = map[string]any{"type": "securestring", "defaultValue": "placeholder"}
+						var params struct{ Parameters map[string]any }
+						require.NoError(t, json.Unmarshal([]byte(tc.paramsJSON), &params))
+						for k, v := range params.Parameters {
+							src.parameters[k] = v
+						}
+						p.bicepCliInstance = &stubCompiler{snapshotErr: tc.snapshotErr}
+						t.Setenv(synthesis.BYOAKSEnvVar, scenario.enabled)
 
-			infraDir := filepath.Join(p.projectPath, "infra")
-			require.NoError(t, os.MkdirAll(infraDir, 0o750))
-			require.NoError(t, os.WriteFile(filepath.Join(infraDir, "main.bicep"), []byte("// stubbed\n"), 0o600))
-			require.NoError(t, os.WriteFile(filepath.Join(infraDir, "main.parameters.json"), []byte(tc.paramsJSON), 0o600))
-
-			p.bicepCliInstance = &stubCompiler{
-				buildResult: bicep.BuildResult{Compiled: string(compiledTemplate)},
-				snapshotErr: tc.snapshotErr,
+						var err error
+						if operation == "preview" {
+							_, err = p.Preview(t.Context(), func(string) {})
+						} else {
+							_, err = p.Deploy(t.Context(), func(string) {})
+						}
+						if scenario.condition == true {
+							if scenario.enabled == "true" {
+								require.ErrorContains(t, err, "requires agentHosting.enabled=true")
+							} else {
+								requireBYOFeatureNotEnabled(t, err)
+							}
+							assert.Empty(t, fake.requests)
+							assert.Zero(t, fake.base.writes+fake.base.previews)
+						} else {
+							require.NoError(t, err)
+							assert.False(t, p.byoHostingEnabled)
+							if operation == "preview" {
+								assert.Equal(t, 1, fake.base.previews)
+								assert.Zero(t, fake.base.writes)
+							} else {
+								assert.Equal(t, 1, fake.base.writes)
+								assert.Zero(t, fake.base.previews)
+							}
+						}
+					})
+				}
 			}
-
-			src, loadErr := loadOnDiskTemplate(t.Context(), p.projectPath, p.bicepCliInstance, map[string]string{})
-			require.NoError(t, loadErr)
-			require.NotNil(t, src)
-			local, prepErr := p.prepareBYOLocal(t.Context(), src)
-			require.NoError(t, prepErr)
-			assert.Nil(t, local, "fallback snapshot skip must not classify non-BYO project as BYO")
-
-			_, deployErr := p.Deploy(t.Context(), func(string) {})
-			require.NoError(t, deployErr)
-			assert.Equal(t, 1, fake.writes)
 		})
 	}
 }

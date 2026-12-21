@@ -296,7 +296,7 @@ func (p *FoundryProvisioningProvider) prepareBYOLocal(
 		}, nil
 	}
 
-	if source.mode == templateModeEmbedded || !templateMayContainBYOHosting(source.armTemplate) {
+	if source.mode == templateModeEmbedded || !templateMayContainBYOHosting(source) {
 		return nil, nil
 	}
 
@@ -307,13 +307,19 @@ func (p *FoundryProvisioningProvider) prepareBYOLocal(
 	if snapRes.validationErr != nil && snapRes.candidateCount <= 1 {
 		return nil, snapRes.validationErr
 	}
-	if snapRes.candidateCount == 0 {
+	confirmedCount := snapRes.confirmedCount
+	if snapRes.snapshotUnavailable {
+		// Literal hosting is evidence for the guards, not a resolved account or resource plan.
+		resources, _ := lookupMapCI(source.armTemplate, "resources")
+		confirmedCount = countActiveLiteralBYOHosting(resources, 0)
+	}
+	if snapRes.candidateCount == 0 && confirmedCount == 0 {
 		return nil, nil
 	}
 	if err := requireBYOFeatureEnabled(); err != nil {
 		return nil, err
 	}
-	if snapRes.confirmedCount > 1 {
+	if confirmedCount > 1 {
 		return nil, multipleActiveBYOError()
 	}
 	if snapRes.candidateCount > 1 {

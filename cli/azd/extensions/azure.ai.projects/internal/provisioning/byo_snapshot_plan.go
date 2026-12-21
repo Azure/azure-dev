@@ -113,10 +113,26 @@ func lookupMapCI(object map[string]any, key string) (any, bool) {
 	return nil, false
 }
 
-// templateMayContainBYOHosting performs a fast in-memory pre-screen on the compiled ARM template
-// so ordinary non-BYO on-disk templates skip `bicep snapshot` with zero subprocess overhead.
-func templateMayContainBYOHosting(armTemplate map[string]any) bool {
-	return scanBYOHostingNode(armTemplate, 0)
+// snapshotLiteralParamValue accepts client-only metadata without treating runtime inputs as literal values.
+func snapshotLiteralParamValue(raw any) (any, bool) {
+	envelope, _ := raw.(map[string]any)
+	value, present := envelope["value"]
+	_, hasMetadata := envelope["metadata"]
+	return value, present && (len(envelope) == 1 || len(envelope) == 2 && hasMetadata)
+}
+
+// templateMayContainBYOHosting looks for hints in the template and its effective literal inputs.
+// A hint justifies trying Snapshot, not classifying the deployment as BYO.
+func templateMayContainBYOHosting(source *templateSource) bool {
+	if scanBYOHostingNode(source.armTemplate, 0) {
+		return true
+	}
+	for _, raw := range source.parameters {
+		if value, ok := snapshotLiteralParamValue(raw); ok && scanBYOHostingNode(value, 0) {
+			return true
+		}
+	}
+	return false
 }
 
 func scanBYOHostingNode(raw any, depth int) bool {
@@ -162,6 +178,89 @@ func scanBYOHostingNode(raw any, depth int) bool {
 		}
 	}
 	return false
+}
+
+// countActiveLiteralBYOHosting counts proven configurations without evaluating ARM expressions.
+// It descends only through active inline deployments, not arbitrary objects such as parameter defaults.
+func countActiveLiteralBYOHosting(resources any, depth int) int {
+	if depth > 64 {
+		return 0
+	}
+	count := 0
+	switch resources := resources.(type) {
+	case []any:
+		for _, raw := range resources {
+			count += countActiveLiteralBYOResource(raw, depth)
+		}
+	case map[string]any:
+		for _, raw := range resources {
+			count += countActiveLiteralBYOResource(raw, depth)
+		}
+	}
+	return count
+}
+
+func countActiveLiteralBYOResource(raw any, depth int) int {
+	resource, ok := raw.(map[string]any)
+	if !ok {
+		return 0
+	}
+	if condition, present := lookupMapCI(resource, "condition"); present && condition != true {
+		return 0
+	}
+	if existing, present := lookupMapCI(resource, "existing"); present && existing != false {
+		return 0
+	}
+	if _, hasCopy := lookupMapCI(resource, "copy"); hasCopy {
+		return 0
+	}
+
+	resourceType, _ := lookupMapCI(resource, "type")
+	kind, _ := resourceType.(string)
+	rawProperties, _ := lookupMapCI(resource, "properties")
+	properties, _ := rawProperties.(map[string]any)
+	switch {
+	case strings.EqualFold(kind, "Microsoft.Resources/deployments"):
+		inline, _ := lookupMapCI(properties, "template")
+		template, _ := inline.(map[string]any)
+		resources, _ := lookupMapCI(template, "resources")
+		return countActiveLiteralBYOHosting(resources, depth+1)
+	case strings.EqualFold(kind, "Microsoft.CognitiveServices/accounts"):
+		if copyCouldAffectHostingConfigurations(properties) {
+			return 0
+		}
+		rawConfigs, _ := lookupMapCI(properties, "agentHostingConfigurations")
+		configs, _ := rawConfigs.([]any)
+		count := 0
+		for _, item := range configs {
+			config, _ := item.(map[string]any)
+			rawType, _ := lookupMapCI(config, "hostingType")
+			hostingType, _ := rawType.(string)
+			if strings.EqualFold(hostingType, "ManagedCluster") {
+				count++
+			}
+		}
+		return count
+	default:
+		return 0
+	}
+}
+
+func copyCouldAffectHostingConfigurations(properties map[string]any) bool {
+	rawCopy, present := lookupMapCI(properties, "copy")
+	if !present {
+		return false
+	}
+	copies, ok := rawCopy.([]any)
+	if !ok {
+		return true
+	}
+	return slices.ContainsFunc(copies, func(item any) bool {
+		entry, _ := item.(map[string]any)
+		rawName, _ := lookupMapCI(entry, "name")
+		name, missing, isString := parseSnapshotString(rawName)
+		return !isString || missing != "" || name == "" || strings.EqualFold(name, "agentHostingConfigurations")
+	})
 }
 
 // parseSnapshotString inspects a string value from a Bicep snapshot.
@@ -361,10 +460,8 @@ func extractSnapshotLiteralParams(source *templateSource) (params map[string]any
 			return nil, fmt.Sprintf("multiple deployment parameters match declared parameter %q", declName), nil
 		}
 		suppliedDeclared[declName] = true
-		rawParam := source.parameters[suppliedName]
-		envelope, isMap := rawParam.(map[string]any)
-		val, hasVal := envelope["value"]
-		if !isMap || !hasVal || len(envelope) != 1 {
+		val, literal := snapshotLiteralParamValue(source.parameters[suppliedName])
+		if !literal {
 			if def := declaredDefs[declName]; def != nil {
 				if _, hasDefault := def["defaultValue"]; hasDefault {
 					return nil, fmt.Sprintf(
@@ -462,7 +559,8 @@ func (p *FoundryProvisioningProvider) invokeBYOSnapshot(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return bicepSnapshotDocument{}, "", ctxErr
 			}
-			log.Printf("[debug] foundry provider: bicep snapshot failed for %s: %v", sourceLabel, err)
+			log.Printf("[debug] foundry provider: bicep snapshot failed for %s: %s",
+				sourceLabel, redactBYOErrorMessage(err.Error()))
 			return bicepSnapshotDocument{}, "bicep snapshot could not evaluate template locally", nil
 		}
 		doc, parseErr := decodeBicepSnapshot(raw, sourceLabel)
@@ -560,6 +658,7 @@ type snapshotAccount struct {
 
 type byoSnapshotPlanResult struct {
 	plan                        onboarding.Plan
+	snapshotUnavailable         bool
 	candidateCount              int
 	confirmedCount              int
 	accountHostingProven        bool
@@ -855,14 +954,7 @@ func (p *FoundryProvisioningProvider) resolveBYOSnapshotPlan(
 			onboarding.SkippedCheck("resource-plan", sourceLabel, "Foundry account"),
 		)
 		setMissingBYOPlan(&plan, sourceLabel, skipReason, true)
-		candidateCount := 1
-		if fallbackHosting {
-			candidateCount = 0
-		}
-		return byoSnapshotPlanResult{
-			plan:           plan,
-			candidateCount: candidateCount,
-		}, nil
+		return byoSnapshotPlanResult{plan: plan, snapshotUnavailable: true}, nil
 	}
 
 	confirmedPredictedIDs := map[string]bool{}

@@ -335,7 +335,7 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 		root.SetArgs(args)
 		require.NoError(t, root.ExecuteContext(t.Context()))
 		require.NoError(t, transport.complete())
-		resultPath := filepath.Join("cu-results", "example_com_sample_invoice.pdf.result.json")
+		const resultPath = "cu-results/example_com_sample_invoice.pdf.result.json"
 		absolute, err := filepath.Abs(resultPath)
 		require.NoError(t, err)
 		assert.Equal(t, "SAVED: Result JSON: "+localio.QuotePath(absolute)+"\n", stderr.String())

@@ -540,7 +540,7 @@ func AgentDefinitionUsesFileRef(
 	refOnly := &structpb.Struct{Fields: map[string]*structpb.Value{
 		"$ref": props.GetFields()["$ref"],
 	}}
-	if err := validateRootRefCoreFields(refOnly, projectRoot); err != nil {
+	if err := validateRootRefCoreFields(refOnly, projectRoot, svc.GetName()); err != nil {
 		return false, err
 	}
 	// This is a provenance query, not effective-definition validation. A root
@@ -799,7 +799,7 @@ func resolveRawServiceProps(
 	serviceName string,
 	projectRoot string,
 ) (*structpb.Struct, error) {
-	if err := validateRootRefCoreFields(props, projectRoot); err != nil {
+	if err := validateRootRefCoreFields(props, projectRoot, serviceName); err != nil {
 		return nil, fmt.Errorf(
 			"validating service %q config: %w",
 			serviceName,
@@ -880,8 +880,9 @@ func normalizedServiceProps(
 func validateRootRefCoreFields(
 	props *structpb.Struct,
 	projectRoot string,
+	serviceName string,
 ) error {
-	if err := validateEgressReferenceChain(props.AsMap(), projectRoot); err != nil {
+	if err := validateEgressReferenceChain(props.AsMap(), projectRoot, serviceName); err != nil {
 		return err
 	}
 	ref := props.GetFields()["$ref"]
@@ -915,15 +916,18 @@ func validateRootRefCoreFields(
 var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
 // Inspect raw root documents before recursive expansion can overwrite rules.
-func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
+func validateEgressReferenceChain(values map[string]any, projectRoot, serviceName string) error {
 	directory := filepath.Clean(projectRoot)
+	documentPath := "azure.yaml"
 	for depth := 0; depth <= 32; depth++ {
 		if err := agent_yaml.ValidateEgressPolicyMode(values["egressPolicy"]); err != nil {
-			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
+			return exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+				fmt.Sprintf("agent service %q in %q: %s", serviceName, documentPath, err),
 				"remove egressPolicy.mode and configure enforcement in the referenced RAI policy")
 		}
 		if err := agent_yaml.ValidateEgressReferenceShape(values["egressPolicy"]); err != nil {
-			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
+			return exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+				fmt.Sprintf("agent service %q in %q: %s", serviceName, documentPath, err),
 				"declare egressPolicy inline; only service-root references are supported")
 		}
 		ref, ok := values["$ref"].(string)
@@ -959,6 +963,7 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 			return nil // Preserve existing resolver's invalid/trailing document errors.
 		}
 		values = document
+		documentPath = path
 		directory = filepath.Dir(path)
 	}
 	return nil // Existing resolver owns cycle and reference-budget errors.

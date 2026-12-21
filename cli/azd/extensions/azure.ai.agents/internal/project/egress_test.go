@@ -99,7 +99,7 @@ func TestTokenProtectionRemovedModeReferenceLimit(t *testing.T) {
 		}
 		values := map[string]any{"kind": "hosted", "name": "test-agent", "$ref": "./settings1.yaml",
 			"egressPolicy": map[string]any{"credentialRules": []any{}}}
-		err := validateEgressReferenceChain(values, root)
+		err := validateEgressReferenceChain(values, root, "test-agent")
 		if count == 32 {
 			require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
 		} else {
@@ -140,6 +140,10 @@ func TestTokenProtectionRemovedModeMixedRootKeys(t *testing.T) {
 				svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, values)}
 				_, err = ValidateAgentServiceDefinition(svc, root)
 				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+				local, ok := errors.AsType[*azdext.LocalError](err)
+				require.True(t, ok)
+				require.Contains(t, local.Message, `agent service "test-agent"`)
+				require.Contains(t, local.Message, fmt.Sprintf("%q", filepath.Join(root, "agent.yaml")))
 				_, _, _, err = LoadHostedAgentDefinition(svc, root)
 				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
 				actual, err := os.ReadFile(filepath.Join(root, "agent.yaml"))

@@ -39,8 +39,12 @@ func createPrivateFile(dir *os.Root, name string) (*os.File, error) {
 	if err := windows.GetVolumeInformationByHandle(handle, nil, 0, nil, nil, &flags, nil, 0); err != nil ||
 		flags&windows.FILE_PERSISTENT_ACLS == 0 {
 		// Never write evidence to a volume that cannot enforce the requested ACL.
-		file.Close()
-		return nil, errors.Join(errors.New("saving evidence requires a filesystem that supports Windows ACLs"), dir.Remove(name))
+		closeErr := file.Close()
+		return nil, errors.Join(
+			errors.New("saving evidence requires a filesystem that supports Windows ACLs"),
+			closeErr,
+			dir.Remove(name),
+		)
 	}
 	return file, nil
 }

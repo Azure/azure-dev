@@ -117,9 +117,18 @@ func TestOpenPackageRejectsSymbolicLinkTraversal(t *testing.T) {
 	}
 	for _, path := range []string{root, link} {
 		if p, err := OpenPackage(t.Context(), path); err == nil {
-			p.Close()
+			_ = p.Close() //nolint:gosec // best-effort cleanup in a rejection test
 			t.Fatalf("accepted source %q with a symlink", path)
 		}
+	}
+}
+
+func TestEncodeMultipartRejectsMismatchedEvidenceParts(t *testing.T) {
+	_, err := encodeMultipart(manifest{
+		Evidence: []evidenceItem{{Part: "file0"}},
+	}, nil, maxRequestBytes)
+	if err == nil {
+		t.Fatal("accepted evidence metadata without a matching part")
 	}
 }
 
@@ -186,6 +195,7 @@ func TestSavePayloadRejectsInsideSourceAndDoesNotOverwrite(t *testing.T) {
 	if err := p.SavePayload(file, []byte("overwrite")); err == nil {
 		t.Fatal("overwrote payload dump")
 	}
+	//nolint:gosec // file is created in the test's temporary directory
 	if got, err := os.ReadFile(file); err != nil || !bytes.Equal(want, got) {
 		t.Fatalf("unexpected payload dump: %q, %v", got, err)
 	}

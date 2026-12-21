@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore dtype
+
 package preflight
 
 import (
@@ -29,7 +31,12 @@ func readSafeTensorsHeader(file io.Reader, fileSize, remaining int64) ([]byte, e
 	if remaining < int64(len(prefix)) || length > uint64(remaining-int64(len(prefix))) {
 		return nil, errors.New("SafeTensors header exceeds the 64 MiB Assess request limit")
 	}
-	data := make([]byte, len(prefix)+int(length))
+	maxInt := uint64(^uint(0) >> 1)
+	if length > maxInt-uint64(len(prefix)) {
+		return nil, errors.New("SafeTensors header exceeds the supported allocation size")
+	}
+	headerLength := int(length) //nolint:gosec // length is bounded by the platform maxInt above
+	data := make([]byte, len(prefix)+headerLength)
 	copy(data, prefix[:])
 	header := data[len(prefix):]
 	if _, err := io.ReadFull(file, header); err != nil {

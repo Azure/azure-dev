@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore spiece
+
 package preflight
 
 import (
@@ -89,7 +91,7 @@ func OpenPackage(ctx context.Context, source string) (*Package, error) {
 		return nil, fmt.Errorf("open source folder: %w", err)
 	}
 	if opened, err := root.Stat("."); err != nil || !os.SameFile(sourceInfo, opened) {
-		root.Close()
+		_ = root.Close() //nolint:gosec // best-effort cleanup; preserve the primary error
 		return nil, errors.New("source folder changed while opening it")
 	}
 	p := &Package{root: root, files: make(map[string]fs.FileInfo), inventory: []inventoryItem{}}
@@ -130,7 +132,7 @@ func OpenPackage(ctx context.Context, source string) (*Package, error) {
 		return nil
 	})
 	if err != nil {
-		root.Close()
+		_ = root.Close() //nolint:gosec // best-effort cleanup; preserve the inventory error
 		return nil, fmt.Errorf("inventory source folder: %w", err)
 	}
 	return p, nil
@@ -335,6 +337,9 @@ func (b *boundedBuffer) Write(data []byte) (int, error) {
 }
 
 func encodeMultipart(m manifest, parts [][]byte, limit int) (Payload, error) {
+	if len(m.Evidence) != len(parts) {
+		return Payload{}, errors.New("evidence metadata and parts do not match")
+	}
 	data, err := json.Marshal(m)
 	if err != nil {
 		return Payload{}, err
@@ -359,6 +364,7 @@ func encodeMultipart(m manifest, parts [][]byte, limit int) (Payload, error) {
 		return Payload{}, err
 	}
 	for i, entry := range m.Evidence {
+		//nolint:gosec // evidence and parts lengths are checked before the loop
 		if err := writePart(entry.Part, "application/octet-stream", parts[i]); err != nil {
 			return Payload{}, err
 		}

@@ -17,6 +17,7 @@ import (
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
 )
@@ -115,6 +116,52 @@ func TestTokenProtectionRemovedModeMixedYAMLKeys(t *testing.T) {
 		map[string]any{"$ref": "./agent.yaml", "egressPolicy": map[string]any{"credentialRules": []any{}}})}
 	_, err := ValidateAgentServiceDefinition(svc, root)
 	require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+}
+
+func TestTokenProtectionRemovedModeMixedRootKeys(t *testing.T) {
+	for _, mode := range []string{"audit", "enforced", "''", "null"} {
+		for _, chained := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/chain=%t", mode, chained), func(t *testing.T) {
+				root := t.TempDir()
+				contents := "1: legacy\nkind: hosted\nname: test-agent\negressPolicy:\n  mode: " + mode + "\n"
+				require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), []byte(contents), 0o600))
+				ref := "./agent.yaml"
+				if chained {
+					require.NoError(t, os.WriteFile(filepath.Join(root, "settings.yaml"),
+						[]byte("1: legacy\n$ref: ./agent.yaml\n"), 0o600))
+					ref = "./settings.yaml"
+				}
+				values := map[string]any{"$ref": ref, "egressPolicy": map[string]any{"credentialRules": []any{}}}
+				// Prove the published resolver accepts this root document and the
+				// overlay would otherwise erase the authored enforcement setting.
+				resolved, err := foundry.ResolveFileRefs(values, root)
+				require.NoError(t, err)
+				require.NotContains(t, resolved["egressPolicy"], "mode")
+				svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, values)}
+				_, err = ValidateAgentServiceDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+				_, _, _, err = LoadHostedAgentDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+				actual, err := os.ReadFile(filepath.Join(root, "agent.yaml"))
+				require.NoError(t, err)
+				require.Equal(t, contents, string(actual))
+			})
+		}
+	}
+}
+
+func TestTokenProtectionMixedRootWithoutModeStillLoads(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"),
+		[]byte("1: legacy\nkind: hosted\nname: test-agent\negressPolicy:\n  credentialRules: []\n"), 0o600))
+	svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+		map[string]any{"$ref": "./agent.yaml", "egressPolicy": map[string]any{"credentialRules": []any{}}})}
+	agent, hosted, _, err := LoadHostedAgentDefinition(svc, root)
+	require.NoError(t, err)
+	require.True(t, hosted)
+	require.Equal(t, "test-agent", agent.Name)
+	require.NotNil(t, agent.EgressPolicy)
+	require.Empty(t, agent.EgressPolicy.CredentialRules)
 }
 
 func TestTokenProtectionSchemaRejectsModeReferenceOverlay(t *testing.T) {

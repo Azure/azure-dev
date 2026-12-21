@@ -4,7 +4,10 @@
 package project
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -24,6 +27,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/braydonk/yaml"
+	refyaml "go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -943,10 +947,18 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 		if err != nil {
 			return nil
 		}
-		values, err = decodeAgentDefinitionDocument(data)
-		if err != nil {
+		// Match ResolveFileRefs' map-target decoding. Decoding via any rejects
+		// mixed root keys that the resolver accepts, hiding mode before overlays.
+		decoder := refyaml.NewDecoder(bytes.NewReader(data))
+		var document map[string]any
+		if err := decoder.Decode(&document); err != nil || document == nil {
 			return nil
 		}
+		var trailing refyaml.Node
+		if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+			return nil // Preserve existing resolver's invalid/trailing document errors.
+		}
+		values = document
 		directory = filepath.Dir(path)
 	}
 	return nil // Existing resolver owns cycle and reference-budget errors.

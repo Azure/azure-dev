@@ -114,6 +114,16 @@ func startUserConfigHost(t *testing.T, user *userConfigServer) {
 	t.Chdir(t.TempDir())
 }
 
+func TestCUConfigSetHelpShowsExistingResultPolicies(t *testing.T) {
+	setHelpColor(t, false)
+	stdout, stderr, err := executeRoot(t, "config", "set", "--help")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	for _, policy := range []string{"error", "reuse", "reuse-only", "reanalyze"} {
+		assert.Contains(t, stdout, "azd ai cu config set CU_ON_EXISTS "+policy+"\n")
+	}
+}
+
 func TestCUConfigUsesAzdUserStoreWithoutProjectOrAuthentication(t *testing.T) {
 	user := &userConfigServer{}
 	startUserConfigHost(t, user)

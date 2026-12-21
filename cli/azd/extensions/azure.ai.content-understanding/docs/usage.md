@@ -364,8 +364,8 @@ alone does not suppress it. It is never saved in result or report files.
   notice and without validating the saved result, even when that file doubles
   as the requested JSON output.
   An existing **separate** requested output fails the input. The notice
-  suggests `-u` or `-f`; to change the default, set `CU_ON_EXISTS` (see
-  `azd ai cu config set --help`).
+  suggests `-u` or `-f`; to change the default, see the `CU_ON_EXISTS`
+  examples in `azd ai cu config set --help`.
 - Use `-u` / `--reuse` (equivalent to `--on-existing reuse`) to render from a
   matching saved result or analyze on a miss. An existing separate output
   skips the input without writing result JSON. To create a missing result,

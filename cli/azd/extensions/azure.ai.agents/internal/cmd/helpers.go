@@ -973,16 +973,11 @@ func brownfieldInlineAgentReference(
 		return nil
 	}
 
-	definition, isHosted, found, _, err := projectpkg.AgentDefinitionFromService(svc)
+	agentName, err := projectpkg.InlineHostedAgentNameForRuntime(svc, projectConfig.GetPath())
 	if err != nil {
 		log.Printf("resolve agent service %q: failed to read inline agent definition: %v", svc.Name, err)
 		return nil
 	}
-	if !found || !isHosted {
-		return nil
-	}
-
-	agentName := strings.TrimSpace(definition.Name)
 	if agentName == "" {
 		return nil
 	}

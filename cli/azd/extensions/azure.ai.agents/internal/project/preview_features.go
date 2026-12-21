@@ -88,7 +88,8 @@ func DefinitionFeatures(definition map[string]any) []featureflags.Feature {
 	return features
 }
 
-// RequireAgentFeatures checks the inline or $ref definition.
+// RequireAgentFeatures checks preview opt-ins in inline or $ref runtime metadata.
+// Deployment-only validation belongs to the operation that writes a definition.
 func RequireAgentFeatures(
 	service *azdext.ServiceConfig,
 	projectRoot string,
@@ -97,15 +98,11 @@ func RequireAgentFeatures(
 	if service.GetHost() != foundryAgentHost {
 		return nil
 	}
-	props := ServiceConfigProps(service)
-	if props == nil {
-		return nil
-	}
-	resolved, err := resolveServiceProps(props, service.GetName(), projectRoot)
+	resolved, err := runtimeAgentProperties(service, projectRoot)
 	if err != nil {
 		return err
 	}
-	return RequireDefinitionFeatures(resolved.AsMap(), writer)
+	return RequireDefinitionFeatures(resolved, writer)
 }
 
 // CheckAgentFeatures validates an inline or $ref definition without announcing enabled features.

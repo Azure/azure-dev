@@ -922,22 +922,47 @@ func validateReferencedCoreFields(props *structpb.Struct, projectRoot string) er
 // References and runtime-source restrictions are still checked. It never mutates
 // the service or returns a definition that could bypass deployment validation.
 func IsHostedAgentForRuntime(svc *azdext.ServiceConfig, projectRoot string) (bool, error) {
-	if err := validateRuntimeAgentSources(svc); err != nil {
-		return false, err
-	}
-	props := ServiceConfigProps(svc)
-	if props == nil || len(props.GetFields()) == 0 {
-		return false, nil // Runtime callers may rely on existing deployed metadata.
-	}
-	if err := validateReferencedCoreFields(props, projectRoot); err != nil {
-		return false, err
-	}
-	values, err := foundry.ResolveFileRefs(props.AsMap(), projectRoot)
+	values, err := runtimeAgentProperties(svc, projectRoot)
 	if err != nil {
 		return false, err
 	}
 	kind, _ := values["kind"].(string)
 	return strings.EqualFold(strings.TrimSpace(kind), string(agent_yaml.AgentKindHosted)), nil
+}
+
+// InlineHostedAgentNameForRuntime reads only an inline hosted agent's identity.
+// The name is a candidate, not deployment state: callers must verify its existence
+// in the explicitly adopted project before invoking it.
+func InlineHostedAgentNameForRuntime(svc *azdext.ServiceConfig, projectRoot string) (string, error) {
+	hosted, err := IsHostedAgentForRuntime(svc, projectRoot)
+	if err != nil || !hosted {
+		return "", err
+	}
+	props := ServiceConfigProps(svc)
+	if !strings.EqualFold(strings.TrimSpace(structKind(props)), string(agent_yaml.AgentKindHosted)) {
+		return "", nil // Do not turn referenced identities into an inline-name fallback.
+	}
+	return strings.TrimSpace(props.GetFields()["name"].GetStringValue()), nil
+}
+
+// runtimeAgentProperties resolves read-only metadata without deployment policy
+// validation or normalization. Never persist it or use it to write a definition.
+func runtimeAgentProperties(svc *azdext.ServiceConfig, projectRoot string) (map[string]any, error) {
+	if err := validateRuntimeAgentSources(svc); err != nil {
+		return nil, err
+	}
+	props := ServiceConfigProps(svc)
+	if props == nil || len(props.GetFields()) == 0 {
+		return nil, nil // Runtime callers may rely on existing deployed metadata.
+	}
+	if err := validateReferencedCoreFields(props, projectRoot); err != nil {
+		return nil, err
+	}
+	values, err := foundry.ResolveFileRefs(props.AsMap(), projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
 }
 
 var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)

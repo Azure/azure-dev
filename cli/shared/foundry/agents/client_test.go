@@ -902,42 +902,139 @@ func TestPipelineDoesNotReuseFailedResponseAfterRetry(t *testing.T) {
 func TestPipelineCapturesResponseDiscardedByCallerPolicy(t *testing.T) {
 	t.Parallel()
 
-	readErr := errors.New("error body read failed")
-	client, err := NewClient(testEndpoint, &testCredential{}, &policy.ClientOptions{
-		Transport: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			resp := response(req, http.StatusNotFound, "")
-			resp.Body = bodyWithReadError(t, "", readErr)
-			return resp, nil
-		})},
-		PerRetryPolicies: []policy.Policy{policyFunc(func(req *policy.Request) (*http.Response, error) {
-			_, err := req.Next()
-			return nil, err
-		})},
-		Retry: policy.RetryOptions{MaxRetries: -1},
-	})
-	require.NoError(t, err)
+	for _, scope := range []string{"per retry", "per call"} {
+		for _, readFails := range []bool{false, true} {
+			t.Run(scope+"/"+fmt.Sprint(readFails), func(t *testing.T) {
+				t.Parallel()
+				readErr := errors.New("error body read failed")
+				policyErr := errors.New("caller policy failed")
+				body := &trackedBody{Reader: strings.NewReader(`{"code":"NotFound"}`)}
+				if readFails {
+					body = bodyWithReadError(t, "", readErr)
+				}
+				caller := policyFunc(func(req *policy.Request) (*http.Response, error) {
+					_, err := req.Next()
+					if err == nil {
+						err = policyErr
+					}
+					return nil, err
+				})
+				options := &policy.ClientOptions{
+					Transport: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						resp := response(req, http.StatusNotFound, "")
+						resp.Header.Set("X-Ms-Error-Code", "NotFound")
+						resp.Body = body
+						return resp, nil
+					})},
+					Retry: policy.RetryOptions{MaxRetries: -1},
+				}
+				if scope == "per call" {
+					options.PerCallPolicies = []policy.Policy{caller}
+				} else {
+					options.PerRetryPolicies = []policy.Policy{caller}
+				}
+				client, err := NewClient(testEndpoint, &testCredential{}, options)
+				require.NoError(t, err)
 
-	_, err = client.Delete(t.Context(), "agent", true)
-	require.ErrorIs(t, err, readErr)
-	require.True(t, IsNotFound(err))
+				_, err = client.Delete(t.Context(), "agent", true)
+				if readFails {
+					require.ErrorIs(t, err, readErr)
+				} else {
+					require.ErrorIs(t, err, policyErr)
+				}
+				require.True(t, IsNotFound(err))
+				require.Equal(t, int32(1), body.closes.Load())
+			})
+		}
+	}
 }
 
 func TestPipelineClosesResponseReturnedByCallerPolicy(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range []int{http.StatusNotFound, http.StatusOK} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			t.Parallel()
-			policyErr := errors.New("caller policy failed")
-			body := &trackedBody{Reader: strings.NewReader("private response marker")}
-			client, err := NewClient(testEndpoint, &testCredential{}, &policy.ClientOptions{
-				Transport: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-					t.Fatal("caller policy must not reach the transport")
-					return nil, nil
-				})},
-				PerRetryPolicies: []policy.Policy{policyFunc(func(req *policy.Request) (*http.Response, error) {
+	for _, scope := range []string{"per retry", "per call"} {
+		for _, status := range []int{http.StatusNotFound, http.StatusOK} {
+			t.Run(scope+"/"+fmt.Sprint(status), func(t *testing.T) {
+				t.Parallel()
+				policyErr := errors.New("caller policy failed")
+				body := &trackedBody{Reader: strings.NewReader("private response marker")}
+				caller := policyFunc(func(req *policy.Request) (*http.Response, error) {
 					resp := response(req.Raw(), status, "")
 					resp.Body = body
+					if status == http.StatusNotFound {
+						resp.Header.Set("X-Ms-Error-Code", "NotFound")
+					}
+					return resp, policyErr
+				})
+				options := &policy.ClientOptions{
+					Transport: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+						t.Fatal("caller policy must not reach the transport")
+						return nil, nil
+					})},
+					Retry: policy.RetryOptions{MaxRetries: -1},
+				}
+				if scope == "per call" {
+					options.PerCallPolicies = []policy.Policy{caller}
+				} else {
+					options.PerRetryPolicies = []policy.Policy{caller}
+				}
+				client, err := NewClient(testEndpoint, &testCredential{}, options)
+				require.NoError(t, err)
+
+				_, err = client.Delete(t.Context(), "agent", true)
+				require.Equal(t, int32(1), body.closes.Load())
+				require.ErrorIs(t, err, policyErr)
+				require.Equal(t, status == http.StatusNotFound, IsNotFound(err))
+				require.NotContains(t, err.Error(), "private response marker")
+				responseErr, ok := errors.AsType[*azcore.ResponseError](err)
+				require.Equal(t, status == http.StatusNotFound, ok)
+				if ok {
+					require.Equal(t, "NotFound", responseErr.ErrorCode)
+					require.Equal(t, status, responseErr.StatusCode)
+				}
+			})
+		}
+	}
+}
+
+func TestPipelinePreservesPerCallCachedBodyOnError(t *testing.T) {
+	t.Parallel()
+
+	const payload = `{"code":"NotFound"}`
+	for _, source := range []string{"downstream", "caller cache"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			policyErr := errors.New("caller policy failed")
+			body := &trackedBody{Reader: strings.NewReader(payload)}
+			var observed *http.Response
+			calls := 0
+			client, err := NewClient(testEndpoint, &testCredential{}, &policy.ClientOptions{
+				Transport: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					calls++
+					require.Equal(t, "downstream", source)
+					resp := response(req, http.StatusNotFound, "")
+					resp.Header.Set("X-Ms-Error-Code", "NotFound")
+					resp.Body = body
+					return resp, nil
+				})},
+				PerCallPolicies: []policy.Policy{policyFunc(func(req *policy.Request) (*http.Response, error) {
+					var resp *http.Response
+					if source == "downstream" {
+						var err error
+						resp, err = req.Next()
+						require.NoError(t, err)
+					} else {
+						resp = response(req.Raw(), http.StatusNotFound, "")
+						resp.Header.Set("X-Ms-Error-Code", "NotFound")
+						resp.Body = body
+						data, err := runtime.Payload(resp)
+						require.NoError(t, err)
+						require.Equal(t, payload, string(data))
+					}
+					observed = resp
+					data, err := io.ReadAll(resp.Body)
+					require.NoError(t, err)
+					require.Equal(t, payload, string(data))
 					return resp, policyErr
 				})},
 				Retry: policy.RetryOptions{MaxRetries: -1},
@@ -945,10 +1042,20 @@ func TestPipelineClosesResponseReturnedByCallerPolicy(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = client.Delete(t.Context(), "agent", true)
-			require.Equal(t, int32(1), body.closes.Load())
 			require.ErrorIs(t, err, policyErr)
-			require.Equal(t, status == http.StatusNotFound, IsNotFound(err))
-			require.NotContains(t, err.Error(), "private response marker")
+			require.True(t, IsNotFound(err))
+			require.NotNil(t, observed)
+			for range 2 {
+				data, err := runtime.Payload(observed)
+				require.NoError(t, err)
+				require.Equal(t, payload, string(data))
+			}
+			require.Equal(t, int32(1), body.closes.Load())
+			if source == "downstream" {
+				require.Equal(t, 1, calls)
+			} else {
+				require.Zero(t, calls)
+			}
 		})
 	}
 }

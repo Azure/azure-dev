@@ -82,8 +82,10 @@ func NewClient(endpoint string, credential azcore.TokenCredential, options *poli
 		clientOptions.PerRetryPolicies = slices.Clone(options.PerRetryPolicies)
 	}
 	clientOptions.Logging.IncludeBody = false
+	// Capture caller failures before bearer auth discards responses.
 	clientOptions.PerCallPolicies = append([]policy.Policy{
 		runtime.NewBearerTokenPolicy(credential, []string{foundryScope}, nil),
+		captureFailedResponse{},
 	}, clientOptions.PerCallPolicies...)
 	// Capture failures that caller retry policies may discard.
 	clientOptions.PerRetryPolicies = append(clientOptions.PerRetryPolicies, captureFailedResponse{})
@@ -336,8 +338,9 @@ func (c *Client) Delete(ctx context.Context, name string, force bool) (*DeleteRe
 	return deletion, nil
 }
 
-// IsNotFound reports HTTP 404, including wrapped errors and failures
-// reading the response body. It does not prove identity removal.
+// IsNotFound reports HTTP 404, including wrapped errors, body read
+// failures, and caller policy errors. It does not prove identity
+// removal.
 func IsNotFound(err error) bool {
 	responseErr, ok := errors.AsType[*azcore.ResponseError](err)
 	return ok && responseErr != nil && responseErr.StatusCode == http.StatusNotFound
@@ -409,7 +412,7 @@ func trackResponseBody(resp *http.Response) {
 
 type captureFailedResponse struct{}
 
-// Capture failures and protect raw bodies before retry cleanup.
+// Capture responses callers may discard and protect raw bodies.
 func (captureFailedResponse) Do(req *policy.Request) (*http.Response, error) {
 	var failed *failedResponse
 	if req.OperationValue(&failed) && failed != nil {
@@ -417,7 +420,7 @@ func (captureFailedResponse) Do(req *policy.Request) (*http.Response, error) {
 	}
 	resp, err := req.Next()
 	trackResponseBody(resp)
-	if err != nil && resp != nil && failed != nil {
+	if resp != nil && failed != nil {
 		failed.response = resp
 	}
 	return resp, err

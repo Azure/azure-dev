@@ -53,7 +53,8 @@ an agent is safe to delete: an absent `digital_worker_type` on a list page does
 not prove that the agent is not a Digital Worker. Call `Delete` with `force=true`
 when teardown must end active sessions for hosted agents; `force` has no effect
 on other agent kinds. A final 404 can be treated as idempotent with `IsNotFound`,
-even when its response body cannot be read.
+even when its response body cannot be read or a caller policy returns an error
+after receiving it.
 Returned service errors retain HTTP status, safe error codes, and headers but
 omit raw response bodies. After a successful operation, callers can use
 `policy.WithCaptureResponse` and `runtime.Payload` to reread the response body.

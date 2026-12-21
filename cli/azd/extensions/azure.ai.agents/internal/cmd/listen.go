@@ -780,6 +780,13 @@ func validateRuntimeAgentServices(proj *azdext.ProjectConfig, validateDeployment
 			_, err = project.ValidateAgentServiceDefinition(svc, proj.GetPath())
 		} else {
 			// Down requires safe runtime sources, not deployable instructions or skills.
+			hosted, classificationErr := project.IsHostedAgentForRuntime(svc, proj.GetPath())
+			if classificationErr != nil {
+				return classificationErr
+			}
+			if hosted {
+				continue
+			}
 			_, _, _, err = project.LoadHostedAgentDefinition(svc, proj.GetPath())
 		}
 		if err != nil {
@@ -812,6 +819,9 @@ func predownHandler(ctx context.Context, azdClient *azdext.AzdClient, args *azde
 	for _, svc := range args.Project.Services {
 		if svc.Host != AiAgentHost {
 			continue
+		}
+		if hosted, err := project.IsHostedAgentForRuntime(svc, args.Project.Path); err == nil && hosted {
+			continue // Hosted teardown must not parse obsolete deployment settings.
 		}
 		resolvedSvc, err := resolveAgentServiceConfigWithProjectOverrides(svc, args.Project.Path)
 		if err != nil {

@@ -885,6 +885,10 @@ func validateRootRefCoreFields(
 	if err := validateEgressReferenceChain(props.AsMap(), projectRoot, serviceName); err != nil {
 		return err
 	}
+	return validateReferencedCoreFields(props, projectRoot)
+}
+
+func validateReferencedCoreFields(props *structpb.Struct, projectRoot string) error {
 	ref := props.GetFields()["$ref"]
 	if ref == nil || ref.GetStringValue() == "" {
 		return nil
@@ -911,6 +915,29 @@ func validateRootRefCoreFields(
 		}
 	}
 	return nil
+}
+
+// IsHostedAgentForRuntime classifies an existing service for invocation and
+// teardown without validating fields used only when writing a new definition.
+// References and runtime-source restrictions are still checked. It never mutates
+// the service or returns a definition that could bypass deployment validation.
+func IsHostedAgentForRuntime(svc *azdext.ServiceConfig, projectRoot string) (bool, error) {
+	if err := validateRuntimeAgentSources(svc); err != nil {
+		return false, err
+	}
+	props := ServiceConfigProps(svc)
+	if props == nil || len(props.GetFields()) == 0 {
+		return false, nil // Runtime callers may rely on existing deployed metadata.
+	}
+	if err := validateReferencedCoreFields(props, projectRoot); err != nil {
+		return false, err
+	}
+	values, err := foundry.ResolveFileRefs(props.AsMap(), projectRoot)
+	if err != nil {
+		return false, err
+	}
+	kind, _ := values["kind"].(string)
+	return strings.EqualFold(strings.TrimSpace(kind), string(agent_yaml.AgentKindHosted)), nil
 }
 
 var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)

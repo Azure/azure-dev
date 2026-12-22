@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,6 +31,8 @@ const (
 	projectModeExistingEndpoint projectMode = "existing-endpoint"
 )
 
+const projectEndpointReference = "${FOUNDRY_PROJECT_ENDPOINT}"
+
 type projectServiceInfo struct {
 	Name       string
 	Raw        map[string]any
@@ -41,9 +44,10 @@ type projectServiceInfo struct {
 }
 
 type projectServiceReconciler struct {
-	client            *azdext.AzdClient
-	projectRoot       string
-	environmentValues map[string]string
+	client             *azdext.AzdClient
+	projectRoot        string
+	environmentValues  map[string]string
+	allowUnsetEndpoint bool
 }
 
 // discoverProjectService loads persisted, $ref-resolved, and expanded views.
@@ -129,7 +133,14 @@ func (r *projectServiceReconciler) discoverProjectService(
 		}
 	}
 	unexpanded := resolved
-	expanded, err := expandProjectServiceValues(unexpanded, r.environmentValues)
+	expandable := unexpanded
+	if r.allowUnsetEndpoint && serviceEndpoint(unexpanded) == projectEndpointReference {
+		if _, err := synthesis.ResolveEnvironmentValue(projectEndpointReference, r.environmentValues); err != nil {
+			expandable = maps.Clone(unexpanded)
+			expandable["endpoint"] = ""
+		}
+	}
+	expanded, err := expandProjectServiceValues(expandable, r.environmentValues)
 	if err != nil {
 		return nil, project, fmt.Errorf(
 			"expand project service %q environment references: %w",
@@ -219,6 +230,9 @@ func (r *projectServiceReconciler) reconcileEndpoint(
 		return "", "", func() error { return nil },
 			projectServiceRefError(service.Name, service.ServiceRef)
 	}
+	if persistedEndpoint == projectEndpointReference && endpoint != "" {
+		return service.Name, "unchanged", func() error { return nil }, nil
+	}
 
 	currentEndpoint := serviceEndpoint(service.Resolved)
 	if endpoint != "" {
@@ -229,6 +243,7 @@ func (r *projectServiceReconciler) reconcileEndpoint(
 		endpoint = normalized
 	}
 	if equalProjectEndpoint(currentEndpoint, endpoint) &&
+		persistedEndpoint != projectEndpointReference &&
 		!projectEndpointHasSensitiveParts(persistedEndpoint) {
 		return service.Name, "unchanged", func() error { return nil }, nil
 	}
@@ -355,6 +370,9 @@ func legacyProjectServiceBody(
 		body = map[string]any{}
 	}
 	delete(body, "host")
+	if serviceEndpoint(body) == projectEndpointReference && endpoint != "" {
+		return body, nil
+	}
 	if endpoint != "" {
 		body["endpoint"] = endpoint
 	} else {
@@ -502,6 +520,12 @@ func validateProjectServiceMutation(
 		return projectServiceRefError(service.Name, service.ServiceRef)
 	}
 	if service.Legacy || infra != "" {
+		return projectServiceRefError(service.Name, service.ServiceRef)
+	}
+	if unexpandedProjectServiceEndpoint(service) == projectEndpointReference {
+		if endpoint != "" {
+			return nil
+		}
 		return projectServiceRefError(service.Name, service.ServiceRef)
 	}
 	if endpoint != "" {

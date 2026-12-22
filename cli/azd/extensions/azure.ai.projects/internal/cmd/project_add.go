@@ -250,9 +250,10 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 		return err
 	}
 	reconciler := &projectServiceReconciler{
-		client:            client,
-		projectRoot:       projectRoot,
-		environmentValues: oldValues,
+		client:             client,
+		projectRoot:        projectRoot,
+		environmentValues:  oldValues,
+		allowUnsetEndpoint: true,
 	}
 	service, projectConfig, err := reconciler.discoverProjectService(ctx)
 	if err != nil {

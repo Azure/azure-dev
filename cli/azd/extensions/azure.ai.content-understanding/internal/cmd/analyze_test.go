@@ -351,8 +351,8 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 				_, err := os.Stat(report)
 				require.NoError(t, err)
 			}
-			if test.wantErr {
-				assert.Empty(t, stdout)
+			if test.wantErr || test.calls == 0 {
+				assert.Empty(t, stdout, "only the report records a skipped input")
 			} else {
 				assert.True(t, json.Valid([]byte(stdout)))
 			}
@@ -382,8 +382,10 @@ func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
 	require.NoError(t, err)
 	resultPath := input + ".result.json"
 
-	_, stderr, err := f.execute(t.Context(), input, "-o", "json")
+	stdout, stderr, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
+	assert.Empty(t, stdout, "a skipped input has no result to print")
+	assert.Equal(t, 1, strings.Count(stderr, "SKIPPED:"))
 	assert.Contains(t, stderr, "SKIPPED: result JSON already exists at "+localio.QuotePath(resultPath))
 	assert.Contains(t, stderr, "use -u to reuse it or -f to analyze again")
 	assert.Contains(t, stderr, "to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)")
@@ -424,7 +426,7 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 			} else if tt.reuse {
 				assert.Contains(t, stdout, "Picture")
 			} else {
-				assert.Contains(t, stdout, `"status": "skipped"`)
+				assert.Empty(t, stdout, "a skipped input has no result to print")
 			}
 			assert.EqualValues(t, 1, f.client.calls.Load())
 		})

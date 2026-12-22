@@ -334,6 +334,10 @@ func runAnalyzeCommand(
 		}
 		return writeAnalyzeJSON(cmd, execution.Stream, options.pretty)
 	}
+	if len(execution.Records) == 1 && execution.Records[0].Status == "skipped" {
+		// The SKIPPED notice on stderr is the only output; stdout is reserved for results.
+		return nil
+	}
 
 	return writeServiceResult(cmd, extCtx.OutputFormat, execution.Records)
 }

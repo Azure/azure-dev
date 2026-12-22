@@ -342,8 +342,7 @@ alone does not suppress it. It is never saved in result or report files.
 ### Save and reuse analysis results
 
 - Analysis saves the complete service response as `<input>.result.json` by
-  default, even when Markdown is printed. Newly saved results use two-space
-  indentation and end with a newline. For URLs the default directory is
+  default, even when Markdown is printed. For URLs the default directory is
   `./cu-results/`. Use `--result-json-file` for an exact single-input path,
   `--result-json-dir` for a directory, or `--no-result-json` to opt out. JSON
   written to an explicit output destination also serves as the saved result
@@ -356,18 +355,15 @@ alone does not suppress it. It is never saved in result or report files.
   `--output-dir`, use `-u` and pass the old output directory as `--result-json-dir`.
   Previously saved URL results without an index entry aren't eligible for reuse.
 - Concurrent runs using the same local result destination on the same machine
-  and with the same user configuration wait before starting a new analysis.
-  An existing result's Windows 8.3 short name shares the lock with its long
-  name. After the wait, the CLI checks the existing-result policy again.
-  `--force` still requests a new analysis.
+  and with the same user configuration wait and then check the existing-result
+  policy again. `--force` still requests a new analysis.
 - `--no-result-json` also bypasses saved-result lookup and the URL index.
   It cannot be combined with `reuse-only`, `--result-json-file`, or
   `--result-json-dir`. For URL inputs, a generated filename under
   `--output-dir` must fit in 240 UTF-8 bytes; use `--output-file` for one input
   if it does not. A requested `--output json --output-file` is still written.
-- With the default policy, an existing saved result skips the input with a
-  notice and without validating the saved result, even when that file doubles
-  as the requested JSON output.
+- With the default policy, an existing saved result skips the input without
+  validating the result, even when that file doubles as the requested JSON output.
   An existing **separate** requested output fails the input. The notice
   suggests `-u` or `-f`; to change the default, see the `CU_ON_EXISTS`
   examples in `azd ai cu config set --help`.
@@ -454,6 +450,10 @@ Batch runs write a `cu-analyze-report-<timestamp>.json` file by default.
 The CLI places it in `--output-dir` if set, otherwise in `--result-json-dir`
 if set, and otherwise in the working directory. Use `--report-file` to specify
 another path or to request a report for one input. Reports are never overwritten.
+
+When a single input is skipped, the CLI prints a `SKIPPED:` notice on stderr
+and leaves stdout empty. Use `--report-file` to capture the `skipped` status
+in a script.
 
 Reports use `cu-cli/analyze-report/v2`. To migrate a script from v1, handle both
 `analyzed` and `reused` where it previously expected `succeeded`. For a total

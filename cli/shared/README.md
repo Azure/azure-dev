@@ -19,8 +19,7 @@ Host SDK/gRPC adaptation and product-specific command policy belong in consumers
 Adding a new child module under `cli/shared/` requires at least two concrete
 consumers or an approved migration plan identifying those consumers. The initial
 [Foundry module](foundry/README.md) provides shared project access readiness
-(`access/`), agent data-plane discovery and deletion (`agents/`), and typed
-errors (`ferrors/`) for the Foundry extensions
+(`access/`) and typed errors (`ferrors/`) for the Foundry extensions
 (`azure.ai.agents`, `azure.ai.toolboxes`, `azure.ai.skills`, and sibling
 `azure.ai.*` extensions). Each consumer is migrated in a separate PR after a
 shared-module tag is available.

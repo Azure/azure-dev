@@ -657,7 +657,7 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 			default:
 				message += "; use -f to analyze again"
 			}
-			message += "; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)"
+			message += "; to change the default, set CU_ON_EXISTS (policies: azd ai cu env-var --help)"
 			return "failed", "", outputExists, errors.New(message)
 		}
 	case "reuse-only":

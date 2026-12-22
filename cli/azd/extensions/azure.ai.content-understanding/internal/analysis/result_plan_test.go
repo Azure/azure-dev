@@ -889,14 +889,15 @@ func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T)
 		{
 			name:   "error on unverified reservation",
 			policy: "error",
-			want:   "; use -f to analyze again; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)",
+			want: "; use -f to analyze again; " +
+				"to change the default, set CU_ON_EXISTS (policies: azd ai cu env-var --help)",
 			unwant: "-u",
 		},
 		{
 			name:   "error on completed result",
 			policy: "error", completed: true,
 			want: "; use -u to reuse it or -f to analyze again; " +
-				"to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)",
+				"to change the default, set CU_ON_EXISTS (policies: azd ai cu env-var --help)",
 		},
 		{
 			name:   "error on recoverable reservation",

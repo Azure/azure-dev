@@ -53,9 +53,14 @@ var environmentVariables = []environmentVariableSpec{
 	},
 	{
 		Name:        "CU_ON_EXISTS",
-		Description: "Policy for existing analysis results; reuse analyzes only when no saved result exists.",
-		Values:      "error, reuse, reuse-only, or reanalyze", Default: "error",
-		Scope: "analyze", Precedence: "explicit policy flags > process > azd environment > user config",
+		Description: "Default policy when analyze finds an existing saved result or requested output.",
+		Values: "one of:\n" +
+			"    error (fail the input without analyzing; use -u or -f for one run)\n" +
+			"    reuse (reuse a matching saved result, analyzing only when none exists)\n" +
+			"    reuse-only (reuse a matching saved result and never analyze)\n" +
+			"    reanalyze (analyze again and replace the saved result after success; may incur charges)",
+		Default: "error",
+		Scope:   "analyze", Precedence: "explicit policy flags > process > azd environment > user config",
 	},
 	{
 		Name: "CU_DISABLE_AUTO_CONFIG", Description: "Skip automatic CU configuration after provisioning, not model setup.",
@@ -104,8 +109,12 @@ func environmentVariableHelp() string {
 	help.WriteString("Discover supported process environment variables and inspect values that are set.\n\n" +
 		"Supported environment variables (including unset variables):\n")
 	for _, spec := range environmentVariables {
-		fmt.Fprintf(&help, "\n%s\n  %s\n  Values: %s. Default: %s.\n  Scope: %s.\n  Precedence: %s.\n",
-			spec.Name, spec.Description, spec.Values, spec.Default, spec.Scope, spec.Precedence)
+		defaultSeparator := " "
+		if strings.Contains(spec.Values, "\n") {
+			defaultSeparator = "\n  "
+		}
+		fmt.Fprintf(&help, "\n%s\n  %s\n  Values: %s.%sDefault: %s.\n  Scope: %s.\n  Precedence: %s.\n",
+			spec.Name, spec.Description, spec.Values, defaultSeparator, spec.Default, spec.Scope, spec.Precedence)
 	}
 	return help.String()
 }

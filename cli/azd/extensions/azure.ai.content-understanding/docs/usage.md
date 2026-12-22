@@ -366,7 +366,7 @@ alone does not suppress it. It is never saved in result or report files.
 - With the default `error` policy, an existing saved result or requested
   output fails the input without analyzing it. Use `-u` to reuse a saved
   result or `-f` to analyze again. To change the default, see the `CU_ON_EXISTS`
-  examples in `azd ai cu config set --help`.
+  policies in `azd ai cu env-var --help`.
 - Use `-u` / `--reuse` (equivalent to `--on-existing reuse`) to render from a
   matching saved result or analyze on a miss. An existing separate output
   skips the input without writing result JSON. To create a missing result,

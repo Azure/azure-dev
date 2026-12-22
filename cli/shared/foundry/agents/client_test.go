@@ -32,6 +32,12 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) Do(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 type testCredential struct {
 	scopes []string
 }
@@ -52,9 +58,17 @@ func response(req *http.Request, status int, body string) *http.Response {
 
 type trackedBody struct {
 	io.Reader
-	closer   io.Closer
-	closeErr error
-	closes   atomic.Int32
+	closer         io.Closer
+	closeErr       error
+	closes         atomic.Int32
+	readAfterClose atomic.Bool
+}
+
+func (b *trackedBody) Read(p []byte) (int, error) {
+	if b.closes.Load() > 0 {
+		b.readAfterClose.Store(true)
+	}
+	return b.Reader.Read(p)
 }
 
 func (b *trackedBody) Close() error {
@@ -625,7 +639,7 @@ func TestServiceErrorPreservesStatusOnBodyReadFailure(t *testing.T) {
 	require.NoError(t, writer.CloseWithError(readErr))
 	resp := response(nil, http.StatusNotFound, "")
 	resp.Body = reader
-	err := serviceError(resp, nil)
+	err := serviceError(t.Context(), resp, nil, nil)
 	require.ErrorIs(t, err, readErr)
 	require.True(t, IsNotFound(err))
 	responseErr, ok := errors.AsType[*azcore.ResponseError](err)
@@ -802,6 +816,58 @@ func TestPipelinePreservesCapturedResponsePayloads(t *testing.T) {
 	}
 }
 
+func TestPipelineNormalizesNilBodyBeforeRetryTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, source := range []string{"transport", "caller policy"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			makeResponse := func(req *http.Request) *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusNoContent,
+					Status:     "204 No Content",
+					Header:     http.Header{},
+					Request:    req,
+				}
+			}
+			options := &policy.ClientOptions{
+				Retry: policy.RetryOptions{
+					MaxRetries: -1,
+					TryTimeout: time.Second,
+				},
+			}
+			if source == "transport" {
+				options.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
+					return makeResponse(req), nil
+				})
+			} else {
+				options.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+					t.Fatal("caller policy must not reach the transport")
+					return nil, nil
+				})
+				options.PerRetryPolicies = []policy.Policy{policyFunc(
+					func(req *policy.Request) (*http.Response, error) {
+						return makeResponse(req.Raw()), nil
+					},
+				)}
+			}
+			client, err := NewClient(testEndpoint, &testCredential{}, options)
+			require.NoError(t, err)
+
+			var captured *http.Response
+			ctx := policy.WithCaptureResponse(t.Context(), &captured)
+			result, err := client.Delete(ctx, "agent", true)
+			require.NoError(t, err)
+			require.True(t, result.Deleted)
+			require.NotNil(t, captured)
+			require.NotNil(t, captured.Body)
+			payload, err := runtime.Payload(captured)
+			require.NoError(t, err)
+			require.Empty(t, payload)
+		})
+	}
+}
+
 func TestPipelineLeavesSDKCachedBodyIntactForCallerPolicy(t *testing.T) {
 	t.Parallel()
 
@@ -905,6 +971,7 @@ func TestPipelineDoesNotReuseFailedResponseAfterRetry(t *testing.T) {
 
 			_, err = client.Delete(t.Context(), "agent", true)
 			require.Equal(t, int32(1), body.closes.Load())
+			require.False(t, body.readAfterClose.Load())
 			require.ErrorIs(t, err, transportErr)
 			require.NotErrorIs(t, err, readErr)
 			require.False(t, IsNotFound(err))
@@ -943,7 +1010,6 @@ func TestPipelineCapturesResponseDiscardedByCallerPolicy(t *testing.T) {
 				options := &policy.ClientOptions{
 					Transport: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						resp := response(req, http.StatusNotFound, "")
-						resp.Header.Set("X-Ms-Error-Code", "NotFound")
 						resp.Body = body
 						return resp, nil
 					})},
@@ -958,34 +1024,53 @@ func TestPipelineCapturesResponseDiscardedByCallerPolicy(t *testing.T) {
 				require.NoError(t, err)
 
 				_, err = client.Delete(t.Context(), "agent", true)
+				require.True(t, IsNotFound(err))
+				responseErr, ok := errors.AsType[*azcore.ResponseError](err)
+				require.True(t, ok)
 				if readFails {
 					require.ErrorIs(t, err, readErr)
+					require.Empty(t, responseErr.ErrorCode)
 				} else {
 					require.ErrorIs(t, err, policyErr)
+					require.Equal(t, "NotFound", responseErr.ErrorCode)
 				}
-				require.True(t, IsNotFound(err))
 				require.Equal(t, int32(1), body.closes.Load())
+				require.False(t, body.readAfterClose.Load())
 			})
 		}
 	}
 }
 
-func TestPipelineClosesResponseReturnedByCallerPolicy(t *testing.T) {
+func TestPipelinePreservesResponseReturnedByCallerPolicy(t *testing.T) {
 	t.Parallel()
 
+	policyErr := errors.New("caller policy failed")
 	for _, scope := range []string{"per retry", "per call"} {
-		for _, status := range []int{http.StatusNotFound, http.StatusOK} {
-			t.Run(scope+"/"+fmt.Sprint(status), func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			status    int
+			readFails bool
+			policyErr error
+		}{
+			{"404", http.StatusNotFound, false, policyErr},
+			{"404 read failure", http.StatusNotFound, true, policyErr},
+			{"404 with policy cancellation", http.StatusNotFound, false, context.Canceled},
+			{"404 with policy deadline", http.StatusNotFound, false, context.DeadlineExceeded},
+			{"200", http.StatusOK, false, policyErr},
+		} {
+			t.Run(scope+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
-				policyErr := errors.New("caller policy failed")
-				body := &trackedBody{Reader: strings.NewReader("private response marker")}
+				readErr := errors.New("error body read failed")
+				const payload = `{"error":{"code":"NotFound","message":"private response marker"}}`
+				body := &trackedBody{Reader: strings.NewReader(payload)}
+				if tc.readFails {
+					body = bodyWithReadError(t, payload, readErr)
+				}
 				caller := policyFunc(func(req *policy.Request) (*http.Response, error) {
-					resp := response(req.Raw(), status, "")
+					require.NoError(t, req.Raw().Context().Err())
+					resp := response(req.Raw(), tc.status, "")
 					resp.Body = body
-					if status == http.StatusNotFound {
-						resp.Header.Set("X-Ms-Error-Code", "NotFound")
-					}
-					return resp, policyErr
+					return resp, tc.policyErr
 				})
 				options := &policy.ClientOptions{
 					Transport: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -1004,14 +1089,25 @@ func TestPipelineClosesResponseReturnedByCallerPolicy(t *testing.T) {
 
 				_, err = client.Delete(t.Context(), "agent", true)
 				require.Equal(t, int32(1), body.closes.Load())
-				require.ErrorIs(t, err, policyErr)
-				require.Equal(t, status == http.StatusNotFound, IsNotFound(err))
+				require.False(t, body.readAfterClose.Load())
+				require.ErrorIs(t, err, tc.policyErr)
+				require.Equal(t, tc.status == http.StatusNotFound, IsNotFound(err))
 				require.NotContains(t, err.Error(), "private response marker")
+				if tc.readFails {
+					require.ErrorIs(t, err, readErr)
+					require.ErrorContains(t, err, "read Foundry agent error response")
+				} else {
+					require.NotContains(t, err.Error(), "read Foundry agent error response")
+				}
 				responseErr, ok := errors.AsType[*azcore.ResponseError](err)
-				require.Equal(t, status == http.StatusNotFound, ok)
+				require.Equal(t, tc.status == http.StatusNotFound, ok)
 				if ok {
-					require.Equal(t, "NotFound", responseErr.ErrorCode)
-					require.Equal(t, status, responseErr.StatusCode)
+					require.Equal(t, tc.status, responseErr.StatusCode)
+					if tc.readFails {
+						require.Empty(t, responseErr.ErrorCode)
+					} else {
+						require.Equal(t, "NotFound", responseErr.ErrorCode)
+					}
 				}
 			})
 		}
@@ -1081,6 +1177,196 @@ func TestPipelinePreservesPerCallCachedBodyOnError(t *testing.T) {
 	}
 }
 
+func TestPipelinePrefersCallerResponseError(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, scope     string
+		returnsResponse bool
+		wrap            bool
+	}{
+		{"per call without response", "per call", false, false},
+		{"per call with response", "per call", true, false},
+		{"per retry without response", "per retry", false, false},
+		{"per retry with response", "per retry", true, false},
+		{"wrapped per call", "per call", false, true},
+		{"wrapped per retry", "per retry", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := &trackedBody{
+				Reader: strings.NewReader(`{"error":{"code":"NotFound"}}`),
+			}
+			typedErr := &azcore.ResponseError{
+				ErrorCode:  "Forbidden",
+				StatusCode: http.StatusForbidden,
+				RawResponse: &http.Response{
+					StatusCode: http.StatusForbidden,
+					Status:     "403 Forbidden",
+					Header:     http.Header{},
+					Body:       http.NoBody,
+				},
+			}
+			caller := policyFunc(func(req *policy.Request) (*http.Response, error) {
+				resp, err := req.Next()
+				require.NoError(t, err)
+				require.Equal(t, http.StatusNotFound, resp.StatusCode)
+				var policyErr error = typedErr
+				if tc.wrap {
+					policyErr = fmt.Errorf("caller policy: %w", policyErr)
+				}
+				if tc.returnsResponse {
+					return resp, policyErr
+				}
+				return nil, policyErr
+			})
+			options := &policy.ClientOptions{
+				Transport: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					resp := response(req, http.StatusNotFound, "")
+					resp.Header.Set("X-Ms-Error-Code", "NotFound")
+					resp.Body = body
+					return resp, nil
+				})},
+				Retry: policy.RetryOptions{MaxRetries: -1},
+			}
+			if tc.scope == "per call" {
+				options.PerCallPolicies = []policy.Policy{caller}
+			} else {
+				options.PerRetryPolicies = []policy.Policy{caller}
+			}
+			client, err := NewClient(testEndpoint, &testCredential{}, options)
+			require.NoError(t, err)
+
+			_, err = client.Delete(t.Context(), "agent", true)
+			require.ErrorIs(t, err, typedErr)
+			require.False(t, IsNotFound(err))
+			responseErr, ok := errors.AsType[*azcore.ResponseError](err)
+			require.True(t, ok)
+			require.Same(t, typedErr, responseErr)
+			require.Equal(t, http.StatusForbidden, responseErr.StatusCode)
+			require.Equal(t, int32(1), body.closes.Load())
+		})
+	}
+}
+
+func TestPipelineRedactsCallerResponseErrorsBeforeSDKLogging(t *testing.T) {
+	var mu sync.Mutex
+	var entries []string
+	log.SetEvents(log.EventResponse, log.EventRetryPolicy)
+	log.SetListener(func(event log.Event, message string) {
+		mu.Lock()
+		defer mu.Unlock()
+		entries = append(entries, string(event)+": "+message)
+	})
+	t.Cleanup(func() {
+		log.SetListener(nil)
+		log.SetEvents()
+	})
+
+	for _, scope := range []string{"transport", "per retry", "per call"} {
+		for _, wrapped := range []bool{false, true} {
+			t.Run(scope+"/"+fmt.Sprint(wrapped), func(t *testing.T) {
+				const marker = "private caller response marker"
+				raw := response(nil, http.StatusForbidden, marker)
+				raw.Header.Set("X-Ms-Request-Id", "safe-request-id")
+				typed := &azcore.ResponseError{
+					StatusCode:  http.StatusForbidden,
+					ErrorCode:   "Forbidden",
+					RawResponse: raw,
+				}
+				var callerErr error = typed
+				if wrapped {
+					callerErr = fmt.Errorf("caller policy: %w", callerErr)
+				}
+				caller := policyFunc(func(req *policy.Request) (*http.Response, error) {
+					resp, err := req.Next()
+					require.NoError(t, err)
+					require.Equal(t, http.StatusNotFound, resp.StatusCode)
+					return resp, callerErr
+				})
+				options := &policy.ClientOptions{
+					Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+						if scope == "transport" {
+							return nil, callerErr
+						}
+						return response(req, http.StatusNotFound, ""), nil
+					}),
+					Retry: policy.RetryOptions{MaxRetries: -1},
+				}
+				if scope == "per call" {
+					options.PerCallPolicies = []policy.Policy{caller}
+				} else if scope == "per retry" {
+					options.PerRetryPolicies = []policy.Policy{caller}
+				}
+				client, err := NewClient(testEndpoint, &testCredential{}, options)
+				require.NoError(t, err)
+
+				_, err = client.Delete(t.Context(), "agent", true)
+				require.ErrorIs(t, err, typed)
+				require.False(t, IsNotFound(err))
+				require.NotContains(t, err.Error(), marker)
+				if wrapped {
+					require.ErrorContains(t, err, "caller policy:")
+				}
+				safe, ok := errors.AsType[*azcore.ResponseError](err)
+				require.True(t, ok)
+				require.Equal(t, http.StatusForbidden, safe.StatusCode)
+				require.Equal(t, "Forbidden", safe.ErrorCode)
+				require.Equal(t, "safe-request-id", safe.RawResponse.Header.Get("X-Ms-Request-Id"))
+				payload, err := runtime.Payload(safe.RawResponse)
+				require.NoError(t, err)
+				require.Empty(t, payload)
+				require.Same(t, raw, typed.RawResponse)
+			})
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	output := strings.Join(entries, "\n")
+	require.Contains(t, output, string(log.EventRetryPolicy)+":")
+	require.Contains(t, output, string(log.EventResponse)+":")
+	require.Contains(t, output, "Forbidden")
+	require.NotContains(t, output, "private caller response marker")
+}
+
+type nonRetriableTestError struct{ error }
+
+func (e nonRetriableTestError) Error() string { return e.error.Error() }
+func (e nonRetriableTestError) Unwrap() error { return e.error }
+func (nonRetriableTestError) NonRetriable()   {}
+
+func TestSanitizePolicyErrorPreservesErrorChains(t *testing.T) {
+	t.Parallel()
+
+	const marker = "private caller response marker"
+	typed := &azcore.ResponseError{
+		StatusCode:  http.StatusForbidden,
+		RawResponse: response(nil, http.StatusForbidden, marker),
+	}
+	other := errors.New("another error")
+	original := errors.Join(nonRetriableTestError{typed}, other)
+	safe, changed := sanitizePolicyError(original)
+	require.True(t, changed)
+	require.ErrorIs(t, safe, original)
+	require.ErrorIs(t, safe, typed)
+	require.ErrorIs(t, safe, other)
+	require.NotContains(t, safe.Error(), marker)
+	require.Contains(t, safe.Error(), "another error")
+	_, ok := errors.AsType[interface {
+		error
+		NonRetriable()
+	}](safe)
+	require.True(t, ok)
+	responseErr, ok := errors.AsType[*azcore.ResponseError](safe)
+	require.True(t, ok)
+	require.NotSame(t, typed, responseErr)
+	require.Equal(t, http.StatusForbidden, responseErr.StatusCode)
+	again, changed := sanitizePolicyError(safe)
+	require.False(t, changed)
+	require.Same(t, safe, again)
+}
+
 func TestPipelineClosesCallerBodyOnceOnRetryCancellation(t *testing.T) {
 	t.Parallel()
 
@@ -1127,16 +1413,94 @@ func TestPipelineClosesCallerBodyOnceOnRetryCancellation(t *testing.T) {
 					}
 					return resp, nil
 				})},
-				Retry: policy.RetryOptions{MaxRetries: 1, RetryDelay: time.Second},
+				Retry: policy.RetryOptions{MaxRetries: 1, RetryDelay: time.Second, TryTimeout: time.Second},
 			})
 			require.NoError(t, err)
 
 			_, err = client.Delete(ctx, "agent", true)
 			require.ErrorIs(t, err, context.Canceled)
+			require.NotContains(t, err.Error(), "read Foundry agent error response")
 			require.Equal(t, tc.status == http.StatusNotFound, IsNotFound(err))
 			require.Equal(t, 1, attempts)
 			require.Equal(t, int32(1), body.closes.Load())
+			require.False(t, body.readAfterClose.Load())
 		})
+	}
+}
+
+func TestPipelinePreservesCallerBodyStateOnChildContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	for _, source := range []string{"short circuit", "replace body"} {
+		for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
+			t.Run(source+"/"+fmt.Sprint(status), func(t *testing.T) {
+				t.Parallel()
+				type childContextKey struct{}
+				parent := context.WithValue(t.Context(), childContextKey{}, "child")
+				ctx, cancel := context.WithCancel(parent)
+				defer cancel()
+				body := &trackedBody{
+					Reader: strings.NewReader("private response marker"),
+					closer: closeFunc(func() error {
+						cancel()
+						return nil
+					}),
+				}
+				attempts := 0
+				client, err := NewClient(testEndpoint, &testCredential{}, &policy.ClientOptions{
+					Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+						require.Equal(t, "replace body", source)
+						return response(req, status, `{"code":"NotFound"}`), nil
+					}),
+					PerCallPolicies: []policy.Policy{policyFunc(func(req *policy.Request) (*http.Response, error) {
+						return req.WithContext(ctx).Next()
+					})},
+					PerRetryPolicies: []policy.Policy{policyFunc(func(req *policy.Request) (*http.Response, error) {
+						attempts++
+						require.Equal(t, "child", req.Raw().Context().Value(childContextKey{}))
+						var resp *http.Response
+						if source == "replace body" {
+							var err error
+							resp, err = req.Next()
+							require.NoError(t, err)
+						} else {
+							resp = response(req.Raw(), status, "")
+						}
+						if source == "replace body" && status == http.StatusNotFound {
+							resp.Header.Set("X-Ms-Error-Code", "NotFound")
+						}
+						resp.Body = body
+						return resp, nil
+					})},
+					Retry: policy.RetryOptions{
+						MaxRetries: 1, RetryDelay: time.Second, TryTimeout: time.Second,
+						ShouldRetry: func(resp *http.Response, err error) bool {
+							require.NoError(t, err)
+							return resp != nil && resp.StatusCode == status
+						},
+					},
+				})
+				require.NoError(t, err)
+
+				_, err = client.Delete(t.Context(), "agent", true)
+				require.NoError(t, t.Context().Err())
+				require.ErrorIs(t, err, context.Canceled)
+				require.NotContains(t, err.Error(), "read Foundry agent error response")
+				require.NotContains(t, err.Error(), "private response marker")
+				require.Equal(t, status == http.StatusNotFound, IsNotFound(err))
+				responseErr, ok := errors.AsType[*azcore.ResponseError](err)
+				require.True(t, ok)
+				require.Equal(t, status, responseErr.StatusCode)
+				if source == "replace body" && status == http.StatusNotFound {
+					require.Equal(t, "NotFound", responseErr.ErrorCode)
+				} else {
+					require.Empty(t, responseErr.ErrorCode)
+				}
+				require.Equal(t, 1, attempts)
+				require.Equal(t, int32(1), body.closes.Load())
+				require.False(t, body.readAfterClose.Load())
+			})
+		}
 	}
 }
 
@@ -1192,6 +1556,10 @@ func TestPipelinePreservesCachedBodyWhenCallerPolicyReturnsError(t *testing.T) {
 
 			_, err = client.Delete(t.Context(), "agent", true)
 			require.ErrorIs(t, err, policyErr)
+			require.NotContains(t, err.Error(), "read Foundry agent error response")
+			responseErr, ok := errors.AsType[*azcore.ResponseError](err)
+			require.True(t, ok)
+			require.Equal(t, "NotFound", responseErr.ErrorCode)
 			require.NotNil(t, observed)
 			for range 2 {
 				data, err := runtime.Payload(observed)

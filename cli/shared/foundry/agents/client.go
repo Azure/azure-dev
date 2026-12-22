@@ -62,10 +62,11 @@ type Client struct {
 // NewClient creates a client for an HTTPS Foundry project endpoint:
 // https://<subdomain>.services.ai.azure.com/api/projects/<project>
 // or /projects/<project>. The caller can provide transport, retry,
-// logging, and other policies. Request and response bodies are never
-// logged. HTTP redirects are disabled for the default transport and
-// supplied *http.Client values; other transports must not follow
-// redirects themselves.
+// logging, and other policies. It omits request and response bodies
+// from SDK logs and returned errors, even from caller policies.
+// Caller policies must not log or embed bodies in their own errors.
+// HTTP redirects are disabled for the default transport and supplied
+// *http.Client values; other transports must not follow redirects.
 func NewClient(endpoint string, credential azcore.TokenCredential, options *policy.ClientOptions) (*Client, error) {
 	u, err := parseEndpoint(endpoint)
 	if err != nil {
@@ -342,8 +343,8 @@ func (c *Client) Delete(ctx context.Context, name string, force bool) (*DeleteRe
 }
 
 // IsNotFound reports HTTP 404, including wrapped errors, body read
-// failures, and caller policy errors. It does not prove identity
-// removal.
+// failures, and caller policy errors. Explicit caller response errors
+// take precedence. It does not prove identity removal.
 func IsNotFound(err error) bool {
 	responseErr, ok := errors.AsType[*azcore.ResponseError](err)
 	return ok && responseErr != nil && responseErr.StatusCode == http.StatusNotFound
@@ -367,7 +368,22 @@ func (c *Client) request(ctx context.Context, method, address string, query url.
 }
 
 type failedResponse struct {
-	response *http.Response
+	response     *http.Response
+	bodyResponse *http.Response
+	body         *onceReadCloser
+}
+
+func (f *failedResponse) track(resp *http.Response) {
+	if body := trackResponseBody(resp); body != nil {
+		f.bodyResponse, f.body = resp, body
+	}
+}
+
+func (f *failedResponse) bodyFor(resp *http.Response) *onceReadCloser {
+	if f != nil && f.bodyResponse == resp {
+		return f.body
+	}
+	return nil
 }
 
 type responseBodyTransport struct {
@@ -377,6 +393,7 @@ type responseBodyTransport struct {
 func (t responseBodyTransport) Do(req *http.Request) (*http.Response, error) {
 	resp, err := t.next.Do(req)
 	trackResponseBody(resp)
+	err, _ = sanitizePolicyError(err)
 	return resp, err
 }
 
@@ -384,11 +401,42 @@ type onceReadCloser struct {
 	io.ReadCloser
 	once sync.Once
 	err  error
+
+	mu      sync.Mutex
+	closed  bool
+	readErr error
+}
+
+func (b *onceReadCloser) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.mu.Lock()
+		b.readErr = err
+		b.mu.Unlock()
+	}
+	return n, err
 }
 
 func (b *onceReadCloser) Close() error {
-	b.once.Do(func() { b.err = b.ReadCloser.Close() })
+	b.once.Do(func() {
+		b.mu.Lock()
+		b.closed = true
+		b.mu.Unlock()
+		b.err = b.ReadCloser.Close()
+	})
 	return b.err
+}
+
+func (b *onceReadCloser) readState() (readable bool, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.closed && b.readErr == nil, b.readErr
 }
 
 type onceReadWriteCloser struct {
@@ -396,14 +444,32 @@ type onceReadWriteCloser struct {
 	io.Writer
 }
 
-// Track raw bodies before the SDK can close or cache them.
-func trackResponseBody(resp *http.Response) {
-	if resp == nil || resp.Body == nil || reflect.TypeOf(resp.Body) == cachedResponseBodyType {
-		return
+func rawResponseBody(body io.ReadCloser) *onceReadCloser {
+	switch body := body.(type) {
+	case *onceReadCloser:
+		return body
+	case *onceReadWriteCloser:
+		return body.onceReadCloser
+	default:
+		return nil
 	}
-	switch resp.Body.(type) {
-	case *onceReadCloser, *onceReadWriteCloser:
-		return
+}
+
+// Track raw bodies before the SDK can close or cache them.
+// Normalize nil before retry can wrap it.
+func trackResponseBody(resp *http.Response) *onceReadCloser {
+	if resp == nil {
+		return nil
+	}
+	if resp.Body == nil {
+		resp.Body = http.NoBody
+		return nil
+	}
+	if isCachedResponseBody(resp.Body) || isRetryResponseBody(resp.Body) {
+		return nil
+	}
+	if tracked := rawResponseBody(resp.Body); tracked != nil {
+		return tracked
 	}
 	body := &onceReadCloser{ReadCloser: resp.Body}
 	if writer, ok := resp.Body.(io.Writer); ok {
@@ -411,6 +477,19 @@ func trackResponseBody(resp *http.Response) {
 	} else {
 		resp.Body = body
 	}
+	return body
+}
+
+func isCachedResponseBody(body io.ReadCloser) bool {
+	return reflect.TypeOf(body) == cachedResponseBodyType
+}
+
+func isRetryResponseBody(body io.ReadCloser) bool {
+	// The SDK retry wrapper hides the raw body and cannot unwrap it.
+	typ := reflect.TypeOf(body)
+	return typ != nil && typ.Kind() == reflect.Pointer &&
+		typ.Elem().PkgPath() == "github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime" &&
+		typ.Elem().Name() == "contextCancelReadCloser"
 }
 
 type captureFailedResponse struct{}
@@ -418,38 +497,162 @@ type captureFailedResponse struct{}
 // Capture responses callers may discard and protect raw bodies.
 func (captureFailedResponse) Do(req *policy.Request) (*http.Response, error) {
 	var failed *failedResponse
-	if req.OperationValue(&failed) && failed != nil {
+	req.OperationValue(&failed)
+	if failed != nil {
 		failed.response = nil
 	}
 	resp, err := req.Next()
-	trackResponseBody(resp)
 	if resp != nil && failed != nil {
+		failed.track(resp)
 		failed.response = resp
+	} else {
+		trackResponseBody(resp)
 	}
+	err, _ = sanitizePolicyError(err)
 	return resp, err
+}
+
+type sanitizedPolicyError struct {
+	original error
+	safe     error
+	message  string
+}
+
+func (e *sanitizedPolicyError) Error() string { return e.message }
+func (e *sanitizedPolicyError) Unwrap() error { return e.safe }
+func (e *sanitizedPolicyError) Is(target error) bool {
+	return errors.Is(e.original, target)
+}
+
+type nonRetriableSanitizedPolicyError struct{ *sanitizedPolicyError }
+
+func (*nonRetriableSanitizedPolicyError) NonRetriable() {}
+
+func sanitizePolicyError(err error) (error, bool) {
+	if err == nil {
+		return nil, false
+	}
+	switch err.(type) {
+	case *sanitizedPolicyError, *nonRetriableSanitizedPolicyError:
+		return err, false
+	}
+	if typed, ok := err.(*azcore.ResponseError); ok {
+		return sanitizeResponseError(typed)
+	}
+
+	var safe error
+	var message string
+	var changed bool
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() error }:
+		child := wrapped.Unwrap()
+		safeChild, sanitized := sanitizePolicyError(child)
+		if sanitized {
+			safe = safeChild
+			message = replaceErrorMessage(err.Error(), child, safeChild)
+			changed = true
+		}
+	case interface{ Unwrap() []error }:
+		children := wrapped.Unwrap()
+		safeChildren := make([]error, len(children))
+		for i, child := range children {
+			safeChild, sanitized := sanitizePolicyError(child)
+			safeChildren[i] = safeChild
+			if sanitized {
+				if !changed {
+					message = err.Error()
+				}
+				message = replaceErrorMessage(message, child, safeChild)
+				changed = true
+			}
+		}
+		safe = errors.Join(safeChildren...)
+	}
+	if !changed {
+		return err, false
+	}
+	result := &sanitizedPolicyError{original: err, safe: safe, message: message}
+	if _, ok := err.(interface{ NonRetriable() }); ok {
+		return &nonRetriableSanitizedPolicyError{result}, true
+	}
+	return result, true
+}
+
+func sanitizeResponseError(err *azcore.ResponseError) (error, bool) {
+	if err == nil {
+		return err, false
+	}
+	var safeResponse *http.Response
+	if err.RawResponse != nil {
+		safe := *err.RawResponse
+		safe.Header = err.RawResponse.Header.Clone()
+		safe.Body = http.NoBody
+		safe.ContentLength = 0
+		safeResponse = &safe
+	}
+	safe := &azcore.ResponseError{
+		StatusCode:  err.StatusCode,
+		ErrorCode:   err.ErrorCode,
+		RawResponse: safeResponse,
+	}
+	if err.RawResponse == nil || err.RawResponse.Body == nil ||
+		err.RawResponse.Body == http.NoBody || emptyCachedResponseBody(err.RawResponse.Body) {
+		if err.Error() == safe.Error() {
+			return err, false
+		}
+	}
+	return &sanitizedPolicyError{original: err, safe: safe, message: safe.Error()}, true
+}
+
+func emptyCachedResponseBody(body io.ReadCloser) bool {
+	if isCachedResponseBody(body) {
+		if cached, ok := body.(interface{ Bytes() []byte }); ok {
+			return len(cached.Bytes()) == 0
+		}
+	}
+	return false
+}
+
+func replaceErrorMessage(message string, original, safe error) string {
+	old := original.Error()
+	if old == "" {
+		return message
+	}
+	return strings.ReplaceAll(message, old, safe.Error())
+}
+
+func closeResponseBody(resp *http.Response) {
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 }
 
 func (c *Client) do(req *policy.Request, statuses ...int) ([]byte, error) {
 	failed := &failedResponse{}
 	req.SetOperationValue(failed)
 	resp, err := c.pipeline.Do(req)
-	if err != nil && resp == nil {
-		resp = failed.response
-	}
 	if err != nil {
-		if resp != nil && resp.Body != nil {
-			defer resp.Body.Close()
+		if _, ok := errors.AsType[*azcore.ResponseError](err); ok {
+			closeResponseBody(resp)
+			if failed.response != resp {
+				closeResponseBody(failed.response)
+			}
+			return nil, err
+		}
+		if resp == nil {
+			resp = failed.response
 		}
 		if resp != nil && !runtime.HasStatusCode(resp, statuses...) {
-			return nil, serviceError(resp, err)
+			return nil, serviceError(req.Raw().Context(), resp, err, failed.bodyFor(resp))
 		}
+		closeResponseBody(resp)
 		return nil, err
 	}
 	if resp.Body == nil {
 		resp.Body = http.NoBody
 	}
 	if !runtime.HasStatusCode(resp, statuses...) {
-		return nil, serviceError(resp, nil)
+		return nil, serviceError(req.Raw().Context(), resp, nil, failed.bodyFor(resp))
 	}
 	body, err := runtime.Payload(resp)
 	if err != nil {
@@ -458,19 +661,36 @@ func (c *Client) do(req *policy.Request, statuses ...int) ([]byte, error) {
 	return body, nil
 }
 
-func serviceError(resp *http.Response, readErr error) error {
-	code := resp.Header.Get("x-ms-error-code")
-	if !serviceErrorCodePattern.MatchString(code) {
-		code = ""
-		if readErr == nil {
-			var body []byte
-			body, readErr = runtime.Payload(resp)
-			if readErr == nil {
-				code = responseErrorCode(body)
-			}
+func serviceError(ctx context.Context, resp *http.Response, cause error, tracked *onceReadCloser) error {
+	const readError = "read Foundry agent error response: %w"
+	canRead := true
+	cached := isCachedResponseBody(resp.Body)
+	if resp.Body != nil && resp.Body != http.NoBody && !cached {
+		if body := rawResponseBody(resp.Body); body != nil {
+			tracked = body
 		}
-	} else if readErr == nil && resp.Body != nil {
-		defer resp.Body.Close()
+	}
+	if tracked != nil && !cached && resp.Body != nil && resp.Body != http.NoBody {
+		var readErr error
+		canRead, readErr = tracked.readState()
+		if readErr != nil && errors.Is(cause, readErr) {
+			cause = fmt.Errorf(readError, cause)
+		}
+	}
+	if ctx.Err() != nil {
+		// Retry may drain a raw body before returning cancellation.
+		canRead = canRead && cached
+	}
+	code := resp.Header.Get("x-ms-error-code")
+	if !serviceErrorCodePattern.MatchString(code) && canRead {
+		body, err := runtime.Payload(resp)
+		if err != nil {
+			cause = errors.Join(cause, fmt.Errorf(readError, err))
+		} else {
+			code = responseErrorCode(body)
+		}
+	} else {
+		defer closeResponseBody(resp)
 	}
 	if !serviceErrorCodePattern.MatchString(code) {
 		code = ""
@@ -481,8 +701,8 @@ func serviceError(resp *http.Response, readErr error) error {
 	safe.Body = http.NoBody
 	safe.ContentLength = 0
 	result := runtime.NewResponseErrorWithErrorCode(&safe, code)
-	if readErr != nil {
-		return errors.Join(result, fmt.Errorf("read Foundry agent error response: %w", readErr))
+	if cause != nil {
+		return errors.Join(result, cause)
 	}
 	return result
 }

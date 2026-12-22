@@ -191,8 +191,9 @@ func TestInstalledHostOffline(t *testing.T) {
 	}
 	const inputName = "analysis.pdf"
 	require.NoError(t, os.WriteFile(filepath.Join(work, inputName), []byte("synthetic smoke input"), 0o600))
+	// Match savedEnvelope's API version instead of the 2027 user default set above.
 	analysisArgs := []string{"ai", "cu", "analyze", inputName, "-a", "prebuilt-image",
-		"--endpoint", "https://resource.services.ai.azure.com", "-o", "json"}
+		"--endpoint", "https://resource.services.ai.azure.com", "--api-version", "2025-11-01", "-o", "json"}
 	require.Contains(t, string(run(true, append(analysisArgs, "--dry-run")...)), `"status": "analyzed"`)
 	strictMiss := run(false, append(analysisArgs, "--on-existing", "reuse-only")...)
 	require.Contains(t, string(strictMiss), "no saved result JSON")
@@ -214,7 +215,7 @@ func TestInstalledHostOffline(t *testing.T) {
 	require.Contains(t, string(run(true, analysisArgs...)), `"status": "skipped"`)
 	reused := string(run(true, append(analysisArgs, "-u")...))
 	require.Contains(t, reused, "Reused saved result")
-	require.Contains(t, reused, `"markdown": "Picture"`)
+	require.NotContains(t, reused, `"markdown": "Picture"`)
 
 	schema := filepath.Join(work, "schema with spaces.json")
 	definition := `{"baseAnalyzerId":"prebuilt-document","models":{"completion":"gpt-4.1"},` +

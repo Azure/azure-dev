@@ -77,7 +77,8 @@ func TestSharedJSONOutputAcceptsIndexedCaseAlias(t *testing.T) {
 	t.Setenv("APPDATA", filepath.Join(workDir, "config"))
 	inputs, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/invoice.pdf"}})
 	require.NoError(t, err)
-	saved := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"prebuilt-invoice",`, 1)
+	saved := strings.Replace(terminal, `"result":{`,
+		`"result":{"analyzerId":"prebuilt-invoice","apiVersion":"`+cuclient.DefaultAPIVersion+`",`, 1)
 	var calls atomic.Int32
 	countingClient := func(*atomic.Int32) fakeAnalysisClient {
 		return fakeAnalysisClient{analyze: func(

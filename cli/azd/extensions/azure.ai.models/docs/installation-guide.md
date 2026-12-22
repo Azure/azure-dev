@@ -123,13 +123,58 @@ azd ai models create --project-endpoint "https://my-account.services.ai.azure.co
 
 ![Create Custom Model](images/06.2.jpg)
 
-### 5.3 Show Custom Model Details
+### 5.3 Validate a Local Managed Compute Model Package (Preview)
+
+Use the canary-enabled extension to check a local FullWeight model package against its claimed
+registry base before you upload the weights:
+
+```bash
+azd ai models validate --target managed-compute --weight-type FullWeight \
+  --base-model "azureml://registries/azureml/models/example/versions/4" \
+  --source "./model" \
+  --project-endpoint "https://my-account.services.ai.azure.com/api/projects/my-project"
+```
+
+Validation uses the Foundry project in your azd environment if you omit `--project-endpoint`.
+By default, the command prints a text report with package and metadata sizes, a check table,
+and any findings grouped by outcome. Use `--output json` for machine-readable results.
+When Compare returns an artifact profile, the report also shows the server's artifact
+classification and any signals, independently of the compatibility result. JSON output
+includes it as the optional top-level `artifactProfile` object. An absent profile is omitted,
+not classified as `Unknown`. `DataOnly` is not a compatibility pass or a deployment guarantee.
+For unattended runs, add `--no-prompt` so the command fails instead of prompting when the
+project cannot be resolved. Supply the endpoint if it is not configured.
+You can give `--base-model` a registry version or a label such as `labels/latest`. For upload
+and registration, use the same project and source with the concrete version reported by validation.
+If Compare omits the version from a mismatch or unverified result, the report uses the version
+pinned by Resolve.
+
+The command sends a file inventory, selected config, index and tokenizer metadata, and the
+SafeTensors headers after checking tensor byte ranges against their shapes and data types. It
+does not send tensor data, create a model, or deploy it. The Assess
+request is capped at 64 MiB including multipart overhead and has a five-minute deadline.
+The source path may have symlinked ancestors (such as `/tmp` on macOS), but the source folder
+itself cannot be a symlink or junction, and the package cannot contain links or special files.
+Validation is a pre-check; registration still validates the uploaded package.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Validated |
+| `1` | Command error; no result was produced |
+| `2` | Validated with warnings; review them before uploading |
+| `3` | Mismatch |
+| `4` | Unverified, not assessed, or an unrecognized outcome |
+
+`--save-payload <file>` optionally saves the exact Assess request body without authentication
+headers. The file must be new and outside `--source`. Treat it as sensitive model metadata.
+
+### 5.4 Show Custom Model Details
 
 ```bash
 azd ai models show --project-endpoint <project_endpoint> -s <subscription_id> --name <model-name>
 ```
 
-### 5.4 Delete a Custom Model
+### 5.5 Delete a Custom Model
 
 ```bash
 azd ai models delete --project-endpoint <project_endpoint> -s <subscription_id> --name <model-name>

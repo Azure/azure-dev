@@ -310,6 +310,9 @@ func preparePreviewRequest(
 func previewDeclaredFields(service *azdext.ServiceConfig, definition agent_yaml.ContainerAgent) map[string]bool {
 	props := service.GetAdditionalProperties().GetFields()
 	fields := map[string]bool{}
+	if definition.AgentEndpoint != nil && definition.AgentEndpoint.AuthorizationSchemes != nil {
+		fields["agent_endpoint.authorization_schemes"] = true
+	}
 	for _, path := range []string{"name", "description"} {
 		if _, declared := props[path]; declared {
 			fields[path] = true

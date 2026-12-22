@@ -184,11 +184,9 @@ Use `--analyzer` (or `-a`) to select a different analyzer.
 The result appears in the console as YAML front matter followed by Markdown.
 By default, the CLI saves the complete response beside `invoice.pdf` as
 `invoice.pdf.result.json` so you can view it later without paying for another
-analysis. With the default `--on-existing error` policy, the CLI reports
-`SKIPPED:` without running analysis if `invoice.pdf.result.json` already
-exists. If a separate output file requested with `--output-file` already
-exists, the CLI reports an error instead, whether or not the saved result
-exists.
+analysis. With the default `--on-existing error` policy, the command exits
+nonzero without analyzing the input if the saved result or a separate requested
+output file already exists.
 
 To view the saved result in the console without a new analysis charge, use
 `--reuse` (or `-u` or `--on-existing reuse`). If no saved result exists, it

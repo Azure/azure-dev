@@ -65,15 +65,16 @@ func TestAnalyzeLocalSavedResultPolicies(t *testing.T) {
   },
   "unknown": true
 }`+"\n", string(body))
-	skipReport := filepath.Join(testutil.TempDir(t), "skip-report.json")
-	_, stderr, err := f.execute(t.Context(), input, "-o", "json", "-a", "prebuilt-invoice", "--report-file", skipReport)
+	conflictReport := filepath.Join(testutil.TempDir(t), "conflict-report.json")
+	stdout, _, err := f.execute(t.Context(), input, "-o", "json", "-a", "prebuilt-invoice", "--report-file", conflictReport)
+	require.ErrorContains(t, err, "result JSON already exists")
+	assert.ErrorContains(t, err, "use -u")
+	assert.Empty(t, stdout)
+	body, err = os.ReadFile(conflictReport) // #nosec G304 -- Reads the test's private report.
 	require.NoError(t, err)
-	assert.Contains(t, stderr, localio.QuotePath(path))
-	assert.Contains(t, stderr, "it was not validated for this request, so its analyzer may differ")
-	assert.Contains(t, stderr, "use -u")
-	body, err = os.ReadFile(skipReport) // #nosec G304 -- Reads the test's private report.
-	require.NoError(t, err)
-	assert.Contains(t, string(body), "not validated for this request")
+	assert.Contains(t, string(body), `"status": "failed"`)
+	assert.Contains(t, string(body), "result JSON already exists")
+	assert.Contains(t, string(body), "use -u")
 	assert.EqualValues(t, 1, f.client.calls.Load())
 
 	report := filepath.Join(testutil.TempDir(t), "report.json")
@@ -345,9 +346,8 @@ func TestAnalyzeDocumentedInlineRequestUsesSeparateResult(t *testing.T) {
 	output, _, err := f.execute(t.Context(), args...)
 	require.NoError(t, err)
 	assert.Contains(t, output, "Inline result")
-	_, stderr, err := f.execute(t.Context(), args...)
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "result JSON already exists")
+	_, _, err = f.execute(t.Context(), args...)
+	require.ErrorContains(t, err, "result JSON already exists")
 	assert.EqualValues(t, 1, f.client.calls.Load())
 	got, err := localio.Read("invoice.pdf.result.json")
 	require.NoError(t, err)
@@ -964,6 +964,46 @@ func TestAnalyzeDefaultPolicyNamesBothExistingDestinations(t *testing.T) {
 	require.Len(t, content.Results, 1)
 	assert.Contains(t, content.Results[0].Error, "requested output already exists: "+localio.QuotePath(output))
 	assert.Contains(t, content.Results[0].Error, "result JSON already exists: "+localio.QuotePath(result))
+}
+
+func TestAnalyzeBatchContinuesAfterDefaultExistingResultError(t *testing.T) {
+	f := savedResultFixture(t)
+	dir := testutil.TempDir(t)
+	blocked, fresh := filepath.Join(dir, "blocked.pdf"), filepath.Join(dir, "fresh.pdf")
+	saved := blocked + ".result.json"
+	require.NoError(t, localio.Write(blocked, []byte("input"), false))
+	require.NoError(t, localio.Write(fresh, []byte("input"), false))
+	require.NoError(t, localio.Write(saved, []byte("unvalidated saved bytes"), false))
+	outputDir := testutil.TempDir(t)
+	report := filepath.Join(testutil.TempDir(t), "report.json")
+
+	stdout, _, err := f.execute(t.Context(), blocked, fresh, "--output-dir", outputDir, "--report-file", report,
+		"--concurrency", "1")
+	require.ErrorContains(t, err, "result JSON already exists")
+	assert.Empty(t, stdout)
+	assert.EqualValues(t, 1, f.client.calls.Load())
+	assert.NoFileExists(t, filepath.Join(outputDir, "blocked.pdf.result.md"))
+	assert.FileExists(t, filepath.Join(outputDir, "fresh.pdf.result.md"))
+	got, err := localio.Read(saved)
+	require.NoError(t, err)
+	assert.Equal(t, "unvalidated saved bytes", string(got))
+
+	body, err := localio.Read(report)
+	require.NoError(t, err)
+	var summary struct {
+		Counts  map[string]int `json:"counts"`
+		Results []struct {
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(body, &summary))
+	require.Len(t, summary.Results, 2)
+	assert.Equal(t, 1, summary.Counts["failed"])
+	assert.Equal(t, 1, summary.Counts["analyzed"])
+	assert.Equal(t, "failed", summary.Results[0].Status)
+	assert.Contains(t, summary.Results[0].Error, "result JSON already exists")
+	assert.Equal(t, "analyzed", summary.Results[1].Status)
 }
 
 func TestAnalyzeV2MixedBatchWithSkipAndReuse(t *testing.T) {

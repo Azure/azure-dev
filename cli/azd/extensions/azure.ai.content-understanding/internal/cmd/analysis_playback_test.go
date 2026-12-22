@@ -381,13 +381,8 @@ func TestRecordedAnalysisSyntheticURLContract(t *testing.T) {
 			command.SetErr(&stderr)
 			command.SetArgs(append(slices.Clone(args), test.flags...))
 			err := command.ExecuteContext(t.Context())
-			if len(test.flags) == 0 {
-				require.NoError(t, err, test.name)
-				assert.Contains(t, stderr.String(), test.notice)
-			} else {
-				require.ErrorContains(t, err, test.notice, test.name)
-				assert.Empty(t, stdout.String())
-			}
+			require.ErrorContains(t, err, test.notice, test.name)
+			assert.Empty(t, stdout.String())
 			require.NoError(t, disallowed.complete(), test.name)
 		}
 		assert.NoDirExists(t, "unused")

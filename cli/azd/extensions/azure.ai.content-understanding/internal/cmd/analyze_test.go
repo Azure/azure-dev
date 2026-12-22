@@ -21,7 +21,6 @@ import (
 	"azure.ai.content-understanding/internal/config"
 	"azure.ai.content-understanding/internal/cuclient"
 	"azure.ai.content-understanding/internal/exterrors"
-	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -374,21 +373,20 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 	}
 }
 
-func TestAnalyzeDefaultExistingResultNoticeShowsPolicySelectors(t *testing.T) {
+func TestAnalyzeDefaultExistingResultErrorShowsPolicySelectors(t *testing.T) {
 	f := newAnalyzeFixture(t)
 	f.persist = true
 	input := schemaFile(t, "input")
 	_, _, err := f.execute(t.Context(), input, "-o", "json")
 	require.NoError(t, err)
-	resultPath := input + ".result.json"
-
-	stdout, stderr, err := f.execute(t.Context(), input, "-o", "json")
-	require.NoError(t, err)
-	assert.Empty(t, stdout, "a skipped input has no result to print")
-	assert.Equal(t, 1, strings.Count(stderr, "SKIPPED:"))
-	assert.Contains(t, stderr, "SKIPPED: result JSON already exists at "+localio.QuotePath(resultPath))
-	assert.Contains(t, stderr, "use -u to reuse it or -f to analyze again")
-	assert.Contains(t, stderr, "to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)")
+	for _, format := range []string{"markdown", "json"} {
+		stdout, stderr, err := f.execute(t.Context(), input, "-o", format)
+		require.ErrorContains(t, err, "result JSON already exists")
+		assert.ErrorContains(t, err, "use -u to reuse it or -f to analyze again")
+		assert.ErrorContains(t, err, "to change the default, set CU_ON_EXISTS")
+		assert.Empty(t, stdout, "a failed input has no result to print")
+		assert.NotContains(t, stderr, "SKIPPED:")
+	}
 	assert.EqualValues(t, 1, f.client.calls.Load())
 }
 
@@ -396,12 +394,12 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 	setHelpColor(t, true)
 	for _, tt := range []struct {
 		name, format, noColor, label string
-		reuse                        bool
+		skip                         bool
 	}{
-		{name: "skip", format: "default", label: "SKIPPED:"},
-		{name: "reuse", format: "default", label: "REUSED:", reuse: true},
-		{name: "reuse with NO_COLOR", format: "default", noColor: "1", label: "REUSED:", reuse: true},
-		{name: "reuse with JSON", format: "json", label: "REUSED:", reuse: true},
+		{name: "skip existing output", format: "default", label: "SKIPPED:", skip: true},
+		{name: "reuse", format: "default", label: "REUSED:"},
+		{name: "reuse with NO_COLOR", format: "default", noColor: "1", label: "REUSED:"},
+		{name: "reuse with JSON", format: "json", label: "REUSED:"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("NO_COLOR", tt.noColor)
@@ -410,9 +408,11 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 			_, _, err := f.execute(t.Context(), input, "--output", "json", "--pretty=false")
 			require.NoError(t, err)
 
-			args := []string{input, "--output", tt.format, "--pretty=false"}
-			if tt.reuse {
-				args = append(args, "-u")
+			args := []string{input, "--output", tt.format, "-u"}
+			if tt.skip {
+				args = append(args, "--output-file", schemaFile(t, "already rendered"))
+			} else {
+				args = append(args, "--pretty=false")
 			}
 			stdout, stderr, err := f.execute(t.Context(), args...)
 			require.NoError(t, err)
@@ -423,7 +423,7 @@ func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
 			assert.NotContains(t, stdout, "\x1b")
 			if tt.format == "json" {
 				assert.Empty(t, stdout, "reused JSON stays in the saved file")
-			} else if tt.reuse {
+			} else if !tt.skip {
 				assert.Contains(t, stdout, "Picture")
 			} else {
 				assert.Empty(t, stdout, "a skipped input has no result to print")

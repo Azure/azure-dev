@@ -549,7 +549,7 @@ func TestConcurrentLocalRunsRecheckResultBeforeAnalyzing(t *testing.T) {
 	for _, tt := range []struct {
 		policy, secondStatus string
 	}{
-		{"error", "skipped"},
+		{"error", "failed"},
 		{"reuse", "reused"},
 	} {
 		t.Run(tt.policy, func(t *testing.T) {
@@ -619,7 +619,11 @@ func TestConcurrentLocalRunsRecheckResultBeforeAnalyzing(t *testing.T) {
 			close(release)
 			firstResult, secondResult := <-firstDone, <-secondDone
 			require.NoError(t, firstResult.err)
-			require.NoError(t, secondResult.err)
+			if tt.policy == "error" {
+				require.ErrorContains(t, secondResult.err, "result JSON already exists")
+			} else {
+				require.NoError(t, secondResult.err)
+			}
 			assert.Equal(t, "analyzed", firstResult.result.Records[0].Status)
 			assert.Equal(t, tt.secondStatus, secondResult.result.Records[0].Status)
 			assert.EqualValues(t, 1, calls.Load())
@@ -683,9 +687,9 @@ func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
 	firstResult := <-firstDone
 	secondResult := <-secondDone
 	require.NoError(t, firstResult.err)
-	require.NoError(t, secondResult.err)
+	require.ErrorContains(t, secondResult.err, "result JSON already exists")
 	assert.Equal(t, "analyzed", firstResult.result.Records[0].Status)
-	assert.Equal(t, "skipped", secondResult.result.Records[0].Status)
+	assert.Equal(t, "failed", secondResult.result.Records[0].Status)
 	assert.EqualValues(t, 1, calls.Load())
 }
 
@@ -745,9 +749,9 @@ func TestFixedURLPlanningRechecksIndexWhenResultAppearsAfterSnapshot(t *testing.
 			second, err := PlanResults(ctx, inputs, options)
 			require.NoError(t, err)
 			result, err := Execute(ctx, client, second, runOptions())
-			require.NoError(t, err)
+			require.ErrorContains(t, err, "result JSON already exists")
 			require.Len(t, result.Records, 1)
-			assert.Equal(t, "skipped", result.Records[0].Status)
+			assert.Equal(t, "failed", result.Records[0].Status)
 			assert.Equal(t, 1, calls)
 		})
 	}
@@ -913,11 +917,14 @@ func TestURLExistingResultNoticesOnlySuggestReuseForIndexedResults(t *testing.T)
 				completed:  test.completed,
 			}
 			status, reason, _, err := outcomeFor(plan, Output{}, target)
-			require.NoError(t, err)
-			if test.status == "" {
-				test.status = "skipped"
+			if test.policy == "error" {
+				require.ErrorContains(t, err, "result JSON already exists")
+				assert.Equal(t, "failed", status)
+				reason = err.Error()
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, test.status, status)
 			}
-			assert.Equal(t, test.status, status)
 			assert.Contains(t, reason, test.want)
 			if test.unwant != "" {
 				assert.NotContains(t, strings.ReplaceAll(reason, localio.QuotePath(resultPath), "<path>"), test.unwant)
@@ -1082,9 +1089,12 @@ func TestReportURLPreflightDoesNotHoldIndexLockDuringServiceWork(t *testing.T) {
 	_, err := Execute(ctx, successfulClient(), independent, runOptions())
 	require.NoError(t, err, "a disjoint run in the same index must not wait for service work")
 	close(release)
-	for range 2 {
-		require.NoError(t, <-results)
+	firstErr, secondErr := <-results, <-results
+	if firstErr != nil {
+		firstErr, secondErr = secondErr, firstErr
 	}
+	require.NoError(t, firstErr)
+	require.ErrorContains(t, secondErr, "2 analysis input(s) failed")
 	assert.Empty(t, started, "the overlapping default batch must not submit duplicate analyzes")
 }
 
@@ -1900,9 +1910,8 @@ func TestURLCompletionFailureIsIncludedInReport(t *testing.T) {
 		if policy != "error" {
 			require.ErrorContains(t, err, "does not match the indexed result")
 		} else {
-			require.NoError(t, err)
-			assert.Equal(t, "skipped", outcome.Records[0].Status)
-			assert.Contains(t, outcome.Records[0].Reason, "if the saved bytes match")
+			require.ErrorContains(t, err, "if the saved bytes match")
+			assert.Equal(t, "failed", outcome.Records[0].Status)
 		}
 		assert.EqualValues(t, 1, calls.Load(), policy)
 	}

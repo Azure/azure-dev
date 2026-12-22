@@ -648,18 +648,17 @@ func outcomeFor(plan *Plan, out Output, target resultTarget) (status, reason str
 		}
 	case "error":
 		if resultExists {
-			reason := "result JSON already exists at " + localio.QuotePath(*target.resultPath) +
-				"; it was not validated for this request, so its analyzer may differ"
+			message := "result JSON already exists at " + localio.QuotePath(*target.resultPath)
 			switch {
 			case target.remote == nil || target.completed:
-				reason += "; use -u to reuse it or -f to analyze again"
+				message += "; use -u to reuse it or -f to analyze again"
 			case target.remote.recoverable:
-				reason += "; use -u to finish index recovery if the saved bytes match, or -f to analyze again"
+				message += "; use -u to finish index recovery if the saved bytes match, or -f to analyze again"
 			default:
-				reason += "; use -f to analyze again"
+				message += "; use -f to analyze again"
 			}
-			reason += "; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)"
-			return "skipped", reason, outputExists, nil
+			message += "; to change the default, set CU_ON_EXISTS (see: azd ai cu config set --help)"
+			return "failed", "", outputExists, errors.New(message)
 		}
 	case "reuse-only":
 		if !resultExists {

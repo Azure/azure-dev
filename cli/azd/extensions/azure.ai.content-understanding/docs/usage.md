@@ -362,10 +362,9 @@ alone does not suppress it. It is never saved in result or report files.
   `--result-json-dir`. For URL inputs, a generated filename under
   `--output-dir` must fit in 240 UTF-8 bytes; use `--output-file` for one input
   if it does not. A requested `--output json --output-file` is still written.
-- With the default policy, an existing saved result skips the input without
-  validating the result, even when that file doubles as the requested JSON output.
-  An existing **separate** requested output fails the input. The notice
-  suggests `-u` or `-f`; to change the default, see the `CU_ON_EXISTS`
+- With the default `error` policy, an existing saved result or requested
+  output fails the input without analyzing it. Use `-u` to reuse a saved
+  result or `-f` to analyze again. To change the default, see the `CU_ON_EXISTS`
   examples in `azd ai cu config set --help`.
 - Use `-u` / `--reuse` (equivalent to `--on-existing reuse`) to render from a
   matching saved result or analyze on a miss. An existing separate output

@@ -24,10 +24,10 @@
 - `--on-existing skip` and `CU_ON_EXISTS=skip` are removed and now fail with
   guidance. Use `reuse` (`-u`), which also skips an existing output, renders a
   missing output from a valid saved result, and analyzes when none exists.
-- By default, `azd ai cu analyze` now skips an input if its saved result already
-  exists, even if that file is also the requested JSON output. If a separate
-  requested output file already exists, the input still fails. A skipped
-  single-input run leaves stdout empty. Use `--report-file` to capture its status.
+- By default, `azd ai cu analyze` fails an input if its saved result or requested
+  output already exists. Use `-u` to reuse a saved result or `-f` to analyze
+  again. A skipped single-input run under `reuse` leaves stdout empty; use
+  `--report-file` to capture its status.
 - Analysis reports now use `cu-cli/analyze-report/v2`. Update scripts to accept
   `analyzed` and `reused` in place of `succeeded`, and use
   `counts.analyzed + counts.reused` for the total success count.

@@ -48,6 +48,7 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 			"Uses prebuilt-layout when no analyzer is specified or configured.\n" +
 			"Results use YAML front matter and Markdown by default. Complete result JSON is saved beside local inputs " +
 			"or under ./cu-results/ for URLs unless redirected or opted out.\n" +
+			"By default, an existing saved result or requested output fails that input.\n" +
 			"Use -u to reuse a saved result, analyzing only when none exists; --on-existing reuse-only never analyzes.\n" +
 			"Single-result terminal output is pretty by default, including when redirected.\n" +
 			"Use --pretty=false for original content. Do not specify --pretty when saving results.\n" +

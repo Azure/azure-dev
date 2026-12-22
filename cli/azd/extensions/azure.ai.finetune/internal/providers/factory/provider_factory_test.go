@@ -490,75 +490,170 @@ func TestWithTokenCredential_AllowsValidAzureRequests(t *testing.T) {
 	}
 }
 
-func TestFineTuningHTTPClient_CheckRedirect(t *testing.T) {
-	httpClient := newFineTuningHTTPClient("my-account.services.ai.azure.com")
-
-	allowedURL, err := url.Parse("https://my-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs")
-	require.NoError(t, err)
-	require.NoError(t, httpClient.client.CheckRedirect(&http.Request{URL: allowedURL}, nil))
-
-	for _, raw := range []string{
-		"https://attacker.example/steal",
-		"http://my-account.services.ai.azure.com/api/projects/my-project",
-		"https://other-account.services.ai.azure.com/api/projects/my-project",
-		"https://my-account.services.ai.azure.com:8443/api/projects/my-project",
-	} {
-		targetURL, parseErr := url.Parse(raw)
-		require.NoError(t, parseErr)
-		require.Error(
-			t,
-			httpClient.client.CheckRedirect(&http.Request{URL: targetURL}, nil),
-			"redirect to %s must be blocked",
-			raw,
-		)
-	}
-}
-
-func TestFineTuningHTTPClient_DoRedactsRedirectErrors(t *testing.T) {
-	t.Run("RejectedRedirectRedactsUserInfoQueryAndFragment", func(t *testing.T) {
-		redirectLocation := (&url.URL{
-			Scheme:   "https",
-			User:     url.UserPassword("private-user", "private-value"),
-			Host:     "attacker.example",
-			Path:     "/steal",
-			RawQuery: "sig=private-signature&token=private-token",
-			Fragment: "private-fragment",
-		}).String()
-
-		var transportCalls atomic.Int32
-		httpClient := newFineTuningHTTPClient("my-account.services.ai.azure.com")
-		httpClient.client.Transport = roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-			transportCalls.Add(1)
-			return &http.Response{
-				StatusCode: http.StatusFound,
-				Header:     http.Header{"Location": []string{redirectLocation}},
-				Body:       io.NopCloser(strings.NewReader("")),
-			}, nil
-		})
-
-		req, err := http.NewRequestWithContext(
-			t.Context(),
-			http.MethodGet,
-			"https://my-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs?api-version=2025-11-15-preview",
-			nil,
-		)
-		require.NoError(t, err)
-
-		resp, err := httpClient.Do(req)
-		require.Error(t, err)
-		require.Nil(t, resp)
-		require.Equal(t, int32(1), transportCalls.Load(), "rejected redirect target must never be requested")
-		require.Contains(t, err.Error(), "refusing redirect to untrusted fine-tuning endpoint")
-		require.Contains(t, err.Error(), "https://attacker.example/steal")
-		require.NotContains(t, err.Error(), "private")
-		require.NotContains(t, err.Error(), "sig=")
-		require.NotContains(t, err.Error(), "token=")
+func TestValidateFineTuningEnvOverrides(t *testing.T) {
+	t.Run("AllowsEmptyAndValidOverrides", func(t *testing.T) {
+		require.NoError(t, ValidateFineTuningEnvOverrides(map[string]string{}))
+		require.NoError(t, ValidateFineTuningEnvOverrides(map[string]string{
+			utils.EnvFinetuningRoute:      "https://my-account.services.ai.azure.com/api/projects/my-project",
+			utils.EnvFinetuningTokenScope: DefaultAzureFinetuningScope,
+		}))
 	})
 
-	t.Run("AllowedSameHostRedirectSucceeds", func(t *testing.T) {
+	t.Run("RejectsInvalidRoute", func(t *testing.T) {
+		err := ValidateFineTuningEnvOverrides(map[string]string{
+			utils.EnvFinetuningRoute: "https://private-attacker.example/v1",
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), utils.EnvFinetuningRoute)
+		require.NotContains(t, err.Error(), "private")
+	})
+
+	t.Run("RejectsInvalidScope", func(t *testing.T) {
+		err := ValidateFineTuningEnvOverrides(map[string]string{
+			utils.EnvFinetuningTokenScope: "https://management.azure.com/.default",
+		})
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "management.azure.com")
+	})
+}
+
+func TestNewFineTuningHTTPClient_PreservesResponseHeaderTimeout(t *testing.T) {
+	httpClient := newFineTuningHTTPClient()
+	transport, ok := httpClient.Transport.(*http.Transport)
+	require.True(t, ok, "expected cloned *http.Transport")
+	require.NotSame(t, http.DefaultTransport, transport, "must clone http.DefaultTransport without mutating it")
+	require.Equal(t, defaultResponseHeaderTimeout, transport.ResponseHeaderTimeout)
+}
+
+func TestFineTuningHTTPClient_RedirectsWithDefaultRetries(t *testing.T) {
+	const baseURL = "https://my-account.services.ai.azure.com/api/projects/my-project"
+
+	userInfoRedirect := (&url.URL{
+		Scheme:   "https",
+		User:     url.UserPassword("private-user", "private-value"),
+		Host:     "my-account.services.ai.azure.com",
+		Path:     "/api/projects/my-project/fine_tuning/jobs",
+		RawQuery: "sig=private-signature&token=private-token",
+		Fragment: "private-fragment",
+	}).String()
+
+	malformedLocation := strings.Join([]string{
+		"https://",
+		"private-user",
+		":",
+		"private-value",
+		"@[invalid?sig=private-signature&token=private-token",
+	}, "")
+
+	tests := []struct {
+		name                string
+		statusCode          int
+		location            string
+		usePost             bool
+		expectedSubstring   string
+		forbiddenSubstrings []string
+	}{
+		{
+			name:                "CrossOriginHostRedirect",
+			statusCode:          http.StatusFound,
+			location:            "https://attacker.example/steal?sig=private-signature&token=private-token#private-fragment",
+			expectedSubstring:   "https://attacker.example/steal",
+			forbiddenSubstrings: []string{"private", "sig=", "token="},
+		},
+		{
+			name:                "SchemeDowngradeRedirect",
+			statusCode:          http.StatusFound,
+			location:            "http://my-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs?sig=private",
+			forbiddenSubstrings: []string{"private", "sig="},
+		},
+		{
+			name:                "DifferentAccountHostRedirect",
+			statusCode:          http.StatusFound,
+			location:            "https://other-account.services.ai.azure.com/api/projects/my-project/fine_tuning/jobs",
+			forbiddenSubstrings: []string{"private"},
+		},
+		{
+			name:                "NonStandardPortRedirect",
+			statusCode:          http.StatusFound,
+			location:            "https://my-account.services.ai.azure.com:8443/api/projects/my-project/fine_tuning/jobs",
+			forbiddenSubstrings: []string{"private"},
+		},
+		{
+			name:                "SameHostUserInfoRedirect",
+			statusCode:          http.StatusFound,
+			location:            userInfoRedirect,
+			expectedSubstring:   "URL must not contain user credentials",
+			forbiddenSubstrings: []string{"private", "sig=", "token="},
+		},
+		{
+			name:                "MalformedLocationHeaderRedirect",
+			statusCode:          http.StatusFound,
+			location:            malformedLocation,
+			expectedSubstring:   "refusing redirect with invalid Location header",
+			forbiddenSubstrings: []string{"private", "sig=", "token=", "[invalid"},
+		},
+		{
+			name:                "CrossOriginPostRedirectIsNotRetried",
+			statusCode:          http.StatusTemporaryRedirect,
+			location:            "https://attacker.example/steal?sig=private-signature",
+			usePost:             true,
+			expectedSubstring:   "https://attacker.example/steal",
+			forbiddenSubstrings: []string{"private", "sig="},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cred := &spyTokenCredential{}
+			var transportCalls atomic.Int32
+
+			httpClient := newFineTuningHTTPClient()
+			httpClient.Transport = roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				transportCalls.Add(1)
+				return &http.Response{
+					StatusCode: tt.statusCode,
+					Header:     http.Header{"Location": []string{tt.location}},
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			})
+
+			// Intentionally keep openai-go and azcore default retries enabled to verify
+			// rejected redirects are non-retryable across both retry layers.
+			client := openai.NewClient(
+				option.WithHTTPClient(httpClient),
+				option.WithBaseURL(baseURL),
+				option.WithQuery("api-version", DefaultApiVersion),
+				withTokenCredentialForHost(cred, DefaultAzureFinetuningScope, "my-account.services.ai.azure.com"),
+			)
+
+			var err error
+			if tt.usePost {
+				_, err = client.FineTuning.Jobs.New(t.Context(), openai.FineTuningJobNewParams{
+					Model:        openai.FineTuningJobNewParamsModelGPT4oMini,
+					TrainingFile: "file-123",
+				})
+			} else {
+				_, err = client.FineTuning.Jobs.List(t.Context(), openai.FineTuningJobListParams{})
+			}
+
+			require.Error(t, err)
+			require.Equal(t, int32(1), transportCalls.Load(), "rejected redirect must not be followed or retried")
+			require.Equal(t, int32(1), cred.calls.Load())
+			if tt.expectedSubstring != "" {
+				require.Contains(t, err.Error(), tt.expectedSubstring)
+			}
+			for _, forbidden := range tt.forbiddenSubstrings {
+				require.NotContains(t, err.Error(), forbidden)
+			}
+		})
+	}
+
+	t.Run("AllowedSameOriginRedirectSucceeds", func(t *testing.T) {
+		cred := &spyTokenCredential{}
 		var transportCalls atomic.Int32
-		httpClient := newFineTuningHTTPClient("my-account.services.ai.azure.com")
-		httpClient.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+
+		httpClient := newFineTuningHTTPClient()
+		httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			call := transportCalls.Add(1)
 			if call == 1 {
 				return &http.Response{
@@ -572,24 +667,20 @@ func TestFineTuningHTTPClient_DoRedactsRedirectErrors(t *testing.T) {
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"data":[]}`)),
+				Body:       io.NopCloser(strings.NewReader(`{"data":[],"object":"list","has_more":false}`)),
 				Request:    req,
 			}, nil
 		})
 
-		req, err := http.NewRequestWithContext(
-			t.Context(),
-			http.MethodGet,
-			"https://my-account.services.ai.azure.com/api/projects/my-project/jobs",
-			nil,
+		client := openai.NewClient(
+			option.WithHTTPClient(httpClient),
+			option.WithBaseURL(baseURL),
+			option.WithQuery("api-version", DefaultApiVersion),
+			withTokenCredentialForHost(cred, DefaultAzureFinetuningScope, "my-account.services.ai.azure.com"),
 		)
-		require.NoError(t, err)
 
-		resp, err := httpClient.Do(req)
+		_, err := client.FineTuning.Jobs.List(t.Context(), openai.FineTuningJobListParams{})
 		require.NoError(t, err)
-		require.NotNil(t, resp)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Equal(t, int32(2), transportCalls.Load())
 	})
 }

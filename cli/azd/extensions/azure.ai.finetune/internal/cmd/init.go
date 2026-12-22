@@ -558,15 +558,89 @@ func ensureProject(ctx context.Context, flags *initFlags, azdClient *azdext.AzdC
 	return projectResponse.Project, nil
 }
 
+type environmentLookup struct {
+	getEnv    func(ctx context.Context, name string) *azdext.Environment
+	getValues func(ctx context.Context, name string) (map[string]string, error)
+}
+
+func newAzdEnvironmentLookup(azdClient *azdext.AzdClient) environmentLookup {
+	return environmentLookup{
+		getEnv: func(ctx context.Context, name string) *azdext.Environment {
+			return getExistingEnvironment(ctx, &initFlags{env: name}, azdClient)
+		},
+		getValues: func(ctx context.Context, name string) (map[string]string, error) {
+			resp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
+				Name: name,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("failed to get environment values: %w", err)
+			}
+			values := make(map[string]string, len(resp.KeyValues))
+			for _, kv := range resp.KeyValues {
+				values[kv.Key] = kv.Value
+			}
+			return values, nil
+		},
+	}
+}
+
+func validateFromJobEnvironmentOverrides(ctx context.Context, flags *initFlags, lookup environmentLookup) error {
+	if flags == nil || flags.jobId == "" || lookup.getEnv == nil || lookup.getValues == nil {
+		return nil
+	}
+
+	checked := make(map[string]struct{}, 2)
+	checkEnv := func(envName string) error {
+		env := lookup.getEnv(ctx, envName)
+		if env == nil {
+			return nil
+		}
+		if _, seen := checked[env.Name]; seen {
+			return nil
+		}
+		checked[env.Name] = struct{}{}
+
+		values, err := lookup.getValues(ctx, env.Name)
+		if err != nil {
+			return err
+		}
+		return factory.ValidateFineTuningEnvOverrides(values)
+	}
+
+	if err := checkEnv(flags.env); err != nil {
+		return err
+	}
+	if flags.env != "" {
+		if err := checkEnv(""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateInitPreconditions(ctx context.Context, flags *initFlags, lookup environmentLookup) error {
+	if flags == nil {
+		return nil
+	}
+	if flags.projectEndpoint != "" {
+		if _, _, err := parseProjectEndpoint(flags.projectEndpoint); err != nil {
+			return fmt.Errorf("failed to parse project endpoint: %w", err)
+		}
+	}
+	return validateFromJobEnvironmentOverrides(ctx, flags, lookup)
+}
+
 func ensureAzureContext(
 	ctx context.Context,
 	flags *initFlags,
 	azdClient *azdext.AzdClient,
 ) (*azdext.AzureContext, *azdext.ProjectConfig, *azdext.Environment, error) {
-	if flags != nil && flags.projectEndpoint != "" {
-		if _, _, err := parseProjectEndpoint(flags.projectEndpoint); err != nil {
-			return nil, nil, nil, fmt.Errorf("failed to parse project endpoint: %w", err)
-		}
+	var lookup environmentLookup
+	if azdClient != nil {
+		lookup = newAzdEnvironmentLookup(azdClient)
+	}
+	if err := validateInitPreconditions(ctx, flags, lookup); err != nil {
+		return nil, nil, nil, err
 	}
 
 	project, err := ensureProject(ctx, flags, azdClient)

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"azure.ai.finetune/internal/providers"
 	azureprovider "azure.ai.finetune/internal/providers/azure"
@@ -36,6 +37,9 @@ const (
 	DefaultCognitiveServicesEndpoint = "https://%s.services.ai.azure.com/api/projects/%s"
 	DefaultAzureFinetuningScope      = "https://ai.azure.com/.default"
 	CognitiveServicesScope           = "https://cognitiveservices.azure.com/.default"
+	// defaultResponseHeaderTimeout matches openai-go's default HTTP client header timeout so
+	// stuck connections fail instead of hanging when callers have no deadline.
+	defaultResponseHeaderTimeout = 10 * time.Minute
 )
 
 var (
@@ -93,7 +97,7 @@ func GetOpenAIClientFromAzdClient(ctx context.Context, azdClient *azdext.AzdClie
 	}
 
 	expectedHost := parsedEndpoint.Hostname()
-	httpClient := newFineTuningHTTPClient(expectedHost)
+	httpClient := newFineTuningHTTPClient()
 
 	client := openai.NewClient(
 		option.WithHTTPClient(httpClient),
@@ -157,6 +161,22 @@ func ValidateFineTuningEndpoint(raw string) (string, *url.URL, error) {
 	parsed.Scheme = "https"
 	parsed.Host = strings.ToLower(parsed.Hostname())
 	return parsed.String(), parsed, nil
+}
+
+// ValidateFineTuningEnvOverrides validates optional explicit fine-tuning endpoint and token scope
+// overrides when present in envValues. Empty overrides are ignored because derived defaults apply.
+func ValidateFineTuningEnvOverrides(envValues map[string]string) error {
+	if route := strings.TrimSpace(envValues[utils.EnvFinetuningRoute]); route != "" {
+		if _, _, err := ValidateFineTuningEndpoint(route); err != nil {
+			return fmt.Errorf("invalid %s: %w", utils.EnvFinetuningRoute, err)
+		}
+	}
+	if scope := strings.TrimSpace(envValues[utils.EnvFinetuningTokenScope]); scope != "" {
+		if _, err := validateFineTuningTokenScope(scope); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func resolveFineTuningEndpoint(envValueMap map[string]string) (string, *url.URL, error) {
@@ -240,19 +260,69 @@ func validateFineTuningRequestURLForHost(u *url.URL, expectedHost string) error 
 	return nil
 }
 
-type fineTuningHTTPClient struct {
-	client *http.Client
+type nonRetriableError struct {
+	err        error
+	statusCode int
 }
 
-func (c *fineTuningHTTPClient) Do(req *http.Request) (*http.Response, error) {
-	resp, err := c.client.Do(req)
-	if err != nil {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		return nil, sanitizeURLError(err)
+func (e nonRetriableError) Error() string {
+	return e.err.Error()
+}
+
+func (e nonRetriableError) Unwrap() error {
+	return e.err
+}
+
+// NonRetriable satisfies azcore's errorinfo.NonRetriable interface so the azcore retry policy
+// stops immediately without retrying rejected redirects.
+func (e nonRetriableError) NonRetriable() {}
+
+func isRedirectStatus(statusCode int) bool {
+	switch statusCode {
+	case http.StatusMovedPermanently,
+		http.StatusFound,
+		http.StatusSeeOther,
+		http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect:
+		return true
+	default:
+		return false
 	}
-	return resp, nil
+}
+
+func sanitizeHTTPClientError(resp *http.Response, err error) error {
+	if err == nil {
+		return nil
+	}
+	err = sanitizeURLError(err)
+
+	statusCode := 0
+	if resp != nil && isRedirectStatus(resp.StatusCode) {
+		statusCode = resp.StatusCode
+	}
+
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Err != nil {
+		msg := urlErr.Err.Error()
+		switch {
+		case strings.Contains(msg, "Location header"):
+			urlErr.Err = errors.New("refusing redirect with invalid Location header")
+			if statusCode == 0 {
+				statusCode = http.StatusFound
+			}
+		case strings.Contains(msg, "origin must match"):
+			if statusCode == 0 {
+				statusCode = http.StatusFound
+			}
+		}
+	}
+
+	if statusCode != 0 {
+		return nonRetriableError{
+			err:        err,
+			statusCode: statusCode,
+		}
+	}
+	return err
 }
 
 func sanitizeURLError(err error) error {
@@ -279,18 +349,31 @@ func redactURLString(raw string) string {
 	return parsed.String()
 }
 
-func newFineTuningHTTPClient(expectedHost string) *fineTuningHTTPClient {
-	return &fineTuningHTTPClient{
-		client: &http.Client{
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 10 {
-					return fmt.Errorf("stopped after 10 redirects")
-				}
-				if err := validateFineTuningRequestURLForHost(req.URL, expectedHost); err != nil {
-					return fmt.Errorf("refusing redirect to untrusted fine-tuning endpoint: %w", err)
-				}
-				return nil
-			},
+func newFineTuningTransport() http.RoundTripper {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		cloned := t.Clone()
+		cloned.ResponseHeaderTimeout = defaultResponseHeaderTimeout
+		return cloned
+	}
+	return http.DefaultTransport
+}
+
+func newFineTuningHTTPClient() *http.Client {
+	return &http.Client{
+		Transport: newFineTuningTransport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			if req == nil || req.URL == nil {
+				return fmt.Errorf("refusing redirect to untrusted fine-tuning endpoint: request URL cannot be empty")
+			}
+			if req.URL.User != nil {
+				return fmt.Errorf("refusing redirect to untrusted fine-tuning endpoint: URL must not contain user credentials")
+			}
+			// Cross-origin redirects (scheme, host, or port changes) are handled by openai-go's
+			// native originTransport so the SDK preserves its non-retryable origin error marker.
+			return nil
 		},
 	}
 }
@@ -349,7 +432,18 @@ func withTokenCredentialForHost(
 			return nil, err
 		}
 
-		return pipeline.Do(req2)
+		resp, err := pipeline.Do(req2)
+		if err != nil {
+			if nre, ok := errors.AsType[nonRetriableError](err); ok && nre.statusCode != 0 {
+				return &http.Response{
+					StatusCode: nre.statusCode,
+					Header:     http.Header{"X-Should-Retry": []string{"false"}},
+					Body:       http.NoBody,
+				}, err
+			}
+			return nil, err
+		}
+		return resp, nil
 	})
 }
 
@@ -383,7 +477,15 @@ func NewModelDeploymentProvider(subscriptionId string, credential azcore.TokenCr
 type policyAdapter option.MiddlewareNext
 
 func (mp policyAdapter) Do(req *policy.Request) (*http.Response, error) {
-	return (option.MiddlewareNext)(mp)(req.Raw())
+	resp, err := (option.MiddlewareNext)(mp)(req.Raw())
+	if err != nil {
+		sanitizedErr := sanitizeHTTPClientError(resp, err)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, sanitizedErr
+	}
+	return resp, nil
 }
 
 const pipelineVersion = "v.0.1.0"

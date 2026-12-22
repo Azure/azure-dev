@@ -4,9 +4,12 @@
 package cmd
 
 import (
+	"context"
 	"os"
 	"testing"
 
+	"azure.ai.finetune/internal/utils"
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 )
 
@@ -368,4 +371,129 @@ func TestEnsureAzureContext_ValidatesProjectEndpointBeforeProjectSetup(t *testin
 	entries, readErr := os.ReadDir(tempDir)
 	require.NoError(t, readErr)
 	require.Empty(t, entries, "invalid --project-endpoint must fail before creating project files")
+}
+
+func TestValidateInitPreconditions_FromJobRejectsInvalidExistingEnvOverrides(t *testing.T) {
+	const validEndpoint = "https://my-account.services.ai.azure.com/api/projects/my-project"
+
+	t.Run("RejectsInvalidRouteBeforeModifyingEnvironment", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				return &azdext.Environment{Name: "dev"}
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				return map[string]string{
+					utils.EnvAzureAccountName:       "existing-account",
+					utils.EnvAzureOpenAIProjectName: "existing-project",
+					utils.EnvFinetuningRoute:        "https://private-attacker.example/v1",
+				}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), utils.EnvFinetuningRoute)
+		require.NotContains(t, err.Error(), "private")
+	})
+
+	t.Run("RejectsInvalidTokenScopeBeforeModifyingEnvironment", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				return &azdext.Environment{Name: "dev"}
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				return map[string]string{
+					utils.EnvFinetuningTokenScope: "https://management.azure.com/.default",
+				}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "management.azure.com")
+	})
+
+	t.Run("NamedEnvFlagStillValidatesCurrentEnv", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, name string) *azdext.Environment {
+				if name == "" {
+					return &azdext.Environment{Name: "current-env"}
+				}
+				return &azdext.Environment{Name: name}
+			},
+			getValues: func(_ context.Context, name string) (map[string]string, error) {
+				if name == "current-env" {
+					return map[string]string{
+						utils.EnvFinetuningRoute: "https://private-attacker.example/v1",
+					}, nil
+				}
+				return map[string]string{}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				env:             "target-env",
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), utils.EnvFinetuningRoute)
+	})
+
+	t.Run("AllowsValidOverridesAndNonFromJobInit", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				return &azdext.Environment{Name: "dev"}
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				return map[string]string{
+					utils.EnvFinetuningRoute:      validEndpoint,
+					utils.EnvFinetuningTokenScope: "https://ai.azure.com/.default",
+				}, nil
+			},
+		}
+
+		require.NoError(t, validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		))
+
+		nonJobLookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				t.Fatal("non --from-job init should not inspect fine-tuning overrides")
+				return nil
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				t.Fatal("non --from-job init should not read existing env values")
+				return nil, nil
+			},
+		}
+		require.NoError(t, validateInitPreconditions(
+			t.Context(),
+			&initFlags{projectEndpoint: validEndpoint},
+			nonJobLookup,
+		))
+	})
 }

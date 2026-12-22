@@ -689,11 +689,15 @@ func resolveProjectTarget(
 	}
 	if flags.noPrompt {
 		if unexpandedProjectServiceEndpoint(service) == projectEndpointReference {
-			return nil, exterrors.Validation(
+			newProject := "--new-project"
+			if service.ServiceRef != "" {
+				newProject = "inline the referenced project service and use --new-project"
+			}
+			return nil, exterrors.Dependency(
 				exterrors.CodeMissingProjectEndpoint,
 				"FOUNDRY_PROJECT_ENDPOINT is unset or empty and no project target was specified",
-				"rerun with --project-id or --project-endpoint to use an existing project, "+
-					"or --new-project to create one",
+				"run `azd ai project add` with --project-id or --project-endpoint to use an existing project, "+
+					"or "+newProject+" to create one",
 			)
 		}
 		return &resolvedProject{Mode: projectModeNew}, nil

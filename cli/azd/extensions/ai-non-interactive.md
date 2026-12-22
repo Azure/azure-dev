@@ -224,6 +224,7 @@ editing the registry parameter does not enable migration.
 
 | Command or area | Interactive decision | Non-interactive input | Behavior when omitted in no-prompt mode |
 | --- | --- | --- | --- |
+| `ai project add` | Foundry project: existing or new | `--project-id`, `--project-endpoint`, or `--new-project`; or a saved `AZURE_AI_PROJECT_ID` | Uses the saved project ID, then the endpoint configured in `azure.yaml`; otherwise configures a new project. When the configured endpoint is `${FOUNDRY_PROJECT_ENDPOINT}` and that variable is unset or empty, returns guidance without changing files or environment values. |
 | `microsoft.foundry` provisioning | Azure subscription | `AZURE_SUBSCRIPTION_ID` in the active azd environment | Returns actionable missing-subscription guidance. |
 | `microsoft.foundry` provisioning | Azure location | `AZURE_LOCATION` in the active azd environment | Returns actionable missing-location guidance. |
 | `microsoft.foundry` provisioning | Continue with an unfinished Account cleanup recovery record | Complete the previous `azd down` (`--purge` if needed), or remove `extensions.ai-projects.accountPurge` with `azd env config unset` only if recovery is no longer needed | Fails before Foundry resource changes with recovery guidance. Interactive confirmation defaults to No; accepting preserves the record without importing its registry binding. |

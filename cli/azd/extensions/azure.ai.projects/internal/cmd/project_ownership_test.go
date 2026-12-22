@@ -2130,6 +2130,7 @@ func TestProjectAddEndpointReference(t *testing.T) {
 		{name: "implicit new project", host: aiProjectHost, want: reference, wantErr: noTarget},
 		{name: "implicit new project legacy", host: "azure.ai.agent", wantErr: noTarget},
 		{name: "implicit new project empty", host: aiProjectHost, env: emptyEndpoint, want: reference, wantErr: noTarget},
+		{name: "implicit new project referenced file", host: aiProjectHost, ref: true, wantErr: noTarget},
 		{name: "new project empty", host: aiProjectHost, env: emptyEndpoint, flags: greenfield, want: ""},
 		{
 			name:    "new project referenced file unset",
@@ -2273,7 +2274,10 @@ func TestProjectAddEndpointReference(t *testing.T) {
 				if test.wantErr == noTarget {
 					localError, ok := errors.AsType[*azdext.LocalError](err)
 					require.True(t, ok)
+					assert.Equal(t, azdext.LocalErrorCategoryDependency, localError.Category)
+					assert.Contains(t, localError.Suggestion, "`azd ai project add`")
 					assert.Contains(t, localError.Suggestion, "--new-project")
+					assert.Equal(t, test.ref, strings.Contains(localError.Suggestion, "inline the referenced"))
 				}
 				assert.Equal(t, authored, projectServer.services["project"])
 				assert.Len(t, projectServer.services, 1)

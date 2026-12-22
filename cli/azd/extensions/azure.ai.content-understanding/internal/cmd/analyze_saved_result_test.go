@@ -773,6 +773,31 @@ func TestAnalyzeDefaultReportDirectoryPrecedence(t *testing.T) {
 	}
 }
 
+func TestAnalyzeLocalBatchResultJSONDirectoryReturnsSummary(t *testing.T) {
+	f := savedResultFixture(t)
+	inputDir := testutil.TempDir(t)
+	resultDir := filepath.Join(testutil.TempDir(t), "saved")
+	for _, name := range []string{"one.pdf", "two.pdf"} {
+		require.NoError(t, os.WriteFile(filepath.Join(inputDir, name), []byte("input"), 0o600))
+	}
+
+	stdout, stderr, err := f.execute(
+		t.Context(), "--source", inputDir, "--result-json-dir", resultDir, "-o", "json",
+	)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.EqualValues(t, 2, f.client.calls.Load())
+
+	var records []analysis.Record
+	require.NoError(t, json.Unmarshal([]byte(stdout), &records))
+	require.Len(t, records, 2)
+	for _, record := range records {
+		assert.Equal(t, "analyzed", record.Status)
+		require.NotNil(t, record.ResultPath)
+		assert.FileExists(t, *record.ResultPath)
+	}
+}
+
 func TestAnalyzeURLSkipNoticeDistinguishesExistingOutputFromPlannedResult(t *testing.T) {
 	f := savedResultFixture(t)
 	dir := testutil.TempDir(t)

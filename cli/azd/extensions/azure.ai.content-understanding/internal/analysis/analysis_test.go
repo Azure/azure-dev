@@ -267,6 +267,23 @@ func TestExecutionStreamingFileOutputUsageAndReportGolden(t *testing.T) {
 	assert.NotContains(t, string(body), "analyzerId")
 }
 
+func TestBatchExecutionDoesNotStreamSingleResult(t *testing.T) {
+	inputs := discoverFiles(t, "a.pdf", "b.pdf")
+	plan := Plan{
+		Existing: "error",
+		Outputs:  []Output{{Input: inputs[0]}, {Input: inputs[1]}},
+		targets:  make([]resultTarget, len(inputs)),
+	}
+
+	result, err := Execute(t.Context(), successfulClient(), plan, runOptions())
+	require.NoError(t, err)
+	require.Len(t, result.Records, len(inputs))
+	assert.Nil(t, result.Stream)
+	for _, record := range result.Records {
+		assert.Equal(t, "analyzed", record.Status)
+	}
+}
+
 func TestExecutionRechecksReportDestinationBeforeAnalysis(t *testing.T) {
 	inputs := discoverFiles(t, "a.pdf", "b.pdf")
 	report := filepath.Join(testutil.TempDir(t), "report.json")

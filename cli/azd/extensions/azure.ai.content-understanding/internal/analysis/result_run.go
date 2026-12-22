@@ -59,7 +59,7 @@ func executeResults(ctx context.Context, client cuclient.Client, plan *Plan, opt
 				}
 				record, stream := executeResult(ctx, client, plan, options, n, input)
 				result.Records[n] = record
-				if stream != nil {
+				if len(plan.Outputs) == 1 && stream != nil {
 					result.Stream = stream
 				}
 			}

@@ -401,7 +401,7 @@
       "description": "Manage Microsoft Foundry Connections from your terminal.",
       "versions": [
         {
-          "version": "1.0.4-nightly.7200761",
+          "version": "1.0.4-nightly.7210041",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -421,7 +421,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "6575e0a31931c648ab9bb20f853b05e056ef06504b900ed607cd3dbb1faec942"
+                "value": "49e36240a4aa2d51759e0a1962ea872152d58a7283f928d92a58ec4682e25348"
               },
               "entryPoint": "azure-ai-connections-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-connections/nightly/azure-ai-connections-darwin-amd64.zip"
@@ -429,7 +429,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "f66e05c5cf68e71b5cac795f4798c48e4482e1a3f85c3a5f916a4e4da81a595b"
+                "value": "1de7086c83eb4d7a01339bf7dbb9129452f2661ada064bacc1f59db67160fbd1"
               },
               "entryPoint": "azure-ai-connections-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-connections/nightly/azure-ai-connections-darwin-arm64.zip"
@@ -437,7 +437,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "ddec50d250b25331591c744116185f126a060503f89e134980b2880ccb1e0e0c"
+                "value": "aa7076763a19ed97eff5f25a1084d92cd6ad0b7d5542a97181369ee71cc1481c"
               },
               "entryPoint": "azure-ai-connections-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-connections/nightly/azure-ai-connections-linux-amd64.tar.gz"
@@ -445,7 +445,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "177c1503e098992856dabba222cb0e094488e6434ecdd8315f861704cf5b253c"
+                "value": "9ae3aeb2dddeea598be13467bc0c21280b2e49102fcb25395a57e92173953250"
               },
               "entryPoint": "azure-ai-connections-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-connections/nightly/azure-ai-connections-linux-arm64.tar.gz"
@@ -453,7 +453,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "333e0fdf48d4242b7a249ca7fc5b0ce54448dc85c8c94950f28fc1a4ef9a96fa"
+                "value": "e854a193f84568194a34c2e3c74fcf7b100ef67ac6829082cb904a49bc3c3e04"
               },
               "entryPoint": "azure-ai-connections-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-connections/nightly/azure-ai-connections-windows-amd64.zip"
@@ -461,7 +461,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "7d4c6a479d5c2ea0663f35ae10e663e5c130b559e551fb99c46dbebb0f7a5a21"
+                "value": "0c33b99ce7c71311c4b23156535a1b8de94a5737fba2ae55f4eef4b98d6ec66f"
               },
               "entryPoint": "azure-ai-connections-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-connections/nightly/azure-ai-connections-windows-arm64.zip"

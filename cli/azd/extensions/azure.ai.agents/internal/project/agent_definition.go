@@ -930,6 +930,39 @@ func IsHostedAgentForRuntime(svc *azdext.ServiceConfig, projectRoot string) (boo
 	return strings.EqualFold(strings.TrimSpace(kind), string(agent_yaml.AgentKindHosted)), nil
 }
 
+// IsHostedActivityAgentForRuntime classifies Activity cleanup without decoding
+// deployment-only settings. It returns no writable agent definition.
+func IsHostedActivityAgentForRuntime(svc *azdext.ServiceConfig, projectRoot string) (bool, error) {
+	values, err := runtimeAgentProperties(svc, projectRoot)
+	if err != nil {
+		return false, err
+	}
+	kind, _ := values["kind"].(string)
+	if !strings.EqualFold(strings.TrimSpace(kind), string(agent_yaml.AgentKindHosted)) {
+		return false, nil
+	}
+	metadata := map[string]any{}
+	for _, key := range []string{"protocols", "agentEndpoint"} {
+		if value, exists := values[key]; exists {
+			metadata[key] = value
+		}
+	}
+	props, err := structpb.NewStruct(metadata)
+	if err != nil {
+		return false, err
+	}
+	var protocols struct {
+		Protocols     []agent_yaml.ProtocolVersionRecord `json:"protocols,omitempty"`
+		AgentEndpoint *agent_yaml.AgentEndpoint          `json:"agentEndpoint,omitempty"`
+	}
+	if err := UnmarshalStruct(props, &protocols); err != nil {
+		return false, err
+	}
+	return IsActivityProtocol(agent_yaml.ContainerAgent{
+		Protocols: protocols.Protocols, AgentEndpoint: protocols.AgentEndpoint,
+	}), nil
+}
+
 // InlineHostedAgentNameForRuntime reads only an inline hosted agent's identity.
 // The name is a candidate, not deployment state: callers must verify its existence
 // in the explicitly adopted project before invoking it.

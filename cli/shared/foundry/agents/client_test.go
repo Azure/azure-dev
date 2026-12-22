@@ -581,6 +581,7 @@ func TestServiceErrorsOmitBodiesFromLogsAndPreserveCodes(t *testing.T) {
 					resp := response(req, tc.status, tc.body)
 					resp.Status = http.StatusText(tc.status)
 					resp.Header.Set("X-Ms-Request-Id", "safe-request-id")
+					resp.Trailer = http.Header{"X-Test-Trailer": {"private metadata"}}
 					if tc.header != "" {
 						resp.Header.Set("X-Ms-Error-Code", tc.header)
 					}
@@ -597,6 +598,8 @@ func TestServiceErrorsOmitBodiesFromLogsAndPreserveCodes(t *testing.T) {
 			require.Equal(t, tc.status, responseErr.StatusCode)
 			require.Equal(t, tc.code, responseErr.ErrorCode)
 			require.Equal(t, "safe-request-id", responseErr.RawResponse.Header.Get("X-Ms-Request-Id"))
+			require.Nil(t, responseErr.RawResponse.Request)
+			require.Nil(t, responseErr.RawResponse.Trailer)
 			require.Equal(t, tc.status == http.StatusNotFound, IsNotFound(err))
 			body, err := io.ReadAll(responseErr.RawResponse.Body)
 			require.NoError(t, err)
@@ -1267,8 +1270,12 @@ func TestPipelineRedactsCallerResponseErrorsBeforeSDKLogging(t *testing.T) {
 		for _, wrapped := range []bool{false, true} {
 			t.Run(scope+"/"+fmt.Sprint(wrapped), func(t *testing.T) {
 				const marker = "private caller response marker"
-				raw := response(nil, http.StatusForbidden, marker)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, testEndpoint, nil)
+				require.NoError(t, err)
+				req.Header.Set("Authorization", "Bearer test-token")
+				raw := response(req, http.StatusForbidden, marker)
 				raw.Header.Set("X-Ms-Request-Id", "safe-request-id")
+				raw.Trailer = http.Header{"X-Test-Trailer": {"private metadata"}}
 				typed := &azcore.ResponseError{
 					StatusCode:  http.StatusForbidden,
 					ErrorCode:   "Forbidden",
@@ -1314,10 +1321,14 @@ func TestPipelineRedactsCallerResponseErrorsBeforeSDKLogging(t *testing.T) {
 				require.Equal(t, http.StatusForbidden, safe.StatusCode)
 				require.Equal(t, "Forbidden", safe.ErrorCode)
 				require.Equal(t, "safe-request-id", safe.RawResponse.Header.Get("X-Ms-Request-Id"))
+				require.Nil(t, safe.RawResponse.Request)
+				require.Nil(t, safe.RawResponse.Trailer)
 				payload, err := runtime.Payload(safe.RawResponse)
 				require.NoError(t, err)
 				require.Empty(t, payload)
 				require.Same(t, raw, typed.RawResponse)
+				require.Same(t, req, raw.Request)
+				require.Equal(t, "private metadata", raw.Trailer.Get("X-Test-Trailer"))
 			})
 		}
 	}
@@ -1329,6 +1340,42 @@ func TestPipelineRedactsCallerResponseErrorsBeforeSDKLogging(t *testing.T) {
 	require.Contains(t, output, string(log.EventResponse)+":")
 	require.Contains(t, output, "Forbidden")
 	require.NotContains(t, output, "private caller response marker")
+}
+
+func TestSanitizePolicyErrorRedactsBodylessResponse(t *testing.T) {
+	t.Parallel()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, testEndpoint, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer test-token")
+	for _, tc := range []struct {
+		name    string
+		request *http.Request
+		trailer http.Header
+	}{
+		{"request", req, nil},
+		{"trailer", nil, http.Header{"X-Test-Trailer": {"private metadata"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			original := &azcore.ResponseError{
+				StatusCode: http.StatusForbidden,
+				RawResponse: &http.Response{
+					StatusCode: http.StatusForbidden,
+					Request:    tc.request,
+					Trailer:    tc.trailer,
+					Body:       http.NoBody,
+				},
+			}
+			safe, changed := sanitizePolicyError(original)
+			require.True(t, changed)
+			require.ErrorIs(t, safe, original)
+			responseErr, ok := errors.AsType[*azcore.ResponseError](safe)
+			require.True(t, ok)
+			require.Nil(t, responseErr.RawResponse.Request)
+			require.Nil(t, responseErr.RawResponse.Trailer)
+		})
+	}
 }
 
 type nonRetriableTestError struct{ error }

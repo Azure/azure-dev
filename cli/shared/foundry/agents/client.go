@@ -62,8 +62,9 @@ type Client struct {
 // NewClient creates a client for an HTTPS Foundry project endpoint:
 // https://<subdomain>.services.ai.azure.com/api/projects/<project>
 // or /projects/<project>. The caller can provide transport, retry,
-// logging, and other policies. It omits request and response bodies
-// from SDK logs and returned errors, even from caller policies.
+// logging, and other policies. SDK logs omit request and response
+// bodies. Foundry service and caller policy response errors omit
+// requests, bodies, and trailers.
 // Caller policies must not log or embed bodies in their own errors.
 // HTTP redirects are disabled for the default transport and supplied
 // *http.Client values; other transports must not follow redirects.
@@ -586,26 +587,32 @@ func sanitizeResponseError(err *azcore.ResponseError) (error, bool) {
 	if err == nil {
 		return err, false
 	}
-	var safeResponse *http.Response
-	if err.RawResponse != nil {
-		safe := *err.RawResponse
-		safe.Header = err.RawResponse.Header.Clone()
-		safe.Body = http.NoBody
-		safe.ContentLength = 0
-		safeResponse = &safe
-	}
+	raw := err.RawResponse
 	safe := &azcore.ResponseError{
 		StatusCode:  err.StatusCode,
 		ErrorCode:   err.ErrorCode,
-		RawResponse: safeResponse,
+		RawResponse: sanitizedResponse(raw),
 	}
-	if err.RawResponse == nil || err.RawResponse.Body == nil ||
-		err.RawResponse.Body == http.NoBody || emptyCachedResponseBody(err.RawResponse.Body) {
+	if raw == nil || (raw.Request == nil && raw.Trailer == nil &&
+		(raw.Body == nil || raw.Body == http.NoBody || emptyCachedResponseBody(raw.Body))) {
 		if err.Error() == safe.Error() {
 			return err, false
 		}
 	}
 	return &sanitizedPolicyError{original: err, safe: safe, message: safe.Error()}, true
+}
+
+func sanitizedResponse(resp *http.Response) *http.Response {
+	if resp == nil {
+		return nil
+	}
+	safe := *resp
+	safe.Header = resp.Header.Clone()
+	safe.Body = http.NoBody
+	safe.ContentLength = 0
+	safe.Request = nil
+	safe.Trailer = nil
+	return &safe
 }
 
 func emptyCachedResponseBody(body io.ReadCloser) bool {
@@ -700,11 +707,7 @@ func serviceError(ctx context.Context, resp *http.Response, cause error, tracked
 		code = ""
 	}
 	// Keep status and headers; never send the body to SDK logs.
-	safe := *resp
-	safe.Header = resp.Header.Clone()
-	safe.Body = http.NoBody
-	safe.ContentLength = 0
-	result := runtime.NewResponseErrorWithErrorCode(&safe, code)
+	result := runtime.NewResponseErrorWithErrorCode(sanitizedResponse(resp), code)
 	if cause != nil {
 		return errors.Join(result, cause)
 	}

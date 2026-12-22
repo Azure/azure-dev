@@ -56,10 +56,10 @@ on other agent kinds. A final 404 can be treated as idempotent with `IsNotFound`
 even when its response body cannot be read or a caller policy returns an error
 after receiving it. An explicit `*azcore.ResponseError` from a caller policy
 takes precedence over a captured 404. Generic caller policy errors are preserved.
-Returned service errors retain HTTP status, safe error codes, and headers but
-omit raw response bodies. Caller-supplied response errors are also sanitized:
-status, error code, and headers remain available, but raw bodies are omitted
-from errors and SDK logs. `errors.Is` can still match the original error.
+Returned service errors retain HTTP status, safe error codes, and response
+headers. Service and caller-supplied response errors omit requests, response
+bodies, and trailers. SDK logs omit bodies. `errors.Is` can still match the
+original error.
 Caller policies must not log or embed bodies in their own errors. Error codes
 can come from the `x-ms-error-code` header or a readable JSON/XML response
 body. After a successful operation, callers can use `policy.WithCaptureResponse`

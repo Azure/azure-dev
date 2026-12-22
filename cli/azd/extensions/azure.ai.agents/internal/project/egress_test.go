@@ -20,6 +20,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestTokenProtectionDefinitionRoundTrip(t *testing.T) {
@@ -292,6 +293,40 @@ func TestTokenProtectionRejectsNestedReferencesBeforeExpansion(t *testing.T) {
 				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
 				_, _, _, err = LoadHostedAgentDefinition(svc, root)
 				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+			})
+		}
+	}
+}
+
+func TestInitializeRejectsNestedEgressReferencesRegardlessOfFileExistence(t *testing.T) {
+	t.Setenv("AGENT_DEFINITION_PATH", "")
+	for _, exists := range []bool{false, true} {
+		for _, rule := range []bool{false, true} {
+			t.Run(fmt.Sprintf("exists=%t/rule=%t", exists, rule), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "fragment.yaml")
+				if exists {
+					require.NoError(t, os.WriteFile(path, []byte("credentialRules: []\n"), 0o600))
+				}
+				policy := map[string]any{"$ref": path}
+				if rule {
+					policy = map[string]any{"credentialRules": []any{map[string]any{"$ref": path}}}
+				}
+				service := &azdext.ServiceConfig{Name: "test-agent", Host: foundryAgentHost,
+					AdditionalProperties: mustStruct(t, map[string]any{"kind": "hosted", "egressPolicy": policy})}
+				before := proto.CloneOf(service)
+				// No client: initialization must reject the shape without resolving
+				// files, reading environment state, or authenticating.
+				provider := &AgentServiceTargetProvider{}
+				err := provider.Initialize(t.Context(), service)
+				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+				local, ok := errors.AsType[*azdext.LocalError](err)
+				require.True(t, ok)
+				require.Equal(t, exterrors.CodeInvalidAgentManifest, local.Code)
+				require.Contains(t, local.Message, `agent service "test-agent"`)
+				require.Contains(t, local.Suggestion, "service-root")
+				require.True(t, proto.Equal(before, service))
+				require.Empty(t, provider.projectPath)
+				require.Nil(t, provider.credential)
 			})
 		}
 	}

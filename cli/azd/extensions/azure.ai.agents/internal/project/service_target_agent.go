@@ -255,6 +255,13 @@ func NewAgentServiceTargetProvider(azdClient *azdext.AzdClient) azdext.ServiceTa
 // remains deferred to deploy-time entrypoints; an explicit $ref is resolved
 // here for validation.
 func (p *AgentServiceTargetProvider) Initialize(ctx context.Context, serviceConfig *azdext.ServiceConfig) error {
+	// Reject unsupported inline references before project lifecycle hooks can
+	// resolve them and replace this diagnostic with a missing-file error.
+	if err := agent_yaml.ValidateEgressReferenceShape(ServiceConfigProps(serviceConfig).AsMap()["egressPolicy"]); err != nil {
+		return exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+			fmt.Sprintf("agent service %q in %q: %s", serviceConfig.GetName(), "azure.yaml", err),
+			"declare egressPolicy inline; only service-root references are supported")
+	}
 	if err := p.adoptAndResolveServiceConfig(ctx, serviceConfig); err != nil {
 		return err
 	}

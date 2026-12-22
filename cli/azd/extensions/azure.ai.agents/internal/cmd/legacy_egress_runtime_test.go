@@ -6,7 +6,9 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -95,6 +97,48 @@ func TestRuntimeFeatureGatePreservesSourceAndReferenceChecks(t *testing.T) {
 			require.True(t, isServiceGateError(err))
 			require.True(t, proto.Equal(before, config))
 		})
+	}
+}
+
+func TestRuntimeRejectsNestedEgressReferencesBeforeExpansion(t *testing.T) {
+	t.Setenv("AGENT_DEFINITION_PATH", "")
+	for _, source := range []string{"inline", "root", "overridden root"} {
+		for _, nestedRule := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/rule=%t", source, nestedRule), func(t *testing.T) {
+				root := t.TempDir()
+				require.NoError(t, os.WriteFile(filepath.Join(root, "policy.yaml"), []byte("credentialRules: []\n"), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(root, "rule.yaml"), []byte("name: storage\ntype: entra\n"), 0o600))
+				policy := map[string]any{"$ref": "./policy.yaml"}
+				if nestedRule {
+					policy = map[string]any{"credentialRules": []any{map[string]any{"$ref": "./rule.yaml"}}}
+				}
+				values := map[string]any{"kind": "hosted", "name": "existing-agent", "egressPolicy": policy,
+					"protocols": []any{map[string]any{"protocol": "activity", "version": "2.0.0"}}}
+				if source != "inline" {
+					data, err := json.Marshal(values)
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(filepath.Join(root, "definition.yaml"), data, 0o600))
+					values = map[string]any{"$ref": "./definition.yaml"}
+					if source == "overridden root" {
+						values["egressPolicy"] = map[string]any{"credentialRules": []any{}}
+					}
+				}
+				service := &azdext.ServiceConfig{Name: "agent", Host: AiAgentHost, AdditionalProperties: mustStruct(t, values)}
+				config := &azdext.ProjectConfig{Path: root, Services: map[string]*azdext.ServiceConfig{"agent": service}}
+				before := proto.CloneOf(config)
+				client := newHelpersTestAzdClient(t, &helpersProjectServer{project: config}, &helpersPromptServer{})
+				_, _, err := resolveAgentService(gatedContext(t.Context()), client, "agent", true)
+				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+				require.True(t, isServiceGateError(err))
+				_, err = projectpkg.IsHostedActivityAgentForRuntime(service, root)
+				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+				environment := &activityCleanupEnvironment{}
+				cleanupClient := newHelpersTestAzdClient(t, &helpersProjectServer{project: config}, &helpersPromptServer{}, environment)
+				teardownActivityBots(t.Context(), cleanupClient, "test", config)
+				require.Zero(t, environment.reads.Load(), "invalid sources must not reach Azure cleanup")
+				require.True(t, proto.Equal(before, config))
+			})
+		}
 	}
 }
 

@@ -988,6 +988,9 @@ func runtimeAgentProperties(svc *azdext.ServiceConfig, projectRoot string) (map[
 	if props == nil || len(props.GetFields()) == 0 {
 		return nil, nil // Runtime callers may rely on existing deployed metadata.
 	}
+	if err := inspectEgressReferenceChain(props.AsMap(), projectRoot, svc.GetName(), false); err != nil {
+		return nil, err
+	}
 	if err := validateReferencedCoreFields(props, projectRoot); err != nil {
 		return nil, err
 	}
@@ -1002,13 +1005,19 @@ var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
 // Inspect raw root documents before recursive expansion can overwrite rules.
 func validateEgressReferenceChain(values map[string]any, projectRoot, serviceName string) error {
+	return inspectEgressReferenceChain(values, projectRoot, serviceName, true)
+}
+
+func inspectEgressReferenceChain(values map[string]any, projectRoot, serviceName string, rejectLegacyMode bool) error {
 	directory := filepath.Clean(projectRoot)
 	documentPath := "azure.yaml"
 	for depth := 0; depth <= 32; depth++ {
-		if err := agent_yaml.ValidateEgressPolicyMode(values["egressPolicy"]); err != nil {
-			return exterrors.Validation(exterrors.CodeInvalidAgentManifest,
-				fmt.Sprintf("agent service %q in %q: %s", serviceName, documentPath, err),
-				"remove egressPolicy.mode and configure enforcement in the referenced RAI policy")
+		if rejectLegacyMode {
+			if err := agent_yaml.ValidateEgressPolicyMode(values["egressPolicy"]); err != nil {
+				return exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+					fmt.Sprintf("agent service %q in %q: %s", serviceName, documentPath, err),
+					"remove egressPolicy.mode and configure enforcement in the referenced RAI policy")
+			}
 		}
 		if err := agent_yaml.ValidateEgressReferenceShape(values["egressPolicy"]); err != nil {
 			return exterrors.Validation(exterrors.CodeInvalidAgentManifest,

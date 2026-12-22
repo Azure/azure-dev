@@ -231,7 +231,11 @@ func (r *projectServiceReconciler) reconcileEndpoint(
 			projectServiceRefError(service.Name, service.ServiceRef)
 	}
 	if persistedEndpoint == projectEndpointReference && endpoint != "" {
-		return service.Name, "unchanged", func() error { return nil }, nil
+		mutation := "unchanged"
+		if !equalProjectEndpoint(serviceEndpoint(service.Resolved), endpoint) {
+			mutation = "updated"
+		}
+		return service.Name, mutation, func() error { return nil }, nil
 	}
 
 	currentEndpoint := serviceEndpoint(service.Resolved)

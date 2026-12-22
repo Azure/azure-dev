@@ -688,6 +688,14 @@ func resolveProjectTarget(
 		return resolvedProjectFromEndpoint(serviceEndpointValue)
 	}
 	if flags.noPrompt {
+		if unexpandedProjectServiceEndpoint(service) == projectEndpointReference {
+			return nil, exterrors.Validation(
+				exterrors.CodeMissingProjectEndpoint,
+				"FOUNDRY_PROJECT_ENDPOINT is unset or empty and no project target was specified",
+				"rerun with --project-id or --project-endpoint to use an existing project, "+
+					"or --new-project to create one",
+			)
+		}
 		return &resolvedProject{Mode: projectModeNew}, nil
 	}
 	return promptProjectTarget(ctx, client, values)
@@ -1617,7 +1625,7 @@ func validateExistingEndpointMode(
 		)
 	}
 	if service != nil && !sameEndpoint &&
-		hasManagedProjectFields(service.Raw) {
+		(hasManagedProjectFields(service.Raw) || hasManagedProjectFields(service.Resolved)) {
 		return exterrors.Dependency(
 			"project_reconciliation_requires_project_id",
 			"changing the project endpoint would move managed project configuration",

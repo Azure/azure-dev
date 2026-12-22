@@ -27,7 +27,7 @@
 /cli/azd/extensions/azure.ai.content-understanding/      @Azure/azure-dev-core @chienyuanchang @yungshinlintw
 /cli/azd/extensions/azure.ai.dataset/                    @Azure/azure-dev-core @glharper @trangevi @therealjohn @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin @m7md7sien @aprilk-ms @shrutiyer @sakoll
 /cli/azd/extensions/azure.ai.evaluations/                @Azure/azure-dev-core @glharper @trangevi @therealjohn @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin @m7md7sien @aprilk-ms @shrutiyer @sakoll
-/cli/azd/extensions/azure.ai.finetune/                   @Azure/azure-dev-core @trangevi @achauhan-scc @kingernupur @saanikaguptamicrosoft
+/cli/azd/extensions/azure.ai.finetune/                   @Azure/azure-dev-core @trangevi @achauhan-scc @kingernupur @saanikaguptamicrosoft @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
 /cli/azd/extensions/azure.ai.inspector/                  @Azure/azure-dev-core @glharper @trangevi @therealjohn @anchenyi @XiaofuHuang
 /cli/azd/extensions/azure.ai.models/                     @Azure/azure-dev-core @trangevi @achauhan-scc @kingernupur @saanikaguptamicrosoft @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
 /cli/azd/extensions/azure.ai.projects/                   @Azure/azure-dev-core @glharper @trangevi @therealjohn @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
@@ -36,7 +36,7 @@
 /cli/azd/extensions/azure.ai.search/                     @Azure/azure-dev-core @davidm00 @hizixin @lc48t @smulumbi @valangar @wanglliwang
 /cli/azd/extensions/azure.ai.skills/                     @Azure/azure-dev-core @glharper @trangevi @therealjohn @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
 /cli/azd/extensions/azure.ai.toolboxes/                  @Azure/azure-dev-core @glharper @trangevi @therealjohn @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
-/cli/azd/extensions/azure.ai.training/                   @Azure/azure-dev-core @trangevi @achauhan-scc @kingernupur @saanikaguptamicrosoft
+/cli/azd/extensions/azure.ai.training/                   @Azure/azure-dev-core @trangevi @achauhan-scc @kingernupur @saanikaguptamicrosoft @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
 /cli/azd/extensions/microsoft.foundry/                   @Azure/azure-dev-core @glharper @trangevi @therealjohn @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
 /cli/azd/extensions/skills/                              @Azure/azure-dev-core @glharper @trangevi @therealjohn @huimiu @eriolchan @hund030 @m5i-work @v1212 @JerryYangKai @Siglud @Yimin-Jin
 

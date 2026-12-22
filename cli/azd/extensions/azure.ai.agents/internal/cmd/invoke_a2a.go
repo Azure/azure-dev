@@ -19,6 +19,7 @@ import (
 	"azureaiagent/internal/cmd/nextstep"
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/useragent"
 
 	"github.com/google/uuid"
@@ -347,7 +348,7 @@ func (a *InvokeAction) a2aRemote(ctx context.Context, version string) error {
 		req.Header.Set("Accept-Encoding", "identity")
 	}
 
-	client := &http.Client{Timeout: a.httpTimeout()}
+	client := &http.Client{Timeout: a.httpTimeout(), CheckRedirect: httpclient.NoRedirect}
 	invokeStart := time.Now()
 	//nolint:gosec // G704: URL is built from a validated Foundry endpoint (env or --agent-endpoint)
 	resp, err := client.Do(req)
@@ -358,7 +359,9 @@ func (a *InvokeAction) a2aRemote(ctx context.Context, version string) error {
 
 	// Always capture session state from response headers (needed even in raw mode
 	// so subsequent invokes can reuse the session). Reads headers, not the body.
-	captureResponseSession(ctx, rc.azdClient, agentKey, sid, resp, "")
+	if resp.StatusCode < http.StatusMultipleChoices {
+		captureResponseSession(ctx, rc.azdClient, agentKey, sid, resp, "")
+	}
 
 	sessionCode := resp.Header.Get("x-adc-response-details")
 	if err := handleA2AResponse(resp, rc.name, raw, version, body); err != nil {
@@ -394,7 +397,7 @@ func handleA2AResponseTo(
 		if err := writeRawResponse(w, resp); err != nil {
 			return err
 		}
-		if resp.StatusCode >= 400 {
+		if resp.StatusCode >= 300 {
 			return fmt.Errorf(
 				"POST %s failed with HTTP %d: %s",
 				a2aRequestURL(resp), resp.StatusCode, resp.Status,
@@ -412,7 +415,7 @@ func handleA2AResponseTo(
 		return fmt.Errorf("failed to read response: %w", err)
 	}
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return fmt.Errorf(
 			"POST %s failed with HTTP %d: %s\n%s",
 			a2aRequestURL(resp), resp.StatusCode, resp.Status, string(respBody),

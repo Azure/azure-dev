@@ -6,6 +6,8 @@ Manage Microsoft Foundry Toolboxes from your terminal.
 
 Requires azd 1.37.0 or later.
 
+Foundry toolbox API requests do not follow HTTP redirects.
+
 ## Deploy a toolbox through `azure.yaml`
 
 This extension owns `host: azure.ai.toolbox` services. Core `azd deploy` and

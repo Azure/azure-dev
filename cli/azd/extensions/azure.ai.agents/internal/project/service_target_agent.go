@@ -40,6 +40,7 @@ import (
 	"azureaiagent/internal/pkg/botservice"
 	"azureaiagent/internal/pkg/containerref"
 	"azureaiagent/internal/pkg/envkey"
+	"azureaiagent/internal/pkg/foundryendpoint"
 	"azureaiagent/internal/pkg/paths"
 	"azureaiagent/internal/shellcmd"
 
@@ -2332,17 +2333,14 @@ func writeExistingAgentVersionWarningIfPresent(
 }
 
 // validateDeployProjectEndpoint checks FOUNDRY_PROJECT_ENDPOINT is
-// https:// with a host and strips userinfo, query, fragment, and /.
+// HTTPS with an allowed Foundry host and strips query, fragment, and /.
 func validateDeployProjectEndpoint(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.Opaque != "" ||
-		!strings.EqualFold(parsed.Scheme, "https") ||
-		parsed.Hostname() == "" {
+	parsed, err := foundryendpoint.Parse(raw)
+	if err != nil {
 		return "", exterrors.Validation(
 			exterrors.CodeInvalidParameter,
-			"FOUNDRY_PROJECT_ENDPOINT must be a valid https:// URL",
-			"check FOUNDRY_PROJECT_ENDPOINT and ensure it starts with https://",
+			"FOUNDRY_PROJECT_ENDPOINT must be an HTTPS Foundry URL without user information or a port",
+			"use https://<account>.services.ai.azure.com/api/projects/<project>",
 		)
 	}
 	normalized := &url.URL{

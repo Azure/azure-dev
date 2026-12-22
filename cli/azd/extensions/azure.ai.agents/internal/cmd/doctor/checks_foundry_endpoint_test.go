@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -360,10 +361,15 @@ func TestRealProbeFoundryEndpoint_RequestShapeAgainstHTTPTestServer(t *testing.T
 	}))
 	defer srv.Close()
 
-	got, err := buildFoundryProbeURL(srv.URL, "v1")
+	got, err := buildFoundryProbeURL("https://x.services.ai.azure.com", "v1")
 	require.NoError(t, err)
+	parsed, err := url.Parse(got)
+	require.NoError(t, err)
+	testServer, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+	parsed.Host = testServer.Host
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, got, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, parsed.String(), nil)
 	require.NoError(t, err)
 	// Use the test server's pre-configured client (trusts the
 	// httptest CA) instead of http.DefaultClient.
@@ -476,6 +482,10 @@ func TestBuildFoundryProbeURL_RejectsNonHTTPSOrMalformedEndpoint(t *testing.T) {
 		{name: "empty", endpoint: ""},
 		{name: "relative path", endpoint: "/api/projects/proj"},
 		{name: "ftp scheme", endpoint: "ftp://x.services.ai.azure.com/api/projects/proj"},
+		{name: "untrusted host", endpoint: "https://evil.example.com/api/projects/proj"},
+		{name: "spoofed suffix", endpoint: "https://x.services.ai.azure.com.evil.example.com/api/projects/proj"},
+		{name: "userinfo", endpoint: "https://user:secret@x.services.ai.azure.com/api/projects/proj"},
+		{name: "port", endpoint: "https://x.services.ai.azure.com:443/api/projects/proj"},
 	}
 
 	for _, tc := range cases {
@@ -488,6 +498,39 @@ func TestBuildFoundryProbeURL_RejectsNonHTTPSOrMalformedEndpoint(t *testing.T) {
 					"to the wrong scheme or host")
 		})
 	}
+}
+
+func TestFoundryProbeBlocksRedirect(t *testing.T) {
+	var forwarded bool
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { forwarded = true }))
+	defer target.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer origin.Close()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin.URL, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer test-token")
+	resp, err := foundryProbeHTTPClient().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	require.False(t, forwarded)
+}
+
+func TestCheckFoundryEndpointRejectsAndRedactsUntrustedURL(t *testing.T) {
+	check := newCheckFoundryEndpoint(Dependencies{
+		AgentAPIVersion: "v1",
+		probeFoundryEndpoint: func(context.Context, string) foundryProbeResult {
+			t.Fatal("invalid endpoint must not reach the probe")
+			return foundryProbeResult{}
+		},
+	})
+	result := check.Fn(t.Context(), Options{}, passingPriors("https://user:secret@evil.example.com/?sig=secret"))
+	require.Equal(t, StatusFail, result.Status)
+	require.NotContains(t, result.Suggestion, "secret")
+	require.NotContains(t, result.Details["endpoint"], "secret")
 }
 
 func TestValidateFoundryEndpoint(t *testing.T) {

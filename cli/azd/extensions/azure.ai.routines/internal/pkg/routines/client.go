@@ -66,7 +66,9 @@ func newHTTPClient(requestTimeout time.Duration) *http.Client {
 		ExpectContinueTimeout: 1 * time.Second,
 		ResponseHeaderTimeout: requestTimeout,
 	}
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 }
 
 func resolveRequestTimeouts(options *ClientOptions) (time.Duration, time.Duration) {

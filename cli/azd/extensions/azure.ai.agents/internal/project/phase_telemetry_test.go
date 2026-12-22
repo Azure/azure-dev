@@ -196,7 +196,7 @@ func TestCodeArtifactUploadTimingRequiresUploadCall(t *testing.T) {
 					Body: io.NopCloser(strings.NewReader(body)), Request: req,
 				}, nil
 			})
-			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_LOCATION": "eastus"}
 			provider := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
 			definition := agent_yaml.ContainerAgent{
 				Kind: agent_yaml.AgentKindHosted, Name: "private-agent",

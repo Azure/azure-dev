@@ -403,7 +403,7 @@ func TestHostedAgentResourceErrorsAcrossDeploymentModes(t *testing.T) {
 					Request:    request,
 				}, nil
 			})
-			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_LOCATION": "eastus"}
 			provider := &AgentServiceTargetProvider{
 				credential:    hostedResourceErrorCredential{},
 				dependencyEnv: env,
@@ -460,7 +460,7 @@ func TestPreflightGetAgentErrorsUseGetAgentOperation(t *testing.T) {
 			}, nil
 		})
 
-		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_LOCATION": "eastus"}
 		provider := &AgentServiceTargetProvider{
 			credential:    hostedResourceErrorCredential{},
 			dependencyEnv: env,
@@ -506,7 +506,7 @@ func TestPreflightGetAgentErrorsUseGetAgentOperation(t *testing.T) {
 			return nil, &nonRetriableTransportError{msg: "dial tcp: connection refused"}
 		})
 
-		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_LOCATION": "eastus"}
 		provider := &AgentServiceTargetProvider{
 			credential:    hostedResourceErrorCredential{},
 			dependencyEnv: env,
@@ -555,7 +555,7 @@ func TestCreateAgentResponseReadAndParseClassification(t *testing.T) {
 			}, nil
 		})
 
-		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_LOCATION": "eastus"}
 		provider := &AgentServiceTargetProvider{
 			credential:    hostedResourceErrorCredential{},
 			dependencyEnv: env,
@@ -602,7 +602,7 @@ func TestCreateAgentResponseReadAndParseClassification(t *testing.T) {
 				}, nil
 			})
 
-			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_LOCATION": "eastus"}
 			provider := &AgentServiceTargetProvider{
 				credential:    hostedResourceErrorCredential{},
 				dependencyEnv: env,
@@ -638,7 +638,7 @@ func TestCreateAgentResponseReadAndParseClassification(t *testing.T) {
 			}, nil
 		})
 
-		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_LOCATION": "eastus"}
+		env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_LOCATION": "eastus"}
 		provider := &AgentServiceTargetProvider{
 			credential:    hostedResourceErrorCredential{},
 			dependencyEnv: env,
@@ -680,8 +680,8 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		Kind: agent_yaml.AgentKindHosted,
 	}
 
-	//nolint:gosec // Synthetic URL credentials.
-	userinfoEndpoint := "  HTTPS://svc-user:fake-cred@Example.Test/api/projects/demo/?sig=fake-sig#frag-token  "
+	//nolint:gosec // Synthetic query and fragment credentials.
+	endpointWithQuery := "  HTTPS://Example.Services.AI.Azure.Com/api/projects/demo/?sig=fake-sig#frag-token  "
 
 	invalidCases := []struct {
 		name     string
@@ -692,6 +692,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		{name: "plain http", endpoint: "http://example.services.ai.azure.com/api/projects/demo"},
 		{name: "missing host", endpoint: "https:///api/projects/demo"},
 		{name: "opaque url", endpoint: "https:example.services.ai.azure.com/api/projects/demo"},
+		{name: "userinfo", endpoint: "https://svc-user:fake-cred@example.services.ai.azure.com/api/projects/demo", secrets: []string{"fake-cred"}},
 		{
 			name:     "malformed escape",
 			endpoint: "https://example.test/%ZZ?sig=fake-signature",
@@ -736,7 +737,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 			prep, prepErr = provider.prepareDeploy(
 				serviceConfig,
 				agentDef,
-				map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint},
+				map[string]string{"FOUNDRY_PROJECT_ENDPOINT": endpointWithQuery},
 				[]agent_yaml.AgentBuildOption{
 					agent_yaml.WithImageURL("registry.example.test/my-agent:latest"),
 				},
@@ -744,8 +745,8 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 		})
 
 		require.NoError(t, prepErr)
-		require.Equal(t, "https://example.test/api/projects/demo", prep.projectEndpoint)
-		require.Contains(t, stderr, "Using endpoint: https://example.test/api/projects/demo\n")
+		require.Equal(t, "https://example.services.ai.azure.com/api/projects/demo", prep.projectEndpoint)
+		require.Contains(t, stderr, "Using endpoint: https://example.services.ai.azure.com/api/projects/demo\n")
 		for _, secret := range []string{"svc-user", "fake-cred", "sig=", "fake-sig", "frag-token"} {
 			require.NotContains(t, stderr, secret)
 		}
@@ -756,7 +757,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 			t.Helper()
 			require.NotNil(t, gotURL)
 			require.Equal(t, "https", gotURL.Scheme)
-			require.Equal(t, "example.test", gotURL.Host)
+			require.Equal(t, "example.services.ai.azure.com", gotURL.Host)
 			require.Equal(t, wantPath, gotURL.Path)
 			require.Nil(t, gotURL.User)
 			require.Empty(t, gotURL.Fragment)
@@ -789,7 +790,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 						EmbeddingModel: "text-embedding-3-large",
 					}},
 				},
-				userinfoEndpoint,
+				endpointWithQuery,
 				nil,
 			)
 			require.Error(t, err)
@@ -811,7 +812,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 				}, nil
 			})
 
-			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint}
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": endpointWithQuery}
 			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
 			_, err := p.createAgent(t.Context(), "my-service", hostedResourceRequest("1", "2Gi"), env)
 			require.Error(t, err)
@@ -840,7 +841,7 @@ func TestPrepareDeployValidatesAndRedactsProjectEndpoint(t *testing.T) {
 				Model:        &agent_yaml.Model{Id: "gpt-realtime"},
 				Instructions: &instructions,
 			}
-			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": userinfoEndpoint}
+			env := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": endpointWithQuery}
 			p := &AgentServiceTargetProvider{credential: hostedResourceErrorCredential{}, dependencyEnv: env}
 			_, err := p.deployVoiceAgent(
 				t.Context(),
@@ -1057,7 +1058,7 @@ func TestDeployPromptAgentValidatesRawProjectEndpoint(t *testing.T) {
 		agent.AdditionalProperties = props
 
 		//nolint:gosec // Synthetic URL credentials.
-		rawEndpoint := "  HTTPS://svc-user:fake-cred@Demo.Services.AI.Azure.Com/api/projects/demo/?sig=fake-sig#frag-token  "
+		rawEndpoint := "  HTTPS://Demo.Services.AI.Azure.Com/api/projects/demo/?sig=fake-sig#frag-token  "
 		envServer := &promptEndpointEnvServer{
 			values: map[string]string{
 				"AZURE_SUBSCRIPTION_ID":    "sub-1",

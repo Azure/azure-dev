@@ -197,7 +197,7 @@ func TestPreviewRequestDeploymentParity(t *testing.T) {
 				map[string]any{"protocol": "responses", "version": "2.0.0"},
 				map[string]any{"protocol": "a2a", "version": "1.0.0"},
 			})
-			environment := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://host"}
+			environment := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://host.services.ai.azure.com"}
 			switch mode {
 			case "build":
 				service.Image = ""

@@ -646,6 +646,11 @@ unsupported on any agent.
 
 ## Deploying Agents
 
+Agent deployment and the Foundry endpoint doctor check require an HTTPS
+`<account>.services.ai.azure.com` project endpoint, without user information or
+an explicit port. Custom domains and other cloud suffixes are not supported.
+The doctor probe does not follow HTTP redirects.
+
 Deploy Agents through the normal azd project lifecycle:
 
 - `azd deploy <service>` deploys the selected `azure.ai.agent` service.
@@ -870,6 +875,8 @@ Init writes configuration, not an A2A server. Service onboarding and region supp
 are required separately.
 
 ## Invoking agents over A2A
+
+Remote agent API and invocation requests do not follow HTTP redirects.
 
 Without the `agents.a2a` preview, messages and files use A2A 0.3. File bytes
 are sent unchanged; omit `--a2a-version`, which requires the preview:

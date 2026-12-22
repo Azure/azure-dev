@@ -91,6 +91,8 @@ Level 3 is worth knowing about: it is machine-wide rather than per-project, so
 a project selected with `azd ai project` somewhere else takes precedence over
 the variable exported in this shell. `--debug` prints which level answered.
 
+Foundry dataset requests and direct blob transfers do not follow HTTP redirects.
+
 ## Debug logging
 
 Request tracing is off by default. `--debug`, or `AZD_EXT_DEBUG=true`, writes it

@@ -4,6 +4,8 @@ Manage Microsoft Foundry Connections from your terminal.
 
 Built with azd SDK 1.37.0; requires azd 1.37.0 or later.
 
+Foundry connection data-plane requests do not follow HTTP redirects.
+
 ## Help authoring
 
 See [the help authoring guide](docs/help-authoring.md) for formatter ownership,

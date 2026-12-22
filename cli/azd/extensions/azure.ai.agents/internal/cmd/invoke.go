@@ -25,6 +25,7 @@ import (
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/featureflags"
 	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/useragent"
 	"azureaiagent/internal/shellcmd"
 	"azureaiagent/internal/telemetry"
@@ -1936,7 +1937,7 @@ func (a *InvokeAction) responsesRemote(ctx context.Context) error {
 		req.Header.Set("Accept-Encoding", "identity")
 	}
 
-	client := &http.Client{Timeout: a.httpTimeout()}
+	client := &http.Client{Timeout: a.httpTimeout(), CheckRedirect: httpclient.NoRedirect}
 	if a.flags.longRunning {
 		client = responseStreamHTTPClient()
 	}
@@ -1955,13 +1956,15 @@ func (a *InvokeAction) responsesRemote(ctx context.Context) error {
 	if raw {
 		sessionLabel = ""
 	}
-	captureResponseSession(ctx, rc.azdClient, agentKey, sid, resp, sessionLabel)
+	if resp.StatusCode < http.StatusMultipleChoices {
+		captureResponseSession(ctx, rc.azdClient, agentKey, sid, resp, sessionLabel)
+	}
 
 	if raw {
 		if dumpErr := writeRawResponse(os.Stdout, resp); dumpErr != nil {
 			return dumpErr
 		}
-		if resp.StatusCode >= 400 {
+		if resp.StatusCode >= 300 {
 			return fmt.Errorf(
 				"POST %s failed with HTTP %d: %s",
 				respURL, resp.StatusCode, resp.Status,
@@ -1974,7 +1977,7 @@ func (a *InvokeAction) responsesRemote(ctx context.Context) error {
 		fmt.Printf("Trace ID:     %s\n", traceID)
 	}
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(resp.Body)
 		a.emitInvokeFailureNextStep(nextstep.InvokeRemote, rc.nextStepName(), resp.Header.Get("x-adc-response-details"))
 		return fmt.Errorf("POST %s failed with HTTP %d: %s\n%s", respURL, resp.StatusCode, resp.Status, string(respBody))
@@ -2234,7 +2237,7 @@ func (a *InvokeAction) invocationsRemote(ctx context.Context) error {
 		req.Header.Set("Accept-Encoding", "identity")
 	}
 
-	client := &http.Client{Transport: a.invocationsTransport, Timeout: a.httpTimeout()}
+	client := &http.Client{Transport: a.invocationsTransport, Timeout: a.httpTimeout(), CheckRedirect: httpclient.NoRedirect}
 	invokeStart := time.Now()
 	//nolint:gosec // G704: URL is built from a validated Foundry endpoint (env or --agent-endpoint)
 	resp, err := client.Do(req)
@@ -2249,13 +2252,19 @@ func (a *InvokeAction) invocationsRemote(ctx context.Context) error {
 			_ = responseBody.Close()
 		}
 	}()
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		return handleInvocationResponse(
+			ctx, resp, rc.projectEndpoint, rc.bearerToken, rc.name, a.httpTimeout(), rc.apiVersion,
+			a.flags.sessionRequestOptions(), raw, latency, a.invocationsTransport,
+		)
+	}
 
 	effectiveSessionID := captureResponseSession(ctx, rc.azdClient, agentKey, sid, resp, "")
 	invocationID, err := invocationIDFromResponse(resp)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode < http.StatusBadRequest && invocationID != "" && rc.azdClient != nil && agentKey != "" {
+	if resp.StatusCode < http.StatusMultipleChoices && invocationID != "" && rc.azdClient != nil && agentKey != "" {
 		if err := newInvocationStateStore(rc.azdClient).Save(
 			ctx,
 			buildInvocationStateKey(agentKey),
@@ -2376,7 +2385,7 @@ func handleInvocationResponse(
 		if err := writeRawResponse(os.Stdout, resp); err != nil {
 			return err
 		}
-		if resp.StatusCode >= 400 {
+		if resp.StatusCode >= 300 {
 			requestURL := "/invocations"
 			if resp.Request != nil && resp.Request.URL != nil {
 				requestURL = resp.Request.URL.String()
@@ -2393,7 +2402,7 @@ func handleInvocationResponse(
 		fmt.Printf("Trace ID:     %s\n", traceID)
 	}
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(resp.Body)
 		requestURL := "/invocations"
 		if resp.Request != nil && resp.Request.URL != nil {
@@ -2638,7 +2647,7 @@ func handleInvocationLRO(
 			req.Header.Set("Accept-Encoding", "identity")
 		}
 
-		client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
+		client := &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: httpclient.NoRedirect}
 		pollResp, err := client.Do(req) //nolint:gosec // G704: endpoint from azd environment
 		if err != nil {
 			return fmt.Errorf("GET %s failed: %w", pollURL, err)
@@ -2655,7 +2664,7 @@ func handleInvocationLRO(
 			continue // invocation not yet registered
 		}
 
-		if pollResp.StatusCode >= 400 {
+		if pollResp.StatusCode >= 300 {
 			if raw {
 				pollResp.Body = io.NopCloser(bytes.NewReader(pollBody))
 				if dumpErr := writeRawResponse(os.Stdout, pollResp); dumpErr != nil {
@@ -2755,14 +2764,14 @@ func createConversation(
 	req.Header.Set("User-Agent", useragent.Default())
 	options.ApplyHeaders(req.Header)
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.NoRedirect}
 	resp, err := client.Do(req) //nolint:gosec // G704: endpoint is resolved from azd environment configuration
 	if err != nil {
 		return "", fmt.Errorf("POST %s failed: %w", convURL, err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(resp.Body)
 		return "", fmt.Errorf("POST %s failed with HTTP %d: %s\n%s", convURL, resp.StatusCode, resp.Status, string(respBody))
 	}

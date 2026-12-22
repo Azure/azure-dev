@@ -38,76 +38,76 @@ func isolateFromAzdDaemon(t *testing.T) {
 
 func TestResolveProjectEndpoint_FlagWins(t *testing.T) {
 	// Even with FOUNDRY_PROJECT_ENDPOINT and azd-hosted sources set, the flag wins.
-	t.Setenv("FOUNDRY_PROJECT_ENDPOINT", "https://other.example.com")
+	t.Setenv("FOUNDRY_PROJECT_ENDPOINT", "https://other.services.ai.azure.com")
 	stubAzdProjectSources(t, azdProjectSources{
-		EnvValue: "https://envaccount.example.com",
+		EnvValue: "https://envaccount.services.ai.azure.com",
 	}, nil)
 
-	ep, src, err := resolveProjectEndpoint(t.Context(), "https://flag.example.com")
+	ep, src, err := resolveProjectEndpoint(t.Context(), "https://flag.services.ai.azure.com")
 	require.NoError(t, err)
-	assert.Equal(t, "https://flag.example.com", ep)
+	assert.Equal(t, "https://flag.services.ai.azure.com", ep)
 	assert.Equal(t, sourceFlag, src)
 }
 
 func TestResolveProjectEndpoint_AzdEnvBeatsGlobalConfig(t *testing.T) {
 	isolateFromAzdDaemon(t)
 	stubAzdProjectSources(t, azdProjectSources{
-		EnvValue:             "https://envaccount.example.com",
-		CfgEndpoint:          "https://cfg.example.com",
+		EnvValue:             "https://envaccount.services.ai.azure.com",
+		CfgEndpoint:          "https://cfg.services.ai.azure.com",
 		CfgFound:             true,
-		LegacySkillsEndpoint: "https://legacy-skills.example.com",
+		LegacySkillsEndpoint: "https://legacy-skills.services.ai.azure.com",
 		LegacySkillsFound:    true,
-		LegacyAgentsEndpoint: "https://legacy-agents.example.com",
+		LegacyAgentsEndpoint: "https://legacy-agents.services.ai.azure.com",
 		LegacyAgentsFound:    true,
 	}, nil)
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://envaccount.example.com", ep)
+	assert.Equal(t, "https://envaccount.services.ai.azure.com", ep)
 	assert.Equal(t, sourceAzdEnv, src)
 }
 
 func TestResolveProjectEndpoint_AzdEnvCanonicalBeatsLegacy(t *testing.T) {
 	isolateFromAzdDaemon(t)
 	stubAzdProjectSources(t, azdProjectSources{
-		EnvValue:       "https://canonical.example.com",
-		LegacyEnvValue: "https://legacy.example.com",
+		EnvValue:       "https://canonical.services.ai.azure.com",
+		LegacyEnvValue: "https://legacy.services.ai.azure.com",
 	}, nil)
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://canonical.example.com", ep)
+	assert.Equal(t, "https://canonical.services.ai.azure.com", ep)
 	assert.Equal(t, sourceAzdEnv, src)
 }
 
 func TestResolveProjectEndpoint_AzdEnvFallsBackToLegacy(t *testing.T) {
 	isolateFromAzdDaemon(t)
 	stubAzdProjectSources(t, azdProjectSources{
-		LegacyEnvValue: "https://legacy.example.com",
-		CfgEndpoint:    "https://config.example.com",
+		LegacyEnvValue: "https://legacy.services.ai.azure.com",
+		CfgEndpoint:    "https://config.services.ai.azure.com",
 		CfgFound:       true,
 	}, nil)
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://legacy.example.com", ep)
+	assert.Equal(t, "https://legacy.services.ai.azure.com", ep)
 	assert.Equal(t, sourceAzdEnv, src)
 }
 
 func TestResolveProjectEndpoint_GlobalConfig_PrefersAiProjects(t *testing.T) {
 	isolateFromAzdDaemon(t)
 	stubAzdProjectSources(t, azdProjectSources{
-		CfgEndpoint:          "https://new.example.com",
+		CfgEndpoint:          "https://new.services.ai.azure.com",
 		CfgFound:             true,
-		LegacySkillsEndpoint: "https://legacy-skills.example.com",
+		LegacySkillsEndpoint: "https://legacy-skills.services.ai.azure.com",
 		LegacySkillsFound:    true,
-		LegacyAgentsEndpoint: "https://legacy-agents.example.com",
+		LegacyAgentsEndpoint: "https://legacy-agents.services.ai.azure.com",
 		LegacyAgentsFound:    true,
 	}, nil)
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://new.example.com", ep,
+	assert.Equal(t, "https://new.services.ai.azure.com", ep,
 		"the new ai-projects.context key must win over both legacy paths")
 	assert.Equal(t, sourceGlobalConfig, src)
 }
@@ -115,15 +115,15 @@ func TestResolveProjectEndpoint_GlobalConfig_PrefersAiProjects(t *testing.T) {
 func TestResolveProjectEndpoint_GlobalConfig_FallsBackToLegacySkills(t *testing.T) {
 	isolateFromAzdDaemon(t)
 	stubAzdProjectSources(t, azdProjectSources{
-		LegacySkillsEndpoint: "https://legacy-skills.example.com",
+		LegacySkillsEndpoint: "https://legacy-skills.services.ai.azure.com",
 		LegacySkillsFound:    true,
-		LegacyAgentsEndpoint: "https://legacy-agents.example.com",
+		LegacyAgentsEndpoint: "https://legacy-agents.services.ai.azure.com",
 		LegacyAgentsFound:    true,
 	}, nil)
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://legacy-skills.example.com", ep,
+	assert.Equal(t, "https://legacy-skills.services.ai.azure.com", ep,
 		"with no ai-projects hit, the ai-skills legacy key wins over ai-agents")
 	assert.Equal(t, sourceGlobalConfig, src)
 }
@@ -131,45 +131,45 @@ func TestResolveProjectEndpoint_GlobalConfig_FallsBackToLegacySkills(t *testing.
 func TestResolveProjectEndpoint_GlobalConfig_FallsBackToLegacyAgents(t *testing.T) {
 	isolateFromAzdDaemon(t)
 	stubAzdProjectSources(t, azdProjectSources{
-		LegacyAgentsEndpoint: "https://legacy-agents.example.com",
+		LegacyAgentsEndpoint: "https://legacy-agents.services.ai.azure.com",
 		LegacyAgentsFound:    true,
 	}, nil)
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://legacy-agents.example.com", ep)
+	assert.Equal(t, "https://legacy-agents.services.ai.azure.com", ep)
 	assert.Equal(t, sourceGlobalConfig, src)
 }
 
 func TestResolveProjectEndpoint_HostEnvVar(t *testing.T) {
 	isolateFromAzdDaemon(t)
-	t.Setenv("FOUNDRY_PROJECT_ENDPOINT", "https://host.example.com")
+	t.Setenv("FOUNDRY_PROJECT_ENDPOINT", "https://host.services.ai.azure.com")
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://host.example.com", ep)
+	assert.Equal(t, "https://host.services.ai.azure.com", ep)
 	assert.Equal(t, sourceFoundryEnv, src)
 }
 
 func TestResolveProjectEndpoint_HostEnvCanonicalBeatsLegacy(t *testing.T) {
 	isolateFromAzdDaemon(t)
-	t.Setenv(foundryEnvKey, "https://canonical.example.com")
-	t.Setenv(legacyAzdEnvKey, "https://legacy.example.com")
+	t.Setenv(foundryEnvKey, "https://canonical.services.ai.azure.com")
+	t.Setenv(legacyAzdEnvKey, "https://legacy.services.ai.azure.com")
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://canonical.example.com", ep)
+	assert.Equal(t, "https://canonical.services.ai.azure.com", ep)
 	assert.Equal(t, sourceFoundryEnv, src)
 }
 
 func TestResolveProjectEndpoint_HostEnvFallsBackToLegacy(t *testing.T) {
 	isolateFromAzdDaemon(t)
 	t.Setenv(foundryEnvKey, "")
-	t.Setenv(legacyAzdEnvKey, "https://legacy.example.com")
+	t.Setenv(legacyAzdEnvKey, "https://legacy.services.ai.azure.com")
 
 	ep, src, err := resolveProjectEndpoint(t.Context(), "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://legacy.example.com", ep)
+	assert.Equal(t, "https://legacy.services.ai.azure.com", ep)
 	assert.Equal(t, sourceFoundryEnv, src)
 }
 

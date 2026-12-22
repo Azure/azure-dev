@@ -19,6 +19,7 @@ import (
 
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/useragent"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -131,7 +132,7 @@ func (a *InvokeAction) cancelInvocation(
 	applyRemoteUserIdentityHeader(req, &a.flags.userIdentityFlags)
 
 	//nolint:gosec // URL is built from a validated Foundry endpoint.
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.NoRedirect}).Do(req)
 	if err != nil {
 		return fmt.Errorf("cancel Invocation %s: %w", invocationID, err)
 	}
@@ -140,16 +141,18 @@ func (a *InvokeAction) cancelInvocation(
 	if err != nil {
 		return fmt.Errorf("read Invocation cancel result: %w", err)
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		result, getErr := a.getInvocation(ctx, rc, invocationID)
-		if getErr == nil && isTerminalInvocationStatus(result.snapshot.Status) {
-			_, err = fmt.Fprintf(
-				writer,
-				"Invocation %s is already %s; nothing to cancel.\n",
-				invocationID,
-				result.snapshot.Status,
-			)
-			return err
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		if resp.StatusCode >= http.StatusBadRequest {
+			result, getErr := a.getInvocation(ctx, rc, invocationID)
+			if getErr == nil && isTerminalInvocationStatus(result.snapshot.Status) {
+				_, err = fmt.Fprintf(
+					writer,
+					"Invocation %s is already %s; nothing to cancel.\n",
+					invocationID,
+					result.snapshot.Status,
+				)
+				return err
+			}
 		}
 		return &invocationLifecycleHTTPError{
 			method:     http.MethodPost,
@@ -189,7 +192,7 @@ func (a *InvokeAction) getInvocation(
 	applyRemoteUserIdentityHeader(req, &a.flags.userIdentityFlags)
 
 	//nolint:gosec // URL is built from a validated Foundry endpoint.
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.NoRedirect}).Do(req)
 	if err != nil {
 		return invocationSnapshotResult{}, fmt.Errorf("show Invocation %s: %w", invocationID, err)
 	}
@@ -198,7 +201,7 @@ func (a *InvokeAction) getInvocation(
 	if err != nil {
 		return invocationSnapshotResult{}, fmt.Errorf("read Invocation: %w", err)
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
+	if resp.StatusCode >= http.StatusMultipleChoices {
 		return invocationSnapshotResult{}, &invocationLifecycleHTTPError{
 			method:     http.MethodGet,
 			requestURL: requestURL,

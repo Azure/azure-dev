@@ -22,6 +22,7 @@ import (
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azsdk"
 
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/useragent"
 )
 
@@ -38,6 +39,7 @@ const PromotionReportOnlyHeader = "x-ms-optimization-agent-promotion-report-only
 // NewOptimizeClient creates a new OptimizeClient with the given endpoint and credential.
 func NewOptimizeClient(endpoint string, cred azcore.TokenCredential) *OptimizeClient {
 	clientOptions := &policy.ClientOptions{
+		Transport: httpclient.WithoutRedirects(nil),
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{"X-Ms-Correlation-Request-Id", "X-Request-Id"},
 			IncludeBody:    false,

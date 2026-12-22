@@ -21,6 +21,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azsdk"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/recordproxy"
 	"azureaiagent/internal/pkg/useragent"
 )
@@ -62,6 +63,7 @@ func NewFoundryMemoryStoreClient(
 	if recordproxy.Transport != nil {
 		clientOptions.Transport = &http.Client{Transport: recordproxy.Transport}
 	}
+	clientOptions.Transport = httpclient.WithoutRedirects(clientOptions.Transport)
 
 	pipeline := runtime.NewPipeline(
 		"azure-ai-agents",

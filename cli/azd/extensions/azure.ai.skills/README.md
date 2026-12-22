@@ -201,6 +201,10 @@ The Foundry project endpoint is resolved in this order:
    `AZURE_AI_PROJECT_ENDPOINT`.
 5. Structured error with an actionable suggestion.
 
+The endpoint must use HTTPS and a host under `*.services.ai.azure.com`, with no
+user information or explicit port. Custom domains, other cloud suffixes, and
+plain HTTP endpoints are not supported. Skill API requests do not follow redirects.
+
 ## Local Development
 
 ### Prerequisites

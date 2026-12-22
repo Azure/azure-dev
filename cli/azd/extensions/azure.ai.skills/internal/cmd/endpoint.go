@@ -224,13 +224,30 @@ func resolveProjectEndpoint(ctx context.Context, flagEndpoint string) (string, e
 func validateEndpoint(endpoint string) error {
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return fmt.Errorf("invalid project endpoint %q: %w", endpoint, err)
+		return fmt.Errorf("invalid project endpoint URL")
 	}
 	if !strings.EqualFold(u.Scheme, "https") {
-		return fmt.Errorf("invalid project endpoint %q: must use https scheme", endpoint)
+		return fmt.Errorf("invalid project endpoint: must use https scheme")
 	}
 	if u.Host == "" {
-		return fmt.Errorf("invalid project endpoint %q: missing host", endpoint)
+		return fmt.Errorf("invalid project endpoint: missing host")
+	}
+	if u.User != nil || u.Host != u.Hostname() {
+		return fmt.Errorf("invalid project endpoint: user information and explicit ports are not allowed")
+	}
+	host := strings.ToLower(u.Hostname())
+	const suffix = ".services.ai.azure.com"
+	if !strings.HasSuffix(host, suffix) {
+		return fmt.Errorf("invalid project endpoint: host must be under services.ai.azure.com")
+	}
+	label := strings.TrimSuffix(host, suffix)
+	if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return fmt.Errorf("invalid project endpoint: invalid Foundry hostname")
+	}
+	for _, c := range label {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return fmt.Errorf("invalid project endpoint: invalid Foundry hostname")
+		}
 	}
 	return nil
 }

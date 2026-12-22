@@ -41,6 +41,14 @@ func NewDataClient(
 	if options != nil {
 		clientOptions = *options
 	}
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if clientOptions.Transport == nil {
+		clientOptions.Transport = &http.Client{CheckRedirect: noRedirect}
+	} else if client, ok := clientOptions.Transport.(*http.Client); ok {
+		clone := *client
+		clone.CheckRedirect = noRedirect
+		clientOptions.Transport = &clone
+	}
 	clientOptions.PerCallPolicies = append([]policy.Policy{
 		runtime.NewBearerTokenPolicy(
 			cred,

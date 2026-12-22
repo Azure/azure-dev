@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"azureaieval/internal/httpclient"
 	"azureaieval/internal/messages"
 	"azureaieval/internal/urlsafe"
 	"azureaieval/internal/version"
@@ -48,6 +49,7 @@ func NewEvalClient(endpoint string, cred azcore.TokenCredential) *EvalClient {
 	userAgent := fmt.Sprintf("azd-ext-azure-ai-evaluations/%s", version.Version)
 
 	clientOptions := &policy.ClientOptions{
+		Transport: &http.Client{CheckRedirect: httpclient.NoRedirect},
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{"X-Ms-Correlation-Request-Id", "X-Request-Id"},
 			IncludeBody:    false,

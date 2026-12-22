@@ -20,6 +20,7 @@ import (
 
 	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/useragent"
 	"azureaiagent/internal/shellcmd"
 
@@ -225,7 +226,7 @@ func (a *InvokeAction) cancelResponse(
 	applyRemoteUserIdentityHeader(req, &a.flags.userIdentityFlags)
 
 	//nolint:gosec // URL is built from a validated Foundry endpoint.
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.NoRedirect}).Do(req)
 	if err != nil {
 		return fmt.Errorf("cancel Response %s: %w", responseID, err)
 	}
@@ -234,15 +235,17 @@ func (a *InvokeAction) cancelResponse(
 	if readErr != nil {
 		return fmt.Errorf("read Response cancel result: %w", readErr)
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
+	if resp.StatusCode >= http.StatusMultipleChoices {
 		// Cancellation is idempotent from the CLI perspective. Confirm a terminal
 		// state from the service rather than trusting stale local status.
-		result, snapshotErr := a.getResponseSnapshot(ctx, rc, responseID)
-		if snapshotErr == nil && isTerminalResponseStatus(result.snapshot.Status) {
-			_, err = fmt.Fprintf(
-				writer, "Response %s is already %s; nothing to cancel.\n", responseID, result.snapshot.Status,
-			)
-			return err
+		if resp.StatusCode >= http.StatusBadRequest {
+			result, snapshotErr := a.getResponseSnapshot(ctx, rc, responseID)
+			if snapshotErr == nil && isTerminalResponseStatus(result.snapshot.Status) {
+				_, err = fmt.Fprintf(
+					writer, "Response %s is already %s; nothing to cancel.\n", responseID, result.snapshot.Status,
+				)
+				return err
+			}
 		}
 		return &responseLifecycleHTTPError{
 			method:     http.MethodPost,
@@ -282,7 +285,7 @@ func (a *InvokeAction) getResponseSnapshot(
 	applyRemoteUserIdentityHeader(req, &a.flags.userIdentityFlags)
 
 	//nolint:gosec // URL is built from a validated Foundry endpoint.
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.NoRedirect}).Do(req)
 	if err != nil {
 		return responseSnapshotResult{}, fmt.Errorf("show Response %s: %w", responseID, err)
 	}
@@ -291,7 +294,7 @@ func (a *InvokeAction) getResponseSnapshot(
 	if err != nil {
 		return responseSnapshotResult{}, fmt.Errorf("read Response snapshot: %w", err)
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
+	if resp.StatusCode >= http.StatusMultipleChoices {
 		return responseSnapshotResult{}, &responseLifecycleHTTPError{
 			method:     http.MethodGet,
 			requestURL: snapshotURL,
@@ -396,7 +399,7 @@ func (a *InvokeAction) followResponse(
 		return fmt.Errorf("follow Response %s: %w", responseID, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= http.StatusBadRequest {
+	if resp.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(resp.Body)
 		return &responseLifecycleHTTPError{
 			method:     http.MethodGet,
@@ -445,7 +448,7 @@ func (e *responseLifecycleHTTPError) Error() string {
 func responseStreamHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 30 * time.Second
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: transport, CheckRedirect: httpclient.NoRedirect}
 }
 
 // buildResponseLifecycleURL builds the snapshot or streaming GET URL.

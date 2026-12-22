@@ -50,11 +50,9 @@ func TestPreviewTokenAudienceAndRedirectDestination(t *testing.T) {
 	_, err := client.GetAgent(t.Context(), "agent", AgentEndpointAPIVersion, false)
 	require.Error(t, err)
 	require.Equal(t, []string{"https://ai.azure.com/.default"}, credential.scopes)
-	require.Len(t, transport.requests, 2)
+	require.Len(t, transport.requests, 1)
 	require.Equal(t, "account.services.ai.azure.com", transport.requests[0].URL.Hostname())
 	require.NotEmpty(t, transport.requests[0].Header.Get("Authorization"))
-	require.Equal(t, "untrusted.example", transport.requests[1].URL.Hostname())
-	require.Empty(t, transport.requests[1].Header.Get("Authorization"))
 }
 
 func TestPreviewReadsLatestAgentWithGetOnly(t *testing.T) {

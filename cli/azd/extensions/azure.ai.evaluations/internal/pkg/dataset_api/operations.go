@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"azureaieval/internal/httpclient"
 	"azureaieval/internal/messages"
 	"azureaieval/internal/urlsafe"
 	"azureaieval/internal/version"
@@ -43,6 +44,7 @@ func NewDatasetClient(endpoint string, cred azcore.TokenCredential) *DatasetClie
 	userAgent := fmt.Sprintf("azd-ext-azure-ai-evaluations/%s", version.Version)
 
 	clientOptions := &policy.ClientOptions{
+		Transport: &http.Client{CheckRedirect: httpclient.NoRedirect},
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{"X-Ms-Correlation-Request-Id", "X-Request-Id"},
 			IncludeBody:    false,
@@ -339,7 +341,7 @@ func (c *DatasetClient) StartPendingUpload(
 // endpoint from holding the command open until someone kills it. Generous, so
 // a large dataset over a slow link still finishes. One client, so connections
 // are reused across upload, finalize, list and download.
-var blobHTTPClient = &http.Client{Timeout: 10 * time.Minute}
+var blobHTTPClient = &http.Client{Timeout: 10 * time.Minute, CheckRedirect: httpclient.NoRedirect}
 
 // UploadBlob uploads data to a container SAS URI as a block blob.
 func (c *DatasetClient) UploadBlob(ctx context.Context, containerSASUri, blobName string, data []byte) error {
@@ -366,8 +368,8 @@ func (c *DatasetClient) UploadBlob(ctx context.Context, containerSASUri, blobNam
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return messages.BlobUploadStatus(resp.StatusCode, string(body))
+		// Storage errors and redirect bodies can echo SAS-bearing URLs.
+		return messages.BlobUploadStatus(resp.StatusCode, "")
 	}
 
 	return nil

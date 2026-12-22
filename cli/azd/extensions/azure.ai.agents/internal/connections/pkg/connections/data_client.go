@@ -17,6 +17,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/azure/azure-dev/cli/azd/pkg/azsdk"
 
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/useragent"
 )
 
@@ -32,6 +33,7 @@ type DataClient struct {
 // NewDataClient creates a new data-plane client for connection operations.
 func NewDataClient(endpoint string, cred azcore.TokenCredential) *DataClient {
 	clientOptions := &policy.ClientOptions{
+		Transport: httpclient.WithoutRedirects(nil),
 		PerCallPolicies: []policy.Policy{
 			runtime.NewBearerTokenPolicy(
 				cred,

@@ -3089,7 +3089,7 @@ func TestDeployTimeServiceConfigReplacesInitializeSnapshot(t *testing.T) {
 	prep, err := provider.prepareDeploy(
 		provider.serviceConfig,
 		sampleContainerAgent(),
-		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://project.example"},
+		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://project.services.ai.azure.com"},
 		[]agent_yaml.AgentBuildOption{
 			agent_yaml.WithImageURL("registry.example/agent:latest"),
 		},
@@ -3341,7 +3341,7 @@ func TestSnapshotDeployUsesExistingPhaseCompletion(t *testing.T) {
 			recorder := &snapshotPhaseProjectServer{
 				project: &azdext.ProjectConfig{Path: root}}
 			env := &snapshotPhaseEnvironmentServer{values: map[string]string{
-				"FOUNDRY_PROJECT_ENDPOINT": "https://example.test", "AZURE_AI_PROJECT_ID": resourceID.String(),
+				"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com", "AZURE_AI_PROJECT_ID": resourceID.String(),
 				"AZURE_LOCATION": "eastus",
 			}}
 			if test.prompt {
@@ -4441,7 +4441,7 @@ func TestPrepareDeployIncludesServiceEnvironment(t *testing.T) {
 		serviceConfig,
 		agentDef,
 		map[string]string{
-			"FOUNDRY_PROJECT_ENDPOINT": "https://project.example",
+			"FOUNDRY_PROJECT_ENDPOINT": "https://project.services.ai.azure.com",
 			"GLOBAL_VALUE":             "legacy",
 			"SHARED":                   "global",
 		},
@@ -4573,7 +4573,7 @@ func TestPrepareDeployAppliesDefaultResources(t *testing.T) {
 		svc,
 		agentDef,
 		map[string]string{
-			"FOUNDRY_PROJECT_ENDPOINT": "https://example",
+			"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com",
 		},
 		[]agent_yaml.AgentBuildOption{
 			agent_yaml.WithImageURL("registry.example/agent:v1"),
@@ -4610,7 +4610,7 @@ func TestPrepareDeploySetsDigitalWorkerType(t *testing.T) {
 	prep, err := (&AgentServiceTargetProvider{}).prepareDeploy(
 		svc,
 		agentDef,
-		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example"},
+		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com"},
 		[]agent_yaml.AgentBuildOption{
 			agent_yaml.WithImageURL("registry.example/worker:v1"),
 		},
@@ -4647,7 +4647,7 @@ func TestPrepareDeployLeavesOmittedDigitalWorkerEndpointNil(t *testing.T) {
 	prep, err := (&AgentServiceTargetProvider{}).prepareDeploy(
 		svc,
 		agentDef,
-		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example"},
+		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com"},
 		[]agent_yaml.AgentBuildOption{
 			agent_yaml.WithImageURL("registry.example/worker:v1"),
 		},
@@ -4675,7 +4675,7 @@ func TestPrepareDeployPreservesOmittedSimpleActivityAuthorizationSchemes(t *test
 	prep, err := (&AgentServiceTargetProvider{}).prepareDeploy(
 		svc,
 		agentDef,
-		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example"},
+		map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://example.services.ai.azure.com"},
 		[]agent_yaml.AgentBuildOption{
 			agent_yaml.WithImageURL("registry.example/activity:v1"),
 		},

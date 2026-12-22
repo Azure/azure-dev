@@ -1495,6 +1495,8 @@ Level 3 is worth knowing about: it is machine-wide rather than per-project, so
 a project selected with `azd ai project` somewhere else takes precedence over
 the variable exported in this shell. `--debug` prints which level answered.
 
+Evaluation, dataset, and direct blob requests do not follow HTTP redirects.
+
 ## Other environment variables
 
 | Variable | Description |

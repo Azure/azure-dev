@@ -20,6 +20,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azsdk"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/httpclient"
 	"azureaiagent/internal/pkg/useragent"
 )
 
@@ -42,6 +43,7 @@ func NewFoundryProjectsClient(
 	}
 
 	clientOptions := &policy.ClientOptions{
+		Transport: httpclient.WithoutRedirects(nil),
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{azsdk.MsCorrelationIdHeader},
 		},

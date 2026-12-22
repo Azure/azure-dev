@@ -77,6 +77,9 @@ func newClient(endpoint string, cred azcore.TokenCredential, extensionVersion st
 	}
 
 	clientOptions := &policy.ClientOptions{
+		Transport: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
 		// IncludeBody is intentionally false: skill bodies carry user-authored
 		// description / instructions and we don't yet have a sanitizer.
 		Logging:                         policy.LogOptions{IncludeBody: false},

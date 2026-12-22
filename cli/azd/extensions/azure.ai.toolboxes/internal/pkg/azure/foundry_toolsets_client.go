@@ -42,6 +42,9 @@ func NewFoundryToolboxClient(
 	userAgent := fmt.Sprintf("azd-ext-azure-ai-toolboxes/%s", version.Version)
 
 	clientOptions := &policy.ClientOptions{
+		Transport: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{azsdk.MsCorrelationIdHeader, "X-Request-Id"},
 			IncludeBody:    true,

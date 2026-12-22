@@ -19,6 +19,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming"
 
 	"azureaiagent/internal/exterrors"
+	"azureaiagent/internal/pkg/httpclient"
 )
 
 const toolboxConnectionsAPIVersion = "2025-04-01-preview"
@@ -59,6 +60,8 @@ func NewFoundryToolboxConnectionsClient(
 	} else {
 		perRetry = []policy.Policy{exterrors.NewResponseReadClassificationPolicy()}
 	}
+	clientOptions := *options
+	clientOptions.Transport = httpclient.WithoutRedirects(clientOptions.Transport)
 	return &FoundryToolboxConnectionsClient{
 		projectURL: "https://management.azure.com" + id.String(),
 		pipeline: runtime.NewPipeline("azure-ai-agents", "v1.0.0", runtime.PipelineOptions{
@@ -66,7 +69,7 @@ func NewFoundryToolboxConnectionsClient(
 				credential, []string{"https://management.azure.com/.default"}, nil,
 			)},
 			PerRetry: perRetry,
-		}, options),
+		}, &clientOptions),
 	}, nil
 }
 

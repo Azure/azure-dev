@@ -43,6 +43,7 @@ func NewDatasetClient(endpoint string, cred azcore.TokenCredential) *DatasetClie
 	userAgent := fmt.Sprintf("azd-ext-azure-ai-dataset/%s", version.Version)
 
 	clientOptions := &policy.ClientOptions{
+		Transport: &http.Client{CheckRedirect: noRedirect},
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{"X-Ms-Correlation-Request-Id", "X-Request-Id"},
 			IncludeBody:    false,
@@ -290,7 +291,11 @@ func (c *DatasetClient) StartPendingUpload(
 // Bounded: these bypass the SDK pipeline, so nothing else stops a hung storage
 // endpoint from holding the command open until someone kills it. Generous, so
 // a large dataset over a slow link still finishes.
-var blobHTTPClient = &http.Client{Timeout: 10 * time.Minute}
+var blobHTTPClient = &http.Client{Timeout: 10 * time.Minute, CheckRedirect: noRedirect}
+
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
 
 // UploadBlob uploads data to a container SAS URI as a block blob.
 //

@@ -318,8 +318,8 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		target.ACRResourceID, err = projectACRSelection(
-			raw, projectRoot, envName, oldValues, target, a.flags.deployedBinding,
+		target.ACRResourceID, err = a.projectACRSelection(
+			raw, projectRoot, envName, oldValues, target,
 		)
 		if err != nil {
 			return err
@@ -1571,6 +1571,10 @@ func invalidProjectInfraPathError(rawPath string) error {
 	)
 }
 
+type projectInfraSymlinkEscapeError struct{ error }
+
+func (e projectInfraSymlinkEscapeError) Unwrap() error { return e.error }
+
 func resolveContainedProjectInfraPath(projectRoot, rawPath string) (string, error) {
 	trimmed := strings.TrimSpace(rawPath)
 	normalized := strings.ReplaceAll(trimmed, "\\", "/")
@@ -1613,11 +1617,11 @@ func resolveContainedProjectInfraPath(projectRoot, rawPath string) (string, erro
 		return "", fmt.Errorf("resolve infrastructure path symlinks: %w", err)
 	}
 	if !osutil.IsPathContained(rootReal, existingReal) {
-		return "", exterrors.Validation(
+		return "", projectInfraSymlinkEscapeError{exterrors.Validation(
 			exterrors.CodeInvalidAzureYaml,
 			fmt.Sprintf("infrastructure path %q escapes the project through a symbolic link", rawPath),
 			"set the infrastructure path to a directory inside the project",
-		)
+		)}
 	}
 	return absTarget, nil
 }
@@ -1641,6 +1645,18 @@ func readProjectInfraDeclaration(
 			err,
 		)
 	}
+	declaration, err := parseProjectInfraDeclaration(project.GetPath(), raw)
+	if err != nil {
+		return projectInfraDeclaration{}, exterrors.Validation(
+			exterrors.CodeInvalidAzureYaml,
+			fmt.Sprintf("parse %s infrastructure configuration: %s", projectFile, err),
+			"verify azure.yaml is valid YAML",
+		)
+	}
+	return declaration, nil
+}
+
+func parseProjectInfraDeclaration(projectRoot string, raw []byte) (projectInfraDeclaration, error) {
 	var document struct {
 		Infra struct {
 			Provider string           `yaml:"provider"`
@@ -1650,11 +1666,7 @@ func readProjectInfraDeclaration(
 		} `yaml:"infra"`
 	}
 	if err := yaml.Unmarshal(raw, &document); err != nil {
-		return projectInfraDeclaration{}, exterrors.Validation(
-			exterrors.CodeInvalidAzureYaml,
-			fmt.Sprintf("parse %s infrastructure configuration: %s", projectFile, err),
-			"verify azure.yaml is valid YAML",
-		)
+		return projectInfraDeclaration{}, err
 	}
 	declaration := projectInfraDeclaration{
 		rootProvider: strings.TrimSpace(document.Infra.Provider),
@@ -1683,7 +1695,7 @@ func readProjectInfraDeclaration(
 			}
 		}
 		if provider == provisioning.TerraformProviderName &&
-			isFoundryTerraformLayer(project.GetPath(), path, module) {
+			isFoundryTerraformLayer(projectRoot, path, module) {
 			declaration.ejectedTerraformLayerCount++
 		}
 	}

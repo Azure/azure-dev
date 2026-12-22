@@ -769,6 +769,9 @@ environment refresh, and teardown. Configured project or account names do not
 discard an unused selection. Source initialization validates the selector and
 rejects unknown application teardown scopes before changing files or environment
 values.
+
+An implicit root with existing user-managed infrastructure does not support external registry selection. Omitting `infra.provider` does not establish Foundry teardown scopes.
+
 Interactive setup validates the selection against the final chosen subscription
 and planned teardown group before scaffolding a new project or environment.
 The validated subscription is reused without a second selection prompt.

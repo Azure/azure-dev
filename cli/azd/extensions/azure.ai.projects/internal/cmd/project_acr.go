@@ -222,7 +222,7 @@ func (a *ProjectAddAction) preflightProjectACR(ctx context.Context, root string)
 	if a.flags.acrResourceIDSet {
 		project.ACRResourceID = a.flags.acrResourceID
 	}
-	selection, err := projectACRSelection(raw, root, plannedEnvName, values, project, a.flags.deployedBinding)
+	selection, err := a.projectACRSelection(raw, root, plannedEnvName, values, project)
 	if err != nil {
 		return err
 	}
@@ -249,16 +249,17 @@ func (a *ProjectAddAction) preflightProjectACR(ctx context.Context, root string)
 		return err
 	}
 	project.SubscriptionId, project.UserTenantId = subscriptionID, userTenantID
-	if _, err := projectACRSelection(raw, root, plannedEnvName, values, project, a.flags.deployedBinding); err != nil {
+	if _, err := a.projectACRSelection(raw, root, plannedEnvName, values, project); err != nil {
 		return err
 	}
 	a.acrSubscription = &azdext.AzureScope{SubscriptionId: subscriptionID, TenantId: userTenantID}
 	return nil
 }
 
-func projectACRSelection(
-	raw []byte, root, envName string, values map[string]string, project *resolvedProject, binding *synthesis.ACRBinding,
+func (a *ProjectAddAction) projectACRSelection(
+	raw []byte, root, envName string, values map[string]string, project *resolvedProject,
 ) (string, error) {
+	binding := a.flags.deployedBinding
 	plannedProject := *project
 	if plannedProject.ACRResourceID == "" && !strings.EqualFold(values["USE_EXISTING_AI_PROJECT"], "true") {
 		mode, id, err := synthesis.ResolveGreenfieldACRSelection(synthesis.Input{
@@ -285,6 +286,27 @@ func projectACRSelection(
 	}
 	if err := synthesis.ValidateGreenfieldACRSelectionForInput(input, id); err != nil {
 		return "", projectACRValidation(err.Error())
+	}
+	if a.flags.infra != "" || len(raw) == 0 {
+		return id, nil
+	}
+	declaration, err := parseProjectInfraDeclaration(root, raw)
+	if err != nil {
+		return "", projectACRValidation(fmt.Sprintf("invalid azure.yaml: %s", err))
+	}
+	if declaration.layerCount > 0 || declaration.rootProvider != "" {
+		return id, nil
+	}
+	// A missing provider no longer guarantees that project add will stamp Foundry.
+	owned, err := projectInfraOwnsDeployments(&azdext.ProjectConfig{Path: root}, declaration)
+	if err != nil {
+		return "", err
+	}
+	if owned {
+		return "", projectACRValidation(
+			"cannot establish application infrastructure teardown scopes for external registry reuse; " +
+				"use Foundry-only infrastructure or an azd-created registry",
+		)
 	}
 	return id, nil
 }

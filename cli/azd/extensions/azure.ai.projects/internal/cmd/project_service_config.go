@@ -343,7 +343,15 @@ func projectOnDiskFoundryTemplatePresent(project *azdext.ProjectConfig) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return projectInfraOwnsDeployments(project, declaration)
+	owned, err := projectInfraOwnsDeployments(project, declaration)
+	if _, escaped := errors.AsType[projectInfraSymlinkEscapeError](err); escaped && declaration.layerCount == 0 {
+		provider, _, _ := effectiveProjectRootInfra(project, declaration)
+		if provider == "" {
+			// Leave external implicit infrastructure to Core without inspecting its files.
+			return true, nil
+		}
+	}
+	return owned, err
 }
 
 func projectInfraOwnsDeployments(project *azdext.ProjectConfig, declaration projectInfraDeclaration) (bool, error) {

@@ -89,9 +89,10 @@ func TestProjectACRSelectionSpecificGuidance(t *testing.T) {
 			"Use Foundry-only infrastructure"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			id, err := projectACRSelection([]byte(tt.manifest), t.TempDir(), "test",
+			action := &ProjectAddAction{flags: &projectAddFlags{}}
+			id, err := action.projectACRSelection([]byte(tt.manifest), t.TempDir(), "test",
 				map[string]string{"AZURE_SUBSCRIPTION_ID": "subscription"},
-				&resolvedProject{ACRResourceID: testExternalRegistryID}, nil)
+				&resolvedProject{ACRResourceID: testExternalRegistryID})
 			if tt.want == "" {
 				require.NoError(t, err)
 				assert.Equal(t, testExternalRegistryID, id)
@@ -274,7 +275,8 @@ func TestProjectACRSelectionDoesNotAdoptExistingProjectOutputs(t *testing.T) {
 			}
 			before := maps.Clone(values)
 			project := &resolvedProject{Mode: projectModeNew}
-			selected, err := projectACRSelection(nil, t.TempDir(), "test", values, project, nil)
+			action := &ProjectAddAction{flags: &projectAddFlags{}}
+			selected, err := action.projectACRSelection(nil, t.TempDir(), "test", values, project)
 			require.NoError(t, err)
 			assert.Empty(t, selected)
 			assert.Empty(t, project.ACRResourceID)
@@ -391,6 +393,42 @@ func TestProjectAddACRPlannedScopeBeforeScaffolding(t *testing.T) {
 			if !layer {
 				assert.NoFileExists(t, filepath.Join(root, "azure.yaml"))
 			}
+		})
+	}
+}
+
+func TestProjectAddACRRejectsImplicitUserInfraBeforeWrites(t *testing.T) {
+	t.Setenv(synthesis.ACRReuseEnvVar, "true")
+	for _, tt := range []struct {
+		name, infra, file string
+	}{
+		{name: "Terraform files", file: "infra/main.tf"},
+		{name: "custom path", infra: "infra:\n  path: deploy/tf\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("AZD_EXEC_PROJECT_DIR", root)
+			raw := "name: test\n" + tt.infra
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0o600))
+			if tt.file != "" {
+				file := filepath.Join(root, filepath.FromSlash(tt.file))
+				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+				require.NoError(t, os.WriteFile(file, []byte("terraform {}\n"), 0o600))
+			}
+			client, project, env, _, workflow := newSelfInitializingDeploymentClient(t, root)
+			action := &ProjectAddAction{
+				client: client,
+				flags: &projectAddFlags{
+					newProject: true, acrResourceIDSet: true, acrResourceID: testExternalRegistryID,
+					noPrompt: true, output: "none",
+				},
+				extCtx: &azdext.ExtensionContext{Environment: "test"},
+			}
+			require.ErrorContains(t, action.Run(t.Context()), "teardown scopes")
+			assert.Empty(t, env.setLog)
+			assert.False(t, project.providerSet)
+			assert.Empty(t, project.services)
+			assert.Empty(t, workflow.args)
 		})
 	}
 }

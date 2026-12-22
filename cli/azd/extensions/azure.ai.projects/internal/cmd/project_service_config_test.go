@@ -1425,3 +1425,25 @@ func TestProjectOnDiskFoundryTemplatePresentUsesFilesystemCaseRules(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, lookupErr == nil, present, "ownership must agree with the template path lookup")
 }
+
+func TestProjectOnDiskFoundryTemplatePresentExternalDefaultDirectory(t *testing.T) {
+	t.Parallel()
+	root, external := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(external, "main.bicep"), []byte("// user owned\n"), 0o600))
+	if err := os.Symlink(external, filepath.Join(root, "infra")); err != nil {
+		t.Skipf("cannot create directory symlink: %v", err)
+	}
+
+	manifest := filepath.Join(root, "azure.yaml")
+	require.NoError(t, os.WriteFile(manifest, []byte("name: test\n"), 0o600))
+	project := &azdext.ProjectConfig{Path: root}
+	present, err := projectOnDiskFoundryTemplatePresent(project)
+	require.NoError(t, err)
+	assert.True(t, present, "implicit infrastructure stays user-owned without scanning it")
+	_, err = projectInfraOwnsDeployments(project, projectInfraDeclaration{})
+	require.ErrorContains(t, err, "escapes the project through a symbolic link")
+
+	require.NoError(t, os.WriteFile(manifest, []byte("name: test\ninfra:\n  provider: microsoft.foundry\n"), 0o600))
+	_, err = projectOnDiskFoundryTemplatePresent(project)
+	require.ErrorContains(t, err, "escapes the project through a symbolic link")
+}

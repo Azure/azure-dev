@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -381,6 +382,19 @@ func projectInfraOwnsDeployments(project *azdext.ProjectConfig, declaration proj
 	if err != nil {
 		return false, err
 	}
+	for _, ext := range []string{".bicepparam", ".bicep"} {
+		entrypoint := filepath.Join(infraDir, module+ext)
+		info, err := os.Stat(entrypoint)
+		if err == nil && !info.IsDir() {
+			return true, nil
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("inspect on-disk infrastructure %q: %w", entrypoint, err)
+		}
+	}
+	if !implicitRoot {
+		return false, nil
+	}
 	entries, err := os.ReadDir(infraDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -389,8 +403,6 @@ func projectInfraOwnsDeployments(project *azdext.ProjectConfig, declaration proj
 		return false, fmt.Errorf("inspect on-disk infrastructure %q: %w", infraDir, err)
 	}
 	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
-		name := entry.Name()
-		return !entry.IsDir() && (name == module+".bicep" || name == module+".bicepparam" ||
-			(implicitRoot && entry.Type().IsRegular() && strings.HasSuffix(name, ".tf")))
+		return entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".tf")
 	}), nil
 }

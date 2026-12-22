@@ -233,6 +233,63 @@ func TestAdoptedDeploymentChoicesDifferentModel(t *testing.T) {
 
 }
 
+func TestAdoptedDeploymentDefaultWithUserOwnedInfrastructure(t *testing.T) {
+	const key = "AZURE_AI_MODEL_DEPLOYMENT_NAME"
+	declared := synthesis.Deployment{
+		Name: "yaml-chat", Model: synthesis.DeploymentModel{Name: "gpt-4o"},
+	}
+	matching := liveProjectDeployment{Name: "existing-chat", Model: declared.Model}
+	other := liveProjectDeployment{Name: "other-chat", Model: synthesis.DeploymentModel{Name: "gpt-4.1"}}
+	target := &resolvedProject{SubscriptionId: "subscription", UserTenantId: "tenant", Location: "eastus"}
+	for _, tt := range []struct {
+		name       string
+		live       []liveProjectDeployment
+		selections []int32
+		before     string
+		want       string
+	}{
+		{name: "unprovisioned YAML deployment does not seed a default"},
+		{
+			name: "automatic match leaves the IaC default alone",
+			live: []liveProjectDeployment{matching}, before: "terraform-chat", want: "terraform-chat",
+		},
+		{
+			name: "explicit reuse can seed a default",
+			live: []liveProjectDeployment{matching}, selections: []int32{0}, want: "existing-chat",
+		},
+		{
+			name: "explicit alternative reuse can replace a default",
+			live: []liveProjectDeployment{other}, selections: []int32{1, 0}, before: "terraform-chat", want: "other-chat",
+		},
+		{
+			name: "catalog selection is not a live deployment",
+			live: []liveProjectDeployment{other}, selections: []int32{1, 1},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			prompt := &sequencedAdoptionPrompt{selections: tt.selections}
+			client, _, env, _, _ := newSelfInitializingDeploymentClient(t, t.TempDir(), prompt)
+			values := map[string]string{}
+			if tt.before != "" {
+				values[key], env.values[key] = tt.before, tt.before
+			}
+			if tt.want == tt.before {
+				env.failKey = key
+			}
+			got, _, restore, err := reconcileAdoptedDeploymentChoicesWithCredential(
+				t.Context(), client, "test", target, []synthesis.Deployment{declared}, tt.live, values,
+				adoptedDeploymentOptions{noPrompt: len(tt.selections) == 0, infraOwnsDeployments: true}, nil, nil,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, env.values[key])
+			assert.Empty(t, prompt.selections)
+			require.NoError(t, restore())
+			assert.Equal(t, tt.before, env.values[key])
+		})
+	}
+}
+
 func TestAdoptedDeploymentChoicesPreservesEachBinding(t *testing.T) {
 	declared := []synthesis.Deployment{
 		{Name: "chat", Model: synthesis.DeploymentModel{Name: "gpt-4o"}},

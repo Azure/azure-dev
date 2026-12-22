@@ -436,7 +436,7 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 		envName,
 		target,
 		serviceName,
-		a.flags.noPrompt,
+		adoptedDeploymentOptions{noPrompt: a.flags.noPrompt, infraOwnsDeployments: infraOwnsDeployments},
 		policyWarningWriterForOutput(a.stderr, a.flags),
 	)
 	if err != nil {

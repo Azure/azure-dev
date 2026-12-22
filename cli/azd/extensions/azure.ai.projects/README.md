@@ -118,10 +118,9 @@ managed deployments remain. Ejecting infrastructure seeds the generated Bicep
 or Terraform deployment parameters from that effective list. Subsequent edits
 to those parameter files remain authoritative.
 
-An explicit "Choose a different model" selection also updates
-`AZURE_AI_MODEL_DEPLOYMENT_NAME`, even when the previous default still exists.
-With multiple alternative selections, the first becomes the runtime default.
-Other adoption choices retain the existing default-selection behavior.
+For managed deployments, an explicit "Choose a different model" selection also updates `AZURE_AI_MODEL_DEPLOYMENT_NAME`, even when the previous default still exists. With multiple alternative selections, the first becomes the runtime default. Other adoption choices retain the existing default-selection behavior.
+
+For on-disk infrastructure, adoption leaves the runtime default alone unless you explicitly select an existing deployment. "Use existing deployment" can fill a missing default; selecting an existing deployment through "Choose a different model" can replace it.
 
 `AI_PROJECT_DEPLOYMENT_BINDINGS` stores environment-local adoption bindings as a
 JSON object, for example `{"template-chat":"existing-chat"}`. Each declaration

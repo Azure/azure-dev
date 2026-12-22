@@ -227,7 +227,7 @@ func TestReconcileAdoptedDeploymentsEmitsPolicyWarningWhenModelDenied(t *testing
 		"test",
 		target,
 		"project",
-		true,
+		adoptedDeploymentOptions{noPrompt: true},
 		policyWarningWriterForOutput(&warnBuf, &projectAddFlags{output: "default"}),
 	)
 	require.NoError(t, err)
@@ -265,7 +265,7 @@ func TestReconcileAdoptedDeploymentsEmitsPolicyWarningWhenModelDenied(t *testing
 				"test",
 				target,
 				"project",
-				true,
+				adoptedDeploymentOptions{noPrompt: true},
 				writer,
 			)
 			require.NoError(t, err)

@@ -30,6 +30,11 @@ var (
 	listLiveProjectDeployments      = fetchLiveProjectDeployments
 )
 
+type adoptedDeploymentOptions struct {
+	noPrompt             bool
+	infraOwnsDeployments bool
+}
+
 func reconcileAdoptedDeployments(
 	ctx context.Context,
 	client *azdext.AzdClient,
@@ -46,7 +51,7 @@ func reconcileAdoptedDeployments(
 		envName,
 		target,
 		serviceName,
-		noPrompt,
+		adoptedDeploymentOptions{noPrompt: noPrompt},
 		nil,
 	)
 }
@@ -58,7 +63,7 @@ func reconcileAdoptedDeploymentsWithWriter(
 	envName string,
 	target *resolvedProject,
 	serviceName string,
-	noPrompt bool,
+	options adoptedDeploymentOptions,
 	warningWriter io.Writer,
 ) (string, bool, func() error, error) {
 	if target == nil || target.Mode != projectModeExistingID ||
@@ -129,7 +134,7 @@ func reconcileAdoptedDeploymentsWithWriter(
 	}
 
 	return reconcileAdoptedDeploymentChoicesWithCredential(
-		ctx, client, envName, target, declared, live, environmentValues, noPrompt, credential, warningWriter,
+		ctx, client, envName, target, declared, live, environmentValues, options, credential, warningWriter,
 	)
 }
 
@@ -198,7 +203,8 @@ func reconcileAdoptedDeploymentChoices(
 	noPrompt bool,
 ) (string, bool, func() error, error) {
 	return reconcileAdoptedDeploymentChoicesWithCredential(
-		ctx, client, envName, target, declared, live, environmentValues, noPrompt, nil, nil,
+		ctx, client, envName, target, declared, live, environmentValues,
+		adoptedDeploymentOptions{noPrompt: noPrompt}, nil, nil,
 	)
 }
 
@@ -210,11 +216,12 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 	declared []synthesis.Deployment,
 	live []liveProjectDeployment,
 	environmentValues map[string]string,
-	noPrompt bool,
+	options adoptedDeploymentOptions,
 	credential azcore.TokenCredential,
 	warningWriter io.Writer,
 ) (string, bool, func() error, error) {
-	originalDefault := environmentValues["AZURE_AI_MODEL_DEPLOYMENT_NAME"]
+	const defaultKey = "AZURE_AI_MODEL_DEPLOYMENT_NAME"
+	originalDefault := environmentValues[defaultKey]
 	bindings, err := synthesis.DecodeDeploymentBindings(
 		environmentValues[synthesis.DeploymentBindingsEnvKey],
 	)
@@ -233,7 +240,7 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 	remaining := make([]synthesis.Deployment, 0, len(declared))
 	referenced := make([]synthesis.Deployment, 0, len(declared))
 	changed := false
-	explicitDefault := ""
+	var explicitDefault, reusedDefault string
 	for _, item := range declared {
 		expandedItem, matches, err := matchingLiveDeployments(
 			item, live, environmentValues,
@@ -244,7 +251,7 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 			)
 		}
 		// Without a prompt, unmatched declarations are kept as configured.
-		if len(matches) == 0 && noPrompt {
+		if len(matches) == 0 && options.noPrompt {
 			synthesis.SetDeploymentBinding(bindings, expandedItem.Name, expandedItem.Name)
 			remaining = append(remaining, item)
 			referenced = append(referenced, expandedItem)
@@ -254,7 +261,7 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 		if len(matches) > 0 {
 			selected = matches[0]
 		}
-		if !noPrompt {
+		if !options.noPrompt {
 			choices := make([]*azdext.SelectChoice, 0, len(matches)+3)
 			for _, candidate := range matches {
 				choices = append(choices, &azdext.SelectChoice{
@@ -325,7 +332,7 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 				}
 				referenced = append(referenced, alternative)
 				synthesis.SetDeploymentBinding(bindings, expandedItem.Name, alternative.Name)
-				if explicitDefault == "" {
+				if explicitDefault == "" && (!options.infraOwnsDeployments || !provision) {
 					explicitDefault = alternative.Name
 				}
 				changed = true
@@ -337,6 +344,9 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 						selected = candidate
 						break
 					}
+				}
+				if options.infraOwnsDeployments && reusedDefault == "" {
+					reusedDefault = selected.Name
 				}
 			}
 		}
@@ -352,13 +362,27 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 		return "", false, func() error { return nil }, nil
 	}
 
+	defaultName := explicitDefault
+	if defaultName == "" {
+		if options.infraOwnsDeployments {
+			// Only explicit reuse of a live deployment can seed a missing IaC default.
+			defaultName = firstNonEmpty(originalDefault, reusedDefault)
+		} else if len(referenced) > 0 {
+			defaultName = selectReconciledDefault(originalDefault, live, referenced)
+		}
+	}
+	writeDefault := func(ctx context.Context, value string) error {
+		if options.infraOwnsDeployments && defaultName == originalDefault {
+			return nil
+		}
+		_, err := client.Environment().SetValue(ctx, &azdext.SetEnvRequest{
+			EnvName: envName, Key: defaultKey, Value: value,
+		})
+		return err
+	}
 	restore := func() error {
 		return withProjectRollbackContext(ctx, func(rollbackCtx context.Context) error {
-			_, defaultErr := client.Environment().SetValue(rollbackCtx, &azdext.SetEnvRequest{
-				EnvName: envName,
-				Key:     "AZURE_AI_MODEL_DEPLOYMENT_NAME",
-				Value:   originalDefault,
-			})
+			defaultErr := writeDefault(rollbackCtx, originalDefault)
 			var environmentErr error
 			if changed {
 				_, err := client.Environment().SetValue(rollbackCtx, &azdext.SetEnvRequest{
@@ -400,15 +424,7 @@ func reconcileAdoptedDeploymentChoicesWithCredential(
 			)
 		}
 	}
-	defaultName := explicitDefault
-	if defaultName == "" && len(referenced) > 0 {
-		defaultName = selectReconciledDefault(originalDefault, live, referenced)
-	}
-	if _, err := client.Environment().SetValue(ctx, &azdext.SetEnvRequest{
-		EnvName: envName,
-		Key:     "AZURE_AI_MODEL_DEPLOYMENT_NAME",
-		Value:   defaultName,
-	}); err != nil {
+	if err := writeDefault(ctx, defaultName); err != nil {
 		operationErr := fmt.Errorf("set adopted deployment default: %w", err)
 		if restoreErr := restore(); restoreErr != nil {
 			return "", false, nil, errors.Join(operationErr, restoreErr)

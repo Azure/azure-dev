@@ -1407,3 +1407,21 @@ func TestProjectOnDiskFoundryTemplatePresentEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectOnDiskFoundryTemplatePresentUsesFilesystemCaseRules(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	raw := "name: test\ninfra:\n  provider: microsoft.foundry\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0o600))
+	infra := filepath.Join(root, "infra")
+	require.NoError(t, os.Mkdir(infra, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(infra, "Main.bicep"), []byte("// on disk\n"), 0o600))
+
+	_, lookupErr := os.Stat(filepath.Join(infra, "main.bicep"))
+	if lookupErr != nil {
+		require.ErrorIs(t, lookupErr, os.ErrNotExist)
+	}
+	present, err := projectOnDiskFoundryTemplatePresent(&azdext.ProjectConfig{Path: root})
+	require.NoError(t, err)
+	assert.Equal(t, lookupErr == nil, present, "ownership must agree with the template path lookup")
+}

@@ -1293,9 +1293,10 @@ func TestPipelineRedactsCallerResponseErrorsBeforeSDKLogging(t *testing.T) {
 					}),
 					Retry: policy.RetryOptions{MaxRetries: -1},
 				}
-				if scope == "per call" {
+				switch scope {
+				case "per call":
 					options.PerCallPolicies = []policy.Policy{caller}
-				} else if scope == "per retry" {
+				case "per retry":
 					options.PerRetryPolicies = []policy.Policy{caller}
 				}
 				client, err := NewClient(testEndpoint, &testCredential{}, options)

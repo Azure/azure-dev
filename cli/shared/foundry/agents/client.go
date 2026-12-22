@@ -532,28 +532,16 @@ func sanitizePolicyError(err error) (error, bool) {
 	if err == nil {
 		return nil, false
 	}
-	switch err.(type) {
-	case *sanitizedPolicyError, *nonRetriableSanitizedPolicyError:
-		return err, false
-	}
-	if typed, ok := err.(*azcore.ResponseError); ok {
+	// Match only this layer; outer wrappers carry their own context.
+	if reflect.TypeOf(err) == reflect.TypeFor[*azcore.ResponseError]() {
+		typed, _ := errors.AsType[*azcore.ResponseError](err)
 		return sanitizeResponseError(typed)
 	}
 
 	var safe error
 	var message string
 	var changed bool
-	switch wrapped := err.(type) {
-	case interface{ Unwrap() error }:
-		child := wrapped.Unwrap()
-		safeChild, sanitized := sanitizePolicyError(child)
-		if sanitized {
-			safe = safeChild
-			message = replaceErrorMessage(err.Error(), child, safeChild)
-			changed = true
-		}
-	case interface{ Unwrap() []error }:
-		children := wrapped.Unwrap()
+	if children := unwrapPolicyError(err); len(children) > 0 {
 		safeChildren := make([]error, len(children))
 		for i, child := range children {
 			safeChild, sanitized := sanitizePolicyError(child)
@@ -566,7 +554,11 @@ func sanitizePolicyError(err error) (error, bool) {
 				changed = true
 			}
 		}
-		safe = errors.Join(safeChildren...)
+		if len(safeChildren) == 1 {
+			safe = safeChildren[0]
+		} else {
+			safe = errors.Join(safeChildren...)
+		}
 	}
 	if !changed {
 		return err, false
@@ -576,6 +568,18 @@ func sanitizePolicyError(err error) (error, bool) {
 		return &nonRetriableSanitizedPolicyError{result}, true
 	}
 	return result, true
+}
+
+func unwrapPolicyError(value any) []error {
+	switch wrapped := value.(type) {
+	case interface{ Unwrap() error }:
+		if child := wrapped.Unwrap(); child != nil {
+			return []error{child}
+		}
+	case interface{ Unwrap() []error }:
+		return wrapped.Unwrap()
+	}
+	return nil
 }
 
 func sanitizeResponseError(err *azcore.ResponseError) (error, bool) {

@@ -410,7 +410,7 @@ func TestDiscoverInfraOutputs(t *testing.T) {
 			},
 		},
 		{
-			name:         "each layer uses its own provider and defaults to bicep when omitted",
+			name:         "layers inherit the declared root provider unless overridden",
 			manifestName: "azure.yaml",
 			manifest: `name: demo
 infra:
@@ -418,20 +418,32 @@ infra:
   layers:
     - name: aks
       path: infra/aks
-      provider: terraform
     - name: shared
       path: infra/shared
       module: network
+      provider: bicep
     - name: foundry
       provider: microsoft.foundry
 `,
 			files: map[string]string{
 				"infra/aks/outputs.tf":       "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
+				"infra/aks/main.bicep":       "output STALE_BICEP string = ''\n",
 				"infra/shared/network.bicep": "output VNET_ID string = ''\n",
 				"infra/shared/outputs.tf":    "output \"STALE_TF\" { value = \"x\" }\n",
 				"infra/main.bicep":           "output FOUNDRY_PROJECT_ENDPOINT string = ''\n",
 			},
 			want: []string{"AKS_CLUSTER_ID", "FOUNDRY_PROJECT_ENDPOINT", "VNET_ID"},
+		},
+		{
+			name:         "layer defaults to bicep without a declared provider",
+			manifestName: "azure.yaml",
+			manifest:     "name: demo\ninfra:\n  layers:\n    - name: shared\n      path: infra/shared\n",
+			files: map[string]string{
+				"infra/outputs.tf":        "output \"ROOT_TF\" { value = \"x\" }\n",
+				"infra/shared/main.bicep": "output BICEP_OUT string = ''\n",
+				"infra/shared/outputs.tf": "output \"STALE_TF\" { value = \"x\" }\n",
+			},
+			want: []string{"BICEP_OUT"},
 		},
 		{
 			name:         "escaping root path, module, layer path, and malformed yaml return nil",

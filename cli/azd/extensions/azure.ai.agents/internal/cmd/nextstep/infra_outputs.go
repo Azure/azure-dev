@@ -5,6 +5,7 @@ package nextstep
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"io"
 	"io/fs"
@@ -276,11 +277,8 @@ func resolveInfraOutputTargets(
 		return nil
 	}
 
+	declaredRootProvider := strings.TrimSpace(doc.Infra.Provider)
 	if len(doc.Infra.Layers) == 0 {
-		rootProvider := strings.TrimSpace(doc.Infra.Provider)
-		if rootProvider == "" {
-			rootProvider = fallbackProvider
-		}
 		targetPath := strings.TrimSpace(doc.Infra.Path)
 		if targetPath == "" {
 			targetPath = fallbackPath
@@ -290,7 +288,7 @@ func resolveInfraOutputTargets(
 			targetModule = fallbackModule
 		}
 		return []infraOutputTarget{{
-			Provider: rootProvider,
+			Provider: cmp.Or(declaredRootProvider, fallbackProvider),
 			Path:     targetPath,
 			Module:   targetModule,
 		}}
@@ -298,10 +296,7 @@ func resolveInfraOutputTargets(
 
 	targets := make([]infraOutputTarget, 0, len(doc.Infra.Layers))
 	for _, layer := range doc.Infra.Layers {
-		layerProvider := strings.TrimSpace(layer.Provider)
-		if layerProvider == "" {
-			layerProvider = "bicep"
-		}
+		layerProvider := cmp.Or(strings.TrimSpace(layer.Provider), declaredRootProvider, "bicep")
 		layerPath := strings.TrimSpace(layer.Path)
 		if layerPath == "" {
 			if layerProvider != "microsoft.foundry" {

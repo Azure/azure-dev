@@ -6590,7 +6590,7 @@ const completionSpec: Fig.Spec = {
 								},
 								{
 									name: ['--base-model'],
-									description: 'Base model identifier (e.g., FW-GPT-OSS-120B or full azureml:// URI)',
+									description: 'Base model identifier (e.g., FW-GPT-OSS-120B or full azureml:// URI). Required unless --weight-type is DraftModel.',
 									args: [
 										{
 											name: 'base-model',
@@ -6608,7 +6608,7 @@ const completionSpec: Fig.Spec = {
 								},
 								{
 									name: ['--lora-alpha'],
-									description: 'LoRA scaling factor (alpha) — required when --weight-type is LoRA',
+									description: 'LoRA scaling factor (alpha) — optional; if omitted, the value from the uploaded adapter_config.json is used',
 									args: [
 										{
 											name: 'lora-alpha',
@@ -6626,7 +6626,7 @@ const completionSpec: Fig.Spec = {
 								},
 								{
 									name: ['--lora-rank'],
-									description: 'LoRA rank (r) — required when --weight-type is LoRA',
+									description: 'LoRA rank (r) — optional; if omitted, the value from the uploaded adapter_config.json is used',
 									args: [
 										{
 											name: 'lora-rank',
@@ -6711,7 +6711,7 @@ const completionSpec: Fig.Spec = {
 								},
 								{
 									name: ['--weight-type'],
-									description: 'Weight type (e.g., FullWeight, LoRA)',
+									description: 'Weight type (e.g., FullWeight, LoRA, DraftModel)',
 									args: [
 										{
 											name: 'weight-type',
@@ -6739,7 +6739,7 @@ const completionSpec: Fig.Spec = {
 										},
 										{
 											name: ['--base-model'],
-											description: 'Base model identifier (e.g., FW-GPT-OSS-120B or full azureml:// URI)',
+											description: 'Base model identifier (e.g., FW-GPT-OSS-120B or full azureml:// URI). Required unless --weight-type is DraftModel.',
 											args: [
 												{
 													name: 'base-model',
@@ -6757,7 +6757,7 @@ const completionSpec: Fig.Spec = {
 										},
 										{
 											name: ['--lora-alpha'],
-											description: 'LoRA scaling factor (alpha) — required when --weight-type is LoRA',
+											description: 'LoRA scaling factor (alpha) — optional; if omitted, the value from the uploaded adapter_config.json is used',
 											args: [
 												{
 													name: 'lora-alpha',
@@ -6775,7 +6775,7 @@ const completionSpec: Fig.Spec = {
 										},
 										{
 											name: ['--lora-rank'],
-											description: 'LoRA rank (r) — required when --weight-type is LoRA',
+											description: 'LoRA rank (r) — optional; if omitted, the value from the uploaded adapter_config.json is used',
 											args: [
 												{
 													name: 'lora-rank',
@@ -6860,7 +6860,7 @@ const completionSpec: Fig.Spec = {
 										},
 										{
 											name: ['--weight-type'],
-											description: 'Weight type (e.g., FullWeight, LoRA)',
+											description: 'Weight type (e.g., FullWeight, LoRA, DraftModel)',
 											args: [
 												{
 													name: 'weight-type',
@@ -7359,6 +7359,75 @@ const completionSpec: Fig.Spec = {
 									args: [
 										{
 											name: 'version',
+										},
+									],
+								},
+							],
+						},
+						{
+							name: ['validate'],
+							description: 'Check a local FullWeight model package for managed compute compatibility',
+							options: [
+								{
+									name: ['--base-model'],
+									description: 'Full azureml:// registry model ID with a version or label',
+									args: [
+										{
+											name: 'base-model',
+										},
+									],
+								},
+								{
+									name: ['--output', '-o'],
+									description: 'Result format (text or json)',
+									args: [
+										{
+											name: 'output',
+										},
+									],
+								},
+								{
+									name: ['--project-endpoint'],
+									description: 'Azure AI Foundry project endpoint URL',
+									args: [
+										{
+											name: 'project-endpoint',
+										},
+									],
+								},
+								{
+									name: ['--save-payload'],
+									description: 'Save the sensitive Assess body to a new file outside --source',
+									args: [
+										{
+											name: 'save-payload',
+										},
+									],
+								},
+								{
+									name: ['--source'],
+									description: 'Local folder containing the model package',
+									args: [
+										{
+											name: 'source',
+										},
+									],
+								},
+								{
+									name: ['--target'],
+									description: 'Validation target (managed-compute only)',
+									args: [
+										{
+											name: 'target',
+										},
+									],
+								},
+								{
+									name: ['--weight-type'],
+									description: 'Model weight type (FullWeight only)',
+									args: [
+										{
+											name: 'weight-type',
 										},
 									],
 								},

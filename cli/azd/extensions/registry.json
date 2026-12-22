@@ -9402,6 +9402,101 @@
               "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.7-preview/azure-ai-models-windows-arm64.zip"
             }
           }
+        },
+        {
+          "version": "0.0.8-preview",
+          "capabilities": [
+            "custom-commands",
+            "metadata"
+          ],
+          "usage": "azd ai models <command> [options]",
+          "examples": [
+            {
+              "name": "init",
+              "description": "Initialize a new AI models project.",
+              "usage": "azd ai models init"
+            },
+            {
+              "name": "create",
+              "description": "Upload and register a custom model.",
+              "usage": "azd ai models create --source ./model.safetensors --name my-model --base-model FW-DeepSeek-V3.1"
+            },
+            {
+              "name": "validate",
+              "description": "Check a local FullWeight model package for managed compute before uploading weights.",
+              "usage": "azd ai models validate --target managed-compute --weight-type FullWeight --base-model \"azureml://registries/azureml/models/example/versions/4\" --source \"./model\""
+            },
+            {
+              "name": "list",
+              "description": "List all custom models.",
+              "usage": "azd ai models list"
+            },
+            {
+              "name": "show",
+              "description": "Show details of a custom model.",
+              "usage": "azd ai models show --name my-model"
+            },
+            {
+              "name": "update",
+              "description": "Update description or tags of a custom model.",
+              "usage": "azd ai models update --name my-model --description \"New description\" --set-tag env=prod"
+            },
+            {
+              "name": "delete",
+              "description": "Delete a custom model.",
+              "usage": "azd ai models delete --name my-model"
+            }
+          ],
+          "artifacts": {
+            "darwin/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "51580d1ca9d607bfc889733c1424079d80e22d337645c4ef847347d9ccaf36a5"
+              },
+              "entryPoint": "azure-ai-models-darwin-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-darwin-amd64.zip"
+            },
+            "darwin/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "7fe0c664ed1d0dfc7bd18d1788218f8a60091257069cdb8959430e982194061a"
+              },
+              "entryPoint": "azure-ai-models-darwin-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-darwin-arm64.zip"
+            },
+            "linux/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "86459f0c533f76ddcb48411ce89317464737a4c00aa1cb07b1e232d5b1599bf9"
+              },
+              "entryPoint": "azure-ai-models-linux-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-linux-amd64.tar.gz"
+            },
+            "linux/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "866b14b9c283a918b3f67a0ddd043063eaed10e88e0fccebf4a10d52b517ce28"
+              },
+              "entryPoint": "azure-ai-models-linux-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-linux-arm64.tar.gz"
+            },
+            "windows/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "cd7a2c75a029ba102b0d9be33f85cc5c0095c38329f5c1bf9cbb001ab029b1f2"
+              },
+              "entryPoint": "azure-ai-models-windows-amd64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-windows-amd64.zip"
+            },
+            "windows/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "66cbbe807de0329fb439a7a23611302f90c1ba284cb498c22fdf974ff071138e"
+              },
+              "entryPoint": "azure-ai-models-windows-arm64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-windows-arm64.zip"
+            }
+          }
         }
       ]
     },

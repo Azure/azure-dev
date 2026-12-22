@@ -14,6 +14,7 @@ import (
 
 	"azure.ai.content-understanding/internal/analysis"
 	"azure.ai.content-understanding/internal/cuclient"
+	"azure.ai.content-understanding/internal/localio"
 	"azure.ai.content-understanding/internal/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -128,10 +129,11 @@ func TestAnalyzeOriginalFilesAndJSONRemainUnchanged(t *testing.T) {
 		fixture := newAnalyzeFixture(t)
 		body := previewResponse(t, fixture)
 		path := filepath.Join(testutil.TempDir(t), "result.md")
-		_, stderr, err := fixture.execute(t.Context(), "https://example.com/doc.pdf",
+		stdout, stderr, err := fixture.execute(t.Context(), "https://example.com/doc.pdf",
 			"--output-file", path, "--output", format)
 		require.NoError(t, err)
-		assert.Empty(t, stderr)
+		assert.Empty(t, stdout)
+		assert.True(t, strings.HasPrefix(stderr, "SAVED: "+localio.QuotePath(path)), "unexpected notice: %q", stderr)
 		saved, err := os.ReadFile(path) // #nosec G304 -- Fixed filename inside the test's private temporary directory.
 		require.NoError(t, err)
 		if format == "json" {

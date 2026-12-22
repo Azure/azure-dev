@@ -84,21 +84,15 @@ func TestRecordedAnalysisCommands(t *testing.T) {
 							assert.Equal(t, wanted, actual, "preserve all fields, warnings, usage and exact numbers")
 							return
 						}
-						assert.Empty(t, stderr.String())
 						output = filepath.Join(output, "sample_invoice.pdf.result.json")
+						assert.Equal(t, "SAVED: "+localio.QuotePath(output)+"\n", stderr.String())
+						assert.Empty(t, stdout.String(), "saved results do not produce a stdout summary")
 						// #nosec G304 -- Reads only this test's private temporary output.
 						body, err := os.ReadFile(output)
 						require.NoError(t, err)
 						saved, err := recordedJSON(body)
 						require.NoError(t, err)
 						assert.Equal(t, wanted, saved, "saved result retains the entire recorded envelope")
-						wanted = []any{map[string]any{
-							"input": input, "status": "analyzed", "analyzerId": test.analyzer,
-							"output": output, "result_json_path": output,
-						}}
-						actual, err := recordedJSON(stdout.Bytes())
-						require.NoError(t, err)
-						assert.Equal(t, wanted, actual, "batch summary lists every saved result")
 					})
 				})
 			}

@@ -350,13 +350,12 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 				_, err := os.Stat(report)
 				require.NoError(t, err)
 			}
-			if test.wantErr || test.calls == 0 {
-				assert.Empty(t, stdout, "only the report records a skipped input")
-			} else {
-				assert.True(t, json.Valid([]byte(stdout)))
-			}
-			if test.calls > 0 || test.wantErr {
+			assert.Empty(t, stdout, "results written to a file are not repeated on stdout")
+			if test.wantErr {
 				assert.Empty(t, stderr)
+			} else if test.calls > 0 {
+				assert.Contains(t, stderr, "SAVED:")
+				assert.Contains(t, stderr, "REPORT:")
 			} else {
 				assert.Contains(t, stderr, "already exists")
 			}
@@ -516,11 +515,18 @@ func TestAnalyzeCostConfirmationExactThreshold(t *testing.T) {
 			stdout, stderr, err := f.execute(t.Context(), append(args, test.flags...)...)
 			if test.wantErr {
 				require.Error(t, err)
-				assert.Empty(t, stdout)
+				assert.Empty(t, stderr)
 			} else {
 				require.NoError(t, err)
+				if test.calls > 0 {
+					assert.Contains(t, stderr, "SUMMARY:")
+				} else {
+					assert.Empty(t, stderr)
+				}
 			}
-			assert.Empty(t, stderr)
+			if test.calls > 0 || test.wantErr {
+				assert.Empty(t, stdout)
+			}
 			assert.Equal(t, test.calls, f.client.calls.Load())
 			require.Len(t, f.prompts, test.prompts)
 			if test.prompts > 0 {
@@ -719,8 +725,8 @@ func TestAnalyzeJSONSelectsSavedFullResponse(t *testing.T) {
 				}
 				stdout, stderr, err := f.execute(t.Context(), args...)
 				require.NoError(t, err)
-				assert.Empty(t, stderr)
-				assert.True(t, json.Valid([]byte(stdout)), "saved results still produce JSON summaries")
+				assert.Empty(t, stdout, "saved results do not produce stdout summaries")
+				assert.Contains(t, stderr, "REPORT:")
 				// #nosec G304 -- Reads only this test's private temporary output.
 				body, err := os.ReadFile(output)
 				require.NoError(t, err)
@@ -764,8 +770,8 @@ func TestAnalyzeDefaultSavedView(t *testing.T) {
 				}
 				stdout, stderr, err := f.execute(t.Context(), args...)
 				require.NoError(t, err)
-				assert.True(t, json.Valid([]byte(stdout)))
-				assert.Empty(t, stderr)
+				assert.Empty(t, stdout)
+				assert.Contains(t, stderr, "REPORT:")
 				// #nosec G304 -- Reads only this test's private temporary output.
 				body, err := os.ReadFile(output)
 				require.NoError(t, err)

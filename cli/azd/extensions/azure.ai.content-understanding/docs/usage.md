@@ -199,7 +199,8 @@ azd ai cu analyze invoice.pdf -u --pretty=false > invoice.raw.md
 Alternatively, use `--output-file` to save original results directly.
 Omit `--pretty` with `--output-file` or `--output-dir`, or when executing a
 batch, even if the batch writes beside its inputs. These modes write original
-Markdown and HTML tables or complete JSON, and print an execution summary.
+Markdown and HTML tables or complete JSON. Stdout stays empty; stderr shows
+blue `SAVED:`, `SUMMARY:`, or `REPORT:` notices naming the written files.
 Both `--pretty` and `--pretty=false` are rejected in these modes. A batch
 `--dry-run` without either output path is an exception: it accepts `--pretty`
 to format the preview. A single terminal result can still use pretty
@@ -249,7 +250,7 @@ identifies the usage as historical. JSON stdout and `--output-file` with
 `--usage` retain the existing `{result, usage}` wrapper; saved result JSON
 retains the complete service response, including any service-provided usage
 regardless of the flag.
-Execution summaries and requested outcome reports include usage when requested
+Outcome reports include usage when requested
 and present in the service response. V2 reports omit missing or `null` usage
 while retaining zero-valued usage objects.
 
@@ -461,14 +462,14 @@ success count, use `counts.analyzed + counts.reused`. The `failed` and
 and `output`, which can be `null` when the path does not apply. For a skipped
 input, `result_json_path` can be a planned path, not an existing file.
 
-In reports and JSON execution summaries, resolve relative paths against the
+In reports, resolve relative paths against the
 working directory where you ran `azd ai cu analyze`, not the directory
 containing the report. Some paths are absolute, such as saved JSON paths for
 URL inputs and default JSON paths next to local inputs.
 
-If your script reads per-input statuses from the JSON execution summary on stdout
-instead of the report file, update it to accept `analyzed` and `reused` in place of
-`succeeded` there too.
+Analyze no longer prints a JSON execution summary on stdout. If your script
+read per-input statuses or usage from stdout, read the report instead: batches
+write one by default, and `--report-file` requests one for a single input.
 
 An input with an unusable result or output path can fail without blocking the
 other inputs. The report identifies the affected path and, for filesystem
@@ -797,10 +798,10 @@ Run `azd ai cu <command> --help` for command-specific options and common-use
 examples with descriptions. Help uses azd-style headings and colors when enabled;
 set `NO_COLOR=1` for plain text.
 CU writes its warnings, routine notices, and infrastructure prompt guidance to
-stderr, separate from results and summaries on stdout. Yellow labels mark
+stderr, separate from results on stdout. Yellow labels mark
 non-fatal warnings, including prompt input you can correct. Blue `REUSED:`
-and `SKIPPED:` labels, matching azd's `Suggestion:` label, mark routine
-analysis outcomes. Diagnostic paths are quoted to make common file paths
+`SKIPPED:`, `SAVED:`, `SUMMARY:`, and `REPORT:` labels, matching azd's
+`Suggestion:` label, mark routine analysis outcomes. Diagnostic paths are quoted to make common file paths
 easier to copy into PowerShell, bash, or zsh. The gray analysis spinner
 appears only on interactive stderr, outside JSON and debug modes. Redirect
 stderr to disable it without affecting result output.
@@ -823,7 +824,7 @@ nonzero, and azd displays the error and any suggestions.
   Other commands retain their existing `default`, `json`, and `none` options.
   `doctor` defaults to readable diagnostics, and
   `infra generate` defaults to a readable project summary.
-  Other commands, analysis summaries, dry runs, and
+  Other commands, dry runs, and
   JSON-mode `--usage` wrappers use JSON. Use `--output json` for complete analysis JSON.
 - For commands other than analyze, `--output none` suppresses successful stdout, not service operations, requested
   file writes, confirmations, or errors. Always check the exit code before parsing

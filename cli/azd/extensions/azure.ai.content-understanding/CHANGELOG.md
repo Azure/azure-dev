@@ -28,6 +28,10 @@
   output already exists. Use `-u` to reuse a saved result or `-f` to analyze
   again. A skipped single-input run under `reuse` leaves stdout empty; use
   `--report-file` to capture its status.
+- `azd ai cu analyze` no longer prints a JSON execution summary to stdout when
+  it writes files or runs a batch. Stdout contains only analysis results; stderr
+  names saved files and the report. Read per-input statuses and usage from the
+  report (`--report-file` for a single input).
 - Analysis reports now use `cu-cli/analyze-report/v2`. Update scripts to accept
   `analyzed` and `reused` in place of `succeeded`, and use
   `counts.analyzed + counts.reused` for the total success count.

@@ -460,7 +460,8 @@ func TestAnalyzeNestedLocalJSONOutputRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, f.client.calls.Load(), "reuse must not call the client")
 	assert.Contains(t, stderr, "Reused saved result")
-	assert.Contains(t, stdout, `"status": "reused"`)
+	assert.Contains(t, stderr, "SAVED: "+localio.QuotePath(output))
+	assert.Empty(t, stdout)
 	body, err := localio.Read(output)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "Picture")
@@ -773,7 +774,7 @@ func TestAnalyzeDefaultReportDirectoryPrecedence(t *testing.T) {
 	}
 }
 
-func TestAnalyzeLocalBatchResultJSONDirectoryReturnsSummary(t *testing.T) {
+func TestAnalyzeLocalBatchResultJSONDirectoryReportsOutcomes(t *testing.T) {
 	f := savedResultFixture(t)
 	inputDir := testutil.TempDir(t)
 	resultDir := filepath.Join(testutil.TempDir(t), "saved")
@@ -785,11 +786,11 @@ func TestAnalyzeLocalBatchResultJSONDirectoryReturnsSummary(t *testing.T) {
 		t.Context(), "--source", inputDir, "--result-json-dir", resultDir, "-o", "json",
 	)
 	require.NoError(t, err)
-	assert.Empty(t, stderr)
+	assert.Empty(t, stdout, "batch statuses belong in the report, not stdout")
+	assert.Contains(t, stderr, "SUMMARY: Analyzed 2, reused 0, skipped 0.")
 	assert.EqualValues(t, 2, f.client.calls.Load())
 
-	var records []analysis.Record
-	require.NoError(t, json.Unmarshal([]byte(stdout), &records))
+	records := analyzeReportRecords(t, stderr)
 	require.Len(t, records, 2)
 	for _, record := range records {
 		assert.Equal(t, "analyzed", record.Status)
@@ -896,10 +897,11 @@ func TestAnalyzeJSONWritesDistinctOutputAndResultTargets(t *testing.T) {
 	output := filepath.Join(testutil.TempDir(t), "output.json")
 	result := filepath.Join(testutil.TempDir(t), "saved.json")
 
-	_, stderr, err := f.execute(t.Context(), input,
+	stdout, stderr, err := f.execute(t.Context(), input,
 		"--output-file", output, "--result-json-file", result, "-o", "json")
 	require.NoError(t, err)
-	assert.Empty(t, stderr)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "SAVED: "+localio.QuotePath(output)+"; result JSON: "+localio.QuotePath(result)+"\n", stderr)
 	for _, path := range []string{output, result} {
 		body, err := os.ReadFile(path) // #nosec G304 -- Reads the test's private output paths.
 		require.NoError(t, err)

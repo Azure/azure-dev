@@ -99,7 +99,7 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 		"CU API version (default: resolved setting or 2025-11-01)")
 	flags.BoolVarP(&options.inline, "inline", "i", false, "Use preview inline analysis; never falls back to async")
 	flags.BoolVar(&options.usage, "usage", false,
-		"Include usage in Markdown front matter, JSON output, summaries, and reports")
+		"Include usage in Markdown front matter, JSON output, and reports")
 	flags.BoolVarP(&options.pretty, "pretty", "p", true,
 		"Pretty-print terminal output; false keeps original content; do not specify when saving results")
 	flags.StringVar(&options.output.File, "output-file", "", "Save one result to this file")
@@ -335,12 +335,39 @@ func runAnalyzeCommand(
 		}
 		return writeAnalyzeJSON(cmd, execution.Stream, options.pretty)
 	}
-	if len(execution.Records) == 1 && execution.Records[0].Status == "skipped" {
-		// The SKIPPED notice on stderr is the only output; stdout is reserved for results.
-		return nil
-	}
+	// Results were written to files; stdout is reserved for results, so outcomes go to stderr and the report.
+	return writeSavedNotices(cmd, extCtx.OutputFormat, execution)
+}
 
-	return writeServiceResult(cmd, extCtx.OutputFormat, execution.Records)
+func writeSavedNotices(cmd *cobra.Command, format string, execution analysis.Execution) error {
+	if len(execution.Records) > 1 {
+		counts := make(map[string]int)
+		for _, record := range execution.Records {
+			counts[record.Status]++
+		}
+		message := fmt.Sprintf("Analyzed %d, reused %d, skipped %d.",
+			counts["analyzed"], counts["reused"], counts["skipped"])
+		if execution.SavedReportPath != "" {
+			message += " Report: " + localio.QuotePath(execution.SavedReportPath)
+		}
+		return writeNotice(cmd, format, "SUMMARY:", message)
+	}
+	if len(execution.Records) == 1 {
+		record := execution.Records[0]
+		if record.Status != "skipped" && record.Output != nil {
+			message := localio.QuotePath(*record.Output)
+			if record.Status == "analyzed" && record.ResultPath != nil && *record.ResultPath != *record.Output {
+				message += "; result JSON: " + localio.QuotePath(*record.ResultPath)
+			}
+			if err := writeNotice(cmd, format, "SAVED:", message); err != nil {
+				return err
+			}
+		}
+	}
+	if execution.SavedReportPath != "" {
+		return writeNotice(cmd, format, "REPORT:", localio.QuotePath(execution.SavedReportPath))
+	}
+	return nil
 }
 
 func resolveAnalyzePolicy(cmd *cobra.Command, extCtx *azdext.ExtensionContext, options *analyzeOptions) error {

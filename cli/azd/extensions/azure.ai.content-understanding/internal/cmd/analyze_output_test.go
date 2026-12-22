@@ -35,9 +35,10 @@ func TestAnalyzeMarkdownUsageInFrontMatter(t *testing.T) {
 				}
 				stdout, stderr, err := fixture.execute(t.Context(), args...)
 				require.NoError(t, err)
-				assert.Empty(t, stderr)
 				content := stdout
 				if mode == "file" || mode == "directory" {
+					assert.Empty(t, stdout, "saved results are not repeated on stdout")
+					assert.Contains(t, stderr, "SAVED:")
 					if mode == "directory" {
 						entries, err := os.ReadDir(output)
 						require.NoError(t, err)
@@ -49,7 +50,8 @@ func TestAnalyzeMarkdownUsageInFrontMatter(t *testing.T) {
 					saved, err := os.ReadFile(output)
 					require.NoError(t, err)
 					content = string(saved)
-					assert.True(t, json.Valid([]byte(stdout)))
+				} else {
+					assert.Empty(t, stderr)
 				}
 				parts := strings.SplitN(content, "---", 3)
 				require.Len(t, parts, 3)
@@ -63,6 +65,46 @@ func TestAnalyzeMarkdownUsageInFrontMatter(t *testing.T) {
 			})
 		}
 	}
+}
+
+// analyzeReportRecords reads per-input outcomes from the report named by a SUMMARY: or REPORT: notice.
+func analyzeReportRecords(t *testing.T, stderr string) []analysis.Record {
+	t.Helper()
+	var path string
+	for line := range strings.Lines(stderr) {
+		line = strings.TrimSpace(line)
+		if _, after, ok := strings.Cut(line, "Report: "); ok && strings.HasPrefix(line, "SUMMARY:") {
+			path = after
+		} else if after, ok := strings.CutPrefix(line, "REPORT: "); ok {
+			path = after
+		}
+	}
+	require.NotEmpty(t, path, "stderr names no analysis report: %s", stderr)
+	// #nosec G304 -- Report paths are in this test's private directory.
+	body, err := os.ReadFile(strings.Trim(path, `'"`))
+	require.NoError(t, err)
+	var report struct {
+		Results []struct {
+			Input      string          `json:"input"`
+			Status     string          `json:"status"`
+			Analyzer   string          `json:"analyzer"`
+			Output     *string         `json:"output"`
+			ResultPath *string         `json:"result_json_path"`
+			Usage      json.RawMessage `json:"usage"`
+			Reason     string          `json:"reason"`
+			Stage      string          `json:"stage"`
+			Error      string          `json:"error"`
+		} `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(body, &report))
+	records := make([]analysis.Record, len(report.Results))
+	for i, r := range report.Results {
+		records[i] = analysis.Record{
+			Input: r.Input, Status: r.Status, Analyzer: r.Analyzer, Output: r.Output, ResultPath: r.ResultPath,
+			Usage: r.Usage, Reason: r.Reason, Stage: r.Stage, Error: r.Error,
+		}
+	}
+	return records
 }
 
 func TestAnalyzeRemovedOutputOptions(t *testing.T) {
@@ -154,11 +196,10 @@ func TestAnalyzeLocalBatchOutputDestinations(t *testing.T) {
 				}
 				stdout, stderr, err := fixture.execute(t.Context(), args...)
 				require.NoError(t, err)
-				assert.Empty(t, stderr)
-				assert.NotContains(t, stdout, "\x1b")
+				assert.Empty(t, stdout, "batch statuses belong in the report, not stdout")
+				assert.NotContains(t, stderr, "\x1b")
 				assert.EqualValues(t, len(inputs), fixture.client.calls.Load())
-				var records []analysis.Record
-				require.NoError(t, json.Unmarshal([]byte(stdout), &records))
+				records := analyzeReportRecords(t, stderr)
 				require.Len(t, records, len(inputs))
 				suffix := ".result.md"
 				if format == "json" {

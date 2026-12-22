@@ -237,3 +237,31 @@ func TestEchoRedirectedErrorWritesToSeparateStderr(t *testing.T) {
 	}
 	assert.NoError(t, EchoRedirectedError(&cobra.Command{}, nil, nil))
 }
+
+// PowerShell connects stdout and stderr through separate pipes; Windows reports no identity for them.
+func TestEchoRedirectedErrorWritesToSeparateStderrPipe(t *testing.T) {
+	t.Setenv("AZD_SERVER", "localhost:0")
+	newPipe := func() (*os.File, *os.File) {
+		reader, writer, err := os.Pipe()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+		return reader, writer
+	}
+	stdoutReader, stdoutWriter := newPipe()
+	stderrReader, stderrWriter := newPipe()
+	command := &cobra.Command{}
+	command.SetOut(stdoutWriter)
+	command.SetErr(stderrWriter)
+	failure := exterrors.FromError(commandError("result_exists", "Result JSON already exists.", ""))
+
+	require.Same(t, failure, EchoRedirectedError(command, []string{"analyze", "a.pdf"}, failure))
+
+	require.NoError(t, stdoutWriter.Close())
+	require.NoError(t, stderrWriter.Close())
+	stderr, err := io.ReadAll(stderrReader)
+	require.NoError(t, err)
+	stdout, err := io.ReadAll(stdoutReader)
+	require.NoError(t, err)
+	assert.Equal(t, "ERROR: Result JSON already exists.\n", string(stderr))
+	assert.Empty(t, stdout)
+}

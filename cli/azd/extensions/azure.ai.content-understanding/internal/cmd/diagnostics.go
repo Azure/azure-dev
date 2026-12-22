@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -122,7 +123,7 @@ func EchoRedirectedError(cmd *cobra.Command, args []string, err error) error {
 		return err
 	}
 	if stdoutInfo, statErr := stdout.Stat(); statErr == nil {
-		if stderrInfo, statErr := stderr.Stat(); statErr == nil && os.SameFile(stdoutInfo, stderrInfo) {
+		if stderrInfo, statErr := stderr.Stat(); statErr == nil && sameOutput(stdoutInfo, stderrInfo) {
 			return err
 		}
 	}
@@ -136,6 +137,15 @@ func EchoRedirectedError(cmd *cobra.Command, args []string, err error) error {
 			strings.TrimPrefix(suggestion, "Suggestion: "))
 	}
 	return err
+}
+
+// sameOutput reports whether stdout and stderr share a destination. Windows reports no
+// file identity for pipes or consoles, so os.SameFile treats any two of them as equal.
+func sameOutput(stdout, stderr os.FileInfo) bool {
+	if runtime.GOOS == "windows" && (!stdout.Mode().IsRegular() || !stderr.Mode().IsRegular()) {
+		return false
+	}
+	return os.SameFile(stdout, stderr)
 }
 
 // hostOutputIsJSON mirrors azd's pre-parse of --output; JSON-mode hosts already print errors to stderr.

@@ -21,6 +21,56 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLocalForceThroughNTFSShortNameUsesLongDestination(t *testing.T) {
+	dir := testutil.TempDir(t)
+	t.Chdir(dir)
+	t.Setenv("APPDATA", testutil.TempDir(t))
+	inputs := discoverFiles(t, "input.pdf")
+	stored := filepath.Join(dir, "SavedInvoiceResult.json")
+	require.NoError(t, os.WriteFile(stored, []byte(`{}`), 0o600))
+	short := requireNTFSShortPath(t, stored)
+	plan, err := PlanResults(t.Context(), inputs, ResultOptions{
+		Existing: "reanalyze", File: short,
+	})
+	require.NoError(t, err)
+	require.NoError(t, plan.CheckDestinations())
+
+	t.Run("waits for long name lock", func(t *testing.T) {
+		lock, _, err := lockLocalResult(t.Context(), stored)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, lock.Close()) })
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		var calls atomic.Int32
+		execution, err := Execute(ctx, countingClient(&calls), plan, runOptions())
+		require.Error(t, err)
+		require.Len(t, execution.Records, 1)
+		assert.Equal(t, "save-result-json", execution.Records[0].Stage)
+		assert.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		assert.Zero(t, calls.Load(), "the short spelling must wait before sending an analysis request")
+	})
+
+	t.Run("publishes under long name", func(t *testing.T) {
+		var calls atomic.Int32
+		execution, err := Execute(t.Context(), countingClient(&calls), plan, runOptions())
+		require.NoError(t, err)
+		require.Len(t, execution.Records, 1)
+		assert.EqualValues(t, 1, calls.Load(), "force still sends a new analysis request")
+		assert.Equal(t, "analyzed", execution.Records[0].Status)
+		require.NotNil(t, execution.Records[0].ResultPath)
+		require.NotNil(t, execution.Records[0].Output)
+		assert.Equal(t, filepath.Base(stored), filepath.Base(*execution.Records[0].ResultPath))
+		assert.Equal(t, execution.Records[0].ResultPath, execution.Records[0].Output)
+		body, err := localio.Read(stored)
+		require.NoError(t, err)
+		assert.JSONEq(t, terminal, string(body))
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Len(t, entries, 1, "the short spelling must not create another result file")
+		assert.Equal(t, filepath.Base(stored), entries[0].Name())
+	})
+}
+
 func requireNTFSShortPath(t *testing.T, path string) string {
 	t.Helper()
 	short, err := testutil.ShortPath(path)

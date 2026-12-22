@@ -15,6 +15,9 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// ExpandShortDestination leaves the destination unchanged on non-Windows systems.
+func ExpandShortDestination(path string) (string, error) { return path, nil }
+
 // entryName returns the name listed in the parent directory for path. A
 // literal listing wins; otherwise the unique listed case or Unicode variant
 // that is the same file. An ambiguous or absent listing returns "".

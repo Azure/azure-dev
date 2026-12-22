@@ -357,8 +357,9 @@ alone does not suppress it. It is never saved in result or report files.
   Previously saved URL results without an index entry aren't eligible for reuse.
 - Concurrent runs using the same local result destination on the same machine
   and with the same user configuration wait before starting a new analysis.
-  After the wait, the CLI checks the existing-result policy again. `--force`
-  still requests a new analysis.
+  An existing result's Windows 8.3 short name shares the lock with its long
+  name. After the wait, the CLI checks the existing-result policy again.
+  `--force` still requests a new analysis.
 - `--no-result-json` also bypasses saved-result lookup and the URL index.
   It cannot be combined with `reuse-only`, `--result-json-file`, or
   `--result-json-dir`. For URL inputs, a generated filename under

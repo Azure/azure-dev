@@ -212,18 +212,27 @@ func (p *preparedResult) resolveURL(ctx context.Context, plan *Plan) {
 	}()
 }
 
-func lockLocalResult(ctx context.Context, path string) (*os.File, error) {
+func lockLocalResult(ctx context.Context, path string) (*os.File, string, error) {
 	absolute, err := localio.ResolveDestination(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	expanded, err := localio.ExpandShortDestination(absolute)
+	if err != nil {
+		return nil, "", err
+	}
+	if leaf := filepath.Base(expanded); leaf != filepath.Base(absolute) {
+		// Keep using the long name after waiting: atomic replacement can remove
+		// the short alias. Retain the requested parent for guarded publication.
+		path = filepath.Join(filepath.Dir(path), leaf)
 	}
 	configDir, err := os.UserConfigDir()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// Resolve existing parent spellings (including Windows short names), even
 	// when the final directory has not been created yet.
-	parent, tail := filepath.Dir(absolute), filepath.Base(absolute)
+	parent, tail := filepath.Dir(expanded), filepath.Base(expanded)
 	for {
 		resolved, err := filepath.EvalSymlinks(parent)
 		if err == nil {
@@ -232,14 +241,15 @@ func lockLocalResult(ctx context.Context, path string) (*os.File, error) {
 		}
 		next := filepath.Dir(parent)
 		if !errors.Is(err, fs.ErrNotExist) || next == parent {
-			return nil, err
+			return nil, "", err
 		}
 		tail = filepath.Join(filepath.Base(parent), tail)
 		parent = next
 	}
 	// Fold conservatively so case and Unicode aliases cannot take separate locks.
 	id := resultDigest([]byte(foldedName(absolute)))
-	return localio.Lock(ctx, filepath.Join(configDir, "azd", "content-understanding", "local-result-locks", id))
+	lock, err := localio.Lock(ctx, filepath.Join(configDir, "azd", "content-understanding", "local-result-locks", id))
+	return lock, path, err
 }
 
 func executeResult(
@@ -268,10 +278,17 @@ func executeResult(
 		return fail("", err)
 	}
 	if status == "analyzed" && target.remote == nil && target.resultPath != nil {
-		p.lock, err = lockLocalResult(ctx, *target.resultPath)
+		var destination string
+		p.lock, destination, err = lockLocalResult(ctx, *target.resultPath)
 		if err != nil {
 			return fail("save-result-json",
 				filesystemDestinationError("save-result-json", *target.resultPath, "lock", err))
+		}
+		if destination != *target.resultPath {
+			if sharedResult(out, target, plan) {
+				out.Path = new(destination)
+			}
+			target.resultPath = new(destination)
 		}
 		// Another process may have published while we waited.
 		status, reason, _, err = outcomeFor(plan, out, target)

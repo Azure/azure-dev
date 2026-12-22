@@ -212,6 +212,36 @@ func (p *preparedResult) resolveURL(ctx context.Context, plan *Plan) {
 	}()
 }
 
+func lockLocalResult(ctx context.Context, path string) (*os.File, error) {
+	absolute, err := localio.ResolveDestination(path)
+	if err != nil {
+		return nil, err
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	// Resolve existing parent spellings (including Windows short names), even
+	// when the final directory has not been created yet.
+	parent, tail := filepath.Dir(absolute), filepath.Base(absolute)
+	for {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err == nil {
+			absolute = filepath.Join(resolved, tail)
+			break
+		}
+		next := filepath.Dir(parent)
+		if !errors.Is(err, fs.ErrNotExist) || next == parent {
+			return nil, err
+		}
+		tail = filepath.Join(filepath.Base(parent), tail)
+		parent = next
+	}
+	// Fold conservatively so case and Unicode aliases cannot take separate locks.
+	id := resultDigest([]byte(foldedName(absolute)))
+	return localio.Lock(ctx, filepath.Join(configDir, "azd", "content-understanding", "local-result-locks", id))
+}
+
 func executeResult(
 	ctx context.Context, client cuclient.Client, plan *Plan, options RunOptions, n int, p *preparedResult,
 ) (Record, any) {
@@ -236,6 +266,18 @@ func executeResult(
 	status, reason, _, err := outcomeFor(plan, out, target)
 	if err != nil {
 		return fail("", err)
+	}
+	if status == "analyzed" && target.remote == nil && target.resultPath != nil {
+		p.lock, err = lockLocalResult(ctx, *target.resultPath)
+		if err != nil {
+			return fail("save-result-json",
+				filesystemDestinationError("save-result-json", *target.resultPath, "lock", err))
+		}
+		// Another process may have published while we waited.
+		status, reason, _, err = outcomeFor(plan, out, target)
+		if err != nil {
+			return fail("", err)
+		}
 	}
 	if target.remote != nil && status == "reused" && p.reservation == nil {
 		// Only a matching index entry can supply a URL result; never adopt a file not in the index.

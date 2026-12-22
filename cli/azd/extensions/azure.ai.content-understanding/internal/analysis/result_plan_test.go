@@ -545,6 +545,88 @@ func TestBlobPathsRejectCaseFoldedBatchCollisions(t *testing.T) {
 	assert.Zero(t, calls.Load())
 }
 
+func TestConcurrentLocalRunsRecheckResultBeforeAnalyzing(t *testing.T) {
+	for _, tt := range []struct {
+		policy, secondStatus string
+	}{
+		{"error", "skipped"},
+		{"reuse", "reused"},
+	} {
+		t.Run(tt.policy, func(t *testing.T) {
+			config := testutil.TempDir(t)
+			for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA"} {
+				t.Setenv(name, config)
+			}
+			wd := testutil.TempDir(t)
+			t.Chdir(wd)
+			inputs := discoverFiles(t, "input.pdf")
+			destination := filepath.Join("new", "nested", "input.result.json")
+			first, err := PlanResults(t.Context(), inputs, ResultOptions{
+				Existing: tt.policy, ResultFile: destination,
+			})
+			require.NoError(t, err)
+			second, err := PlanResults(t.Context(), inputs, ResultOptions{
+				Existing: tt.policy, ResultFile: filepath.Join(wd, destination),
+			})
+			require.NoError(t, err)
+
+			options := runOptions()
+			saved := strings.Replace(terminal, `"result":{`, `"result":{"analyzerId":"`+
+				options.Analyzer+`","apiVersion":"`+options.APIVersion+`",`, 1)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			client := fakeAnalysisClient{analyze: func(
+				ctx context.Context, _ cuclient.AnalyzeRequest,
+			) (cuclient.AnalyzeResponse, error) {
+				if calls.Add(1) == 1 {
+					close(entered)
+				}
+				select {
+				case <-release:
+					return cuclient.AnalyzeResponse{JSON: json.RawMessage(saved)}, nil
+				case <-ctx.Done():
+					return cuclient.AnalyzeResponse{}, ctx.Err()
+				}
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			type outcome struct {
+				result Execution
+				err    error
+			}
+			run := func(plan Plan) <-chan outcome {
+				done := make(chan outcome, 1)
+				go func() {
+					result, err := Execute(ctx, client, plan, options)
+					done <- outcome{result, err}
+				}()
+				return done
+			}
+			firstDone := run(first)
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("first run did not start analysis")
+			}
+			secondDone := run(second)
+			// A waiting run must not reach the service before publication.
+			select {
+			case result := <-secondDone:
+				t.Fatalf("second run finished before the first publication: %v", result.err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			assert.EqualValues(t, 1, calls.Load())
+			close(release)
+			firstResult, secondResult := <-firstDone, <-secondDone
+			require.NoError(t, firstResult.err)
+			require.NoError(t, secondResult.err)
+			assert.Equal(t, "analyzed", firstResult.result.Records[0].Status)
+			assert.Equal(t, tt.secondStatus, secondResult.result.Records[0].Status)
+			assert.EqualValues(t, 1, calls.Load())
+		})
+	}
+}
+
 func TestURLConcurrentDefaultRunsShareReservationAndAnalysis(t *testing.T) {
 	workDir := testutil.TempDir(t)
 	t.Chdir(workDir)

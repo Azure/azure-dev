@@ -1,5 +1,11 @@
 # Release History
 
+## 0.0.8-preview (2026-12-22)
+
+### Features
+
+- [[#11168]](https://github.com/Azure/azure-dev/pull/11168) Add `azd ai models validate` to check local FullWeight model packages for managed compute before upload. Thanks @hodaabid for the contribution!
+- [[#8474]](https://github.com/Azure/azure-dev/pull/8474) Make `--base-model` optional for DraftModel and `--lora-rank` and `--lora-alpha` optional for LoRA adapters; omitted LoRA values are read from `adapter_config.json`.
 
 ## 0.0.7-preview (Unreleased)
 
@@ -8,8 +14,6 @@
 - Added LoRA adapter support to `create` command with `--lora-rank`, `--lora-alpha`, `--lora-target-modules`, and `--lora-dropout` flags for registering LoRA adapters (`--weight-type LoRA`)
 - `show` command now displays LoRA Configuration section (rank, alpha, target modules, dropout) for LoRA adapters
 - `list` command now shows Weight Type column to distinguish FullWeight and LoRA models
-- `--base-model` is now optional when `--weight-type` is `DraftModel` (still required for `FullWeight` and `LoRA`); `DraftModel` is also now documented in the `--weight-type` help text
-- `--lora-rank` and `--lora-alpha` are now optional for `--weight-type LoRA`; when omitted, the values are read from the uploaded `adapter_config.json` by the Model Registry Service
 
 ## 0.0.6-preview (Unreleased)
 

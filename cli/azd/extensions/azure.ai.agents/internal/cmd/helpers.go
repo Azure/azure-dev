@@ -1185,9 +1185,8 @@ func resolveAgentServiceFromProject(
 	info := &AgentServiceInfo{ServiceName: svc.Name}
 	if resolutionOptions.includeHostedKind && os.Getenv("AGENT_DEFINITION_PATH") == "" {
 		// Telemetry classification must never change whether invocation proceeds.
-		// Use the deploy path's definition loader so an invalid or non-hosted
-		// project service cannot be counted as a hosted invoke.
-		if _, hosted, _, err := projectpkg.LoadHostedAgentDefinition(svc, projectConfig.Path); err == nil {
+		// Classify runtime metadata without deployment-only policy validation.
+		if hosted, err := projectpkg.IsHostedAgentForRuntime(svc, projectConfig.Path); err == nil {
 			info.IsHosted = hosted
 		}
 	}

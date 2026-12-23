@@ -8,7 +8,7 @@
 
 本文档面向 Foundry BYO AKS（挂载已有 AKS 集群运行 Hosted Agent）的 Terraform 支持，采用从底层基础向上层体验逐步扩展的四个工程演进阶段（`Stage 1 ～ Stage 4`，注：此处 Stage 指内部增量交付阶段，区别于 CLI 功能成熟度的 Alpha/Beta/Stable）。每个 Stage 均要求独立合入后系统行为 100% 自洽、不产生中间态报错，无需为中间阶段额外做对外宣告，待核心阶段合入后自然由生成的模板充当权威参考（对齐现有 Bicep 交付模式）：
 
-- Stage 1（基础兼容底座）：打通命令层对已有/自备 Terraform 项目的底层兼容（固化 `.env` 最小部署输出契约、精准修复 `adopt` 分支误覆写 `infra.provider: terraform` 与常规 `init` 误导警告、补齐 `doctor` 与 `nextstep` 对 `.tf` 顶层 `output` 的识别）。此阶段 `--infra=terraform` 对 `agentHosting` 仍维持原有安全拒绝，零半成品暴露。
+- Stage 1（基础兼容底座）：打通命令层对已有/自备 Terraform 项目的底层兼容（固化 `.env` 最小部署输出契约、精准修复 `adopt` 分支误覆写 `infra.provider: terraform` 与常规 `init` 误导警告、让 `doctor` 与 `nextstep` 识别默认 `infra/` 根模块的 Terraform 输出，不扩大现有 Bicep 扫描范围）。此阶段 `--infra=terraform` 对 `agentHosting` 仍维持原有安全拒绝，零半成品暴露。
 - Stage 2（核心模板与双层依赖导出闭环）：严格对齐普通 Hosted Agent（ADC）在公共网络下的新建项目及分层导出场景，放开 `azd ai agent init --infra=terraform` 的 BYO AKS 导出（全链路强制校验预览开关），生成纯原生、带 `azapi` `locks` 模型串行化、RBAC 传播重试、完整公共网络集群 `precondition` 校验（含 K8s 与 Kata 镜像版本号比对、CNI、网络策略等全部 10+2 项规则）的 `.tf` 模块，并在迁移双层 `infra.layers` 时同步自动补写静态 `dependsOn` 杜绝并发空变量故障。
 - Stage 3（单层项目共享外部 ACR 扩展）：在 Stage 2 基础上对齐普通 ADC 的 Greenfield 外部共享 ACR 复用能力（`reuse-connect`）——严格遵循现有单层 Foundry-only 且同订阅安全边界，支持 Classic RBAC 与 ABAC 权限模式及已授权免删拆分。
 - Stage 4（远程诊断与同源遥测对齐）：对齐普通 Hosted Agent 已有的 `azd ai agent doctor` 远程诊断与可观测性——通过 ARM 直查已部署 Foundry Account 的 `ManagedCluster` 实态，严谨校验节点池状态与 Kubelet 拉取权限（无权限或条件赋权标为 `Unverified`），并在 `azure.ai.projects` 宿主侧补齐 Terraform 路径遥测。
@@ -16,7 +16,7 @@
 ### 1.2 核心架构原则
 
 1. 只对齐普通 Hosted Agent（ADC）支持的场景：普通 ADC 支持的能力（新建项目、Docker 源码构建 / ZIP 代码部署 / 预构建镜像、App Insights 监控、外部 ACR 复用、`doctor` 远程权限诊断）按阶段逐步对齐；普通 ADC 在 Terraform 下不支持或 BYO AKS 本身不支持的场景（如私有网络 `network:` 自动导出、已有项目 `endpoint:` 挂载新集群）一律保持明确拦截，不额外发散超纲需求。
-2. 绝不做超出 Terraform 本身支持的逻辑：一切资源创建、数据读取、重试、依赖排序与状态管理 100% 交由 Terraform 及 `azurerm` / `azapi` 原生声明式语法（`variable.validation`、`data`、`lifecycle.precondition`、`retry`、`depends_on`）完成。不做静态 `.tf` 源码解析，不做 Go `validation-provider` 外部读取 `tfvars.json` 越俎代庖预检，确保生成的 `.tf` 脱离 `azd` 在任意标准 Terraform 流水线中行为一致。
+2. 绝不做超出 Terraform 本身支持的逻辑：一切资源创建、数据读取、重试、模块内依赖排序与状态管理 100% 交由 Terraform 及 `azurerm` / `azapi` 原生声明式语法（`variable.validation`、`data`、`lifecycle.precondition`、`retry`、`depends_on`）完成。不在 Go `validation-provider` 中解析 `.tf` 或 `tfvars.json` 来重复 Terraform 的部署校验，确保生成的 `.tf` 脱离 `azd` 在任意标准 Terraform 流水线中行为一致。
 3. 托管资源数量静态恒定（Static Resource Count）：所有托管资源的 `count` / `for_each` 仅由静态输入变量（`var.*`）决定，严禁根据实时 `data` 查询动态跳过资源创建，避免第 1 次 `apply` 创建后第 2 次 `plan` 因查到已存在而触发 `destroy` 翻转故障。
 4. 零 Core 包改动（Extension-Only Delivery）：所有变更严格限制在 `cli/azd/extensions/azure.ai.agents/` 与 `cli/azd/extensions/azure.ai.projects/`（含子模块 `synthesis/`）内，保持对 `cli/azd v1.37.0` 的现有依赖不变，独立构建发版；底层通用优化单列于第 8 章供向 Core 团队提 Issue。
 
@@ -24,7 +24,7 @@
 
 - 不涉及任何 `azd` Core 包改动：不修改核心层的 `layer_deps.go`、`TerraformProvider.State()` 或内置 `azd pipeline config` 模板（`azure-dev.ymlt`）。
 - 不支持私有网络（`network:` 块）的自动导出：与普通 Hosted Agent 的 Terraform 边界一致，遇到 `network:` 继续报错拦截（企业私网客户可基于 Stage 2 生成的标准 `.tf` 自行接入自有 VNet / Private Endpoint，通过 Stage 1 契约完成部署）。
-- 不做超出范围与声明式模型的逻辑：不移植 Bicep 的动态 RBAC 查重跳过（`byoAksExistingRoleAssignmentKeys`），不做静态 `.tf` 或 `tfvars.json` 解析；由于不支持私有网络 `network:`，无需穿透跨资源组读取 `MC_*` VMSS 网卡计算子网重叠；不移植 ARM 专属的 `accountPurge` 恢复状态机或存量云资源自动导入。
+- 不做超出范围与声明式模型的逻辑：不移植 Bicep 的动态 RBAC 查重跳过（`byoAksExistingRoleAssignmentKeys`），不实现通用 HCL 解析或求值；由于不支持私有网络 `network:`，无需穿透跨资源组读取 `MC_*` VMSS 网卡计算子网重叠；不移植 ARM 专属的 `accountPurge` 恢复状态机或存量云资源自动导入。
 - 不自动新建或修改 AKS 集群本身：集群前置要求与 Bicep 一致，统一指引至 `https://aka.ms/byo-aks-onboarding-prerequisites`。
 
 ### 1.4 与 Bicep（`microsoft.foundry`）模式的行为对齐与固有差异矩阵
@@ -44,7 +44,7 @@
 | 优先级 | 演进阶段 | 模块任务 | 核心产出与涉及模块 |
 |---|---|---|---|
 | P0-1 | Stage 1 | 修复 `adopt` 分支与跨扩展 `project add` 误拒绝/误覆写用户 `infra.provider: terraform` 及常规 `init` 警告误报 | `cli/azd/extensions/azure.ai.agents/internal/cmd/init.go`、`init_adopt.go`；`cli/azd/extensions/azure.ai.projects/internal/cmd/project_add.go`、`project_service_config.go` |
-| P0-2 | Stage 1 | 补齐 `doctor` 与 `nextstep` 对 `.tf` 顶层 `output` 的发现识别，明确最小部署输出契约 | `cli/azd/extensions/azure.ai.agents/internal/cmd/nextstep/infra_outputs.go`、`state.go` |
+| P0-2 | Stage 1 | 让 `doctor` 与 `nextstep` 识别默认 `infra/` 中 `.tf` 的顶层 `output`，保持 Bicep 扫描不变，明确最小部署输出契约 | `cli/azd/extensions/azure.ai.agents/internal/cmd/nextstep/infra_outputs.go`、`state.go` |
 | P1-1 | Stage 2 | 编写按需静态渲染的 BYO AKS 原生 HCL 模板（支撑资源、逐项赋权开关、`locks` 串行化、RBAC 重试与逆序销毁） | `cli/azd/extensions/azure.ai.projects/synthesis/templates/terraform/` |
 | P1-2 | Stage 2 | 编写完整公共网络集群与存储 HCL `precondition` 校验（含 K8s/Kata 版本比较、CNI、网络策略）及离线 `tftest.hcl` 测试 | `cli/azd/extensions/azure.ai.projects/synthesis/` |
 | P1-3 | Stage 2 | 闭合全链路预览开关强门禁、放开 `--infra=terraform` 导出、同步落地 `infra.layers` 静态 `dependsOn` 自动补边与文档/场景测试 | `cli/azd/extensions/azure.ai.agents/`、`azure.ai.projects/` |
@@ -71,10 +71,11 @@
 - 部署对接契约（现有模板完整输出保持不变，其中 `azd deploy` 消费的最小子集为以下 5 项）：
   - 必填输出（2 个）：`AZURE_AI_PROJECT_ID`、`FOUNDRY_PROJECT_ENDPOINT`；
   - 容器源码构建附加输出（3 个；使用 `codeConfiguration` ZIP 部署，或显式开启 `docker.imagePassthrough: true` 配合公网/已有 `registryConnectionId` 的预构建镜像时可省略）：`AZURE_CONTAINER_REGISTRY_ENDPOINT`、`AZURE_CONTAINER_REGISTRY_RESOURCE_ID`、`AZURE_AI_PROJECT_ACR_CONNECTION_NAME`。
-- 用户契约：在已选中有效环境且 Agent 定义合法的前提下，首次执行 `azd provision` 前，`azd ai agent doctor`（及 `init` 结束后的下一步引导）应将项目 `.tf` 文件中的顶层 `output` 识别为基础设施待生成变量，而非需手工设置的缺失变量。
+- 用户契约：对于使用默认 `infra/` 且未配置分层的 Terraform 项目，在已选中有效环境且 Agent 定义合法时，`azd ai agent doctor`（及 `init` 结束后的下一步引导）应在首次 `azd provision` 前将该目录直属 `*.tf` 声明的顶层 `output` 识别为基础设施待生成变量，而非需手工设置的缺失变量。
 - 实现边界（`cli/azd/extensions/azure.ai.agents/internal/cmd/nextstep/infra_outputs.go` 与 `state.go`）：
-  1. 明确该扫描器仅用于本地 UX 提示与 Stage 2 分层导出静态边推导，不充当通用 Terraform 语义解析器。
-  2. 按 `azure.yaml` 配置的根 `infra.path` 及各 `infra.layers[].path` 扫描根模块 `*.tf` 中的顶层 `output "<NAME>"` 声明（排除 `#`、`//`、`/* ... */` 注释与 heredoc 文本，不递归子模块，明确不扫描 `.tf.json`），异常时静默降级为空集合。
+  1. 保留 Bicep 原有的 `infra/main.bicep` 识别行为，不增加自定义 `infra.path`、Bicep `infra.module`、分层或 `.bicepparam` 发现。Terraform 同样不扫描自定义目录或分层；Terraform 的 `infra.module` 不决定 `*.tf` 所在目录。
+  2. 仅在明确使用 Terraform 时扫描默认 `infra/`：显式声明 `infra.provider: terraform` 优先；未声明 provider 时，仅在目录文件能无歧义识别为 Terraform 时扫描。不合并两种 provider 的输出。
+  3. 只识别项目内根模块的 `output "<NAME>"` 声明，跳过 `#`、`//`、`/* ... */` 注释和 heredoc 文本，不递归、不读 `.tf.json`、不求值。无法识别的输出沿用现有缺失变量提示；自定义路径和分层仍可按 §3.1 接入，部署行为不变。扫描结果只用于本地提示，不用于部署顺序。
 
 ---
 
@@ -124,6 +125,7 @@
    - 保持 `res.NetworkMode != synthesis.NetworkModeNone`（报 `infra_eject_network_unsupported`）与 `endpoint:` Brownfield 的拒绝逻辑不变；Stage 2 期间暂保持 Greenfield `reuse-connect` ACR 拦截。
 2. 双层导出同步自动补写静态 `dependsOn`（前移至 Stage 2 防止中间态故障，`init_infra.go`）：
    - 由于 `init_infra.go` 在已有基础设施的项目上导出时会自动拆出 `foundry` 第二层，必须在 Stage 2 同步落地静态边推导：从最终渲染的 `foundry` 参数值中递归提取 `${VAR}` 引用，匹配前序 Terraform 层声明的顶层 `output`（保留用户已有手工 `dependsOn`，若发现多个前序层产出同名变量或形成依赖环则在写入前报错拒绝），自动写入 `dependsOn: [<producer-layer>]`；
+   - 分层依赖由 Stage 2 导出流程独立确定，不依赖 §3.2 的 Doctor 输出发现结果。
    - 文档注明已知限制：`dependsOn` 保障 `azd provision` 顺序执行；对尚未创建过 AKS 的全新双层项目直接运行 `azd provision --preview` 时，因核心层 `TerraformProvider.PlannedOutputs()` 为空实现，上层预览受限。
 3. 参数文件生成与直接运行说明（`init_infra.go` 与 `infrastructure-eject.md`）：
    - `writeTfvarsFile` 按 `variables.tf` 的嵌套结构在 `main.tfvars.json` 中输出 `agent_hosting` 对象（保留 `${AKS_CLUSTER_ID}` 等占位符，未指定的可选支撑资源写为 `""`）；文档说明 `azd provision` 会通过 `drone/envsubst` 自动展开 `${...}`（默认语法为 `${VAR=default}`），若脱离 `azd` 直接运行 `terraform plan/apply`，需自行提供已解析的具体 `-var-file` 或 `TF_VAR_*`。

@@ -444,10 +444,10 @@ func TestValidateInitPreconditions_FromJobRejectsInvalidExistingEnvOverrides(t *
 		err := validateInitPreconditions(
 			t.Context(),
 			&initFlags{
-				rootFlagsDefinition: rootFlagsDefinition{NoPrompt: true},
-				env:                 "new-env",
-				projectEndpoint:     validEndpoint,
-				jobId:               "ftjob-123",
+				NoPrompt:        true,
+				env:             "new-env",
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
 			},
 			lookup,
 		)

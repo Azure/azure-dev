@@ -2065,6 +2065,8 @@ func (p *FoundryProvisioningProvider) Destroy(
 		p.accountPurge = nil
 	}
 	if p.brownfieldEndpoint != "" {
+		progress("Warning: Agents in the existing Foundry project are left in place. " +
+			"To remove one manually, run `azd ai agent delete \"<name>\" --force` against that project.")
 		if p.existingProjectReuseOnly {
 			progress("Existing Foundry project is not owned by azd; leaving it in place")
 			return &azdext.ProvisioningDestroyResult{}, nil
@@ -2245,6 +2247,12 @@ func (p *FoundryProvisioningProvider) Destroy(
 		}
 	}
 
+	// Foundry needs the project and its dependencies available to delete agents.
+	p.cleanupProjectAgents(ctx, accounts, progress)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	// Delete model deployments before the RG delete; otherwise the account
 	// delete fails with CannotDeleteAccountWithDeployments and rolls the
 	// whole RG deletion back.
@@ -2419,6 +2427,8 @@ func (p *FoundryProvisioningProvider) confirmDestroy(ctx context.Context) (bool,
 	target := fmt.Sprintf("resource group %q and all resources inside it", p.rgName)
 	if p.brownfieldEndpoint != "" {
 		target += " plus its azd-created Container Registry and monitoring connections inside the existing Foundry project"
+	} else {
+		target += ", including eligible Foundry agents and their active hosted agent sessions"
 	}
 	forceRequired := exterrors.Validation(
 		exterrors.CodeDestroyRequiresForce,

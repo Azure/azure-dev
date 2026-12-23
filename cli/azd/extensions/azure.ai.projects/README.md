@@ -311,6 +311,33 @@ The built-in provisioning template does not assign a role to the developer. Befo
 
 User-authored on-disk Bicep templates can still declare their own role assignments. Supply any required `principalId` and `principalType` values in the template's parameter file; the provider does not generate them.
 
+### Agent identity cleanup on `azd down`
+
+With `infra.provider: microsoft.foundry`, `azd down` asks Foundry to delete
+eligible agents before tearing down the Foundry project. This also applies to
+ejected Bicep that uses the `microsoft.foundry` provider. Agent deletion starts
+after you confirm teardown or pass `--force`. `--purge` alone still requires
+confirmation. The agent cleanup targets only the Foundry project verified from
+the selected environment's deployment record. The provider's usual Azure
+resource group deletion scope still applies.
+
+Foundry deletes an agent and its versions, including active hosted agent sessions.
+Voice agents are processed before other agents; external telephony bindings
+are left in place. See [telephony binding cleanup](../azure.ai.agents/README.md#prompt-voice-telephony-bindings).
+Automatic agent cleanup skips Digital Workers and agents with shared or explicitly
+referenced identity blueprints. If you adopted an existing Foundry project, use
+`azd ai agent delete "<name>" --force` against that project to remove an agent manually.
+
+If Foundry can't be reached, the project can't be verified, or an agent can't
+be deleted, resource teardown can continue. Review the reported Microsoft Entra
+IDs, when available, and see [manual identity cleanup](https://learn.microsoft.com/en-us/entra/agent-id/howto-delete-agent-identity).
+An agent deletion request doesn't wait for identity cleanup. Microsoft Entra
+soft-deletes agent identities; `azd down --purge` does not purge them. Foundry may
+retain the identity blueprint and its service principal.
+
+For custom `bicep` or `terraform` providers, delete the agent manually before
+running `azd down` if you want Foundry to remove its instance identity.
+
 ### Existing AKS hosting
 
 The BYO AKS preview is **disabled by default**. To enable project initialization, adoption, provisioning, and provisioning preview in your shell or CI:

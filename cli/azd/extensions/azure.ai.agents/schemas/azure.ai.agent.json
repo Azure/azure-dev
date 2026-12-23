@@ -663,7 +663,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mode": { "enum": ["audit", "enforced"] },
+        "mode": { "description": "Unsupported. Configure enforcement in the RAI policy referenced by policies[].raiPolicyName.", "not": {} },
         "credentialRules": {
           "type": "array", "maxItems": 50,
           "items": { "$ref": "#/definitions/CredentialRule" }

@@ -6,9 +6,12 @@ package agent_api
 // HostedEgressPolicy configures credential delivery outside a hosted sandbox.
 // Network permissions remain on the attached RAI policy.
 type HostedEgressPolicy struct {
-	Mode            string           `json:"mode,omitempty"`
 	CredentialRules []CredentialRule `json:"credential_rules,omitzero"`
 }
+
+const InlineEgressModeUnsupportedMessage = "egressPolicy.mode (egress_policy.mode) is no longer supported. " +
+	"Remove it and configure enforcement in the RAI policy referenced by policies[].raiPolicyName " +
+	"(rai_config.rai_policy_name)."
 
 // CredentialRule selects an agent identity token and its permitted destinations.
 type CredentialRule struct {

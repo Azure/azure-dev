@@ -4,7 +4,10 @@
 package project
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -24,6 +27,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/braydonk/yaml"
+	referenceYAML "go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -536,7 +540,7 @@ func AgentDefinitionUsesFileRef(
 	refOnly := &structpb.Struct{Fields: map[string]*structpb.Value{
 		"$ref": props.GetFields()["$ref"],
 	}}
-	if err := validateRootRefCoreFields(refOnly, projectRoot); err != nil {
+	if err := validateRootRefCoreFields(refOnly, projectRoot, svc.GetName()); err != nil {
 		return false, err
 	}
 	// This is a provenance query, not effective-definition validation. A root
@@ -795,7 +799,7 @@ func resolveRawServiceProps(
 	serviceName string,
 	projectRoot string,
 ) (*structpb.Struct, error) {
-	if err := validateRootRefCoreFields(props, projectRoot); err != nil {
+	if err := validateRootRefCoreFields(props, projectRoot, serviceName); err != nil {
 		return nil, fmt.Errorf(
 			"validating service %q config: %w",
 			serviceName,
@@ -876,10 +880,15 @@ func normalizedServiceProps(
 func validateRootRefCoreFields(
 	props *structpb.Struct,
 	projectRoot string,
+	serviceName string,
 ) error {
-	if err := validateEgressReferenceChain(props.AsMap(), projectRoot); err != nil {
+	if err := validateEgressReferenceChain(props.AsMap(), projectRoot, serviceName); err != nil {
 		return err
 	}
+	return validateReferencedCoreFields(props, projectRoot)
+}
+
+func validateReferencedCoreFields(props *structpb.Struct, projectRoot string) error {
 	ref := props.GetFields()["$ref"]
 	if ref == nil || ref.GetStringValue() == "" {
 		return nil
@@ -908,19 +917,119 @@ func validateRootRefCoreFields(
 	return nil
 }
 
+// IsHostedAgentForRuntime classifies an existing service for invocation and
+// teardown without validating fields used only when writing a new definition.
+// References and runtime-source restrictions are still checked. It never mutates
+// the service or returns a definition that could bypass deployment validation.
+func IsHostedAgentForRuntime(svc *azdext.ServiceConfig, projectRoot string) (bool, error) {
+	values, err := runtimeAgentProperties(svc, projectRoot)
+	if err != nil {
+		return false, err
+	}
+	kind, _ := values["kind"].(string)
+	return strings.EqualFold(strings.TrimSpace(kind), string(agent_yaml.AgentKindHosted)), nil
+}
+
+// IsHostedActivityAgentForRuntime classifies Activity cleanup without decoding
+// deployment-only settings. It returns no writable agent definition.
+func IsHostedActivityAgentForRuntime(svc *azdext.ServiceConfig, projectRoot string) (bool, error) {
+	values, err := runtimeAgentProperties(svc, projectRoot)
+	if err != nil {
+		return false, err
+	}
+	kind, _ := values["kind"].(string)
+	if !strings.EqualFold(strings.TrimSpace(kind), string(agent_yaml.AgentKindHosted)) {
+		return false, nil
+	}
+	metadata := map[string]any{}
+	for _, key := range []string{"protocols", "agentEndpoint"} {
+		if value, exists := values[key]; exists {
+			metadata[key] = value
+		}
+	}
+	props, err := structpb.NewStruct(metadata)
+	if err != nil {
+		return false, err
+	}
+	var protocols struct {
+		Protocols     []agent_yaml.ProtocolVersionRecord `json:"protocols,omitempty"`
+		AgentEndpoint *agent_yaml.AgentEndpoint          `json:"agentEndpoint,omitempty"`
+	}
+	if err := UnmarshalStruct(props, &protocols); err != nil {
+		return false, err
+	}
+	return IsActivityProtocol(agent_yaml.ContainerAgent{
+		Protocols: protocols.Protocols, AgentEndpoint: protocols.AgentEndpoint,
+	}), nil
+}
+
+// InlineHostedAgentNameForRuntime reads only an inline hosted agent's identity.
+// The name is a candidate, not deployment state: callers must verify its existence
+// in the explicitly adopted project before invoking it.
+func InlineHostedAgentNameForRuntime(svc *azdext.ServiceConfig, projectRoot string) (string, error) {
+	hosted, err := IsHostedAgentForRuntime(svc, projectRoot)
+	if err != nil || !hosted {
+		return "", err
+	}
+	props := ServiceConfigProps(svc)
+	if !strings.EqualFold(strings.TrimSpace(structKind(props)), string(agent_yaml.AgentKindHosted)) {
+		return "", nil // Do not turn referenced identities into an inline-name fallback.
+	}
+	return strings.TrimSpace(props.GetFields()["name"].GetStringValue()), nil
+}
+
+// runtimeAgentProperties resolves read-only metadata without deployment policy
+// validation or normalization. Never persist it or use it to write a definition.
+func runtimeAgentProperties(svc *azdext.ServiceConfig, projectRoot string) (map[string]any, error) {
+	if err := validateRuntimeAgentSources(svc); err != nil {
+		return nil, err
+	}
+	props := ServiceConfigProps(svc)
+	if props == nil || len(props.GetFields()) == 0 {
+		return nil, nil // Runtime callers may rely on existing deployed metadata.
+	}
+	if err := inspectEgressReferenceChain(props.AsMap(), projectRoot, svc.GetName(), false); err != nil {
+		return nil, err
+	}
+	if err := validateReferencedCoreFields(props, projectRoot); err != nil {
+		return nil, err
+	}
+	values, err := foundry.ResolveFileRefs(props.AsMap(), projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
 var egressReferenceURL = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
 // Inspect raw root documents before recursive expansion can overwrite rules.
-func validateEgressReferenceChain(values map[string]any, projectRoot string) error {
+func validateEgressReferenceChain(values map[string]any, projectRoot, serviceName string) error {
+	return inspectEgressReferenceChain(values, projectRoot, serviceName, true)
+}
+
+func inspectEgressReferenceChain(values map[string]any, projectRoot, serviceName string, rejectLegacyMode bool) error {
 	directory := filepath.Clean(projectRoot)
-	for range 32 {
+	documentPath := "azure.yaml"
+	for depth := 0; depth <= 32; depth++ {
+		if rejectLegacyMode {
+			if err := agent_yaml.ValidateEgressPolicyMode(values["egressPolicy"]); err != nil {
+				return exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+					fmt.Sprintf("agent service %q in %q: %s", serviceName, documentPath, err),
+					"remove egressPolicy.mode and configure enforcement in the referenced RAI policy")
+			}
+		}
 		if err := agent_yaml.ValidateEgressReferenceShape(values["egressPolicy"]); err != nil {
-			return exterrors.Validation(exterrors.CodeInvalidAgentManifest, err.Error(),
+			return exterrors.Validation(exterrors.CodeInvalidAgentManifest,
+				fmt.Sprintf("agent service %q in %q: %s", serviceName, documentPath, err),
 				"declare egressPolicy inline; only service-root references are supported")
 		}
 		ref, ok := values["$ref"].(string)
 		if !ok || strings.TrimSpace(ref) == "" {
 			return nil // The existing resolver reports malformed directives.
+		}
+		if depth == 32 {
+			return nil // Check the final allowed document, but never follow reference 33.
 		}
 		// Match the published ResolveFileRefs path rules, not the stricter
 		// agent-add file picker: trusted includes may be absolute, padded,
@@ -936,10 +1045,19 @@ func validateEgressReferenceChain(values map[string]any, projectRoot string) err
 		if err != nil {
 			return nil
 		}
-		values, err = decodeAgentDefinitionDocument(data)
-		if err != nil {
+		// Match ResolveFileRefs' map-target decoding. Decoding via any rejects
+		// mixed root keys that the resolver accepts, hiding mode before overlays.
+		decoder := referenceYAML.NewDecoder(bytes.NewReader(data))
+		var document map[string]any
+		if err := decoder.Decode(&document); err != nil || document == nil {
 			return nil
 		}
+		var trailing referenceYAML.Node
+		if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+			return nil // Preserve existing resolver's invalid/trailing document errors.
+		}
+		values = document
+		documentPath = path
 		directory = filepath.Dir(path)
 	}
 	return nil // Existing resolver owns cycle and reference-budget errors.

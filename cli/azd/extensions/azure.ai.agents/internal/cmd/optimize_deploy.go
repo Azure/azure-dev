@@ -143,6 +143,9 @@ func (a *OptimizeDeployAction) runDirect(
 	if err != nil {
 		return err
 	}
+	if err := validateOptimizationEgressMode(agentName, agentObj.Versions.Latest.Version, latestDef); err != nil {
+		return err
+	}
 	if err := projectpkg.RequireDefinitionFeatures(latestDef, out); err != nil {
 		return err
 	}
@@ -369,6 +372,22 @@ func extractEnvVars(def map[string]any) map[string]string {
 		}
 	}
 	return result
+}
+
+func validateOptimizationEgressMode(agentName, version string, definition map[string]any) error {
+	if definition["kind"] != string(agent_api.AgentKindHosted) {
+		return nil
+	}
+	policy, _ := definition["egress_policy"].(map[string]any)
+	for key := range policy {
+		if strings.EqualFold(key, "mode") {
+			return fmt.Errorf("remote agent %q version %q contains removed egress_policy.mode. "+
+				"Configure enforcement in its referenced RAI policy and deploy a new latest agent version "+
+				"without inline mode before retrying optimize deploy; editing local azure.yaml alone "+
+				"does not update the remote version. Policy intent will not be dropped automatically", agentName, version)
+		}
+	}
+	return nil
 }
 
 // buildDeployDefinition creates the definition map for the new version,

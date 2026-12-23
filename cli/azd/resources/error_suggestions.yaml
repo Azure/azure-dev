@@ -146,6 +146,30 @@ rules:
       - url: "https://learn.microsoft.com/azure/quotas/quickstart-increase-quota-portal"
         title: "Increase Azure subscription quotas"
 
+  - errorType: "DeploymentErrorLine"
+    regex: true
+    properties:
+      Code: "(?i)^ServiceUnavailable$"
+    message: "The Azure service is temporarily unavailable or experiencing high demand in the selected region."
+    suggestion: >
+      Retry the deployment later, deploy to a different region, or check the
+      Azure status page for regional service issues.
+    links:
+      - url: "https://azure.status.microsoft/"
+        title: "Azure status"
+
+  - errorType: "DeploymentErrorLine"
+    regex: true
+    properties:
+      Code: "(?i)^InsufficientResourcesAvailable$"
+    message: "The selected region currently lacks capacity for this resource."
+    suggestion: >
+      Deploy to a different region, retry later, or request regional capacity
+      access in the Azure portal.
+    links:
+      - url: "https://learn.microsoft.com/azure/quotas/quickstart-increase-quota-portal"
+        title: "Increase Azure subscription quotas"
+
   # ResponseError from ARM SDK (e.g., validation fails before polling)
   - errorType: "ResponseError"
     properties:

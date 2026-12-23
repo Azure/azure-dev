@@ -164,11 +164,10 @@ rules:
       Code: "(?i)^InsufficientResourcesAvailable$"
     message: "The selected region currently lacks capacity for this resource."
     suggestion: >
-      Deploy to a different region, retry later, or request regional capacity
-      access in the Azure portal.
+      Deploy to a different region or retry later.
     links:
-      - url: "https://learn.microsoft.com/azure/quotas/quickstart-increase-quota-portal"
-        title: "Increase Azure subscription quotas"
+      - url: "https://azure.microsoft.com/explore/global-infrastructure/products-by-region/table"
+        title: "Azure products available by region"
 
   # ResponseError from ARM SDK (e.g., validation fails before polling)
   - errorType: "ResponseError"

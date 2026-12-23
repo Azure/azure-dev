@@ -545,27 +545,39 @@ func TestBlobPathsRejectCaseFoldedBatchCollisions(t *testing.T) {
 	assert.Zero(t, calls.Load())
 }
 
-func TestConcurrentLocalRunsRecheckResultBeforeAnalyzing(t *testing.T) {
+func TestConcurrentRunsRecheckResultBeforeAnalyzing(t *testing.T) {
 	for _, tt := range []struct {
-		policy, secondStatus string
+		name, policy, secondStatus string
+		firstURL, secondURL        bool
 	}{
-		{"error", "failed"},
-		{"reuse", "reused"},
+		{name: "local/error", policy: "error", secondStatus: "failed"},
+		{name: "local/reuse", policy: "reuse", secondStatus: "reused"},
+		{name: "local-then-URL", policy: "error", secondStatus: "failed", secondURL: true},
+		{name: "URL-then-local", policy: "error", secondStatus: "failed", firstURL: true},
 	} {
-		t.Run(tt.policy, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			config := testutil.TempDir(t)
 			for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA"} {
 				t.Setenv(name, config)
 			}
 			wd := testutil.TempDir(t)
 			t.Chdir(wd)
-			inputs := discoverFiles(t, "input.pdf")
+			local := discoverFiles(t, "input.pdf")
+			remote, err := Discover(t.Context(), InputOptions{URLs: []string{"https://example.com/input.pdf"}})
+			require.NoError(t, err)
+			firstInputs, secondInputs := local, local
+			if tt.firstURL {
+				firstInputs = remote
+			}
+			if tt.secondURL {
+				secondInputs = remote
+			}
 			destination := filepath.Join("new", "nested", "input.result.json")
-			first, err := PlanResults(t.Context(), inputs, ResultOptions{
+			first, err := PlanResults(t.Context(), firstInputs, ResultOptions{
 				Existing: tt.policy, ResultFile: destination,
 			})
 			require.NoError(t, err)
-			second, err := PlanResults(t.Context(), inputs, ResultOptions{
+			second, err := PlanResults(t.Context(), secondInputs, ResultOptions{
 				Existing: tt.policy, ResultFile: filepath.Join(wd, destination),
 			})
 			require.NoError(t, err)

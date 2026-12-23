@@ -363,9 +363,10 @@ alone does not suppress it. It is never saved in result or report files.
   To render Markdown from a compatible local result previously written with
   `--output-dir`, use `-u` and pass the old output directory as `--result-json-dir`.
   Previously saved URL results without an index entry aren't eligible for reuse.
-- Concurrent runs using the same local result destination on the same machine
-  and with the same user configuration wait and then check the existing-result
-  policy again. `--force` still requests a new analysis.
+- Concurrent runs for local inputs or URLs with an explicit result filename
+  share a lock when they target the same result file on the same machine
+  and use the same user configuration. After waiting, the CLI checks the
+  existing-result policy again. `--force` still requests a new analysis.
 - `--no-result-json` also bypasses saved-result lookup and the URL index.
   It cannot be combined with `reuse-only`, `--result-json-file`, or
   `--result-json-dir`. For URL inputs, a generated filename under

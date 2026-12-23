@@ -36,7 +36,7 @@ func TestLocalForceThroughNTFSShortNameUsesLongDestination(t *testing.T) {
 	require.NoError(t, plan.CheckDestinations())
 
 	t.Run("waits for long name lock", func(t *testing.T) {
-		lock, _, err := lockLocalResult(t.Context(), stored)
+		lock, _, err := lockResultDestination(t.Context(), stored)
 		require.NoError(t, err)
 		t.Cleanup(func() { assert.NoError(t, lock.Close()) })
 		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)

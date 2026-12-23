@@ -212,7 +212,7 @@ func (p *preparedResult) resolveURL(ctx context.Context, plan *Plan) {
 	}()
 }
 
-func lockLocalResult(ctx context.Context, path string) (*os.File, string, error) {
+func lockResultDestination(ctx context.Context, path string) (*os.File, string, error) {
 	absolute, err := localio.ResolveDestination(path)
 	if err != nil {
 		return nil, "", err
@@ -277,14 +277,16 @@ func executeResult(
 	if err != nil {
 		return fail("", err)
 	}
-	if status == "analyzed" && target.remote == nil && target.resultPath != nil {
-		var destination string
-		p.lock, destination, err = lockLocalResult(ctx, *target.resultPath)
-		if err != nil {
+	if status == "analyzed" && target.resultPath != nil && (target.remote == nil || target.remote.exact != "") {
+		// Exact URL results take the destination lock after the URL entry lock,
+		// before claiming the path or sending a request. Local runs use the same lock.
+		lock, destination, lockErr := lockResultDestination(ctx, *target.resultPath)
+		if lockErr != nil {
 			return fail("save-result-json",
-				filesystemDestinationError("save-result-json", *target.resultPath, "lock", err))
+				filesystemDestinationError("save-result-json", *target.resultPath, "lock", lockErr))
 		}
-		if destination != *target.resultPath {
+		defer lock.Close()
+		if target.remote == nil && destination != *target.resultPath {
 			if sharedResult(out, target, plan) {
 				out.Path = new(destination)
 			}

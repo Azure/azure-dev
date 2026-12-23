@@ -6,9 +6,7 @@ package nextstep
 import (
 	"bufio"
 	"cmp"
-	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,17 +14,15 @@ import (
 	"strings"
 
 	"azureaiagent/internal/pkg/paths"
+	"azureaiagent/internal/pkg/projectconfig"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"go.yaml.in/yaml/v3"
 )
 
-const (
-	defaultInfraDir    = "infra"
-	defaultInfraModule = "main"
-)
+const defaultInfraDir = "infra"
 
-type infraOutputTarget struct {
+type outputLayer struct {
 	Provider string `yaml:"provider"`
 	Path     string `yaml:"path"`
 	Module   string `yaml:"module"`
@@ -79,104 +75,137 @@ var (
 // (apart from `/* … */` block comments, which we handle separately).
 const bicepLineCommentPrefix = "//"
 
-// discoverBicepOutputs returns the set of top-level `output` names declared
-// in <projectPath>/infra/main.bicep, sorted ascending. The names are
-// returned verbatim — no case conversion is performed because azd writes
-// Bicep output names to `.env` verbatim (see bicepOutputPattern doc).
-//
-// All failure modes (missing file, missing directory, read error, malformed
-// content) return a nil slice. The caller (detectMissingVars in state.go)
-// treats an empty Bicep-output set as "no infra-classified vars" and
-// routes every unresolved `${VAR}` reference into the manual-vars bucket.
-// There is no prefix-based fallback; the deterministic Bicep-output set
-// is the only source of truth, matching issue #7975 State Inputs line 74.
-//
-// We deliberately do not resolve `module.<m>.outputs.<x>` re-exports: only
-// outputs that the top-level `main.bicep` exposes are written to the
-// environment file by azd. If a downstream module declares an output but
-// it is not surfaced at the root, azd will not write it to `.env`.
-//
-// Block comments (`/* … */`) and single-line comments (`// …`) are
-// stripped before matching so that a commented-out `// output foo …` is
-// not picked up. Block comments are supported even when they span
-// multiple lines.
+// discoverBicepOutputs keeps the existing fixed lookup of infra/main.bicep.
 func discoverBicepOutputs(projectPath string) []string {
 	if strings.TrimSpace(projectPath) == "" {
 		return nil
 	}
-	seen := make(map[string]struct{})
-	appendBicepModuleOutputs(projectPath, defaultInfraDir, defaultInfraModule, seen)
-	return sortedKeys(seen)
+	path, err := paths.JoinAllowRoot(projectPath, defaultInfraDir, "main.bicep")
+	if err != nil {
+		return nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	return parseBicepOutputs(file)
 }
 
-// discoverInfraOutputs returns top-level Bicep and Terraform output names across
-// root `infra` or `infra.layers[]` in azure.yaml / azure.yml.
-func discoverInfraOutputs(projectPath string) []string {
-	return discoverInfraOutputsWithFallback(projectPath, nil)
-}
-
+// discoverInfraOutputsForProject only scans Terraform outputs in the default root of a project without layers.
 func discoverInfraOutputsForProject(project *azdext.ProjectConfig) []string {
-	if project == nil {
+	root := project.GetPath()
+	if strings.TrimSpace(root) == "" {
 		return nil
 	}
-	return discoverInfraOutputsWithFallback(project.GetPath(), project.GetInfra())
+	raw, _, err := projectconfig.ReadProjectFile(root)
+	var doc struct {
+		Infra struct {
+			Provider string        `yaml:"provider"`
+			Path     string        `yaml:"path"`
+			Layers   []outputLayer `yaml:"layers"`
+		} `yaml:"infra"`
+		Layers []struct {
+			Infra []outputLayer `yaml:"infra"`
+		} `yaml:"layers"`
+	}
+	if err != nil || yaml.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+
+	// Layered projects can use the legacy Bicep file, but no other output file is scanned.
+	declaredProvider := strings.TrimSpace(doc.Infra.Provider)
+	if len(doc.Layers) > 0 {
+		for _, layer := range doc.Layers {
+			if hasDefaultBicepLayer(layer.Infra, "") {
+				return discoverBicepOutputs(root)
+			}
+		}
+		return nil
+	}
+	if len(doc.Infra.Layers) > 0 {
+		if hasDefaultBicepLayer(doc.Infra.Layers, declaredProvider) {
+			return discoverBicepOutputs(root)
+		}
+		return nil
+	}
+
+	infra := project.GetInfra()
+	provider := cmp.Or(declaredProvider, strings.TrimSpace(infra.GetProvider()))
+	switch provider {
+	case "bicep", "microsoft.foundry":
+		return discoverBicepOutputs(root)
+	case "", "terraform":
+		// An undeclared provider can only be inferred for the default root.
+	default:
+		return nil
+	}
+
+	path := cmp.Or(strings.TrimSpace(doc.Infra.Path), strings.TrimSpace(infra.GetPath()), defaultInfraDir)
+	if filepath.Clean(filepath.FromSlash(path)) != defaultInfraDir {
+		if provider == "" {
+			return discoverBicepOutputs(root)
+		}
+		return nil
+	}
+
+	infraDir, err := paths.JoinAllowRoot(root, defaultInfraDir)
+	if err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(infraDir)
+	if err != nil {
+		return nil
+	}
+	if provider == "" {
+		provider = inferRootOutputProvider(entries)
+	}
+	switch provider {
+	case "bicep":
+		return discoverBicepOutputs(root)
+	case "terraform":
+		return discoverTerraformOutputs(root, entries)
+	default:
+		return nil
+	}
 }
 
-// discoverInfraOutputsWithFallback scans the configured infrastructure targets.
-// For Terraform it reads only project-contained root-module .tf files, not
-// .tf.json or files in child modules.
-func discoverInfraOutputsWithFallback(projectPath string, fallback *azdext.InfraOptions) []string {
-	if strings.TrimSpace(projectPath) == "" {
-		return nil
-	}
+func hasDefaultBicepLayer(layers []outputLayer, rootProvider string) bool {
+	return slices.ContainsFunc(layers, func(layer outputLayer) bool {
+		provider := cmp.Or(strings.TrimSpace(layer.Provider), rootProvider, "bicep")
+		if provider != "bicep" && provider != "microsoft.foundry" {
+			return false
+		}
+		path := cmp.Or(strings.TrimSpace(layer.Path), defaultInfraDir)
+		module := cmp.Or(strings.TrimSpace(layer.Module), "main")
+		return filepath.Clean(filepath.FromSlash(path)) == defaultInfraDir &&
+			filepath.Clean(filepath.FromSlash(module)) == "main"
+	})
+}
 
+func discoverTerraformOutputs(root string, entries []os.DirEntry) []string {
 	seen := make(map[string]struct{})
-	for _, target := range resolveInfraOutputTargets(projectPath, fallback) {
-		provider := target.Provider
-		var entries []os.DirEntry
-		if provider == "" || provider == "terraform" {
-			infraDir, err := paths.JoinAllowRoot(projectPath, target.Path)
-			if err != nil {
-				continue
-			}
-			entries, err = os.ReadDir(infraDir)
-			if err != nil {
-				continue
-			}
-			if provider == "" {
-				provider = inferRootOutputProvider(entries)
-			}
-		}
-		if provider == "bicep" || provider == "microsoft.foundry" {
-			appendBicepModuleOutputs(projectPath, target.Path, target.Module, seen)
-		}
-		if provider != "terraform" {
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".tf") {
 			continue
 		}
-
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".tf") {
-				continue
-			}
-			tfPath, joinErr := paths.JoinAllowRoot(projectPath, target.Path, entry.Name())
-			if joinErr != nil {
-				continue
-			}
-			info, statErr := os.Stat(tfPath)
-			if statErr != nil || info.IsDir() {
-				continue
-			}
-			file, openErr := os.Open(tfPath)
-			if openErr != nil {
-				continue
-			}
-			for _, name := range parseTerraformOutputs(file) {
-				seen[name] = struct{}{}
-			}
-			_ = file.Close()
+		path, err := paths.JoinAllowRoot(root, defaultInfraDir, entry.Name())
+		if err != nil {
+			continue
 		}
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		for _, name := range parseTerraformOutputs(file) {
+			seen[name] = struct{}{}
+		}
+		_ = file.Close()
 	}
-
 	return sortedKeys(seen)
 }
 
@@ -203,126 +232,6 @@ func inferRootOutputProvider(entries []os.DirEntry) string {
 		provider = detected
 	}
 	return provider
-}
-
-func appendBicepModuleOutputs(projectPath, relDir, module string, seen map[string]struct{}) {
-	module = strings.TrimPrefix(filepath.ToSlash(module), "./")
-	if !isValidOutputModuleName(module) {
-		return
-	}
-	bicepPath, err := paths.JoinAllowRoot(projectPath, relDir, module+".bicep")
-	if err != nil {
-		return
-	}
-	info, err := os.Stat(bicepPath)
-	if err != nil || info.IsDir() {
-		return
-	}
-	file, err := os.Open(bicepPath)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-	for _, name := range parseBicepOutputs(file) {
-		seen[name] = struct{}{}
-	}
-}
-
-func resolveInfraOutputTargets(
-	projectPath string,
-	fallback *azdext.InfraOptions,
-) []infraOutputTarget {
-	var raw []byte
-	for _, name := range []string{"azure.yaml", "azure.yml"} {
-		data, err := os.ReadFile(filepath.Join(projectPath, name))
-		if err == nil {
-			raw = data
-			break
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-	}
-
-	fallbackProvider := ""
-	fallbackPath := defaultInfraDir
-	fallbackModule := defaultInfraModule
-	if fallback != nil {
-		fallbackProvider = strings.TrimSpace(fallback.GetProvider())
-		if p := strings.TrimSpace(fallback.GetPath()); p != "" {
-			fallbackPath = p
-		}
-		if m := strings.TrimSpace(fallback.GetModule()); m != "" {
-			fallbackModule = m
-		}
-	}
-
-	if raw == nil {
-		return []infraOutputTarget{{
-			Provider: fallbackProvider,
-			Path:     fallbackPath,
-			Module:   fallbackModule,
-		}}
-	}
-
-	var doc struct {
-		Infra struct {
-			Provider string              `yaml:"provider"`
-			Path     string              `yaml:"path"`
-			Module   string              `yaml:"module"`
-			Layers   []infraOutputTarget `yaml:"layers"`
-		} `yaml:"infra"`
-	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil
-	}
-
-	declaredRootProvider := strings.TrimSpace(doc.Infra.Provider)
-	if len(doc.Infra.Layers) == 0 {
-		targetPath := strings.TrimSpace(doc.Infra.Path)
-		if targetPath == "" {
-			targetPath = fallbackPath
-		}
-		targetModule := strings.TrimSpace(doc.Infra.Module)
-		if targetModule == "" {
-			targetModule = fallbackModule
-		}
-		return []infraOutputTarget{{
-			Provider: cmp.Or(declaredRootProvider, fallbackProvider),
-			Path:     targetPath,
-			Module:   targetModule,
-		}}
-	}
-
-	targets := make([]infraOutputTarget, 0, len(doc.Infra.Layers))
-	for _, layer := range doc.Infra.Layers {
-		layerProvider := cmp.Or(strings.TrimSpace(layer.Provider), declaredRootProvider, "bicep")
-		layerPath := strings.TrimSpace(layer.Path)
-		if layerPath == "" {
-			if layerProvider != "microsoft.foundry" {
-				continue
-			}
-			layerPath = defaultInfraDir
-		}
-		layerModule := strings.TrimSpace(layer.Module)
-		if layerModule == "" {
-			layerModule = defaultInfraModule
-		}
-		targets = append(targets, infraOutputTarget{
-			Provider: layerProvider,
-			Path:     layerPath,
-			Module:   layerModule,
-		})
-	}
-	return targets
-}
-
-func isValidOutputModuleName(module string) bool {
-	return module != "" &&
-		module != "." &&
-		module != ".." &&
-		filepath.Base(module) == module &&
-		!strings.ContainsAny(module, `/\:`)
 }
 
 // parseTerraformOutputs finds ordinary `output "<NAME>"` headers line by line,

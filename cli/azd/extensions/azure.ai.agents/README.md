@@ -1361,7 +1361,7 @@ routine `action.input`; and toolbox `endpoint` and `tools`. Generated service
 toolbox descriptions, connection `category` and `authType`, hooks, and other
 hosts stay literal.
 
-For user-managed Terraform, `azd ai agent doctor` checks output declarations on a best-effort basis before provisioning. If it reports a missing variable that you know Terraform provides, check again after your normal `azd provision` run before setting the variable manually.
+Before provisioning, `azd ai agent doctor` looks for output declarations in `infra/main.bicep` for Bicep or in the `.tf` files directly under the default `infra/` directory for Terraform projects without layers. It does not scan custom directories or individual layers for outputs. If it reports a missing variable that your infrastructure provides, check again after `azd provision` before setting it manually.
 
 ## Migrating Legacy Agent Configuration
 

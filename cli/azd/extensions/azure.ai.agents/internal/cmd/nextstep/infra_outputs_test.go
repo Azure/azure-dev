@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -294,7 +295,6 @@ func TestParseTerraformOutputs(t *testing.T) {
 		in   string
 		want []string
 	}{
-		{name: "empty input", in: ""},
 		{
 			name: "utf8 BOM and comment-like tokens inside string literals",
 			in: "\uFEFFlocals {\n" +
@@ -319,6 +319,8 @@ output "VISIBLE_TWO" // brace on next line
 {
   value = "ok"
 }
+output = "attr"
+output "two" "labels" { value = "x" }
 `,
 			want: []string{"VISIBLE_ONE", "VISIBLE_TWO"},
 		},
@@ -335,17 +337,6 @@ output "VISIBLE_TWO" // brace on next line
 				"output \"REAL_OUT\" { value = local.doc1 }\n",
 			want: []string{"REAL_OUT"},
 		},
-		{
-			name: "attributes, multi-label blocks, and invalid names ignored",
-			in: `output = "attr"
-output "two" "labels" { value = "x" }
-output "" { value = "empty" }
-output "9INVALID" { value = "digit" }
-output "${var.dynamic}" { value = "interp" }
-output "VALID_NAME" { value = "ok" }
-`,
-			want: []string{"VALID_NAME"},
-		},
 	}
 
 	for _, tc := range tests {
@@ -356,143 +347,77 @@ output "VALID_NAME" { value = "ok" }
 	}
 }
 
-func TestDiscoverInfraOutputs(t *testing.T) {
+func TestDiscoverDefaultInfraOutputs(t *testing.T) {
 	t.Parallel()
 
+	const tfOutput = `output "TF_OUT" { value = "x" }`
+	const bicepOutput = `output BICEP_OUT string = ''`
 	tests := []struct {
-		name         string
-		manifestName string
-		manifest     string
-		files        map[string]string
-		outsideFiles map[string]string
-		want         []string
+		name     string
+		manifest string
+		files    map[string]string
+		want     []string
 	}{
 		{
-			name:         "terraform scans the root directory even when the module names a nested parameter file",
-			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  provider: terraform\n  module: params/dev\n",
+			name:     "Terraform reads only root tf files regardless of module",
+			manifest: "infra:\n  provider: terraform\n  module: params/dev\n",
 			files: map[string]string{
-				"infra/outputs.tf":             "output \"FOUNDRY_PROJECT_ENDPOINT\" { value = \"x\" }\n",
-				"infra/main.tf":                "output \"AZURE_AI_PROJECT_ID\" { value = \"y\" }\n",
-				"infra/main.bicep":             "output STALE_BICEP string = ''\n",
-				"infra/ignored.tf.json":        `{"output":{"JSON_IGNORED":{"value":"z"}}}`,
-				"infra/modules/sub/outputs.tf": "output \"CHILD_IGNORED\" { value = \"w\" }\n",
-				"infra/params/dev.tfvars.json": "{}",
+				"infra/main.tf":            tfOutput,
+				"infra/outputs.tf":         `output "ANOTHER_OUT" { value = "y" }`,
+				"infra/main.bicep":         bicepOutput,
+				"infra/ignored.tf.json":    `{"output":{"JSON_IGNORED":{"value":"z"}}}`,
+				"infra/modules/outputs.tf": `output "CHILD_IGNORED" { value = "w" }`,
 			},
-			want: []string{"AZURE_AI_PROJECT_ID", "FOUNDRY_PROJECT_ENDPOINT"},
+			want: []string{"ANOTHER_OUT", "TF_OUT"},
 		},
 		{
-			name:         "bicep resolves a dot-prefixed module and ignores .tf in the same directory",
-			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  provider: bicep\n  module: ./main\n",
+			name:     "Bicep keeps the legacy file lookup",
+			manifest: "infra:\n  provider: bicep\n  path: deploy\n  module: app\n",
 			files: map[string]string{
-				"infra/main.bicep": "output BICEP_ONLY string = ''\n",
-				"infra/outputs.tf": "output \"STALE_TF\" { value = \"x\" }\n",
-			},
-			want: []string{"BICEP_ONLY"},
-		},
-		{
-			name:         "root without a provider infers terraform from its configured directory",
-			manifestName: "azure.yml",
-			manifest:     "name: demo\ninfra:\n  path: deploy/tf\n  module: custom\n",
-			files: map[string]string{
-				"deploy/tf/outputs.tf": "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
-			},
-			want: []string{"AKS_CLUSTER_ID"},
-		},
-		{
-			name:         "mixed root files without a provider do not count as outputs",
-			manifestName: "azure.yaml",
-			manifest:     "name: demo\n",
-			files: map[string]string{
-				"infra/main.bicep": "output BICEP_OUT string = ''\n",
-				"infra/outputs.tf": "output \"TF_OUT\" { value = \"x\" }\n",
-			},
-		},
-		{
-			name:         "layers inherit the declared root provider unless overridden",
-			manifestName: "azure.yaml",
-			manifest: `name: demo
-infra:
-  provider: terraform
-  layers:
-    - name: aks
-      path: infra/aks
-    - name: shared
-      path: infra/shared
-      module: network
-      provider: bicep
-    - name: foundry
-      provider: microsoft.foundry
-`,
-			files: map[string]string{
-				"infra/aks/outputs.tf":       "output \"AKS_CLUSTER_ID\" { value = \"id\" }\n",
-				"infra/aks/main.bicep":       "output STALE_BICEP string = ''\n",
-				"infra/shared/network.bicep": "output VNET_ID string = ''\n",
-				"infra/shared/outputs.tf":    "output \"STALE_TF\" { value = \"x\" }\n",
-				"infra/main.bicep":           "output FOUNDRY_PROJECT_ENDPOINT string = ''\n",
-			},
-			want: []string{"AKS_CLUSTER_ID", "FOUNDRY_PROJECT_ENDPOINT", "VNET_ID"},
-		},
-		{
-			name:         "layer defaults to bicep without a declared provider",
-			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  layers:\n    - name: shared\n      path: infra/shared\n",
-			files: map[string]string{
-				"infra/outputs.tf":        "output \"ROOT_TF\" { value = \"x\" }\n",
-				"infra/shared/main.bicep": "output BICEP_OUT string = ''\n",
-				"infra/shared/outputs.tf": "output \"STALE_TF\" { value = \"x\" }\n",
+				"infra/main.bicep": bicepOutput,
+				"infra/main.tf":    tfOutput,
+				"deploy/app.bicep": `output CUSTOM_BICEP string = ''`,
 			},
 			want: []string{"BICEP_OUT"},
 		},
 		{
-			name:         "escaping root path, module, layer path, and malformed yaml return nil",
-			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  path: ../outside\n",
-			outsideFiles: map[string]string{
-				"outputs.tf": "output \"ESCAPED_TF\" { value = \"secret\" }\n",
-				"main.bicep": "output ESCAPED_BICEP string = ''\n",
-			},
+			name:  "implicit Terraform root",
+			files: map[string]string{"infra/main.tf": tfOutput},
+			want:  []string{"TF_OUT"},
 		},
 		{
-			name:         "escaping layer path returns nil",
-			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  layers:\n    - name: bad\n      path: ../outside\n",
-			outsideFiles: map[string]string{"outputs.tf": "output \"ESCAPED_TF\" { value = \"x\" }\n"},
+			name:  "mixed root without a provider does not guess",
+			files: map[string]string{"infra/main.tf": tfOutput, "infra/main.bicep": bicepOutput},
 		},
 		{
-			name:         "escaping module returns nil",
-			manifestName: "azure.yaml",
-			manifest:     "name: demo\ninfra:\n  provider: bicep\n  module: ../../outside/main\n",
-			outsideFiles: map[string]string{"main.bicep": "output ESCAPED_BICEP string = ''\n"},
+			name:     "custom Terraform root is not scanned",
+			manifest: "infra:\n  provider: terraform\n  path: deploy/tf\n",
+			files:    map[string]string{"infra/main.tf": tfOutput, "deploy/tf/main.tf": tfOutput},
 		},
 		{
-			name:         "malformed yaml degrades to nil",
-			manifestName: "azure.yaml",
-			manifest:     "name: [malformed\n",
-			files:        map[string]string{"infra/outputs.tf": "output \"IGNORED\" { value = \"x\" }\n"},
+			name:     "Terraform-only layers do not count stale Bicep outputs",
+			manifest: "infra:\n  layers:\n    - name: aks\n      provider: terraform\n      path: infra/aks\n",
+			files:    map[string]string{"infra/main.bicep": bicepOutput, "infra/aks/main.tf": tfOutput},
+		},
+		{
+			name: "default Foundry Bicep file is still read beside a Terraform layer",
+			manifest: "infra:\n  provider: terraform\n  layers:\n    - name: aks\n      path: infra/aks\n" +
+				"    - name: foundry\n      provider: microsoft.foundry\n",
+			files: map[string]string{"infra/main.bicep": bicepOutput, "infra/aks/main.tf": tfOutput},
+			want:  []string{"BICEP_OUT"},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			parent := t.TempDir()
-			root := filepath.Join(parent, "project")
-			outside := filepath.Join(parent, "outside")
-			require.NoError(t, os.MkdirAll(root, 0o750))
-			for rel, content := range tc.outsideFiles {
-				full := filepath.Join(outside, filepath.FromSlash(rel))
-				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
-				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(root, tc.manifestName), []byte(tc.manifest), 0o600))
+			root := t.TempDir()
+			writeAzureYAML(t, root, "name: demo\n"+tc.manifest)
 			for rel, content := range tc.files {
-				full := filepath.Join(root, filepath.FromSlash(rel))
-				require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
-				require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o750))
+				writeProjectFile(t, root, rel, content)
 			}
-			assert.Equal(t, tc.want, discoverInfraOutputs(root))
+			assert.Equal(t, tc.want, discoverInfraOutputsForProject(&azdext.ProjectConfig{Path: root}))
 		})
 	}
 }

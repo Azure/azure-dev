@@ -727,7 +727,7 @@ func loadServiceProtocolFromBytes(data []byte) (string, bool) {
 // out.
 //
 // A missing ${VAR} is classified as infrastructure-provided when the best-effort
-// scan finds a matching output declaration in the configured infrastructure.
+// scan finds a matching output declaration in the default infrastructure directory.
 // Otherwise it is reported as manual. An empty or partial scan can therefore
 // suggest `azd env set` for a variable that `azd provision` will populate.
 //
@@ -807,8 +807,7 @@ func detectMissingVars(
 	return infra, manual, placeholders
 }
 
-// infraOutputSetForProject returns the infrastructure output names declared by
-// the project's configured Bicep / Terraform directories as a lookup set.
+// infraOutputSetForProject returns the discovered default infrastructure outputs as a lookup set.
 // Best-effort: missing files, malformed content, or zero outputs return an
 // empty (but non-nil) map so callers can use `_, ok := set[k]` directly.
 func infraOutputSetForProject(project *azdext.ProjectConfig) map[string]struct{} {

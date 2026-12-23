@@ -321,11 +321,19 @@ confirmation. The agent cleanup targets only the Foundry project verified from
 the selected environment's deployment record. The provider's usual Azure
 resource group deletion scope still applies.
 
+Before deleting agents, azd completes model deployment deletion and prepares any
+ordered AKS teardown. It then checks Azure management locks, delete permissions,
+and deny assignments. If a lock or permissions prevent teardown, or those checks
+cannot be completed, azd skips automatic agent cleanup and proceeds with the
+usual infrastructure teardown. These read-only checks do not guarantee that
+Azure will complete the deletion.
+
 Foundry deletes an agent and its versions, including active hosted agent sessions.
 Voice agents are processed before other agents; external telephony bindings
 are left in place. See [telephony binding cleanup](../azure.ai.agents/README.md#prompt-voice-telephony-bindings).
-Automatic agent cleanup skips Digital Workers and agents with shared or explicitly
-referenced identity blueprints. If you adopted an existing Foundry project, use
+Automatic agent cleanup skips Digital Workers and agents with shared identity
+blueprints or blueprint references that azd cannot identify as the agent's
+default. If you adopted an existing Foundry project, use
 `azd ai agent delete "<name>" --force` against that project to remove an agent manually.
 
 If Foundry can't be reached, the project can't be verified, or an agent can't

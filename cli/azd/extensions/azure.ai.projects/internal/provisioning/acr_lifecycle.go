@@ -431,13 +431,13 @@ func (p *FoundryProvisioningProvider) customACRPull(ctx context.Context, roleID 
 }
 
 func acrActionMatches(patterns []string, operation string) bool {
-	for _, pattern := range patterns {
-		pattern = "^" + strings.ReplaceAll(regexp.QuoteMeta(strings.ToLower(pattern)), `\*`, ".*") + "$"
-		if matched, _ := regexp.MatchString(pattern, strings.ToLower(operation)); matched {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(patterns, func(pattern string) bool { return armActionMatches(pattern, operation) })
+}
+
+func armActionMatches(pattern, operation string) bool {
+	pattern = "^" + strings.ReplaceAll(regexp.QuoteMeta(strings.ToLower(pattern)), `\*`, ".*") + "$"
+	matched, _ := regexp.MatchString(pattern, strings.ToLower(operation))
+	return matched
 }
 
 func parameterValue(src *templateSource, name string) any {

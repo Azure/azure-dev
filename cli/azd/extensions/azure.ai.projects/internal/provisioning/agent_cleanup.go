@@ -5,8 +5,10 @@ package provisioning
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeployments"
 	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
@@ -33,7 +36,8 @@ const (
 // cleanupProjectAgents runs only on the confirmed resource-group deletion path.
 // Foundry failures don't prevent infrastructure teardown; cancellation of down still does.
 func (p *FoundryProvisioningProvider) cleanupProjectAgents(
-	ctx context.Context, accounts []*armcognitiveservices.Account, progress grpcbroker.ProgressFunc,
+	ctx context.Context, accounts []*armcognitiveservices.Account, aksTargets []aksAccountDeleteTarget,
+	progress grpcbroker.ProgressFunc,
 ) {
 	if p.brownfieldEndpoint != "" || !slices.ContainsFunc(accounts, isFoundryCleanupAccount) {
 		return
@@ -75,7 +79,17 @@ func (p *FoundryProvisioningProvider) cleanupProjectAgents(
 		warnAgentCleanup(progress, "Could not connect to the deployed Foundry project", err, nil)
 		return
 	}
-	if err := deleteEligibleProjectAgents(cleanupCtx, client, progress); err != nil && ctx.Err() == nil {
+	checkARM := func() bool {
+		if err := p.checkAgentCleanupARM(cleanupCtx, aksTargets); err != nil {
+			if ctx.Err() == nil {
+				warnAgentCleanup(progress, "Skipping automatic agent deletion: "+err.Error(), nil,
+					p.savedAgentIdentityIDs(metadata.Endpoint))
+			}
+			return false
+		}
+		return true
+	}
+	if err := deleteEligibleProjectAgents(cleanupCtx, client, checkARM, progress); err != nil && ctx.Err() == nil {
 		warnAgentCleanup(progress, "Could not complete Foundry agent cleanup", err, p.savedAgentIdentityIDs(metadata.Endpoint))
 	}
 }
@@ -140,7 +154,9 @@ func (p *FoundryProvisioningProvider) deployedAgentCleanupProject(ctx context.Co
 	return projectID, nil
 }
 
-func deleteEligibleProjectAgents(ctx context.Context, client *agents.Client, progress grpcbroker.ProgressFunc) error {
+func deleteEligibleProjectAgents(
+	ctx context.Context, client *agents.Client, checkARM func() bool, progress grpcbroker.ProgressFunc,
+) error {
 	inventory, err := client.ListAll(ctx, agents.ListOptions{})
 	if err != nil {
 		return err
@@ -153,14 +169,18 @@ func deleteEligibleProjectAgents(ctx context.Context, client *agents.Client, pro
 	// Read the opt-in metadata before any deletes. The list can omit the
 	// Digital Worker marker and different agents can refer to one blueprint.
 	var candidates []agents.Agent
-	listed := make(map[string]agents.Agent, len(inventory))
+	type cleanupEvidence struct {
+		listed              agents.Agent
+		blueprintUnverified bool
+	}
+	evidence := make(map[string]cleanupEvidence, len(inventory))
 	var hasVoiceAgent bool
 	for _, agent := range inventory {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		hasVoiceAgent = hasVoiceAgent || strings.EqualFold(agent.EffectiveKind(), agents.KindVoice)
-		detail, err := client.Get(ctx, agent.Name, agents.GetOptions{IncludeDigitalWorker: true})
+		detail, unverifiedBlueprint, err := getAgentCleanupDetails(ctx, client, agent)
 		if agents.IsNotFound(err) {
 			continue
 		}
@@ -181,44 +201,118 @@ func deleteEligibleProjectAgents(ctx context.Context, client *agents.Client, pro
 		}
 		hasVoiceAgent = hasVoiceAgent || strings.EqualFold(detail.EffectiveKind(), agents.KindVoice)
 		recordBlueprintOwners(blueprintOwners, *detail)
-		listed[agent.Name] = agent
+		evidence[agent.Name] = cleanupEvidence{listed: agent, blueprintUnverified: unverifiedBlueprint}
 		candidates = append(candidates, *detail)
 	}
 
 	if hasVoiceAgent && ctx.Err() == nil {
 		progress("Warning: azd does not remove voice agent telephony bindings. See " + voiceCleanupGuide)
 	}
+	checkedARM := false
 	for _, agent := range agents.DeletionOrder(candidates) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		listEntry := listed[agent.Name]
-		if reason := skipProjectAgent(agent, listEntry, blueprintOwners); reason != "" {
+		metadata := evidence[agent.Name]
+		if reason := skipProjectAgent(agent, metadata.listed, blueprintOwners, metadata.blueprintUnverified); reason != "" {
 			progress(fmt.Sprintf("Warning: Skipped agent %q: %s.", agent.Name, reason))
 			continue
+		}
+		if !checkedARM {
+			// Confirm the ARM checks as close as possible to the first irreversible delete.
+			if !checkARM() {
+				return nil
+			}
+			checkedARM = true
 		}
 		if _, err := client.Delete(ctx, agent.Name, true); err != nil && !agents.IsNotFound(err) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
 			warnAgentCleanup(progress, fmt.Sprintf("Could not delete agent %q", agent.Name), err,
-				agentIdentityIDs(agent, listEntry))
+				agentIdentityIDs(agent, metadata.listed))
 		}
 	}
 	return ctx.Err()
 }
 
-func skipProjectAgent(agent, listed agents.Agent, blueprintOwners map[string]string) string {
+// getAgentCleanupDetails reports whether any blueprint reference could not be
+// recognized as the agent's default. The full response is never stored or logged.
+func getAgentCleanupDetails(ctx context.Context, client *agents.Client, listed agents.Agent) (*agents.Agent, bool, error) {
+	// The shared client validates the GET and caches the response body. Decode
+	// only the extra identity field needed to classify blueprint ownership.
+	var response *http.Response
+	ctx = policy.WithCaptureResponse(ctx, &response)
+	agent, err := client.Get(ctx, listed.Name, agents.GetOptions{IncludeDigitalWorker: true})
+	if err != nil {
+		return nil, false, err
+	}
+	if agent.BlueprintReference == nil && agent.Versions.Latest.BlueprintReference == nil &&
+		listed.BlueprintReference == nil && listed.Versions.Latest.BlueprintReference == nil {
+		return agent, false, nil
+	}
+	var identity struct {
+		Versions struct {
+			Latest struct {
+				AgentGUID string `json:"agent_guid"`
+			} `json:"latest"`
+		} `json:"versions"`
+	}
+	if response != nil {
+		if body, err := runtime.Payload(response); err == nil && json.Unmarshal(body, &identity) == nil {
+			if id, err := uuid.Parse(identity.Versions.Latest.AgentGUID); err == nil {
+				return agent, !hasOnlyDefaultBlueprintReferences(*agent, listed, id), nil
+			}
+		}
+	}
+	return agent, true, nil
+}
+
+func hasOnlyDefaultBlueprintReferences(agent, listed agents.Agent, agentGUID uuid.UUID) bool {
+	// Foundry also returns a reference for its generated per-agent blueprint.
+	// Match the default form shown in the Foundry quickstart
+	// (<agent name>-<first five GUID hex digits>) against service metadata.
+	// Leave unfamiliar forms alone rather than treating them as agent-specific.
+	refs := []*agents.BlueprintReference{
+		agent.BlueprintReference, agent.Versions.Latest.BlueprintReference,
+		listed.BlueprintReference, listed.Versions.Latest.BlueprintReference,
+	}
+	if agentGUID == uuid.Nil ||
+		!(hasAgentIdentity(agent.InstanceIdentity) || hasAgentIdentity(agent.Versions.Latest.InstanceIdentity)) ||
+		!(hasAgentIdentity(agent.Blueprint) || hasAgentIdentity(agent.Versions.Latest.Blueprint)) {
+		return false
+	}
+	defaultID := agent.Name + "-" + agentGUID.String()[:5]
+	for _, ref := range refs {
+		if ref != nil && (ref.Type != "ManagedAgentIdentityBlueprint" || !strings.EqualFold(ref.BlueprintID, defaultID)) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasAgentIdentity(identity *agents.Identity) bool {
+	if identity == nil {
+		return false
+	}
+	clientID, clientErr := uuid.Parse(identity.ClientID)
+	principalID, principalErr := uuid.Parse(identity.PrincipalID)
+	return clientErr == nil && clientID != uuid.Nil && principalErr == nil && principalID != uuid.Nil
+}
+
+func skipProjectAgent(agent, listed agents.Agent, blueprintOwners map[string]string, blueprintUnverified bool) string {
 	if agent.IsDigitalWorker() || listed.IsDigitalWorker() {
 		return "it is a Digital Worker"
 	}
-	// A blueprint reference can be used outside this project. Check both
-	// snapshots for references and for blueprints shared within this project.
+	// A generated blueprint can still appear on multiple agents. Compare the
+	// list and detail snapshots for sharing within the project.
 	for _, snapshot := range []agents.Agent{agent, listed} {
-		if snapshot.BlueprintReference != nil || snapshot.Versions.Latest.BlueprintReference != nil ||
-			slices.ContainsFunc(agentBlueprintIDs(snapshot), func(id string) bool { return blueprintOwners[id] == "" }) {
-			return "it uses a shared or explicitly referenced identity blueprint"
+		if slices.ContainsFunc(agentBlueprintIDs(snapshot), func(id string) bool { return blueprintOwners[id] == "" }) {
+			return "it uses a shared identity blueprint"
 		}
+	}
+	if blueprintUnverified {
+		return "its identity blueprint could not be verified as agent-specific"
 	}
 	switch strings.ToLower(agent.EffectiveKind()) {
 	case agents.KindHosted, agents.KindPrompt, agents.KindVoice, agents.KindWorkflow:

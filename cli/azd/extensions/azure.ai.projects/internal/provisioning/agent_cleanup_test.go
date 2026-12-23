@@ -27,6 +27,8 @@ const (
 	agentCleanupPrefix    = "/api/projects/custom-project/agents"
 	agentCleanupHost      = "custom-domain.services.ai.azure.com"
 	agentCleanupEndpoint  = "https://" + agentCleanupHost + "/api/projects/custom-project"
+	agentCleanupLocks     = "/subscriptions/sub/providers/microsoft.authorization/locks"
+	agentCleanupAuth      = "/subscriptions/sub/resourcegroups/rg-foundry/providers/microsoft.authorization/"
 )
 
 func newAgentCleanupTestProvider(
@@ -57,6 +59,12 @@ func newAgentCleanupTestProvider(
 				})
 			case "GET " + strings.ToLower(agentCleanupAccountID) + "/deployments":
 				return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{"value": []any{}})
+			case "GET " + agentCleanupLocks, "GET " + agentCleanupAuth + "denyassignments":
+				return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{"value": []any{}})
+			case "GET " + agentCleanupAuth + "permissions":
+				return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{
+					"value": []any{map[string]any{"actions": []string{"*"}, "notActions": []string{}}},
+				})
 			case "GET /subscriptions/sub/providers/microsoft.resources/deployments/" + p.deploymentName():
 				return acrTestHTTPReply(t, request, http.StatusOK, map[string]any{"properties": deploymentProperties})
 			case "GET " + strings.ToLower(agentCleanupProjectID):
@@ -98,7 +106,10 @@ func TestDestroyCleansEligibleAgentsBeforeDeletingInfrastructure(t *testing.T) {
 	t.Setenv("AZD_NO_PROMPT", "false")
 
 	const instanceID = "8762665d-917d-4ce0-8253-75e8813982dc"
+	const ownedBlueprintID = "769638d7-1606-4e07-9c00-7e219414a4ef"
+	const sharedBlueprintID = "4f78ec0e-b5da-4fc0-ba6d-8f90fcc384d3"
 	hosted := agents.Agent{Name: "hosted", ID: "id-hosted", Kind: agents.KindHosted}
+	promptAgent := agents.Agent{Name: "standard-prompt", ID: "id-standard-prompt", Kind: agents.KindPrompt}
 	workflow := agents.Agent{Name: "workflow", ID: "id-workflow", Kind: agents.KindWorkflow}
 	voice := agents.Agent{Name: "voice", ID: "id-voice", Kind: agents.KindVoice}
 	worker := agents.Agent{Name: "worker", ID: "id-worker", Kind: agents.KindHosted}
@@ -107,19 +118,46 @@ func TestDestroyCleansEligibleAgentsBeforeDeletingInfrastructure(t *testing.T) {
 	missing := agents.Agent{Name: "missing", ID: "id-missing", Kind: agents.KindPrompt}
 	legacy := agents.Agent{Name: "legacy", ID: "id-legacy", Kind: agents.KindPrompt}
 	changed := agents.Agent{Name: "changed", ID: "id-changed", Kind: agents.KindHosted}
-	firstPage := []agents.Agent{hosted, worker, shared}
+	sharedRef := agents.Agent{Name: "shared-ref", ID: "id-shared-ref", Kind: agents.KindPrompt}
+	firstPage := []agents.Agent{hosted, promptAgent, worker, shared, sharedRef}
 	lastPage := []agents.Agent{workflow, custom, voice, missing, legacy, changed}
-	hosted.Blueprint = &agents.Identity{ClientID: "unique-blueprint"}
+	hosted.Versions.Latest.InstanceIdentity = &agents.Identity{ClientID: instanceID, PrincipalID: instanceID}
+	hosted.Versions.Latest.Blueprint = &agents.Identity{ClientID: ownedBlueprintID, PrincipalID: ownedBlueprintID}
+	hosted.Versions.Latest.BlueprintReference = &agents.BlueprintReference{
+		Type: "ManagedAgentIdentityBlueprint", BlueprintID: "hosted-59910",
+	}
+	promptAgent.Versions.Latest.InstanceIdentity = &agents.Identity{ClientID: instanceID, PrincipalID: instanceID}
+	promptAgent.Versions.Latest.Blueprint = &agents.Identity{ClientID: "b95110b4-8a80-42a7-9b11-ff17212446ab",
+		PrincipalID: "45d5404b-d875-42cb-9ddb-f83daa356fbb"}
+	promptAgent.BlueprintReference = &agents.BlueprintReference{
+		Type: "ManagedAgentIdentityBlueprint", BlueprintID: "standard-prompt-e69a2",
+	}
+	firstPage[1].BlueprintReference = promptAgent.BlueprintReference
+	promptAgent.BlueprintReference = nil
 	changed.ID = "id-replaced"
 	workflow.Versions.Latest.InstanceIdentity = &agents.Identity{PrincipalID: instanceID}
 	worker.Versions.Latest.DigitalWorkerType = agents.DigitalWorkerTypeM365
 	custom.Versions.Latest.BlueprintReference = &agents.BlueprintReference{
-		Type: "ManagedAgentIdentityBlueprint", BlueprintID: "shared-blueprint",
+		Type: "ManagedAgentIdentityBlueprint", BlueprintID: "custom-blueprint",
 	}
-	shared.Blueprint = &agents.Identity{ClientID: "SHARED-BLUEPRINT"}
+	custom.Versions.Latest.InstanceIdentity = hosted.Versions.Latest.InstanceIdentity
+	custom.Versions.Latest.Blueprint = &agents.Identity{ClientID: "080737bf-323e-42ff-b49d-85f742b781c5",
+		PrincipalID: "5f387763-128b-4863-9607-f897e9797020"}
+	shared.Blueprint = &agents.Identity{ClientID: strings.ToUpper(sharedBlueprintID)}
+	sharedRef.Versions.Latest = hosted.Versions.Latest
+	sharedRef.Versions.Latest.Blueprint = &agents.Identity{ClientID: sharedBlueprintID, PrincipalID: sharedBlueprintID}
+	sharedRef.Versions.Latest.BlueprintReference = &agents.BlueprintReference{
+		Type: "ManagedAgentIdentityBlueprint", BlueprintID: "shared-ref-3fb15",
+	}
 	details := map[string]agents.Agent{
 		hosted.Name: hosted, workflow.Name: workflow, voice.Name: voice, worker.Name: worker,
 		custom.Name: custom, shared.Name: shared, missing.Name: missing, changed.Name: changed, legacy.Name: legacy,
+		promptAgent.Name: promptAgent, sharedRef.Name: sharedRef,
+	}
+	agentGUIDs := map[string]string{
+		hosted.Name: "59910f41-350b-4b62-98b3-a482f3c8f05a", promptAgent.Name: "e69a2edb-2888-4c1b-a374-011efa3bce67",
+		sharedRef.Name: "3fb15fbf-236b-46fd-ac83-24aaf5464eb0",
+		custom.Name:    "9f21c6cf-f7db-494c-9e3f-175279ed40a5",
 	}
 
 	var deletes []string
@@ -149,6 +187,18 @@ func TestDestroyCleansEligibleAgentsBeforeDeletingInfrastructure(t *testing.T) {
 				assert.Empty(t, deletes, "classify the inventory before deleting any agents")
 				assert.Equal(t, agents.DigitalWorkerPreviewFeature, request.Header.Get("Foundry-Features"))
 				reads++
+				if guid := agentGUIDs[name]; guid != "" {
+					// The shared library's Agent drops the service's agent_guid. Add it
+					// to the wire response so the test exercises captured response decoding.
+					reply := struct {
+						agents.Agent
+						Versions map[string]any `json:"versions"`
+					}{Agent: agent, Versions: map[string]any{"latest": struct {
+						agents.Version
+						AgentGUID string `json:"agent_guid"`
+					}{Version: agent.Versions.Latest, AgentGUID: guid}}}
+					return acrTestHTTPReply(t, request, http.StatusOK, reply)
+				}
 				return acrTestHTTPReply(t, request, http.StatusOK, agent)
 			}
 			require.Equal(t, http.MethodDelete, request.Method)
@@ -175,11 +225,12 @@ func TestDestroyCleansEligibleAgentsBeforeDeletingInfrastructure(t *testing.T) {
 	assert.True(t, *groupDeleted, "an agent deletion failure must not prevent resource deletion")
 	assert.Equal(t, 1, prompt.confirmN)
 	assert.Equal(t, len(details), reads)
-	assert.Equal(t, []string{"voice", "hosted", "workflow", "missing", "legacy"}, deletes)
+	assert.Equal(t, []string{"voice", "hosted", "standard-prompt", "workflow", "missing", "legacy"}, deletes)
 	text := strings.Join(messages, "\n")
 	assert.Contains(t, text, `Skipped agent "worker": it is a Digital Worker`)
-	assert.Contains(t, text, `Skipped agent "custom"`)
+	assert.Contains(t, text, `Skipped agent "custom": its identity blueprint could not be verified as agent-specific`)
 	assert.Contains(t, text, `Skipped agent "shared"`)
+	assert.Contains(t, text, `Skipped agent "shared-ref": it uses a shared identity blueprint`)
 	assert.Contains(t, text, `Could not verify agent "changed" for deletion`)
 	assert.Contains(t, text, `Could not delete agent "workflow" (HTTP 403)`)
 	assert.Contains(t, text, instanceID)
@@ -215,6 +266,126 @@ func TestDestroyDoesNotCleanAgentsWithoutConsent(t *testing.T) {
 			assert.False(t, *groupDeleted)
 		})
 	}
+}
+
+func TestDestroySkipsAgentDeletionWhenARMPreflightFails(t *testing.T) {
+	t.Parallel()
+	lock := func(scope, level string) map[string]any {
+		return map[string]any{
+			"id":         scope + "/providers/Microsoft.Authorization/locks/protection",
+			"properties": map[string]string{"level": level},
+		}
+	}
+	for _, tt := range []struct {
+		name, path   string
+		status       int
+		body         map[string]any
+		deleteStatus int
+		warning      string
+	}{
+		{name: "resource lock on a later page", path: agentCleanupLocks, status: http.StatusOK,
+			body:         map[string]any{"value": []any{lock(agentCleanupProjectID, "CanNotDelete")}},
+			deleteStatus: http.StatusConflict, warning: "management lock protects the target resource group"},
+		{name: "inherited subscription lock", path: agentCleanupLocks, status: http.StatusOK,
+			body:         map[string]any{"value": []any{lock("/subscriptions/sub", "ReadOnly")}},
+			deleteStatus: http.StatusConflict, warning: "management lock protects the target resource group"},
+		{name: "lock inventory could not be read", path: agentCleanupLocks, status: http.StatusForbidden,
+			deleteStatus: http.StatusOK, warning: "could not read Azure management locks (HTTP 403)"},
+		{name: "group deletion excluded from a wildcard grant", path: agentCleanupAuth + "permissions", status: http.StatusOK,
+			body: map[string]any{"value": []any{map[string]any{
+				"actions": []string{"*"}, "notActions": []string{"microsoft.resources/*/DELETE"},
+			}}}, deleteStatus: http.StatusForbidden, warning: "resource-group permissions do not grant"},
+		{name: "permissions could not be read", path: agentCleanupAuth + "permissions", status: http.StatusForbidden,
+			deleteStatus: http.StatusOK, warning: "could not read Azure deletion permissions (HTTP 403)"},
+		{name: "deny assignment can block the project", path: agentCleanupAuth + "denyassignments", status: http.StatusOK,
+			body: map[string]any{"value": []any{map[string]any{"properties": map[string]any{
+				"permissions": []any{map[string]any{"actions": []string{"Microsoft.CognitiveServices/*/delete"}}},
+			}}}}, deleteStatus: http.StatusForbidden, warning: "an Azure deny assignment may block"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var agentDeletes int
+			p, groupDeleted := newAgentCleanupTestProvider(t, agentCleanupDeployment(agentCleanupProjectID, agentCleanupProjectID),
+				func(req *http.Request) (*http.Response, error) {
+					agent := agents.Agent{Name: "active-agent", ID: "active-id", Kind: agents.KindHosted}
+					switch req.Method + " " + req.URL.Path {
+					case "GET " + agentCleanupPrefix:
+						return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{
+							"data": []agents.Agent{agent}, "has_more": false,
+						})
+					case "GET " + agentCleanupPrefix + "/active-agent":
+						return acrTestHTTPReply(t, req, http.StatusOK, agent)
+					case "DELETE " + agentCleanupPrefix + "/active-agent":
+						agentDeletes++
+						return acrTestHTTPReply(t, req, http.StatusNoContent, nil)
+					default:
+						t.Fatalf("unexpected data-plane request: %s %s", req.Method, req.URL.Path)
+						return nil, nil
+					}
+				})
+			transport := p.armClientOptions.Transport
+			var groupDeleteAttempted bool
+			p.armClientOptions.Transport = acrTestTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "management.azure.com" && req.Method == http.MethodGet && strings.EqualFold(req.URL.Path, tt.path) {
+					if tt.name == "resource lock on a later page" && req.URL.Query().Get("$skiptoken") == "" {
+						return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{
+							"value":    []any{lock("/subscriptions/sub/resourceGroups/other", "ReadOnly")},
+							"nextLink": "https://management.azure.com" + agentCleanupLocks + "?api-version=2020-05-01&$skiptoken=next",
+						})
+					}
+					return acrTestHTTPReply(t, req, tt.status, tt.body)
+				}
+				if req.URL.Host == "management.azure.com" && req.Method == http.MethodDelete &&
+					strings.EqualFold(req.URL.Path, agentCleanupGroupID) {
+					groupDeleteAttempted = true
+					if tt.deleteStatus != http.StatusOK {
+						return acrTestHTTPReply(t, req, tt.deleteStatus, map[string]any{
+							"error": map[string]string{"code": "DeletionBlocked", "message": "ARM refused infrastructure deletion"},
+						})
+					}
+				}
+				return transport.Do(req)
+			})
+			var messages []string
+			_, err := p.Destroy(t.Context(), &azdext.ProvisioningDestroyOptions{Force: true}, func(message string) {
+				messages = append(messages, message)
+			})
+			if tt.deleteStatus == http.StatusOK {
+				require.NoError(t, err)
+				assert.True(t, *groupDeleted)
+			} else {
+				require.ErrorContains(t, err, "ARM refused infrastructure deletion")
+				assert.False(t, *groupDeleted)
+			}
+			assert.True(t, groupDeleteAttempted, "agent preflight must not change the existing infrastructure teardown")
+			assert.Zero(t, agentDeletes, "the ARM preflight must prevent all irreversible agent deletes")
+			assert.Contains(t, strings.Join(messages, "\n"), "Skipping automatic agent deletion:")
+			assert.Contains(t, strings.Join(messages, "\n"), tt.warning)
+		})
+	}
+}
+
+func TestDestroyModelDeletionFailureLeavesAgentsUntouched(t *testing.T) {
+	t.Parallel()
+	p, groupDeleted := newAgentCleanupTestProvider(t, agentCleanupDeployment(agentCleanupProjectID, agentCleanupProjectID), nil)
+	transport := p.armClientOptions.Transport
+	p.armClientOptions.Transport = acrTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "management.azure.com" {
+			switch req.Method + " " + strings.ToLower(req.URL.Path) {
+			case "GET " + strings.ToLower(agentCleanupAccountID) + "/deployments":
+				return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{
+					"value": []any{map[string]string{"name": "model"}},
+				})
+			case "DELETE " + strings.ToLower(agentCleanupAccountID) + "/deployments/model":
+				return acrTestHTTPReply(t, req, http.StatusForbidden, map[string]any{
+					"error": map[string]string{"code": "AuthorizationFailed", "message": "Cannot delete the model"},
+				})
+			}
+		}
+		return transport.Do(req)
+	})
+	_, err := p.Destroy(t.Context(), &azdext.ProvisioningDestroyOptions{Force: true}, func(string) {})
+	require.ErrorContains(t, err, "Cannot delete the model")
+	assert.False(t, *groupDeleted)
 }
 
 func TestDestroyDoesNotCleanAgentsWithoutMatchingDeployment(t *testing.T) {

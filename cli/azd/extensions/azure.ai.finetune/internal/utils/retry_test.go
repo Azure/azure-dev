@@ -6,6 +6,7 @@ package utils
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -144,6 +145,43 @@ func TestRetryOperation_DifferentErrorTypes(t *testing.T) {
 
 			require.Error(t, err)
 			require.Equal(t, DefaultMaxAttempts, callCount)
+		})
+	}
+}
+
+type stubNonRetriableError struct {
+	msg string
+}
+
+func (e stubNonRetriableError) Error() string { return e.msg }
+func (e stubNonRetriableError) NonRetriable() {}
+
+func TestRetryOperation_DoesNotRetryNonRetriableErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "DirectNonRetriable",
+			err:  stubNonRetriableError{msg: "redirect rejected"},
+		},
+		{
+			name: "WrappedNonRetriable",
+			err:  fmt.Errorf("failed to create fine-tuning job: %w", stubNonRetriableError{msg: "redirect rejected"}),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			callCount := 0
+			err := RetryOperation(t.Context(), DefaultRetryConfig(), func() error {
+				callCount++
+				return tt.err
+			})
+
+			require.Error(t, err)
+			require.ErrorIs(t, err, tt.err)
+			require.Equal(t, 1, callCount, "non-retriable errors must not be retried")
 		})
 	}
 }

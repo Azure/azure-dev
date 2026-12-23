@@ -427,7 +427,34 @@ func TestValidateInitPreconditions_FromJobRejectsInvalidExistingEnvOverrides(t *
 		require.NotContains(t, err.Error(), "management.azure.com")
 	})
 
-	t.Run("NamedEnvFlagStillValidatesCurrentEnv", func(t *testing.T) {
+	t.Run("NewNamedEnvIgnoresInvalidOldDefaultOverrides", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, name string) *azdext.Environment {
+				if name == "" {
+					return &azdext.Environment{Name: "old-default"}
+				}
+				return nil
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				t.Fatal("creating a new named environment must not fail on old default overrides")
+				return nil, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				rootFlagsDefinition: rootFlagsDefinition{NoPrompt: true},
+				env:                 "new-env",
+				projectEndpoint:     validEndpoint,
+				jobId:               "ftjob-123",
+			},
+			lookup,
+		)
+		require.NoError(t, err)
+	})
+
+	t.Run("ExistingNamedEnvValidatesCurrentDefaultProviderEnv", func(t *testing.T) {
 		lookup := environmentLookup{
 			getEnv: func(_ context.Context, name string) *azdext.Environment {
 				if name == "" {
@@ -448,7 +475,7 @@ func TestValidateInitPreconditions_FromJobRejectsInvalidExistingEnvOverrides(t *
 		err := validateInitPreconditions(
 			t.Context(),
 			&initFlags{
-				env:             "target-env",
+				env:             "existing-target-env",
 				projectEndpoint: validEndpoint,
 				jobId:           "ftjob-123",
 			},
@@ -456,6 +483,38 @@ func TestValidateInitPreconditions_FromJobRejectsInvalidExistingEnvOverrides(t *
 		)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), utils.EnvFinetuningRoute)
+	})
+
+	t.Run("ExistingNamedEnvDoesNotRejectWhenProviderDefaultIsValid", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, name string) *azdext.Environment {
+				if name == "" {
+					return &azdext.Environment{Name: "current-env"}
+				}
+				return &azdext.Environment{Name: name}
+			},
+			getValues: func(_ context.Context, name string) (map[string]string, error) {
+				if name == "current-env" {
+					return map[string]string{
+						utils.EnvFinetuningRoute: validEndpoint,
+					}, nil
+				}
+				return map[string]string{
+					utils.EnvFinetuningRoute: "https://private-attacker.example/v1",
+				}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				env:             "existing-target-env",
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.NoError(t, err)
 	})
 
 	t.Run("AllowsValidOverridesAndNonFromJobInit", func(t *testing.T) {

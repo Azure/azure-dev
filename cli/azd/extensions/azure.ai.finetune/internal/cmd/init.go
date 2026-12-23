@@ -589,33 +589,32 @@ func validateFromJobEnvironmentOverrides(ctx context.Context, flags *initFlags, 
 		return nil
 	}
 
-	checked := make(map[string]struct{}, 2)
-	checkEnv := func(envName string) error {
-		env := lookup.getEnv(ctx, envName)
-		if env == nil {
+	var providerEnv *azdext.Environment
+	if flags.env == "" {
+		providerEnv = lookup.getEnv(ctx, "")
+	} else {
+		// If --environment names a new environment, ensureEnvironment creates it via `azd env new`
+		// (making it the default under --no-prompt), so the old default will not supply provider
+		// settings. Only when the named environment already exists does the current default remain
+		// unchanged and supply settings to utils.GetEnvironmentValues.
+		targetEnv := lookup.getEnv(ctx, flags.env)
+		if targetEnv == nil {
 			return nil
 		}
-		if _, seen := checked[env.Name]; seen {
-			return nil
+		providerEnv = lookup.getEnv(ctx, "")
+		if providerEnv == nil {
+			providerEnv = targetEnv
 		}
-		checked[env.Name] = struct{}{}
-
-		values, err := lookup.getValues(ctx, env.Name)
-		if err != nil {
-			return err
-		}
-		return factory.ValidateFineTuningEnvOverrides(values)
+	}
+	if providerEnv == nil {
+		return nil
 	}
 
-	if err := checkEnv(flags.env); err != nil {
+	values, err := lookup.getValues(ctx, providerEnv.Name)
+	if err != nil {
 		return err
 	}
-	if flags.env != "" {
-		if err := checkEnv(""); err != nil {
-			return err
-		}
-	}
-	return nil
+	return factory.ValidateFineTuningEnvOverrides(values)
 }
 
 func validateInitPreconditions(ctx context.Context, flags *initFlags, lookup environmentLookup) error {

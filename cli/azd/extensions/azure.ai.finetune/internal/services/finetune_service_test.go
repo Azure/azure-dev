@@ -6,9 +6,20 @@ package services
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"azure.ai.finetune/internal/providers/factory"
+	openaiprovider "azure.ai.finetune/internal/providers/openai"
 	"azure.ai.finetune/pkg/models"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
 )
 
@@ -456,6 +467,96 @@ func TestFineTuningService_GetJobCheckpoints_Success(t *testing.T) {
 	require.NotNil(t, checkpoints)
 	require.Len(t, checkpoints.Data, 2)
 	require.True(t, checkpoints.HasMore)
+}
+
+type serviceTestRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f serviceTestRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type serviceTestSpyCredential struct {
+	calls atomic.Int32
+}
+
+func (c *serviceTestSpyCredential) GetToken(_ context.Context, _ policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	c.calls.Add(1)
+	return azcore.AccessToken{
+		Token:     "test-access-token",
+		ExpiresOn: time.Now().Add(time.Hour),
+	}, nil
+}
+
+func TestFineTuningService_CreateFineTuningJob_RejectedRedirectIsNotRetried(t *testing.T) {
+	const baseURL = "https://my-account.services.ai.azure.com/api/projects/my-project"
+
+	malformedLocation := strings.Join([]string{
+		"https://",
+		"private-user",
+		":",
+		"private-value",
+		"@[invalid?sig=private-signature",
+	}, "")
+
+	tests := []struct {
+		name     string
+		location string
+	}{
+		{
+			name:     "CrossOriginPostRedirect",
+			location: "https://attacker.example/steal?sig=private-signature",
+		},
+		{
+			name:     "MalformedLocationHeaderPostRedirect",
+			location: malformedLocation,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cred := &serviceTestSpyCredential{}
+			var transportCalls atomic.Int32
+
+			httpClient := &http.Client{
+				Transport: serviceTestRoundTripFunc(func(_ *http.Request) (*http.Response, error) {
+					transportCalls.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusTemporaryRedirect,
+						Header:     http.Header{"Location": []string{tt.location}},
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}),
+			}
+
+			client := openai.NewClient(
+				option.WithHTTPClient(httpClient),
+				option.WithBaseURL(baseURL),
+				option.WithQuery("api-version", factory.DefaultApiVersion),
+				factory.WithTokenCredential(cred, factory.DefaultAzureFinetuningScope),
+			)
+
+			service := &fineTuningServiceImpl{
+				provider: openaiprovider.NewOpenAIProvider(&client),
+			}
+
+			job, err := service.CreateFineTuningJob(t.Context(), &models.CreateFineTuningRequest{
+				BaseModel:    "gpt-4o-mini",
+				TrainingFile: "file-123",
+			})
+
+			require.Error(t, err)
+			require.Nil(t, job)
+			require.Equal(
+				t,
+				int32(1),
+				transportCalls.Load(),
+				"rejected redirect POST must not be retried by azcore, openai-go, or utils.RetryOperation",
+			)
+			require.Equal(t, int32(1), cred.calls.Load())
+			require.NotContains(t, err.Error(), "private")
+			require.NotContains(t, err.Error(), "sig=")
+		})
+	}
 }
 
 func TestFineTuningService_PauseJob_Success(t *testing.T) {

@@ -239,9 +239,17 @@ azd ai cu analyze invoice.pdf --on-existing reuse-only \
 export example, `--result-json-file` is the source and `--output-file` is the
 destination. To analyze again, use `-f` / `--force`; charges may apply.
 
-`--output json` selects the complete response for saved results and stdout.
+`--output json` selects the complete response for saved results,
+`--output-file`, and stdout. With the default saved result, stdout is empty.
 The view determines the result content, not the filename extension: naming a
 file `.json` alone does not change its content.
+
+`--output` selects the result format only; CU notices such as `SAVED:` stay
+plain text on stderr. The azd host also reads `-o json`, so it can report a
+failure, such as an analyzer mismatch, as a JSON `consoleMessage` object on
+stderr. That object is a diagnostic, not an analysis result. Check the exit
+code before reading results.
+
 In Markdown mode, `--usage` adds operation-level usage to YAML front matter,
 once per analysis result, for both stdout and saved Markdown. It does not add
 a document-body section or wrap the Markdown in JSON. Without the flag, Markdown

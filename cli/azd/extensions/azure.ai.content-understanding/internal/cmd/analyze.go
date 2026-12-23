@@ -123,7 +123,9 @@ func newAnalyzeCommand(extCtx *azdext.ExtensionContext, open sessionFactory) *co
 	flags.IntVarP(&options.concurrency, "concurrency", "j", 4, "Concurrent analyses (1-32)")
 	return azdext.RegisterFlagOptions(cmd, azdext.FlagOptions{
 		Name: "output", AllowedValues: []string{"default", "markdown", "json"},
-		Usage: "Result format: default or markdown (YAML front matter and Markdown), json (complete response)",
+		Usage: "Result format: default or markdown (YAML front matter and Markdown), json (complete response; " +
+			"by default saved to <input>.result.json, leaving stdout empty; use --no-result-json to print it). " +
+			"With json, azd may also report errors as JSON on stderr",
 	})
 }
 

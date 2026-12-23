@@ -80,14 +80,18 @@ func writerIsTerminal(writer io.Writer) bool {
 }
 
 func diagnosticLabel(format, label string, style color.Attribute, stderrIsTerminal bool) string {
+	return diagnosticText(format, label, style, stderrIsTerminal)
+}
+
+func diagnosticText(format, text string, style color.Attribute, stderrIsTerminal bool) string {
 	if !stderrIsTerminal || format == "json" || format == "none" ||
 		os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
-		return label
+		return text
 	}
 
 	formatted := color.New(style)
 	formatted.EnableColor()
-	return formatted.Sprint(label)
+	return formatted.Sprint(text)
 }
 
 // ValidateInvocation prevents Cobra's unknown-command errors from echoing argument values.
@@ -131,7 +135,9 @@ func EchoRedirectedError(cmd *cobra.Command, args []string, err error) error {
 	if message == "" {
 		message = err.Error()
 	}
-	_, _ = fmt.Fprintln(stderr, diagnosticLabel("", "ERROR:", color.FgRed, writerIsTerminal(stderr)), message)
+	stderrIsTerminal := writerIsTerminal(stderr)
+	errorText := diagnosticText("", "ERROR: "+message, color.FgRed, stderrIsTerminal)
+	_, _ = fmt.Fprintln(stderr, errorText)
 	if suggestion := azdext.ErrorSuggestion(err); suggestion != "" {
 		_, _ = fmt.Fprintln(stderr, diagnosticLabel("", "Suggestion:", color.FgHiBlue, writerIsTerminal(stderr)),
 			strings.TrimPrefix(suggestion, "Suggestion: "))

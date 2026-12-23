@@ -62,7 +62,7 @@ func TestDiagnosticColorsFollowAzdConventions(t *testing.T) {
 	assert.Equal(t, "Comment", commentText("default", "Comment"))
 }
 
-func TestDiagnosticLabelUsesStderrTerminal(t *testing.T) {
+func TestDiagnosticTextUsesStderrTerminal(t *testing.T) {
 	setHelpColor(t, true)
 	color.NoColor = true
 	for _, test := range []struct {
@@ -80,16 +80,19 @@ func TestDiagnosticLabelUsesStderrTerminal(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("NO_COLOR", test.noColor)
 			t.Setenv("TERM", test.term)
-			got := diagnosticLabel(test.format, "REUSED:", color.FgHiBlue, test.stderrIsTerminal)
+			const message = "ERROR: failure details\nAdditional detail"
+			got := diagnosticText(test.format, message, color.FgRed, test.stderrIsTerminal)
 			if test.colored {
-				assert.Equal(t, "\x1b[94mREUSED:\x1b[0m", got)
+				assert.Equal(t, "\x1b[31m"+message+"\x1b[0m", got)
 			} else {
-				assert.Equal(t, "REUSED:", got)
+				assert.Equal(t, message, got)
 			}
 		})
 	}
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "")
+	assert.Equal(t, "\x1b[31mERROR: failure details\nAdditional detail\x1b[0m",
+		diagnosticText("default", "ERROR: failure details\nAdditional detail", color.FgRed, true))
 	assert.Equal(t, "\x1b[33mWarning:\x1b[0m",
 		diagnosticLabel("default", "Warning:", color.FgYellow, true))
 }

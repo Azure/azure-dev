@@ -4,14 +4,19 @@
 package project
 
 import (
+	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"azureaiagent/internal/exterrors"
 	"azureaiagent/internal/pkg/agents/agent_api"
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -19,6 +24,8 @@ import (
 // put in `raiPolicyName` in azure.yaml.
 const raiPolicyID = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/" +
 	"my-rg/providers/Microsoft.CognitiveServices/accounts/my-account/raiPolicies/Microsoft.DefaultV2"
+
+const testHostedRaiPolicyEnv = "AZD_TEST_HOSTED_RAI_POLICY_ID"
 
 // inlineAgentService builds an azure.ai.agent service entry whose inline
 // (service-level) properties are exactly what a user would author under the
@@ -535,4 +542,209 @@ func TestAgentPoliciesRaiPolicyNameKey(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, raiPolicyID, agentDef.Policies[0].RaiPolicyName)
+}
+
+func hostedAgentForPolicyExpansionTest(
+	t *testing.T,
+	deployMode string,
+	source string,
+) (*azdext.ServiceConfig, agent_yaml.ContainerAgent) {
+	t.Helper()
+
+	policy := map[string]any{
+		"type":          "rai_policy",
+		"raiPolicyName": "${" + testHostedRaiPolicyEnv + "}",
+	}
+
+	var service *azdext.ServiceConfig
+	var projectRoot string
+	switch source {
+	case "inline":
+		values := map[string]any{
+			"kind":     "hosted",
+			"name":     "rai-agent",
+			"policies": []any{policy},
+		}
+		if deployMode == "code" {
+			values["codeConfiguration"] = map[string]any{
+				"runtime":    "python_3_13",
+				"entryPoint": "app.py",
+			}
+		}
+		service = inlineAgentService(t, values)
+	case "root ref":
+		rootDefinition := map[string]any{"kind": "hosted", "name": "rai-agent"}
+		if deployMode == "code" {
+			rootDefinition["codeConfiguration"] = map[string]any{
+				"runtime":    "python_3_13",
+				"entryPoint": "app.py",
+			}
+		}
+		encoded, err := yaml.Marshal(rootDefinition)
+		require.NoError(t, err)
+		projectRoot = t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "agent.yaml"), encoded, 0o600))
+		props, err := structpb.NewStruct(map[string]any{
+			"$ref":     "./agent.yaml",
+			"policies": []any{policy},
+		})
+		require.NoError(t, err)
+		service = &azdext.ServiceConfig{
+			Name:                 "rai-agent",
+			Host:                 "azure.ai.agent",
+			AdditionalProperties: props,
+		}
+	default:
+		t.Fatalf("unsupported source %q", source)
+		return nil, agent_yaml.ContainerAgent{}
+	}
+
+	if deployMode == "container" {
+		service.Image = "myregistry.azurecr.io/img:v1"
+		service.Docker = &azdext.DockerProjectOptions{ImagePassthrough: true}
+	}
+
+	var definition agent_yaml.ContainerAgent
+	var isHosted, found bool
+	var err error
+	if source == "root ref" {
+		definition, isHosted, found, _, err = AgentDefinitionFromResolvedService(service, projectRoot)
+	} else {
+		definition, isHosted, found, _, err = AgentDefinitionFromService(service)
+	}
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, isHosted)
+	return service, definition
+}
+
+func TestHostedAgentPoliciesExpandBeforeDeploy(t *testing.T) {
+	t.Parallel()
+
+	for _, deployMode := range []string{"container", "code"} {
+		for _, source := range []string{"inline", "root ref"} {
+			t.Run(deployMode+"/"+source, func(t *testing.T) {
+				t.Parallel()
+
+				service, agentDef := hostedAgentForPolicyExpansionTest(t, deployMode, source)
+				environment := map[string]string{
+					"FOUNDRY_PROJECT_ENDPOINT": "https://project.example",
+					testHostedRaiPolicyEnv:     raiPolicyID,
+				}
+				var options []agent_yaml.AgentBuildOption
+				if deployMode == "container" {
+					options = append(options, agent_yaml.WithImageURL("myregistry.azurecr.io/img:v1"))
+				}
+
+				prep, err := (&AgentServiceTargetProvider{}).prepareDeploy(
+					service, agentDef, environment, options,
+				)
+				require.NoError(t, err)
+
+				hosted, ok := prep.request.Definition.(agent_api.HostedAgentDefinition)
+				require.True(t, ok)
+				require.NotNil(t, hosted.RaiConfig)
+				require.Equal(t, raiPolicyID, hosted.RaiConfig.RaiPolicyName)
+				require.Equal(t, "${"+testHostedRaiPolicyEnv+"}", agentDef.Policies[0].RaiPolicyName)
+			})
+		}
+	}
+}
+
+func TestHostedAgentPoliciesExpandWithServiceEnvironment(t *testing.T) {
+	t.Parallel()
+
+	service, agentDef := hostedAgentForPolicyExpansionTest(t, "code", "inline")
+	service.Environment = map[string]string{
+		testHostedRaiPolicyEnv: raiPolicyID,
+	}
+	prep, err := (&AgentServiceTargetProvider{}).prepareDeploy(
+		service,
+		agentDef,
+		map[string]string{
+			"FOUNDRY_PROJECT_ENDPOINT": "https://project.example",
+			testHostedRaiPolicyEnv:     "project-value",
+		},
+		nil,
+	)
+	require.NoError(t, err)
+
+	hosted, ok := prep.request.Definition.(agent_api.HostedAgentDefinition)
+	require.True(t, ok)
+	require.NotNil(t, hosted.RaiConfig)
+	require.Equal(t, raiPolicyID, hosted.RaiConfig.RaiPolicyName)
+}
+
+func TestHostedAgentPoliciesExpandInPreview(t *testing.T) {
+	t.Parallel()
+
+	for _, deployMode := range []string{"container", "code"} {
+		t.Run(deployMode, func(t *testing.T) {
+			t.Parallel()
+
+			service, agentDef := hostedAgentForPolicyExpansionTest(t, deployMode, "inline")
+			environment := map[string]string{
+				"FOUNDRY_PROJECT_ENDPOINT": "https://project.example",
+				testHostedRaiPolicyEnv:     raiPolicyID,
+			}
+			var options []agent_yaml.AgentBuildOption
+			if deployMode == "container" {
+				options = append(options, agent_yaml.WithImageURL("myregistry.azurecr.io/img:v1"))
+			}
+
+			request, _, err := preparePreviewRequest(service, agentDef, environment, nil)
+			require.NoError(t, err)
+			deployed, err := (&AgentServiceTargetProvider{}).prepareDeploy(
+				service, agentDef, environment, options,
+			)
+			require.NoError(t, err)
+			require.Equal(t, deployed.request, request)
+
+			hosted, ok := request.Definition.(agent_api.HostedAgentDefinition)
+			require.True(t, ok)
+			require.NotNil(t, hosted.RaiConfig)
+			require.Equal(t, raiPolicyID, hosted.RaiConfig.RaiPolicyName)
+			require.Equal(t, "${"+testHostedRaiPolicyEnv+"}", agentDef.Policies[0].RaiPolicyName)
+		})
+	}
+}
+
+func TestHostedAgentPoliciesExpansionErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing environment value", func(t *testing.T) {
+		t.Parallel()
+
+		service, agentDef := hostedAgentForPolicyExpansionTest(t, "container", "inline")
+		_, err := (&AgentServiceTargetProvider{}).prepareDeploy(
+			service,
+			agentDef,
+			map[string]string{"FOUNDRY_PROJECT_ENDPOINT": "https://project.example"},
+			[]agent_yaml.AgentBuildOption{agent_yaml.WithImageURL("myregistry.azurecr.io/img:v1")},
+		)
+		require.ErrorContains(t, err, "not set in the azd environment")
+		localErr, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok)
+		require.Equal(t, exterrors.CodeRaiPolicyNotFound, localErr.Code)
+		require.Contains(t, localErr.Suggestion, "azd provision")
+	})
+
+	t.Run("invalid expanded policy", func(t *testing.T) {
+		t.Parallel()
+
+		service, agentDef := hostedAgentForPolicyExpansionTest(t, "container", "inline")
+		_, err := (&AgentServiceTargetProvider{}).prepareDeploy(
+			service,
+			agentDef,
+			map[string]string{
+				"FOUNDRY_PROJECT_ENDPOINT": "https://project.example",
+				testHostedRaiPolicyEnv:     "short-policy-name",
+			},
+			[]agent_yaml.AgentBuildOption{agent_yaml.WithImageURL("myregistry.azurecr.io/img:v1")},
+		)
+		require.ErrorContains(t, err, "invalid hosted policies[0].raiPolicyName after expansion")
+		localErr, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok)
+		require.Equal(t, exterrors.CodeInvalidAgentManifest, localErr.Code)
+	})
 }

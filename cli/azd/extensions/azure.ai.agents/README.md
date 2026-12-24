@@ -1539,6 +1539,10 @@ Details:
   ID** of the policy, not its short name. Built-in policies such as
   `Microsoft.DefaultV2` still need the full ID, with the account that hosts them
   in the path.
+- `raiPolicyName` can use `${VAR}` references resolved from the azd environment
+  (and, for hosted agents, service-level `env` overrides) before deployment or
+  deployment preview, so infrastructure outputs can supply the full ARM resource
+  ID without hard-coding subscription-specific values in `azure.yaml`.
 - Create or list policies on the Foundry account first — azd does not create the
   policy, it only associates the agent with an existing one. For prompt and
   managed agents, `azd ai agent init` lists the policies on the selected account

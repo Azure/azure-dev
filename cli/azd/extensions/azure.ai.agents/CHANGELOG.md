@@ -9,6 +9,10 @@
 - [[#11217]](https://github.com/Azure/azure-dev/pull/11217) Remove support for inline `egressPolicy.mode` in hosted agent definitions; remove the field and configure enforcement in the RAI policy referenced by `policies[].raiPolicyName`.
 - [[#11217]](https://github.com/Azure/azure-dev/pull/11217) Require a migrated latest remote agent version before `azd ai agent optimize deploy` can copy a definition containing the removed inline mode.
 
+### Bugs Fixed
+
+- Fix `azd ai agent doctor` to reject invalid Foundry project endpoints before connecting, report redirects without following them, and omit URL credentials, query strings, and fragments from diagnostics.
+
 ## 1.4.0 (2026-12-17)
 
 ### Features Added

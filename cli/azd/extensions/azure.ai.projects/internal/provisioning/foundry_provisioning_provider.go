@@ -1519,7 +1519,7 @@ func (p *FoundryProvisioningProvider) Deploy(
 	if err := p.validateTemplate(src); err != nil {
 		return nil, err
 	}
-	byoLocal, err := p.prepareBYOLocal(src)
+	byoLocal, err := p.prepareBYOLocal(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -1874,7 +1874,7 @@ func (p *FoundryProvisioningProvider) bicepCli() bicepCompiler {
 	if p.bicepCliInstance != nil {
 		return p.bicepCliInstance
 	}
-	p.bicepCliInstance = synthesis.NewBicepCompiler()
+	p.bicepCliInstance = newProvisioningBicepCompiler()
 	return p.bicepCliInstance
 }
 
@@ -1932,7 +1932,7 @@ func (p *FoundryProvisioningProvider) Preview(
 	if err != nil {
 		return nil, err
 	}
-	byoLocal, err := p.prepareBYOLocal(src)
+	byoLocal, err := p.prepareBYOLocal(ctx, src)
 	if err != nil {
 		return nil, err
 	}

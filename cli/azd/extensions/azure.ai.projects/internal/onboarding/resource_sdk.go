@@ -212,13 +212,13 @@ func (c *sdkResourceChecker) Check(ctx context.Context, plan Plan) (Facts, Repor
 			storage, storageReport = c.readStorage(ctx, plan.Storage)
 		})
 	}
-	if plan.Hosting.Supplied || plan.Hosting.PrincipalRequired {
+	if plan.Hosting.Supplied {
 		tasks = append(tasks, func() {
 			identities[0], identityReports[0] = c.readIdentity(ctx, plan.Hosting, tenant,
 				"hosting identity", hostingIdentityResourceType)
 		})
 	}
-	if plan.Workload.Supplied || plan.Workload.PrincipalRequired {
+	if plan.Workload.Supplied {
 		tasks = append(tasks, func() {
 			identities[1], identityReports[1] = c.readIdentity(ctx, plan.Workload, tenant,
 				"workload identity", workloadIdentityResourceType)

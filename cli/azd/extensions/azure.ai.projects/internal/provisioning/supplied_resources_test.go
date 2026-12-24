@@ -24,7 +24,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/output/ux"
-	"github.com/azure/azure-dev/cli/azd/pkg/tools/bicep"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -162,6 +161,75 @@ func suppliedYAML(mask int) string {
 	return raw.String()
 }
 
+func suppliedSnapshotJSON(t *testing.T, mask int, clusterID string) []byte {
+	t.Helper()
+	const defaultHostingID = suppliedGroupID +
+		"/providers/Microsoft.ManagedIdentity/userAssignedIdentities/cog-abcdefghijklm-hosting-mi"
+	storageID := defaultStorageID
+	if mask&1 != 0 {
+		storageID = suppliedStorageID
+	}
+	hostingID := defaultHostingID
+	if mask&2 != 0 {
+		hostingID = suppliedHostingID
+	}
+	workloadID := defaultWorkloadID
+	if mask&4 != 0 {
+		workloadID = suppliedWorkloadID
+	}
+	predicted := []map[string]any{
+		{"id": suppliedGroupID, "type": "Microsoft.Resources/resourceGroups", "name": "target-rg"},
+	}
+	if mask&1 == 0 {
+		predicted = append(predicted, map[string]any{
+			"id": storageID, "type": "Microsoft.Storage/storageAccounts", "name": "stabcdefghijklm",
+		})
+	}
+	if mask&2 == 0 {
+		predicted = append(predicted, map[string]any{
+			"id": hostingID, "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+			"name": "cog-abcdefghijklm-hosting-mi",
+		})
+	}
+	if mask&4 == 0 {
+		predicted = append(predicted, map[string]any{
+			"id": workloadID, "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+			"name": "cog-abcdefghijklm-workload-mi",
+		})
+	}
+	if mask != 7 {
+		predicted = append(predicted, map[string]any{
+			"id":   "[extensionResourceId('" + clusterID + "', 'Microsoft.Authorization/roleAssignments', 'grant')]",
+			"type": "Microsoft.Authorization/roleAssignments",
+			"name": "grant",
+		})
+	}
+	predicted = append(predicted, map[string]any{
+		"id":   suppliedGroupID + "/providers/Microsoft.CognitiveServices/accounts/aks-cog-abcdefghijklm",
+		"type": "Microsoft.CognitiveServices/accounts",
+		"name": "aks-cog-abcdefghijklm",
+		"properties": map[string]any{
+			"agentHostingConfigurations": []any{map[string]any{
+				"hostingType":                         "ManagedCluster",
+				"name":                                "default",
+				"clusterResourceId":                   clusterID,
+				"storageAccountResourceId":            storageID,
+				"hostingManagementIdentityResourceId": hostingID,
+				"workloadIdentityResourceId":          workloadID,
+			}},
+		},
+	})
+	raw, err := json.Marshal(map[string]any{
+		"predictedResources": predicted,
+		"diagnostics":        []any{},
+		"outputs": map[string]any{
+			"AZURE_AI_ACCOUNT_NAME": "aks-cog-abcdefghijklm",
+		},
+	})
+	require.NoError(t, err)
+	return raw
+}
+
 func suppliedProvider(t *testing.T, mask int) (*FoundryProvisioningProvider, *suppliedARMFake, *stubCompiler) {
 	t.Helper()
 	p, base := offlineBYOProvider(t)
@@ -173,14 +241,7 @@ func suppliedProvider(t *testing.T, mask int) (*FoundryProvisioningProvider, *su
 	}
 	p.armClientOptions = &arm.ClientOptions{
 		Transport: fake, Retry: policy.RetryOptions{MaxRetries: -1}}
-	inner, err := json.Marshal(map[string]any{"parameters": map[string]any{
-		"resourceToken": map[string]any{"value": "abcdefghijklm"},
-		"result":        map[string]any{"value": "abcdefghijklm"},
-	}})
-	require.NoError(t, err)
-	outer, err := json.Marshal(map[string]any{"parametersJson": string(inner)})
-	require.NoError(t, err)
-	compiler := &stubCompiler{buildParamResult: bicep.BuildResult{Compiled: string(outer)}}
+	compiler := &stubCompiler{snapshotResult: suppliedSnapshotJSON(t, mask, offlineClusterID)}
 	p.bicepCliInstance = compiler
 	return p, fake, compiler
 }
@@ -269,7 +330,8 @@ func TestBYOSuppliedResourcesDeployIndependently(t *testing.T) {
 							assert.NotContains(t, fake.base.parameters, identity.name)
 						}
 					}
-					assert.NotEmpty(t, compiler.buildParamCalls, "the actual Foundry account name uses the resource token")
+					assert.Empty(t, compiler.buildParamCalls)
+					assert.Len(t, compiler.snapshotCalls, 1, "on-disk BYO template evaluates plan via a single bicep snapshot")
 					assert.Empty(t, p.virtualEnv)
 					method := "PUT "
 					if preview {
@@ -293,7 +355,7 @@ func TestBYOSuppliedResourcesDeployIndependently(t *testing.T) {
 func TestBYODeployProgressFollowsPreparationStages(t *testing.T) {
 	for _, failWrite := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deployment failure=%t", failWrite), func(t *testing.T) {
-			p, fake, _ := suppliedProvider(t, 7)
+			p, fake, compiler := suppliedProvider(t, 7)
 			fake.base.failWrite = failWrite
 			var progress []string
 			resourcesStarted, permissionsStarted := false, false
@@ -351,6 +413,9 @@ func TestBYODeployProgressFollowsPreparationStages(t *testing.T) {
 				}), "missing resource-check progress for %s: %v", operation, progress)
 			}
 			assert.Equal(t, 1, fake.base.writes)
+			assert.Empty(t, compiler.buildCalls)
+			assert.Empty(t, compiler.buildParamCalls)
+			assert.Empty(t, compiler.snapshotCalls, "embedded template must not invoke Bicep CLI")
 		})
 	}
 }
@@ -442,8 +507,8 @@ func TestBYOConditionalGrantRetainsExitDiagnostic(t *testing.T) {
 			"Storage Blob Data Contributor", "ba92f5b4-2d11-453d-a403-e96b0029c9fe", 5},
 		{"cluster", offlineClusterID, suppliedHostingID, suppliedHostingPrincipal,
 			"Reader", "acdd72a7-3385-48ef-bd42-f606fba81ae7", 2},
-		{"federation", defaultWorkloadID, suppliedHostingID, suppliedHostingPrincipal,
-			"Managed Identity Federated Identity Credential Contributor", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 2},
+		{"federation", suppliedWorkloadID, suppliedHostingID, suppliedHostingPrincipal,
+			"Managed Identity Federated Identity Credential Contributor", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 6},
 		{"explicit principal", suppliedStorageID, suppliedWorkloadID, "44444444-4444-4444-8444-444444444444",
 			"Storage Blob Data Contributor", "ba92f5b4-2d11-453d-a403-e96b0029c9fe", 5},
 		{"explicit federation", defaultWorkloadID, suppliedHostingID, suppliedHostingPrincipal,

@@ -30,12 +30,18 @@ type stubCompiler struct {
 	buildCalls      []string // files passed to Build
 	buildParamCalls []string // files passed to BuildBicepParam
 	buildParamEnvs  [][]string
+	snapshotCalls   []string
+	snapshotOpts    []bicep.SnapshotOptions
+	snapshotEnvs    [][]string
 
 	buildResult      bicep.BuildResult
 	buildErr         error
 	buildParamResult bicep.BuildResult
 	buildParamErr    error
 	buildParam       func(context.Context, string, []string) (bicep.BuildResult, error)
+	snapshotResult   []byte
+	snapshotErr      error
+	snapshot         func(context.Context, string, bicep.SnapshotOptions) ([]byte, error)
 }
 
 func (s *stubCompiler) Build(ctx context.Context, file string) (bicep.BuildResult, error) {
@@ -54,6 +60,21 @@ func (s *stubCompiler) BuildBicepParam(ctx context.Context, file string, env []s
 		return s.buildParam(ctx, file, env)
 	}
 	return s.buildParamResult, s.buildParamErr
+}
+
+func (s *stubCompiler) Snapshot(ctx context.Context, file string, opts bicep.SnapshotOptions) ([]byte, error) {
+	s.snapshotCalls = append(s.snapshotCalls, file)
+	s.snapshotOpts = append(s.snapshotOpts, opts)
+	envCopy := append([]string(nil), snapshotEnvFromContext(ctx)...)
+	sort.Strings(envCopy)
+	s.snapshotEnvs = append(s.snapshotEnvs, envCopy)
+	if s.snapshot != nil {
+		return s.snapshot(ctx, file, opts)
+	}
+	if s.snapshotResult != nil || s.snapshotErr != nil {
+		return s.snapshotResult, s.snapshotErr
+	}
+	return []byte(`{"predictedResources":[],"diagnostics":[],"outputs":{}}`), nil
 }
 
 // minimalARMTemplate returns a JSON string for the smallest valid ARM

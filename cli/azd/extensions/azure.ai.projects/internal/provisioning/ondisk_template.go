@@ -66,6 +66,7 @@ type templateSource struct {
 type bicepCompiler interface {
 	Build(ctx context.Context, file string) (bicep.BuildResult, error)
 	BuildBicepParam(ctx context.Context, file string, env []string) (bicep.BuildResult, error)
+	Snapshot(ctx context.Context, file string, opts bicep.SnapshotOptions) ([]byte, error)
 }
 
 // loadOnDiskTemplate compiles the on-disk Bicep source (if any) and returns

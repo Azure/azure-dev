@@ -144,8 +144,6 @@ type Resource struct {
 	Origin           string
 	Missing          string
 	LifecycleMissing string
-	// PrincipalRequired requests binding facts without changing the ARM create/update lifecycle.
-	PrincipalRequired bool
 }
 
 // SkippedCheck records an unresolved template-plan dependency, not successful evidence.

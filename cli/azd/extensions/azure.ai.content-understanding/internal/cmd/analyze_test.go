@@ -58,10 +58,14 @@ type analyzeFixture struct {
 	openErr       error
 	promptErr     error
 	onPrompt      func()
+	persist       bool
 }
 
 func newAnalyzeFixture(t *testing.T) *analyzeFixture {
 	t.Helper()
+	t.Chdir(testutil.TempDir(t))
+	t.Setenv("XDG_CONFIG_HOME", testutil.TempDir(t))
+	t.Setenv("APPDATA", testutil.TempDir(t))
 	for _, key := range []string{"AZD_DEBUG", "AZD_NO_PROMPT", "AZD_ENVIRONMENT", "AZD_CWD"} {
 		t.Setenv(key, "")
 	}
@@ -105,7 +109,11 @@ func (f *analyzeFixture) execute(ctx context.Context, args ...string) (string, s
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs(append([]string{"analyze"}, args...))
+	invocation := []string{"analyze"}
+	if !f.persist {
+		invocation = append(invocation, "--no-result-json")
+	}
+	root.SetArgs(append(invocation, args...))
 	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
 }
@@ -156,8 +164,8 @@ func TestAnalyzeResolvedDefaultAnalyzer(t *testing.T) {
 				root.SetOut(&stdout)
 				root.SetErr(&stderr)
 				require.NoError(t, root.ExecuteContext(t.Context()))
-				assert.Empty(t, stderr.String())
 				if dryRun {
+					assert.Empty(t, stderr.String())
 					var plan struct {
 						DryRun   bool   `json:"dryRun"`
 						Analyzer string `json:"analyzerId"`
@@ -167,6 +175,7 @@ func TestAnalyzeResolvedDefaultAnalyzer(t *testing.T) {
 					assert.Equal(t, tt.want, plan.Analyzer)
 					assert.Zero(t, client.calls.Load())
 				} else {
+					assert.Contains(t, stderr.String(), "SAVED: Result JSON:")
 					assert.Contains(t, stdout.String(), "Picture")
 					assert.False(t, json.Valid(stdout.Bytes()))
 					assert.EqualValues(t, 1, client.calls.Load())
@@ -273,6 +282,7 @@ func TestAnalyzeInvalidInputsFailBeforeSession(t *testing.T) {
 
 func TestAnalyzeDryRunRedactedNoWritesNoRequests(t *testing.T) {
 	f := newAnalyzeFixture(t)
+	f.persist = true
 	directory := filepath.Join(testutil.TempDir(t), "not-created")
 	report := filepath.Join(directory, "report.json")
 	stdout, stderr, err := f.execute(t.Context(),
@@ -294,8 +304,8 @@ func TestAnalyzeDryRunRedactedNoWritesNoRequests(t *testing.T) {
 	assert.True(t, plan.DryRun)
 	assert.Equal(t, "prebuilt-image", plan.Analyzer)
 	require.Len(t, plan.Outputs, 1)
-	assert.Equal(t, "https://example.com/a.pdf?REDACTED", plan.Outputs[0].Input)
-	assert.Equal(t, filepath.Join(directory, "a.pdf.result.json"), plan.Outputs[0].Output)
+	assert.Equal(t, "example.com/a.pdf", plan.Outputs[0].Input)
+	assert.Equal(t, filepath.Join(directory, "example_com_a.pdf.result.json"), plan.Outputs[0].Output)
 	assert.NotContains(t, stdout, "secret-signature")
 	assert.NotContains(t, stdout, "secret-fragment")
 	assert.Empty(t, f.prompts)
@@ -311,9 +321,9 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 		calls     int32
 		wantErr   bool
 	}{
-		{"skip", "", 0, false},
-		{"error", "skip", 0, false},
-		{"skip", "reanalyze", 1, false},
+		{"reuse", "", 0, false},
+		{"error", "reuse", 0, false},
+		{"reuse", "reanalyze", 1, false},
 		{"reanalyze", "", 1, false},
 		{"error", "", 0, true},
 		{"invalid", "", 0, true},
@@ -332,18 +342,23 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 			stdout, stderr, err := f.execute(t.Context(), args...)
 			if test.wantErr {
 				require.Error(t, err)
-				assert.Zero(t, f.opens)
+				if test.env != "error" {
+					assert.Zero(t, f.opens)
+				}
 			} else {
 				require.NoError(t, err)
 				_, err := os.Stat(report)
 				require.NoError(t, err)
 			}
+			assert.Empty(t, stdout, "results written to a file are not repeated on stdout")
 			if test.wantErr {
-				assert.Empty(t, stdout)
+				assert.Empty(t, stderr)
+			} else if test.calls > 0 {
+				assert.Contains(t, stderr, "SAVED:")
+				assert.Contains(t, stderr, "REPORT:")
 			} else {
-				assert.True(t, json.Valid([]byte(stdout)))
+				assert.Contains(t, stderr, "already exists")
 			}
-			assert.Empty(t, stderr)
 			assert.Equal(t, test.calls, f.client.calls.Load())
 			// #nosec G304 -- Reads only this test's private temporary output.
 			body, err := os.ReadFile(output)
@@ -353,6 +368,122 @@ func TestAnalyzeExistingPolicyEnvironmentAndSavedOutput(t *testing.T) {
 			} else {
 				assert.Equal(t, "existing", string(body))
 			}
+		})
+	}
+}
+
+func TestAnalyzeDefaultExistingResultErrorShowsPolicySelectors(t *testing.T) {
+	f := newAnalyzeFixture(t)
+	f.persist = true
+	input := schemaFile(t, "input")
+	_, _, err := f.execute(t.Context(), input, "-o", "json")
+	require.NoError(t, err)
+	for _, format := range []string{"markdown", "json"} {
+		stdout, stderr, err := f.execute(t.Context(), input, "-o", format)
+		require.ErrorContains(t, err, "result JSON already exists")
+		assert.ErrorContains(t, err, "use -u to reuse it or -f to analyze again")
+		assert.ErrorContains(t, err, "to change the default, set CU_ON_EXISTS")
+		assert.Empty(t, stdout, "a failed input has no result to print")
+		assert.NotContains(t, stderr, "SKIPPED:")
+	}
+	assert.EqualValues(t, 1, f.client.calls.Load())
+}
+
+func TestAnalyzeNoticesStaySeparateFromResults(t *testing.T) {
+	setHelpColor(t, true)
+	for _, tt := range []struct {
+		name, format, noColor, label string
+		skip                         bool
+	}{
+		{name: "skip existing output", format: "default", label: "SKIPPED:", skip: true},
+		{name: "reuse", format: "default", label: "REUSED:"},
+		{name: "reuse with NO_COLOR", format: "default", noColor: "1", label: "REUSED:"},
+		{name: "reuse with JSON", format: "json", label: "REUSED:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", tt.noColor)
+			f := savedResultFixture(t)
+			input := schemaFile(t, "input")
+			_, _, err := f.execute(t.Context(), input, "--output", "json", "--pretty=false")
+			require.NoError(t, err)
+
+			args := []string{input, "--output", tt.format, "-u"}
+			if tt.skip {
+				args = append(args, "--output-file", schemaFile(t, "already rendered"))
+			} else {
+				args = append(args, "--pretty=false")
+			}
+			stdout, stderr, err := f.execute(t.Context(), args...)
+			require.NoError(t, err)
+			label := tt.label
+			assert.True(t, strings.HasPrefix(stderr, label+" "), "unexpected notice: %q", stderr)
+			assert.NotContains(t, strings.TrimPrefix(stderr, label), "\x1b")
+			assert.NotContains(t, stdout, tt.label)
+			assert.NotContains(t, stdout, "\x1b")
+			if tt.format == "json" {
+				assert.Empty(t, stdout, "reused JSON stays in the saved file")
+			} else if !tt.skip {
+				assert.Contains(t, stdout, "Picture")
+			} else {
+				assert.Empty(t, stdout, "a skipped input has no result to print")
+			}
+			assert.EqualValues(t, 1, f.client.calls.Load())
+		})
+	}
+}
+
+func TestAnalyzeRejectsRemovedSkipPolicy(t *testing.T) {
+	for _, configured := range []bool{false, true} {
+		f := newAnalyzeFixture(t)
+		input := schemaFile(t, "input")
+		args := []string{input}
+		if configured {
+			t.Setenv("CU_ON_EXISTS", "skip")
+		} else {
+			args = append(args, "--on-existing", "skip")
+		}
+		_, _, err := f.execute(t.Context(), args...)
+		require.ErrorContains(t, err, "skip was removed; use reuse (-u) instead")
+		assert.Zero(t, f.client.calls.Load())
+	}
+}
+
+func TestAnalyzeRejectsConflictingPolicySelectors(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--reuse", "--force"},
+		{"-u", "--on-existing", "reuse"},
+		{"-f", "--reuse"},
+	} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			input := schemaFile(t, "input")
+			_, _, err := f.execute(t.Context(), append([]string{input}, flags...)...)
+			require.ErrorContains(t, err, "cannot be combined")
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+		})
+	}
+}
+
+func TestAnalyzeForcePolicy(t *testing.T) {
+	for _, alias := range []string{"-f", "--force"} {
+		t.Run(alias, func(t *testing.T) {
+			f := newAnalyzeFixture(t)
+			t.Setenv("CU_ON_EXISTS", "reuse")
+			source := schemaFile(t, "input")
+			target := schemaFile(t, "existing")
+			args := []string{source, "--output-file", target, "-o", "json", alias}
+			_, _, err := f.execute(t.Context(), append(args, "--on-existing", "reuse")...)
+			require.ErrorContains(t, err, "cannot be combined")
+			assert.Zero(t, f.opens)
+			assert.Zero(t, f.client.calls.Load())
+
+			_, _, err = f.execute(t.Context(), args...)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, f.client.calls.Load())
+			body, err := os.ReadFile(target) // #nosec G304 -- Reads a private test fixture.
+			require.NoError(t, err)
+			assert.JSONEq(t, analyzeEnvelope, string(body))
 		})
 	}
 }
@@ -384,11 +515,18 @@ func TestAnalyzeCostConfirmationExactThreshold(t *testing.T) {
 			stdout, stderr, err := f.execute(t.Context(), append(args, test.flags...)...)
 			if test.wantErr {
 				require.Error(t, err)
-				assert.Empty(t, stdout)
+				assert.Empty(t, stderr)
 			} else {
 				require.NoError(t, err)
+				if test.calls > 0 {
+					assert.Contains(t, stderr, "SUMMARY:")
+				} else {
+					assert.Empty(t, stderr)
+				}
 			}
-			assert.Empty(t, stderr)
+			if test.calls > 0 || test.wantErr {
+				assert.Empty(t, stdout)
+			}
 			assert.Equal(t, test.calls, f.client.calls.Load())
 			require.Len(t, f.prompts, test.prompts)
 			if test.prompts > 0 {
@@ -587,8 +725,8 @@ func TestAnalyzeJSONSelectsSavedFullResponse(t *testing.T) {
 				}
 				stdout, stderr, err := f.execute(t.Context(), args...)
 				require.NoError(t, err)
-				assert.Empty(t, stderr)
-				assert.True(t, json.Valid([]byte(stdout)), "saved results still produce JSON summaries")
+				assert.Empty(t, stdout, "saved results do not produce stdout summaries")
+				assert.Contains(t, stderr, "REPORT:")
 				// #nosec G304 -- Reads only this test's private temporary output.
 				body, err := os.ReadFile(output)
 				require.NoError(t, err)
@@ -632,8 +770,8 @@ func TestAnalyzeDefaultSavedView(t *testing.T) {
 				}
 				stdout, stderr, err := f.execute(t.Context(), args...)
 				require.NoError(t, err)
-				assert.True(t, json.Valid([]byte(stdout)))
-				assert.Empty(t, stderr)
+				assert.Empty(t, stdout)
+				assert.Contains(t, stderr, "REPORT:")
 				// #nosec G304 -- Reads only this test's private temporary output.
 				body, err := os.ReadFile(output)
 				require.NoError(t, err)
@@ -680,7 +818,8 @@ func TestAnalyzeResultWriteFailure(t *testing.T) {
 			root := f.root()
 			root.SetOut(failingWriter{})
 			root.SetErr(&bytes.Buffer{})
-			args := []string{"analyze", "https://example.com/a.pdf"}
+			// Without a saved result, stdout is the only result destination in both formats.
+			args := []string{"analyze", "https://example.com/a.pdf", "--no-result-json"}
 			if full {
 				args = append(args, "--output", "json")
 			}

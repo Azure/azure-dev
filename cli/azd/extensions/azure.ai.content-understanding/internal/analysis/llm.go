@@ -69,10 +69,13 @@ func invalidLLM() error {
 // RenderLLM follows the Python SDK's default to_llm_input contract.
 // YAML whitespace may differ; data types, ordered front matter, and content boundaries do not.
 func RenderLLM(raw json.RawMessage) (string, error) {
-	return renderLLM(raw, nil)
+	return renderLLM(raw, nil, false)
 }
 
-func renderLLM(raw, usage json.RawMessage) (string, error) {
+// reusedUsageNote travels with saved Markdown so historical usage is not read as a new charge.
+const reusedUsageNote = "Usage from the original analysis; no new analysis request was sent."
+
+func renderLLM(raw, usage json.RawMessage, reused bool) (string, error) {
 	var result struct {
 		Contents []llmContent `json:"contents"`
 		Warnings []llmWarning `json:"warnings"`
@@ -102,6 +105,9 @@ func renderLLM(raw, usage json.RawMessage) (string, error) {
 				return "", invalidLLM()
 			}
 			appendYAML(mapping, "usage", value)
+			if reused && value != nil {
+				appendYAML(mapping, "usageNote", reusedUsageNote)
+			}
 		}
 		if len(content.Metadata) != 0 && string(content.Metadata) != "null" {
 			metadata, err := decodeValue(content.Metadata)

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Submits analysis requests with JSON or binary inputs in inline or asynchronous mode.
+
 package curestclient
 
 import (
@@ -84,7 +86,8 @@ func (c *Client) analyzeInline(
 		Status string              `json:"status"`
 		Error  OperationDiagnostic `json:"error"`
 	}
-	if _, err := runtime.Payload(resp); err != nil {
+	payload, err := runtime.Payload(resp)
+	if err != nil {
 		return AnalyzeResponse{}, err
 	}
 	if err := runtime.UnmarshalAsJSON(resp, &state); err != nil {
@@ -97,7 +100,13 @@ func (c *Client) analyzeInline(
 		}
 		return AnalyzeResponse{}, ErrInvalidResponse
 	}
-	return decodeResponse[AnalyzeResponse](resp)
+	// Pass the original bytes instead of letting json.Unmarshal strip the
+	// whitespace around the object before calling UnmarshalJSON.
+	var result AnalyzeResponse
+	if err := result.UnmarshalJSON(payload); err != nil {
+		return AnalyzeResponse{}, err
+	}
+	return result, nil
 }
 
 func (c *Client) analyze(

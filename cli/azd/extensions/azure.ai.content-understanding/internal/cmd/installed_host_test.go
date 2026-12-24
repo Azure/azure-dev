@@ -185,6 +185,40 @@ func TestInstalledHostOffline(t *testing.T) {
 	run(true, "ai", "cu", "config", "unset", "CU_ENDPOINT")
 	run(false, "ai", "cu", "config", "get", "CU_ENDPOINT")
 
+	analyzeHelp := string(run(true, "ai", "cu", "analyze", "--help"))
+	for _, option := range []string{"--reuse", "reuse-only", "--force", "--no-result-json", "CU_ON_EXISTS"} {
+		require.Contains(t, analyzeHelp, option)
+	}
+	const inputName = "analysis.pdf"
+	require.NoError(t, os.WriteFile(filepath.Join(work, inputName), []byte("synthetic smoke input"), 0o600))
+	// Match savedEnvelope's API version instead of the 2027 user default set above.
+	analysisArgs := []string{"ai", "cu", "analyze", inputName, "-a", "prebuilt-image",
+		"--endpoint", "https://resource.services.ai.azure.com", "--api-version", "2025-11-01", "-o", "json"}
+	require.Contains(t, string(run(true, append(analysisArgs, "--dry-run")...)), `"status": "analyzed"`)
+	strictMiss := run(false, append(analysisArgs, "--on-existing", "reuse-only")...)
+	require.Contains(t, string(strictMiss), "no saved result JSON")
+	require.NoError(t, os.WriteFile(filepath.Join(work, "blocked"), []byte("not a directory"), 0o600))
+	badReport := filepath.Join("blocked", "report.json")
+	blockedArgs := append(analysisArgs, "--report-file", badReport)
+	normalFailure := string(run(false, blockedArgs...))
+	require.Contains(t, normalFailure, "Cannot save the analysis report")
+	require.Contains(t, normalFailure, "output parent must be a directory")
+	require.NotContains(t, normalFailure, `"status": "analyzed"`)
+	previewFailure := string(run(false, append(blockedArgs, "--dry-run")...))
+	require.Contains(t, previewFailure, "Cannot save the analysis report")
+	require.Contains(t, previewFailure, "report.json")
+	require.Contains(t, previewFailure, `"status": "analyzed"`)
+	require.NoFileExists(t, filepath.Join(work, badReport))
+	resultPath := filepath.Join(work, inputName+".result.json")
+	require.NoFileExists(t, resultPath)
+	require.NoError(t, os.WriteFile(resultPath, []byte(savedEnvelope), 0o600))
+	conflict := string(run(false, analysisArgs...))
+	require.Contains(t, conflict, "result JSON already exists")
+	require.NotContains(t, conflict, "SKIPPED:")
+	reused := string(run(true, append(analysisArgs, "-u")...))
+	require.Contains(t, reused, "Reused saved result")
+	require.NotContains(t, reused, `"markdown": "Picture"`)
+
 	schema := filepath.Join(work, "schema with spaces.json")
 	definition := `{"baseAnalyzerId":"prebuilt-document","models":{"completion":"gpt-4.1"},` +
 		`"fieldSchema":{"fields":{"Total":{"type":"number","method":"extract","description":"Synthetic total."}}}}`

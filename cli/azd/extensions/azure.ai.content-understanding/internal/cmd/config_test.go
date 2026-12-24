@@ -114,6 +114,26 @@ func startUserConfigHost(t *testing.T, user *userConfigServer) {
 	t.Chdir(t.TempDir())
 }
 
+func TestCUConfigSetHelpPointsToExistingResultPolicyReference(t *testing.T) {
+	setHelpColor(t, false)
+	stdout, stderr, err := executeRoot(t, "config", "set", "--help")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Equal(t, 1, strings.Count(stdout, "azd ai cu config set CU_ON_EXISTS "))
+	assert.Contains(t, stdout, "azd ai cu env-var --help")
+
+	stdout, stderr, err = executeRoot(t, "env-var", "--help")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	_, policy, found := strings.Cut(stdout, "\nCU_ON_EXISTS\n")
+	require.True(t, found)
+	policy, _, _ = strings.Cut(policy, "\n\n")
+	for _, value := range []string{"error (", "reuse (", "reuse-only (", "reanalyze ("} {
+		assert.Contains(t, policy, value)
+	}
+	assert.Contains(t, policy, "Default: error.")
+}
+
 func TestCUConfigUsesAzdUserStoreWithoutProjectOrAuthentication(t *testing.T) {
 	user := &userConfigServer{}
 	startUserConfigHost(t, user)
@@ -154,6 +174,27 @@ func TestCUConfigUsesAzdUserStoreWithoutProjectOrAuthentication(t *testing.T) {
 	_, _, err = executeRoot(t, "config", "unset", "CU_ENDPOINT")
 	require.NoError(t, err)
 	_, _, err = executeRoot(t, "config", "get", "CU_ENDPOINT")
+	require.ErrorContains(t, err, "not set")
+
+	stdout, stderr, err = executeRoot(t, "config", "set", "CU_ON_EXISTS", "reuse")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.JSONEq(t, `{"CU_ON_EXISTS":"reuse"}`, stdout)
+	stdout, stderr, err = executeRoot(t, "config", "get", "CU_ON_EXISTS")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.JSONEq(t, `{"CU_ON_EXISTS":"reuse"}`, stdout)
+	stdout, stderr, err = executeRoot(t, "config", "list")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.JSONEq(t, `{
+		"CU_API_VERSION": "2027-01-01-preview",
+		"CU_DEFAULT_ANALYZER": "prebuilt-invoice",
+		"CU_ON_EXISTS": "reuse"
+	}`, stdout)
+	_, _, err = executeRoot(t, "config", "unset", "CU_ON_EXISTS")
+	require.NoError(t, err)
+	_, _, err = executeRoot(t, "config", "get", "CU_ON_EXISTS")
 	require.ErrorContains(t, err, "not set")
 }
 

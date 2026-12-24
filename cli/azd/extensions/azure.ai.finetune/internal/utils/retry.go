@@ -5,10 +5,21 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/sethvargo/go-retry"
 )
+
+type nonRetriableError interface {
+	error
+	NonRetriable()
+}
+
+func isNonRetriable(err error) bool {
+	_, ok := errors.AsType[nonRetriableError](err)
+	return ok
+}
 
 const (
 	// DefaultMaxAttempts is the default number of retry attempts
@@ -25,8 +36,8 @@ func DefaultRetryConfig() retry.Backoff {
 	)
 }
 
-// RetryOperation executes the given operation with retry logic
-// All errors returned by the operation are considered retryable
+// RetryOperation executes the given operation with retry logic.
+// Errors implementing NonRetriable() are returned immediately without retrying.
 func RetryOperation(ctx context.Context, backoff retry.Backoff, operation func() error) error {
 	if backoff == nil {
 		backoff = DefaultRetryConfig()
@@ -34,6 +45,9 @@ func RetryOperation(ctx context.Context, backoff retry.Backoff, operation func()
 
 	return retry.Do(ctx, backoff, func(ctx context.Context) error {
 		if err := operation(); err != nil {
+			if isNonRetriable(err) {
+				return err
+			}
 			return retry.RetryableError(err)
 		}
 		return nil

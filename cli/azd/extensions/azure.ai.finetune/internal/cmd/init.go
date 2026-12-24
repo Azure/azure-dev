@@ -26,6 +26,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 
+	"azure.ai.finetune/internal/providers/factory"
 	"azure.ai.finetune/internal/services"
 )
 
@@ -196,15 +197,15 @@ func extractProjectDetails(projectResourceId string) (*FoundryProject, error) {
 // parseProjectEndpoint extracts account name and project name from an endpoint URL
 // Example: https://account-name.services.ai.azure.com/api/projects/project-name
 func parseProjectEndpoint(endpoint string) (accountName string, projectName string, err error) {
-	parsedURL, err := url.Parse(endpoint)
+	_, parsedURL, err := factory.ValidateFineTuningEndpoint(endpoint)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to parse endpoint URL: %w", err)
+		return "", "", fmt.Errorf("invalid endpoint URL: %w", err)
 	}
 
-	// Extract account name from hostname (e.g., "account-name.services.ai.azure.com")
+	// Extract account name from validated hostname (e.g., "account-name.services.ai.azure.com")
 	hostname := parsedURL.Hostname()
 	hostParts := strings.Split(hostname, ".")
-	if len(hostParts) < 1 || hostParts[0] == "" {
+	if len(hostParts) < 2 || hostParts[0] == "" {
 		return "", "", fmt.Errorf("invalid endpoint URL: cannot extract account name from hostname")
 	}
 	accountName = hostParts[0]
@@ -212,10 +213,16 @@ func parseProjectEndpoint(endpoint string) (accountName string, projectName stri
 	// Extract project name from path (e.g., "/api/projects/project-name")
 	pathParts := strings.Split(strings.Trim(parsedURL.Path, "/"), "/")
 	// Expected path: api/projects/{project-name}
-	if len(pathParts) >= 3 && pathParts[0] == "api" && pathParts[1] == "projects" {
+	if len(pathParts) >= 3 && pathParts[0] == "api" && pathParts[1] == "projects" && pathParts[2] != "" {
 		projectName = pathParts[2]
 	} else {
-		return "", "", fmt.Errorf("invalid endpoint URL: cannot extract project name from path. Expected format: /api/projects/{project-name}")
+		return "", "", fmt.Errorf(
+			"invalid endpoint URL: cannot extract project name from path. Expected format: /api/projects/{project-name}",
+		)
+	}
+
+	if err := factory.ValidateProjectName(projectName); err != nil {
+		return "", "", fmt.Errorf("invalid endpoint URL: %w", err)
 	}
 
 	return accountName, projectName, nil
@@ -551,11 +558,90 @@ func ensureProject(ctx context.Context, flags *initFlags, azdClient *azdext.AzdC
 	return projectResponse.Project, nil
 }
 
+type environmentLookup struct {
+	getEnv    func(ctx context.Context, name string) *azdext.Environment
+	getValues func(ctx context.Context, name string) (map[string]string, error)
+}
+
+func newAzdEnvironmentLookup(azdClient *azdext.AzdClient) environmentLookup {
+	return environmentLookup{
+		getEnv: func(ctx context.Context, name string) *azdext.Environment {
+			return getExistingEnvironment(ctx, &initFlags{env: name}, azdClient)
+		},
+		getValues: func(ctx context.Context, name string) (map[string]string, error) {
+			resp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
+				Name: name,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("failed to get environment values: %w", err)
+			}
+			values := make(map[string]string, len(resp.KeyValues))
+			for _, kv := range resp.KeyValues {
+				values[kv.Key] = kv.Value
+			}
+			return values, nil
+		},
+	}
+}
+
+func validateFromJobEnvironmentOverrides(ctx context.Context, flags *initFlags, lookup environmentLookup) error {
+	if flags == nil || flags.jobId == "" || lookup.getEnv == nil || lookup.getValues == nil {
+		return nil
+	}
+
+	var providerEnv *azdext.Environment
+	if flags.env == "" {
+		providerEnv = lookup.getEnv(ctx, "")
+	} else {
+		// If --environment names a new environment, ensureEnvironment creates it via `azd env new`
+		// (making it the default under --no-prompt), so the old default will not supply provider
+		// settings. Only when the named environment already exists does the current default remain
+		// unchanged and supply settings to utils.GetEnvironmentValues.
+		targetEnv := lookup.getEnv(ctx, flags.env)
+		if targetEnv == nil {
+			return nil
+		}
+		providerEnv = lookup.getEnv(ctx, "")
+		if providerEnv == nil {
+			providerEnv = targetEnv
+		}
+	}
+	if providerEnv == nil {
+		return nil
+	}
+
+	values, err := lookup.getValues(ctx, providerEnv.Name)
+	if err != nil {
+		return err
+	}
+	return factory.ValidateFineTuningEnvOverrides(values)
+}
+
+func validateInitPreconditions(ctx context.Context, flags *initFlags, lookup environmentLookup) error {
+	if flags == nil {
+		return nil
+	}
+	if flags.projectEndpoint != "" {
+		if _, _, err := parseProjectEndpoint(flags.projectEndpoint); err != nil {
+			return fmt.Errorf("failed to parse project endpoint: %w", err)
+		}
+	}
+	return validateFromJobEnvironmentOverrides(ctx, flags, lookup)
+}
+
 func ensureAzureContext(
 	ctx context.Context,
 	flags *initFlags,
 	azdClient *azdext.AzdClient,
 ) (*azdext.AzureContext, *azdext.ProjectConfig, *azdext.Environment, error) {
+	var lookup environmentLookup
+	if azdClient != nil {
+		lookup = newAzdEnvironmentLookup(azdClient)
+	}
+	if err := validateInitPreconditions(ctx, flags, lookup); err != nil {
+		return nil, nil, nil, err
+	}
+
 	project, err := ensureProject(ctx, flags, azdClient)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to ensure project: %w", err)

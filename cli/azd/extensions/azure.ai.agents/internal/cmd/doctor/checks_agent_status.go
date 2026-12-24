@@ -355,7 +355,7 @@ func probeOneService(
 			"agent %q (version %s) was not found on the Foundry project.",
 			name, ver)
 		return entry
-	case isAgentStatusRedirect(res.statusCode):
+	case isFoundryProbeRedirect(res.statusCode):
 		entry.Classification = agentClassRedirected
 		entry.Detail = fmt.Sprintf("unexpected HTTP %d response; redirects are not followed.", res.statusCode)
 		return entry
@@ -580,11 +580,28 @@ func classifyAgentStatusAggregate(entries []agentStatusEntry) Result {
 			Details: details,
 		}
 	case agentClassRedirected:
+		// Concise output renders only the first line. Include all distinct
+		// redirect statuses there, even when per-service details are truncated.
+		statusSet := make(map[int]struct{})
+		for _, e := range entries {
+			if e.Classification == agentClassRedirected {
+				statusSet[e.HTTPStatus] = struct{}{}
+			}
+		}
+		codes := make([]int, 0, len(statusSet))
+		for code := range statusSet {
+			codes = append(codes, code)
+		}
+		sort.Ints(codes)
+		statuses := make([]string, 0, len(codes))
+		for _, code := range codes {
+			statuses = append(statuses, fmt.Sprintf("HTTP %d", code))
+		}
 		return Result{
 			Status: StatusWarn,
 			Message: fmt.Sprintf(
-				"%d of %d agent probes received unexpected 3xx responses:\n  %s",
-				byClass[agentClassRedirected], total,
+				"%d of %d agent probes received unexpected redirect responses (%s); redirects are not followed.\n  %s",
+				byClass[agentClassRedirected], total, strings.Join(statuses, ", "),
 				strings.Join(truncateLines(detailsForClass(agentClassRedirected), 3), "\n  ")),
 			Suggestion: appendOthersHint("Verify that `FOUNDRY_PROJECT_ENDPOINT` points directly to the Foundry project."),
 			Details:    details,
@@ -814,26 +831,6 @@ func doctorServiceKey(serviceName string) string {
 	return strings.ToUpper(key)
 }
 
-func isAgentStatusRedirect(statusCode int) bool {
-	return statusCode >= http.StatusMultipleChoices && statusCode < http.StatusBadRequest
-}
-
-// agentStatusProbeTransport preserves the original 3xx status for
-// classification. net/http parses Location before calling CheckRedirect, so
-// even ErrUseLastResponse cannot preserve the status if Location is malformed.
-type agentStatusProbeTransport struct{ http.RoundTripper }
-
-func (t agentStatusProbeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.RoundTripper.RoundTrip(req)
-	if err != nil || resp == nil || !isAgentStatusRedirect(resp.StatusCode) || resp.Header.Get("Location") == "" {
-		return resp, err
-	}
-	clone := *resp
-	clone.Header = resp.Header.Clone()
-	clone.Header.Del("Location")
-	return &clone, nil
-}
-
 // makeRealProbeAgentStatus returns the production probe closure for
 // the given api-version. It builds a credential via the same
 // `NewAzureDeveloperCLICredential` path used by `agent_context.go`
@@ -850,7 +847,7 @@ func makeRealProbeAgentStatus(
 ) func(context.Context, string, string, string) agentStatusProbeResult {
 	return makeProbeAgentStatus(apiVersion, func() (azcore.TokenCredential, error) {
 		return azidentity.NewAzureDeveloperCLICredential(&azidentity.AzureDeveloperCLICredentialOptions{})
-	}, newFoundryProbeHTTPClient())
+	}, &http.Client{})
 }
 
 func makeProbeAgentStatus(
@@ -858,12 +855,7 @@ func makeProbeAgentStatus(
 	newCredential func() (azcore.TokenCredential, error),
 	httpClient *http.Client,
 ) func(context.Context, string, string, string) agentStatusProbeResult {
-	client := *httpClient
-	transport := client.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	client.Transport = agentStatusProbeTransport{transport}
+	client := foundryProbeHTTPClient(httpClient)
 	return func(
 		ctx context.Context,
 		endpoint, agentName, agentVersion string,
@@ -879,7 +871,7 @@ func makeProbeAgentStatus(
 			}
 		}
 
-		agentClient := agent_api.NewAgentClientWithHTTPClient(endpoint, cred, &client)
+		agentClient := agent_api.NewAgentClientWithHTTPClient(endpoint, cred, client)
 		v, err := agentClient.GetAgentVersion(
 			ctx, agentName, agentVersion, apiVersion, false)
 		if err != nil {

@@ -237,7 +237,7 @@ func classifyFoundryResult(endpoint string, res foundryProbeResult) Result {
 				"<https://...>` to point at an existing one.",
 			Details: details,
 		}
-	case res.statusCode >= 300 && res.statusCode < 400:
+	case isFoundryProbeRedirect(res.statusCode):
 		return Result{
 			Status:  StatusFail,
 			Message: fmt.Sprintf("Foundry returned HTTP %d; the probe does not follow redirects.", res.statusCode),
@@ -282,10 +282,8 @@ func classifyFoundryProbeFailure(endpoint string, res foundryProbeResult, detail
 	return result
 }
 
-// foundryTransportDiagnosis uses error types, not error text. In particular,
-// http.Client can reject a malformed redirect Location before CheckRedirect is
-// called. The resulting error can quote the Location but has no reliable type
-// to distinguish it from other failures to obtain a usable HTTP response.
+// foundryTransportDiagnosis uses error types, not error text, which can
+// contain credentials or untrusted URLs.
 func foundryTransportDiagnosis(host string, err error) (message, suggestion string) {
 	const networkFix = "Verify network / VPN / firewall reachability and the URL in `FOUNDRY_PROJECT_ENDPOINT`."
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
@@ -326,23 +324,15 @@ func foundryTransportDiagnosis(host string, err error) (message, suggestion stri
 func makeRealProbeFoundryEndpoint(apiVersion string) func(context.Context, string) foundryProbeResult {
 	return makeFoundryEndpointProbe(apiVersion, func() (azcore.TokenCredential, error) {
 		return azidentity.NewAzureDeveloperCLICredential(nil)
-	}, newFoundryProbeHTTPClient())
-}
-
-// newFoundryProbeHTTPClient limits authenticated doctor probes to the original request.
-func newFoundryProbeHTTPClient() *http.Client {
-	return &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	}, &http.Client{})
 }
 
 func makeFoundryEndpointProbe(
 	apiVersion string,
 	newCredential func() (azcore.TokenCredential, error),
-	client *http.Client,
+	httpClient *http.Client,
 ) func(context.Context, string) foundryProbeResult {
+	client := foundryProbeHTTPClient(httpClient)
 	return func(ctx context.Context, endpoint string) foundryProbeResult {
 		probeURL, err := buildFoundryProbeURL(endpoint, apiVersion)
 		if err != nil {

@@ -289,7 +289,7 @@ func TestCheckFoundryEndpoint_DiagnosesProbeFailuresByStage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			requests := 0
-			client := newFoundryProbeHTTPClient()
+			client := &http.Client{}
 			client.Transport = foundryProbeRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				requests++
 				require.Error(t, tc.transportErr, "no request should be sent after an auth failure")
@@ -336,29 +336,22 @@ func TestCheckFoundryEndpoint_ReportsRedirectsWithoutDisclosingLocations(t *test
 	const location = "https://sample-user:sample-password@redirect.test/location-path"
 	const locationParameters = "?key=location-value#location-fragment"
 	cases := []struct {
-		name        string
-		location    string
-		wantMessage string
-		wantStatus  bool
+		name     string
+		location string
 	}{
-		{
-			name: "valid", location: location + locationParameters,
-			wantMessage: "does not follow redirects", wantStatus: true,
-		},
-		{
-			name: "malformed", location: location + "%zz" + locationParameters,
-			wantMessage: "No usable HTTP response",
-		},
+		{name: "valid", location: location + locationParameters},
+		{name: "malformed", location: location + "%zz" + locationParameters},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			client := newFoundryProbeHTTPClient()
+			client := &http.Client{}
 			requests := 0
+			response := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {tc.location}}}
 			client.Transport = foundryProbeRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				requests++
 				require.Equal(t, 1, requests, "must not send a follow-up request")
-				return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {tc.location}}}, nil
+				return response, nil
 			})
 			probe := makeFoundryEndpointProbe("v1", func() (azcore.TokenCredential, error) {
 				return foundryProbeTokenFunc(func(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
@@ -371,13 +364,11 @@ func TestCheckFoundryEndpoint_ReportsRedirectsWithoutDisclosingLocations(t *test
 
 			require.Equal(t, 1, requests)
 			require.Equal(t, StatusFail, got.Status)
-			require.Contains(t, got.Message, tc.wantMessage)
-			if tc.wantStatus {
-				require.Contains(t, got.Message, "HTTP 302")
-				require.Equal(t, http.StatusFound, got.Details["statusCode"])
-			} else {
-				require.NotContains(t, got.Details, "statusCode")
-			}
+			require.Contains(t, got.Message, "HTTP 302")
+			require.Contains(t, got.Message, "does not follow redirects")
+			require.Equal(t, http.StatusFound, got.Details["statusCode"])
+			require.Equal(t, tc.location, response.Header.Get("Location"), "must not mutate the transport's response")
+			require.Nil(t, client.CheckRedirect, "must not mutate the injected client")
 			require.Equal(t, endpoint, got.Details["endpoint"])
 			require.Equal(t, endpoint+"/agents", got.Details["requestedURL"])
 			encoded, err := json.Marshal(got)
@@ -460,7 +451,7 @@ func TestFoundryEndpointProbe_SendsOneRequestWithoutFollowingRedirects(t *testin
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			client := newFoundryProbeHTTPClient()
+			client := &http.Client{}
 			requests := 0
 			client.Transport = foundryProbeRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				requests++
@@ -602,7 +593,7 @@ func TestFoundryEndpointProbe_RejectsUntrustedOriginsBeforeAuthOrTransport(t *te
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			client := newFoundryProbeHTTPClient()
+			client := &http.Client{}
 			client.Transport = foundryProbeRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Fatal("transport must not be called for a rejected endpoint")
 				return nil, nil

@@ -454,6 +454,23 @@ func TestCheckAgentStatus_StatusCaseInsensitive(t *testing.T) {
 
 // ---- Aggregate behavior ----
 
+func TestCheckAgentStatus_Aggregate_RedirectHeadline(t *testing.T) {
+	t.Parallel()
+
+	res := classifyAgentStatusAggregate([]agentStatusEntry{
+		{Service: "first", Classification: agentClassRedirected, HTTPStatus: http.StatusTemporaryRedirect},
+		{Service: "second", Classification: agentClassRedirected, HTTPStatus: http.StatusFound},
+		{Service: "third", Classification: agentClassRedirected, HTTPStatus: http.StatusFound},
+		{Service: "fourth", Classification: agentClassRedirected, HTTPStatus: http.StatusNotModified},
+		{Service: "healthy", Classification: agentClassActive, HTTPStatus: http.StatusOK},
+	})
+
+	require.Equal(t, StatusWarn, res.Status)
+	headline, _, _ := strings.Cut(res.Message, "\n")
+	require.Equal(t, "4 of 5 agent probes received unexpected redirect responses (HTTP 302, HTTP 304, HTTP 307); "+
+		"redirects are not followed.", headline)
+}
+
 func TestCheckAgentStatus_Aggregate_FailedDominatesActive(t *testing.T) {
 	t.Parallel()
 	deps := Dependencies{
@@ -812,7 +829,7 @@ func TestReadAgentServices_WrongTypeReturnsNil(t *testing.T) {
 func TestProbeAgentStatus_RejectsInvalidEndpointBeforeCredentialCreation(t *testing.T) {
 	t.Parallel()
 
-	httpClient := newFoundryProbeHTTPClient()
+	httpClient := &http.Client{}
 	httpClient.Transport = agentStatusRoundTripper(func(*http.Request) (*http.Response, error) {
 		t.Fatal("an invalid endpoint must not reach the transport")
 		return nil, nil
@@ -869,7 +886,7 @@ func TestProbeAgentStatus_AuthenticatedRequestDoesNotFollowRedirects(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			httpClient := newFoundryProbeHTTPClient()
+			httpClient := &http.Client{}
 			requests := 0
 			httpClient.Transport = agentStatusRoundTripper(func(req *http.Request) (*http.Response, error) {
 				requests++
@@ -961,7 +978,7 @@ func TestCheckAgentStatus_ProbeHTTPFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			httpClient := newFoundryProbeHTTPClient()
+			httpClient := &http.Client{}
 			httpClient.Transport = agentStatusRoundTripper(func(req *http.Request) (*http.Response, error) {
 				header := http.Header{"Content-Type": {"application/json"}}
 				statusCode, body := http.StatusOK, `{"status":"Active"}`

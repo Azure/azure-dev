@@ -481,6 +481,7 @@ func TestFoundryEndpointProbe_RejectsUntrustedOriginsBeforeAuthOrTransport(t *te
 		{name: "malformed host", endpoint: "https://x..services.ai.azure.com/api/projects/proj"},
 		{name: "explicit default port", endpoint: "https://x.services.ai.azure.com:443/api/projects/proj"},
 		{name: "empty port", endpoint: "https://x.services.ai.azure.com:/api/projects/proj"},
+		//nolint:gosec // Synthetic credentials exercise URL validation.
 		{name: "userinfo", endpoint: "https://sample-user:sample-password@x.services.ai.azure.com/api/projects/proj"},
 		{
 			name: "malformed URL with credentials",
@@ -591,6 +592,7 @@ func TestCheckFoundryEndpoint_FailsOnMalformedEndpoint(t *testing.T) {
 		},
 	})
 
+	//nolint:gosec // Synthetic credentials exercise URL redaction.
 	endpoint := "https://sample-user:sample-password@x.services.ai.azure.com/%zz?key=endpoint-value#endpoint-fragment"
 	got := check.Fn(t.Context(), Options{}, passingPriors(endpoint))
 

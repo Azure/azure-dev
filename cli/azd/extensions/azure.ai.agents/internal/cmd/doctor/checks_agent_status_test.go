@@ -820,6 +820,7 @@ func TestProbeAgentStatus_RejectsInvalidEndpointBeforeCredentialCreation(t *test
 		return nil, nil
 	}, httpClient)
 
+	//nolint:gosec // Synthetic credentials exercise URL redaction.
 	const endpoint = "https://synthetic-user:synthetic-secret@account.services.ai.azure.com/api/projects/proj"
 	res := probe(t.Context(), endpoint, "echo", "1")
 	require.Error(t, res.err)

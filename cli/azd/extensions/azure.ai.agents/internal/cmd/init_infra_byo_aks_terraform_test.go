@@ -29,6 +29,14 @@ import (
 const byoTerraformClusterID = "/subscriptions/00000000-0000-0000-0000-000000000002/" +
 	"resourceGroups/rg-aks/providers/Microsoft.ContainerService/managedClusters/aks"
 
+const byoTerraformExistingAppInsights = "/subscriptions/00000000-0000-0000-0000-000000000001/" +
+	"resourceGroups/monitoring/providers/Microsoft.Insights/components/appi"
+
+type byoTerraformGenerationCase struct {
+	name, monitoringYAML, monitoringMode string
+	monitoringFile, includeAcr           bool
+}
+
 func TestEjectInfra_TerraformOrdinaryBaselineIsByteStable(t *testing.T) {
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "azure.yaml"), `name: terraform-baseline
@@ -184,50 +192,26 @@ func TestEjectInfra_BYOAKSTerraformPrebuiltImagesOmitRegistry(t *testing.T) {
 
 func TestEjectInfra_BYOAKSTerraformMonitoringAndRegistryCombinations(t *testing.T) {
 	t.Setenv(synthesis.BYOAKSEnvVar, "true")
-	const existingAppInsights = "/subscriptions/00000000-0000-0000-0000-000000000001/" +
-		"resourceGroups/monitoring/providers/Microsoft.Insights/components/appi"
-	for _, monitoring := range []struct {
-		name, yaml, mode string
-		file             bool
-	}{
-		{name: "default", mode: "create", file: true},
-		{name: "disabled", yaml: "    monitoring: {enabled: false}\n", file: false},
-		{
-			name: "reuse", mode: "reuse-connect", file: true,
-			yaml: "    monitoring:\n      applicationInsightsResourceId: " + existingAppInsights + "\n",
-		},
-	} {
-		for _, includeAcr := range []bool{false, true} {
-			t.Run(monitoring.name+"/acr-"+strconvBool(includeAcr), func(t *testing.T) {
-				dir := t.TempDir()
-				agent := byoTerraformPrebuiltAgent("")
-				if includeAcr {
-					agent = byoTerraformSourceAgent(false)
-				}
-				mustWriteFile(t, filepath.Join(dir, "azure.yaml"),
-					byoTerraformProjectYAML(agent, monitoring.yaml))
-				withCapturedStdout(t, func() {
-					require.NoError(t, ejectInfra(dir, project.TerraformProviderName))
-				})
-				files := readGeneratedInfraFiles(t, dir)
-				_, hasMonitoring := files["monitoring.tf"]
-				_, hasAcr := files["container-registry.tf"]
-				assert.Equal(t, monitoring.file, hasMonitoring)
-				assert.Equal(t, includeAcr, hasAcr)
-				assert.Equal(t,
-					mustReadEmbeddedTerraformFile(t, "templates/terraform-byo-aks/provider.tf"),
-					files["provider.tf"],
-					"monitoring must not overwrite the BYO provider aliases and version requirements",
-				)
-				var tfvars map[string]any
-				require.NoError(t, json.Unmarshal(files["main.tfvars.json"], &tfvars))
-				if monitoring.file {
-					assert.Equal(t, monitoring.mode, tfvars["monitoring_mode"])
-				} else {
-					assert.NotContains(t, tfvars, "monitoring_mode")
-				}
-			})
-		}
+	for _, tt := range byoTerraformGenerationCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			_, files := generateBYOTerraformCase(t, tt)
+			_, hasMonitoring := files["monitoring.tf"]
+			_, hasAcr := files["container-registry.tf"]
+			assert.Equal(t, tt.monitoringFile, hasMonitoring)
+			assert.Equal(t, tt.includeAcr, hasAcr)
+			assert.Equal(t,
+				mustReadEmbeddedTerraformFile(t, "templates/terraform-byo-aks/provider.tf"),
+				files["provider.tf"],
+				"monitoring must not overwrite the BYO provider aliases and version requirements",
+			)
+			var tfvars map[string]any
+			require.NoError(t, json.Unmarshal(files["main.tfvars.json"], &tfvars))
+			if tt.monitoringFile {
+				assert.Equal(t, tt.monitoringMode, tfvars["monitoring_mode"])
+			} else {
+				assert.NotContains(t, tfvars, "monitoring_mode")
+			}
+		})
 	}
 }
 
@@ -237,43 +221,22 @@ func TestEjectInfra_BYOAKSTerraformValidate(t *testing.T) {
 		t.Skip("set AZD_TEST_TERRAFORM_PATH to opt in to Terraform/provider integration tests")
 	}
 	t.Setenv(synthesis.BYOAKSEnvVar, "true")
-	const existingAppInsights = "/subscriptions/00000000-0000-0000-0000-000000000001/" +
-		"resourceGroups/monitoring/providers/Microsoft.Insights/components/appi"
-	for _, monitoring := range []struct {
-		name, yaml string
-	}{
-		{name: "default"},
-		{name: "disabled", yaml: "    monitoring: {enabled: false}\n"},
-		{
-			name: "reuse",
-			yaml: "    monitoring:\n      applicationInsightsResourceId: " + existingAppInsights + "\n",
-		},
-	} {
-		for _, includeAcr := range []bool{false, true} {
-			t.Run(monitoring.name+"/acr-"+strconvBool(includeAcr), func(t *testing.T) {
-				dir := t.TempDir()
-				agent := byoTerraformPrebuiltAgent("")
-				if includeAcr {
-					agent = byoTerraformSourceAgent(false)
-				}
-				mustWriteFile(t, filepath.Join(dir, "azure.yaml"),
-					byoTerraformProjectYAML(agent, monitoring.yaml))
-				withCapturedStdout(t, func() {
-					require.NoError(t, ejectInfra(dir, project.TerraformProviderName))
-				})
-				run := func(arguments ...string) {
-					t.Helper()
-					//nolint:gosec // This opt-in test explicitly selects the Terraform executable.
-					cmd := exec.CommandContext(t.Context(), terraform, arguments...)
-					cmd.Dir = filepath.Join(dir, "infra")
-					output, err := cmd.CombinedOutput()
-					require.NoError(t, err, "%s", output)
-					t.Logf("%s", output)
-				}
-				run("init", "-backend=false", "-input=false", "-no-color")
-				run("validate", "-no-color")
-			})
-		}
+	t.Setenv("TF_PLUGIN_CACHE_DIR", t.TempDir())
+	for _, tt := range byoTerraformGenerationCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, _ := generateBYOTerraformCase(t, tt)
+			runTerraform := func(arguments ...string) {
+				t.Helper()
+				//nolint:gosec // This opt-in test explicitly selects the Terraform executable.
+				cmd := exec.CommandContext(t.Context(), terraform, arguments...)
+				cmd.Dir = filepath.Join(dir, "infra")
+				output, err := cmd.CombinedOutput()
+				require.NoError(t, err, "%s", output)
+				t.Logf("%s", output)
+			}
+			runTerraform("init", "-backend=false", "-input=false", "-no-color")
+			runTerraform("validate", "-no-color")
+		})
 	}
 }
 
@@ -435,6 +398,49 @@ func byoTerraformPrebuiltAgent(registryConnection string) string {
 ` + connection + `    docker:
       imagePassthrough: true
 `
+}
+
+func byoTerraformGenerationCases() []byoTerraformGenerationCase {
+	var cases []byoTerraformGenerationCase
+	for _, monitoring := range []struct {
+		name, yaml, mode string
+		file             bool
+	}{
+		{name: "default", mode: "create", file: true},
+		{name: "disabled", yaml: "    monitoring: {enabled: false}\n"},
+		{
+			name: "reuse", mode: "reuse-connect", file: true,
+			yaml: "    monitoring:\n      applicationInsightsResourceId: " +
+				byoTerraformExistingAppInsights + "\n",
+		},
+	} {
+		for _, includeAcr := range []bool{false, true} {
+			cases = append(cases, byoTerraformGenerationCase{
+				name:           monitoring.name + "/acr-" + strconvBool(includeAcr),
+				monitoringYAML: monitoring.yaml, monitoringMode: monitoring.mode,
+				monitoringFile: monitoring.file, includeAcr: includeAcr,
+			})
+		}
+	}
+	return cases
+}
+
+func generateBYOTerraformCase(
+	t *testing.T,
+	tt byoTerraformGenerationCase,
+) (string, map[string][]byte) {
+	t.Helper()
+	dir := t.TempDir()
+	agent := byoTerraformPrebuiltAgent("")
+	if tt.includeAcr {
+		agent = byoTerraformSourceAgent(false)
+	}
+	mustWriteFile(t, filepath.Join(dir, "azure.yaml"),
+		byoTerraformProjectYAML(agent, tt.monitoringYAML))
+	withCapturedStdout(t, func() {
+		require.NoError(t, ejectInfra(dir, project.TerraformProviderName))
+	})
+	return dir, readGeneratedInfraFiles(t, dir)
 }
 
 func strconvBool(value bool) string {

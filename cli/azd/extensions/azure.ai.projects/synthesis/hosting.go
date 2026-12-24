@@ -91,12 +91,12 @@ func AgentHostingForService(
 	if !ok {
 		return nil, ErrServiceNotFound
 	}
-	if projectRoot != "" {
-		var err error
-		node, err = resolveServiceRefs(node, projectRoot, serviceName)
-		if err != nil {
-			return nil, err
-		}
+	node, matches, err := serviceForHost(node, projectRoot, serviceName, "azure.ai.project")
+	if err != nil {
+		return nil, err
+	}
+	if !matches {
+		return nil, nil
 	}
 	var fields map[string]yaml.Node
 	if err := node.Decode(&fields); err != nil {

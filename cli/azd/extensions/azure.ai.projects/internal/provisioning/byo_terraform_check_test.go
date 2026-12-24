@@ -124,11 +124,10 @@ infra:
   provider: terraform
 services:
   project:
-    host: azure.ai.project
     $ref: project.yaml
 `), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), []byte(
-		"agentHosting:\n  clusterResourceId: "+byoTerraformCheckClusterID+"\n"), 0o600))
+		"host: azure.ai.project\nagentHosting:\n  clusterResourceId: "+byoTerraformCheckClusterID+"\n"), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "infra"), 0o750))
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "infra", synthesis.FoundryTerraformMarker),

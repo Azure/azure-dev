@@ -144,13 +144,7 @@ func byoAKSTerraformHosting(rawYAML []byte, projectRoot string) (*synthesis.Agen
 		)
 	}
 	var selected *synthesis.AgentHostingInput
-	for name, node := range document.Services {
-		var selector struct {
-			Host string `yaml:"host"`
-		}
-		if err := node.Decode(&selector); err != nil || selector.Host != FoundryProjectHost {
-			continue
-		}
+	for name := range document.Services {
 		hosting, err := synthesis.AgentHostingForService(rawYAML, name, projectRoot)
 		if err != nil {
 			return nil, exterrors.Validation(

@@ -33,6 +33,8 @@ github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v7 v7.2
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v7 v7.2.0/go.mod h1:FBChJszHNRdH5AYJ+Y/NgWilJihKa5WcSlFrNnj2eY0=
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeployments v1.0.0 h1:67nFqWXpo0x5Nz0XEb1yI7s8D+EHy8NsTinYw9sZnLk=
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeployments v1.0.0/go.mod h1:fewgRjNVE84QVVh798sIMFb7gPXPp7NmnekGnboSnXk=
+github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armlocks v1.2.0 h1:CMp8GwmUfS/Stg5KBgduD8rPIk9GNj1HMaID/gUAJYg=
+github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armlocks v1.2.0/go.mod h1:GE1wqa9Ny9eZ8wHtHqbCE7mMsFfVbdEY0itmzYV8JEg=
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources v1.2.0 h1:Dd+RhdJn0OTtVGaeDLZpcumkIVCtA/3/Fo42+eoYvVM=
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources v1.2.0/go.mod h1:5kakwfW5CjC9KK+Q4wjXAg+ShuIm2mBMua0ZFj2C8PE=
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v3 v3.0.1 h1:guyQA4b8XB2sbJZXzUnOF9mn0WDBv/ZT7me9wTipKtE=
@@ -83,10 +85,8 @@ github.com/aymerick/douceur v0.2.0 h1:Mv+mAeH1Q+n9Fr+oyamOlAkUNPWPlA8PPGR0QAaYuP
 github.com/aymerick/douceur v0.2.0/go.mod h1:wlT5vV2O3h55X9m7iVYN0TBM0NH/MmbLnd30/FjWUq4=
 github.com/azure/azure-dev/cli/azd v1.37.0 h1:9zP/RCcEctpmfDzJnhtRfHWvKU7432aINLiasgQyvgo=
 github.com/azure/azure-dev/cli/azd v1.37.0/go.mod h1:M96EZKUj4fpD69Jp9aqXkBwUZaoH6lHV4oxc6s4taOM=
-github.com/azure/azure-dev/cli/shared/foundry v0.2.0 h1:QOXXcV6oeB7S7WvAuOll7SwRxKhm/QkINBVbIkKgjSg=
-github.com/azure/azure-dev/cli/shared/foundry v0.2.0/go.mod h1:+ARaAUZwaM1EduyjImZU3HoPgawKBqopa3M7D9XITmI=
-github.com/azure/azure-dev/cli/shared/foundry v0.2.1 h1:CG3HAyTPQyoLk1zYbgH8B41cqJiyl6hpJTtGAr3MVN0=
-github.com/azure/azure-dev/cli/shared/foundry v0.2.1/go.mod h1:+ARaAUZwaM1EduyjImZU3HoPgawKBqopa3M7D9XITmI=
+github.com/azure/azure-dev/cli/shared/foundry v0.4.0 h1:IO+s57SlomrY+qngXKZw7IsjEGrjvIiBPPbswR8PHcQ=
+github.com/azure/azure-dev/cli/shared/foundry v0.4.0/go.mod h1:fCdx7yRFEIpk11pHWHTnrTlceoMM0erMl+KkkoQQyng=
 github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=
 github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
 github.com/benbjohnson/clock v1.3.5 h1:VvXlSJBzZpA/zum6Sj74hxwYI2DIxRWuNIoXAzHZz5o=

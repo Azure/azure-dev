@@ -431,13 +431,13 @@ func (p *FoundryProvisioningProvider) customACRPull(ctx context.Context, roleID 
 }
 
 func acrActionMatches(patterns []string, operation string) bool {
-	for _, pattern := range patterns {
-		pattern = "^" + strings.ReplaceAll(regexp.QuoteMeta(strings.ToLower(pattern)), `\*`, ".*") + "$"
-		if matched, _ := regexp.MatchString(pattern, strings.ToLower(operation)); matched {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(patterns, func(pattern string) bool { return armActionMatches(pattern, operation) })
+}
+
+func armActionMatches(pattern, operation string) bool {
+	pattern = "^" + strings.ReplaceAll(regexp.QuoteMeta(strings.ToLower(pattern)), `\*`, ".*") + "$"
+	matched, _ := regexp.MatchString(pattern, strings.ToLower(operation))
+	return matched
 }
 
 func parameterValue(src *templateSource, name string) any {
@@ -1219,7 +1219,7 @@ func (p *FoundryProvisioningProvider) completeDestroy(ctx context.Context) (*azd
 	if err := p.requireACRReuse(); err != nil {
 		return nil, err
 	}
-	path := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/" + p.deploymentName()
+	path := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/" + p.destroyDeploymentName()
 	if err := p.acrARM(ctx, http.MethodDelete, path, "2022-09-01", nil); err != nil && !isNotFound(err) {
 		return nil, fmt.Errorf("delete completed Foundry deployment record: %w", err)
 	}
@@ -1271,7 +1271,7 @@ func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, pur
 	if p.brownfieldEndpoint != "" || p.acrBinding != nil {
 		return nil
 	}
-	var deployment struct {
+	type registryDeployment struct {
 		Tags       map[string]string `json:"tags"`
 		Properties struct {
 			Outputs           map[string]struct{ Value any } `json:"outputs"`
@@ -1279,12 +1279,41 @@ func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, pur
 			ProvisioningState string                         `json:"provisioningState"`
 		} `json:"properties"`
 	}
-	path := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/" + p.deploymentName()
+	var deployment registryDeployment
+	name := p.deploymentName()
+	if purpose == acrRecoveryDestroy {
+		name = p.destroyDeploymentName()
+	}
+	scope := "/subscriptions/" + p.subID + "/providers/Microsoft.Resources/deployments/"
+	path := scope + name
 	if err := p.acrARM(ctx, http.MethodGet, path, "2022-09-01", &deployment); err != nil {
-		if isNotFound(err) {
+		if !isNotFound(err) {
+			return fmt.Errorf("read previous deployed registry binding: %w", err)
+		}
+		// If a legacy managed registry was recorded, teardown already needs to
+		// prove its ownership before it can get to the agent cleanup step.
+		if purpose != acrRecoveryDestroy || p.synthesisEnv["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] == "" ||
+			p.teardownDeployment != "" || p.accountPurge != nil {
 			return nil
 		}
-		return fmt.Errorf("read previous deployed registry binding: %w", err)
+		lookupCtx, cancel := context.WithTimeout(ctx, agentCleanupTimeout)
+		defer cancel()
+		previous, err := p.findFoundryTeardownDeployment(lookupCtx)
+		if err != nil {
+			return err
+		}
+		if previous == "" {
+			return nil
+		}
+		path = scope + previous
+		deployment = registryDeployment{}
+		if err := p.acrARM(ctx, http.MethodGet, path, "2022-09-01", &deployment); err != nil {
+			return fmt.Errorf("read previous deployed registry binding: %w", err)
+		}
+		if deployment.Tags["azd-env-name"] != p.envName || deployment.Properties.ProvisioningState != "Succeeded" {
+			return errors.New("the recovered Foundry deployment changed during registry recovery")
+		}
+		p.teardownDeployment = previous
 	}
 	state := deployment.Properties.ProvisioningState
 	if state != "" && state != "Succeeded" && state != "Failed" && state != "Canceled" {
@@ -1297,6 +1326,12 @@ func (p *FoundryProvisioningProvider) recoverACRBinding(ctx context.Context, pur
 			continue
 		}
 		outputs[strings.ToUpper(name)] = &azdext.ProvisioningOutputParameter{Type: "string", Value: value}
+	}
+	if purpose == acrRecoveryDestroy && p.teardownDeployment != "" {
+		project := outputs[envKeyProjectID]
+		if project == nil || !strings.EqualFold(strings.TrimSpace(p.synthesisEnv[envKeyProjectID]), project.Value) {
+			return errors.New("the recovered Foundry deployment does not match the saved project ID")
+		}
 	}
 	registry := outputs["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"]
 	creationDeployment := ""
@@ -1798,7 +1833,7 @@ func (p *FoundryProvisioningProvider) recoverPartialACRBinding(
 	mode := "reuse-connect"
 	if strings.EqualFold(parts[2], p.subID) && strings.EqualFold(parts[4], p.rgName) {
 		deploymentID := "/subscriptions/" + p.subID +
-			"/providers/Microsoft.Resources/deployments/" + p.deploymentName()
+			"/providers/Microsoft.Resources/deployments/" + p.destroyDeploymentName()
 		created, err := p.deploymentCreatedACR(ctx, deploymentID, registryID, map[string]bool{})
 		if err != nil {
 			return fmt.Errorf("verify partially deployed registry ownership: %w", err)

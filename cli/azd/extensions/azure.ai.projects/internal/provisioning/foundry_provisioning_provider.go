@@ -49,6 +49,7 @@ const (
 	envKeyFoundryRG      = "AZURE_FOUNDRY_RESOURCE_GROUP"
 	envKeyFoundryRGOwner = "AZD_FOUNDRY_RESOURCE_GROUP_ID"
 	envKeyTenantID       = "AZURE_TENANT_ID"
+	envKeyProjectID      = "AZURE_AI_PROJECT_ID"
 	envKeyProjectName    = "AZURE_AI_PROJECT_NAME"
 )
 
@@ -115,6 +116,7 @@ type FoundryProvisioningProvider struct {
 	acrExistingPrincipalID    string
 	acrExistingProjectSalt    string
 	accountPurge              *accountPurgeRecord
+	teardownDeployment        string // ARM deployment selected for this Destroy call
 	acrRemoteBuild            bool
 	acrDeferPromptedEnv       bool
 	acrPromptedEnv            map[string]string
@@ -2054,6 +2056,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 	options *azdext.ProvisioningDestroyOptions,
 	progress grpcbroker.ProgressFunc,
 ) (*azdext.ProvisioningDestroyResult, error) {
+	p.teardownDeployment = ""
 	if err := p.requireACRReuse(); err != nil {
 		return nil, err
 	}
@@ -2065,6 +2068,9 @@ func (p *FoundryProvisioningProvider) Destroy(
 		p.accountPurge = nil
 	}
 	if p.brownfieldEndpoint != "" {
+		progress("Warning: Agents in the existing Foundry project are left in place. " +
+			"Delete them in the Foundry portal, or use `azd ai agent delete \"<service-name>\" --force` " +
+			"for a service deployed by azd.")
 		if p.existingProjectReuseOnly {
 			progress("Existing Foundry project is not owned by azd; leaving it in place")
 			return &azdext.ProvisioningDestroyResult{}, nil
@@ -2115,7 +2121,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 					return nil, scopeErr
 				}
 				// Legacy ownership needs deployed creation proof.
-				if err := p.recoverDeployedACRBinding(ctx); err != nil {
+				if err := p.recoverACRBinding(ctx, acrRecoveryDestroy); err != nil {
 					return nil, err
 				}
 				if p.acrBinding == nil || p.acrBinding.Mode != "create" {
@@ -2130,7 +2136,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 			}
 		}
 		if mode == "create" && recorded != "" {
-			if err := p.recoverDeployedACRBinding(ctx); err != nil {
+			if err := p.recoverACRBinding(ctx, acrRecoveryDestroy); err != nil {
 				return nil, err
 			}
 			if err := p.validateACRCreateBinding(recorded); err != nil {
@@ -2257,7 +2263,19 @@ func (p *FoundryProvisioningProvider) Destroy(
 		toPurge = collectPurgeableAccounts(accounts)
 	}
 
-	if err := p.deleteAccountsBeforeHostingIdentities(ctx, progress, accounts, factory.NewClient()); err != nil {
+	resourceClient := factory.NewClient()
+	aksTargets, err := p.planAccountsBeforeHostingIdentities(ctx, accounts, resourceClient)
+	if err != nil {
+		return nil, err
+	}
+
+	// Finish fallible ARM prerequisites before deleting agents, while the
+	// Foundry projects, accounts, and hosting identities are still available.
+	p.cleanupProjectAgents(ctx, accounts, aksTargets, progress)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := p.deleteAccountsBeforeHostingIdentities(ctx, progress, aksTargets, resourceClient); err != nil {
 		return nil, err
 	}
 	if p.accountPurge != nil {
@@ -2419,6 +2437,8 @@ func (p *FoundryProvisioningProvider) confirmDestroy(ctx context.Context) (bool,
 	target := fmt.Sprintf("resource group %q and all resources inside it", p.rgName)
 	if p.brownfieldEndpoint != "" {
 		target += " plus its azd-created Container Registry and monitoring connections inside the existing Foundry project"
+	} else {
+		target += ", including eligible Foundry agents and their active hosted agent sessions"
 	}
 	forceRequired := exterrors.Validation(
 		exterrors.CodeDestroyRequiresForce,
@@ -2580,23 +2600,27 @@ func (p *FoundryProvisioningProvider) deleteModelDeployments(
 	return nil
 }
 
-func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
+const aksTeardownAPIVersion = "2026-07-15-preview"
+
+type aksAccountDeleteTarget struct {
+	account  *arm.ResourceID
+	projects []*arm.ResourceID
+}
+
+func (p *FoundryProvisioningProvider) planAccountsBeforeHostingIdentities(
 	ctx context.Context,
-	progress grpcbroker.ProgressFunc,
 	accounts []*armcognitiveservices.Account,
 	resourceClient *resources.Client,
-) error {
+) ([]aksAccountDeleteTarget, error) {
 	if p.brownfieldEndpoint != "" {
-		return nil
+		return nil, nil
 	}
-	const (
-		apiVersion   = "2026-07-15-preview"
-		identityType = "Microsoft.ManagedIdentity/userAssignedIdentities"
-	)
+	const identityType = "Microsoft.ManagedIdentity/userAssignedIdentities"
 	type hostingConfiguration struct {
 		HostingType                         string `json:"hostingType"`
 		HostingManagementIdentityResourceID string `json:"hostingManagementIdentityResourceId"`
 	}
+	var targets []aksAccountDeleteTarget
 	for _, account := range accounts {
 		if account == nil || account.Kind == nil || !strings.EqualFold(*account.Kind, "AIServices") ||
 			account.Identity == nil {
@@ -2617,38 +2641,38 @@ func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
 			continue
 		}
 		if account.ID == nil {
-			return exterrors.Internal(exterrors.CodeInvalidServiceConfig,
+			return nil, exterrors.Internal(exterrors.CodeInvalidServiceConfig,
 				"listed Foundry account is missing its resource ID")
 		}
 		accountID, err := arm.ParseResourceID(*account.ID)
 		if err != nil || !strings.EqualFold(accountID.ResourceType.String(), "Microsoft.CognitiveServices/accounts") ||
 			!strings.EqualFold(accountID.SubscriptionID, p.subID) ||
 			!strings.EqualFold(accountID.ResourceGroupName, p.rgName) || accountID.Name == "" {
-			return exterrors.Internal(exterrors.CodeInvalidServiceConfig,
+			return nil, exterrors.Internal(exterrors.CodeInvalidServiceConfig,
 				"listed Foundry account does not identify an account in the target resource group")
 		}
 		// The typed Cognitive Services SDK does not expose agentHostingConfigurations.
-		response, err := resourceClient.GetByID(ctx, accountID.String(), apiVersion, nil)
+		response, err := resourceClient.GetByID(ctx, accountID.String(), aksTeardownAPIVersion, nil)
 		if err != nil {
 			if isNotFound(err) {
 				continue
 			}
-			return exterrors.ServiceFromAzure(err, exterrors.OpCognitiveAccountGet)
+			return nil, exterrors.ServiceFromAzure(err, exterrors.OpCognitiveAccountGet)
 		}
 		if response.Properties == nil {
-			return exterrors.Internal(exterrors.OpCognitiveAccountGet,
+			return nil, exterrors.Internal(exterrors.OpCognitiveAccountGet,
 				"Foundry account properties are missing; cannot inspect AKS hosting")
 		}
 		data, err := json.Marshal(response.Properties)
 		if err != nil {
-			return exterrors.Internal(exterrors.OpCognitiveAccountGet,
+			return nil, exterrors.Internal(exterrors.OpCognitiveAccountGet,
 				fmt.Sprintf("encode Foundry account properties: %s", err))
 		}
 		var properties struct {
 			AgentHostingConfigurations []hostingConfiguration `json:"agentHostingConfigurations"`
 		}
 		if err := json.Unmarshal(data, &properties); err != nil {
-			return exterrors.Internal(exterrors.OpCognitiveAccountGet,
+			return nil, exterrors.Internal(exterrors.OpCognitiveAccountGet,
 				fmt.Sprintf("decode Foundry account hosting: %s", err))
 		}
 		sameGroupHosting := false
@@ -2659,7 +2683,7 @@ func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
 			id, err := arm.ParseResourceID(config.HostingManagementIdentityResourceID)
 			if err != nil || !strings.EqualFold(id.ResourceType.String(), identityType) ||
 				id.SubscriptionID == "" || id.ResourceGroupName == "" || id.Name == "" {
-				return exterrors.Internal(exterrors.OpCognitiveAccountGet,
+				return nil, exterrors.Internal(exterrors.OpCognitiveAccountGet,
 					"Foundry AKS hosting configuration is missing a valid hosting-management identity resource ID")
 			}
 			sameGroupHosting = sameGroupHosting ||
@@ -2669,42 +2693,57 @@ func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
 			continue
 		}
 		if account.Name == nil || account.Location == nil {
-			return exterrors.Internal(exterrors.CodeInvalidServiceConfig,
+			return nil, exterrors.Internal(exterrors.CodeInvalidServiceConfig,
 				"listed BYO AKS account is missing its name or location; cannot save purge recovery state")
 		}
-		if err := p.persistAccountPurge(ctx, accounts); err != nil {
-			return err
-		}
-
 		projectsClient, err := armcognitiveservices.NewProjectsClient(p.subID, p.credential, p.armClientOptions)
 		if err != nil {
-			return exterrors.Internal(exterrors.CodeAzdClientFailed, fmt.Sprintf("create Foundry projects client: %s", err))
+			return nil, exterrors.Internal(exterrors.CodeAzdClientFailed,
+				fmt.Sprintf("create Foundry projects client: %s", err))
 		}
-		var projects []*armcognitiveservices.Project
+		target := aksAccountDeleteTarget{account: accountID}
 		pager := projectsClient.NewListPager(p.rgName, accountID.Name, nil)
 		for pager.More() {
 			page, err := pager.NextPage(ctx)
 			if err != nil {
-				return exterrors.ServiceFromAzure(err, exterrors.OpCognitiveProjectList)
+				return nil, exterrors.ServiceFromAzure(err, exterrors.OpCognitiveProjectList)
 			}
-			projects = append(projects, page.Value...)
+			for _, project := range page.Value {
+				if project == nil || project.ID == nil {
+					return nil, exterrors.Internal(exterrors.CodeInvalidServiceConfig,
+						"listed Foundry project is missing its resource ID")
+				}
+				projectID, err := arm.ParseResourceID(*project.ID)
+				if err != nil || projectID.Parent == nil ||
+					!strings.EqualFold(projectID.ResourceType.String(), "Microsoft.CognitiveServices/accounts/projects") ||
+					!strings.EqualFold(projectID.Parent.String(), accountID.String()) || projectID.Name == "" {
+					return nil, exterrors.Internal(exterrors.CodeInvalidServiceConfig,
+						"listed Foundry project does not belong to the account being deleted")
+				}
+				target.projects = append(target.projects, projectID)
+			}
 		}
-		// Enumerate all pages before deleting children, then wait for each project
-		// rather than relying on account deletion to cascade through them.
-		for _, project := range projects {
-			if project == nil || project.ID == nil {
-				return exterrors.Internal(exterrors.CodeInvalidServiceConfig,
-					"listed Foundry project is missing its resource ID")
-			}
-			projectID, err := arm.ParseResourceID(*project.ID)
-			if err != nil || projectID.Parent == nil ||
-				!strings.EqualFold(projectID.ResourceType.String(), "Microsoft.CognitiveServices/accounts/projects") ||
-				!strings.EqualFold(projectID.Parent.String(), accountID.String()) || projectID.Name == "" {
-				return exterrors.Internal(exterrors.CodeInvalidServiceConfig,
-					"listed Foundry project does not belong to the account being deleted")
-			}
-			progress(fmt.Sprintf("Deleting Foundry project %s on %s...", projectID.Name, accountID.Name))
-			poller, err := resourceClient.BeginDeleteByID(ctx, projectID.String(), apiVersion, nil)
+		targets = append(targets, target)
+	}
+	if len(targets) != 0 {
+		if err := p.persistAccountPurge(ctx, accounts); err != nil {
+			return nil, err
+		}
+	}
+	return targets, nil
+}
+
+func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
+	ctx context.Context,
+	progress grpcbroker.ProgressFunc,
+	targets []aksAccountDeleteTarget,
+	resourceClient *resources.Client,
+) error {
+	for _, target := range targets {
+		// Wait for each project rather than relying on account deletion to cascade.
+		for _, projectID := range target.projects {
+			progress(fmt.Sprintf("Deleting Foundry project %s on %s...", projectID.Name, target.account.Name))
+			poller, err := resourceClient.BeginDeleteByID(ctx, projectID.String(), aksTeardownAPIVersion, nil)
 			if err != nil {
 				if isNotFound(err) {
 					continue
@@ -2717,8 +2756,8 @@ func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
 				return exterrors.ServiceFromAzure(err, exterrors.OpCognitiveProjectDelete)
 			}
 		}
-		progress(fmt.Sprintf("Deleting Foundry account %s before its hosting identity...", accountID.Name))
-		poller, err := resourceClient.BeginDeleteByID(ctx, accountID.String(), apiVersion, nil)
+		progress(fmt.Sprintf("Deleting Foundry account %s before its hosting identity...", target.account.Name))
+		poller, err := resourceClient.BeginDeleteByID(ctx, target.account.String(), aksTeardownAPIVersion, nil)
 		if err != nil {
 			if isNotFound(err) {
 				continue
@@ -2726,7 +2765,7 @@ func (p *FoundryProvisioningProvider) deleteAccountsBeforeHostingIdentities(
 			return exterrors.ServiceFromAzure(err, exterrors.OpCognitiveAccountDelete)
 		}
 		if _, err := pollWithProgress(ctx, poller, progress,
-			fmt.Sprintf("Deleting Foundry account %s (this can take several minutes)", accountID.Name),
+			fmt.Sprintf("Deleting Foundry account %s (this can take several minutes)", target.account.Name),
 		); err != nil {
 			return exterrors.ServiceFromAzure(err, exterrors.OpCognitiveAccountDelete)
 		}

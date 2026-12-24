@@ -74,7 +74,8 @@ func (f *hostingDestroyRecoveryFixture) provider(t *testing.T) *FoundryProvision
 	require.NoError(t, p.resolveEnv(t.Context()))
 	require.NoError(t, p.loadACRLifecycle(t.Context()))
 	p.synthesisEnv = maps.Clone(f.env.get)
-	deploymentID := "/subscriptions/sub/providers/Microsoft.Resources/deployments/" + p.deploymentName()
+	const deploymentsPath = "/subscriptions/sub/providers/Microsoft.Resources/deployments"
+	deploymentID := deploymentsPath + "/" + p.deploymentName()
 	p.armClientOptions = &arm.ClientOptions{
 		Retry: policy.RetryOptions{MaxRetries: -1},
 		Transport: acrTestTransport(func(request *http.Request) (*http.Response, error) {
@@ -125,6 +126,8 @@ func (f *hostingDestroyRecoveryFixture) provider(t *testing.T) *FoundryProvision
 					}
 				}
 				return reply(http.StatusOK, nil)
+			case request.Method == http.MethodGet && path == deploymentsPath:
+				return reply(http.StatusOK, map[string]any{"value": []any{}})
 			case path == deploymentID:
 				if request.Method == http.MethodGet {
 					return missing()
@@ -621,6 +624,8 @@ func TestDestroyBYOAKSPurgeRetainsRecoveredCreateACRWithoutPreview(t *testing.T)
 	identityReads := 0
 	request := func(_ context.Context, method, path, _ string, out any) error {
 		switch {
+		case method == http.MethodGet && path == "/subscriptions/sub/providers/Microsoft.Resources/deployments":
+			return acrTestReply(out, map[string]any{"value": []any{}})
 		case method == http.MethodGet && path == deploymentID:
 			return acrTestReply(out, map[string]any{"properties": map[string]any{
 				"provisioningState": "Succeeded", "outputs": map[string]any{

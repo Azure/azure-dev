@@ -3267,9 +3267,8 @@ func TestConvertIntAndJsonHelpers(t *testing.T) {
 func TestNewProvisionValidatorAndAddCheck(t *testing.T) {
 	t.Parallel()
 
-	pf := newProvisionValidator("infra/main.bicep", nil, nil, "westus2")
+	pf := newProvisionValidator(nil, nil, "westus2")
 	require.NotNil(t, pf)
-	require.Equal(t, "infra/main.bicep", pf.modulePath)
 	require.Equal(t, "westus2", pf.envLocation)
 	require.Nil(t, pf.target)
 	require.Empty(t, pf.checks)
@@ -3367,7 +3366,7 @@ func TestValidateErrors(t *testing.T) {
 		prepareBicepMocks(mockContext)
 		p := createBicepProvider(t, mockContext)
 
-		pre := newProvisionValidator("main.bicep", p.bicepCli, nil, "eastus2")
+		pre := newProvisionValidator(p.bicepCli, nil, "eastus2")
 		// Pass invalid JSON to trigger parseTemplate error.
 		_, _, err := pre.validate(
 			t.Context(),
@@ -3396,10 +3395,10 @@ func TestValidateErrors(t *testing.T) {
 		// Minimal valid ARM template so parseTemplate succeeds.
 		raw := azure.RawArmTemplate(
 			`{"$schema":"x","contentVersion":"1.0",` +
-				`"resources":[{"type":"Microsoft.Resources/deployments",` +
-				`"name":"x","apiVersion":"2020-10-01"}]}`)
+				`"resources":[{"type":"Microsoft.Storage/storageAccounts",` +
+				`"name":"x","apiVersion":"2023-05-01"}]}`)
 
-		pre := newProvisionValidator("nonexistent.bicepparam", p.bicepCli, nil, "")
+		pre := newProvisionValidator(p.bicepCli, nil, "")
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,
@@ -3410,7 +3409,8 @@ func TestValidateErrors(t *testing.T) {
 		require.Nil(t, results)
 	})
 
-	t.Run("bicepModulePathCreatesTempParam", func(t *testing.T) {
+	t.Run("stagingIsCleanedAfterSnapshotFailure", func(t *testing.T) {
+		var stagedDir string
 		t.Parallel()
 		mockContext := mocks.NewMockContext(t.Context())
 		prepareBicepMocks(mockContext)
@@ -3419,6 +3419,7 @@ func TestValidateErrors(t *testing.T) {
 				return len(args.Args) > 0 && args.Args[0] == "snapshot"
 			}).
 			RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				stagedDir = filepath.Dir(args.Args[1])
 				return exec.RunResult{ExitCode: 1, Stderr: "snapshot not supported"},
 					errors.New("snapshot not supported")
 			})
@@ -3426,15 +3427,10 @@ func TestValidateErrors(t *testing.T) {
 
 		raw := azure.RawArmTemplate(
 			`{"$schema":"x","contentVersion":"1.0",` +
-				`"resources":[{"type":"Microsoft.Resources/deployments",` +
-				`"name":"x","apiVersion":"2020-10-01"}]}`)
+				`"parameters":{"foo":{"type":"string"}},"resources":[{"type":"Microsoft.Storage/storageAccounts",` +
+				`"name":"x","apiVersion":"2023-05-01"}]}`)
 
-		// Use a .bicep module path (in a writable tempdir) so validate must
-		// create and clean up a temp .bicepparam file.
-		moduleDir := t.TempDir()
-		modulePath := moduleDir + "/main.bicep"
-
-		pre := newProvisionValidator(modulePath, p.bicepCli, nil, "eastus2")
+		pre := newProvisionValidator(p.bicepCli, nil, "eastus2")
 		_, results, err := pre.validate(
 			t.Context(),
 			mockContext.Console,
@@ -3445,7 +3441,94 @@ func TestValidateErrors(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Nil(t, results)
+		require.NotEmpty(t, stagedDir)
+		require.NoDirExists(t, stagedDir)
 	})
+}
+
+type errCurrentPrincipal struct{}
+
+func (e *errCurrentPrincipal) CurrentPrincipalId(_ context.Context) (string, error) {
+	return "", errors.New("principal lookup failed")
+}
+
+func (e *errCurrentPrincipal) CurrentPrincipalType(_ context.Context) (provisioning.PrincipalType, error) {
+	return provisioning.UserType, nil
+}
+
+func TestRunLocalProvisionValidation_UsesCompiledBicepparam(t *testing.T) {
+	t.Setenv("AZD_BICEP_TOOL_PATH", "mock-bicep")
+	// LookupEnv distinguishes absent from empty. Setenv registers cleanup before we unset it.
+	t.Setenv(environment.PrincipalIdEnvVarName, "")
+	require.NoError(t, os.Unsetenv(environment.PrincipalIdEnvVarName))
+
+	mockContext := mocks.NewMockContext(t.Context())
+	prepareBicepMocks(mockContext)
+	dir := t.TempDir()
+	paramPath := filepath.Join(dir, "main.bicepparam")
+	baseline := filepath.Join(dir, "main.snapshot.json")
+	require.NoError(t, os.WriteFile(baseline, []byte("tracked baseline"), 0o600))
+	require.NoError(t, os.WriteFile(paramPath, []byte("using './main.bicep'"), 0o600))
+
+	armTemplate := azure.RawArmTemplate(
+		`{"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",` +
+			`"contentVersion":"1.0.0.0","parameters":{"siteName":{"type":"string"}},` +
+			`"resources":[{"type":"Microsoft.Storage/storageAccounts"}]}`)
+	mockContext.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "build-params"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		require.Contains(t, args.Env, "CUSTOM_SITE_NAME=ok-site")
+		require.Contains(t, args.Env, environment.PrincipalIdEnvVarName+"=11111111-1111-1111-1111-111111111111")
+		out, err := json.Marshal(compiledBicepParamResult{
+			TemplateJson:   string(armTemplate),
+			ParametersJson: `{"parameters":{"siteName":{"value":"ok-site"}}}`,
+		})
+		return exec.NewRunResult(0, string(out), ""), err
+	})
+	var stageDir string
+	mockContext.CommandRunner.When(func(args exec.RunArgs, _ string) bool {
+		return len(args.Args) > 0 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		require.Empty(t, args.Env)
+		stageDir = filepath.Dir(args.Args[1])
+		require.NotEqual(t, dir, stageDir)
+		template, err := os.ReadFile(filepath.Join(stageDir, "template.json"))
+		require.NoError(t, err)
+		require.JSONEq(t, string(armTemplate), string(template))
+		values, err := os.ReadFile(args.Args[1])
+		require.NoError(t, err)
+		require.Contains(t, string(values), "param siteName = 'ok-site'")
+		snapshot := snapshotResult{PredictedResources: []armTemplateResource{{
+			Type: "Microsoft.Storage/storageAccounts", APIVersion: "2023-01-01", Name: "ok-site",
+		}}}
+		data, err := json.Marshal(snapshot)
+		require.NoError(t, err)
+		output := strings.TrimSuffix(args.Args[1], ".bicepparam") + ".snapshot.json"
+		return exec.NewRunResult(0, "", ""), os.WriteFile(output, data, 0o600)
+	})
+
+	baseTemplate := azure.ArmTemplate{
+		Schema:         "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+		ContentVersion: "1.0.0.0",
+	}
+	p := createBicepProviderWithEnv(t, mockContext, baseTemplate, map[string]string{"CUSTOM_SITE_NAME": "ok-site"})
+	p.path = paramPath
+	p.mode = bicepparamMode
+	p.compileBicepMemoryCache = nil
+	compiled, err := p.compileBicep(t.Context())
+	require.NoError(t, err)
+	p.curPrincipal = &errCurrentPrincipal{} // A second principal lookup would fail.
+	ctx, canceled, err := p.validateProvision(
+		t.Context(), nil, compiled.RawArmTemplate, compiled.Parameters, nil, nil, false, true)
+	require.NoError(t, err)
+	require.False(t, canceled)
+	require.NotNil(t, ctx)
+	require.Len(t, ctx.SnapshotResources, 1)
+	require.Equal(t, "ok-site", ctx.SnapshotResources[0].Name)
+	require.NoDirExists(t, stageDir)
+	baselineBytes, err := os.ReadFile(baseline)
+	require.NoError(t, err)
+	require.Equal(t, "tracked baseline", string(baselineBytes))
 }
 
 // TestPurgeHelpersEmptyInputs exercises the fast-path (empty input) and

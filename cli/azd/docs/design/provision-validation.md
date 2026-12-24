@@ -34,17 +34,17 @@ azd config set validation.provision off
 
 ## Bicep Snapshots
 
-Local provision validation depends on the `bicep snapshot` command (available in modern Bicep CLI versions). The snapshot produces a **fully resolved deployment graph**: all template expressions are evaluated, conditions are applied, copy loops are expanded, and nested deployments are flattened into a single flat list of predicted resources.
+Local provision validation depends on the `bicep snapshot` command (available in modern Bicep CLI versions). The snapshot evaluates expressions using the available inputs, applies conditions, expands copy loops, and flattens nested deployments into a list of predicted resources. Expressions that depend on omitted secure inputs can remain unresolved.
 
 ### Why Snapshots Instead of Manual Parsing
 
-An ARM template as compiled by `bicep build` still contains unresolved expressions like `"[parameters('location')]"`, conditional resources, and nested deployment modules. Manually parsing these would require reimplementing the ARM expression evaluator. The Bicep snapshot command does this natively and returns the final, concrete set of resources that would be deployed.
+An ARM template as compiled by `bicep build` still contains unresolved expressions like `"[parameters('location')]"`, conditional resources, and nested deployment modules. Manually parsing these would require reimplementing the ARM expression evaluator. The Bicep snapshot command does this natively and returns the resources it can predict from the staged inputs.
 
 Advantages of snapshots over manual template parsing:
 
 | Aspect | Manual Parsing | Bicep Snapshot |
 |---|---|---|
-| Expression resolution | Not possible (e.g. `[concat(...)]`) | Fully resolved |
+| Expression resolution | Not possible (e.g. `[concat(...)]`) | Evaluated when the required inputs are available |
 | Nested deployments | Must recursively extract | Flattened automatically |
 | Conditional resources | Cannot evaluate `condition` expressions | Excluded when false |
 | Copy loops | Cannot expand `copy` blocks | Expanded to individual resources |
@@ -52,42 +52,25 @@ Advantages of snapshots over manual template parsing:
 
 ### How Snapshots Are Generated
 
-1. **Determine the parameters file.** If the module path is a `.bicepparam` file, it is used directly. Otherwise, a temporary `.bicepparam` file is generated from the resolved ARM parameters using `generateBicepParam()`. This file is placed next to the source `.bicep` module so that relative `using` paths resolve correctly.
+1. **Check and stage the compiled inputs.** azd uses the ARM template and parameter values already resolved for deployment. For known root parameters that may contain secrets, azd omits nonempty secure defaults from the staged template and represents their values as unresolved Bicep external inputs. Root Key Vault references remain references. Other resources can still be validated, but checks cannot rely on properties derived from those unresolved inputs. azd skips local snapshot validation when it cannot safely stage the template, for example with literal secrets in nested deployments or unclassified inputs. A child parameter may use an empty list or an object of empty containers when the keys are declared in its schema. When a nested module formats a secure string, azd forwards an unresolved input through each enclosing template. For generated Container Apps, azd preserves the secret names and list structure so Bicep can still predict other resources. It recognizes the scaffold's database connection formats and Key Vault references only when their dependencies match the expected declarations in that template. Other variable and output expressions can still cause local validation to be skipped. The actual deployment inputs are unchanged.
+2. **Generate the local parameters file.** In a verified private temporary directory, azd writes the compiled template and generates `deployment.bicepparam` against it. On Windows, staging requires a fixed local drive and verified permissions on the directory and its ancestry. On macOS, azd uses the OS-provided per-user temporary directory and rejects ACLs on the parent and staging directory. Ordinary values are rendered as Bicep expressions without a combined JSON file. The Bicep limit on individual string values still applies.
+3. **Run Bicep and read the snapshot.** The deployment target supplies `--subscription-id` and `--location` for subscription scope, or `--subscription-id` and `--resource-group` for resource group scope. azd reads `deployment.snapshot.json`, then removes the staging directory. It does not write to snapshot baselines in the project. On failure, azd logs available exit and compiler diagnostic codes, not raw subprocess output.
+4. **Parse predicted resources.** The snapshot's `predictedResources` array describes the resources Bicep can predict from the staged inputs. When azd cannot stage the snapshot safely, it warns that local provision checks were skipped. Server-side ARM preflight is controlled separately.
 
-2. **Build snapshot options.** The deployment target (`infra.Deployment`) provides scope information:
-   - **Subscription-scoped deployments** → `--subscription-id` and `--location` flags.
-   - **Resource-group-scoped deployments** → `--subscription-id` and `--resource-group` flags.
-
-3. **Invoke `bicep snapshot`.** The Bicep CLI generates a `<basename>.snapshot.json` file. azd reads it into memory and deletes the temporary file.
-
-4. **Parse the snapshot.** The JSON output contains a `predictedResources` array — each entry is a fully resolved resource with type, apiVersion, name, location, properties, and so on.
-
-```
-┌──────────────────────────┐
-│  main.bicep              │
-│  + parameters            │
-└──────────┬───────────────┘
-           │
-    generateBicepParam()
-           │
-           ▼
-┌──────────────────────────┐
-│  validation-*.bicepparam  │  (temporary)
-└──────────┬───────────────┘
-           │
-    bicep snapshot --subscription-id ... --resource-group ...
-           │
-           ▼
-┌──────────────────────────┐
-│  validation-*.snapshot.json│
-│  {                       │
-│    "predictedResources": │
-│    [                     │
-│      { type, name, ... } │
-│      { type, name, ... } │
-│    ]                     │
-│  }                       │
-└──────────────────────────┘
+```text
+Compiled ARM template + resolved deployment parameters
+    |
+    +-- Omit known root secrets and check nested deployments
+    |
+    v
+Private staging: template.json + deployment.bicepparam
+    |
+    +-- bicep snapshot
+    |
+    v
+Read deployment.snapshot.json -> predictedResources
+    |
+    +-- Remove the private staging directory
 ```
 
 ## Check Pipeline
@@ -274,7 +257,9 @@ pkg/
 │   ├── provision_validation.go          # Core pipeline, ARM types, parseTemplate, analyzeResources
 │   ├── provision_validation_test.go     # Unit tests for parsing, analysis, check pipeline
 │   ├── role_assignment_check_test.go  # Tests for the role assignment check
-│   ├── generate_bicep_param_test.go   # Tests for .bicepparam generation
+│   ├── snapshot_stage.go              # Private compiled inputs and parameters file
+│   ├── snapshot_stage_test.go         # Generation and Bicep snapshot tests
+│   ├── snapshot_parameter_safety.go   # Omits root secrets and checks nested deployments
 │   └── bicep_provider.go          # validateProvision() integration, checkRoleAssignmentPermissions
 ├── infra/provisioning/
 │   └── validation_dispatcher.go   # ValidationCheckDispatcher interface (DI decoupling)

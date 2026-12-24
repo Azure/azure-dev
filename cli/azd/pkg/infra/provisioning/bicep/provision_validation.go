@@ -9,10 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"maps"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -370,34 +366,15 @@ type ProvisionValidationCheck struct {
 // registered function is invoked with the analyzed resource properties, and the results are
 // collected and returned alongside the resource properties.
 type provisionValidator struct {
-	// modulePath is the absolute path to the source Bicep module (e.g. /project/infra/main.bicep).
-	modulePath string
-	// bicepCli is the Bicep CLI wrapper used to run bicep commands such as snapshot.
 	bicepCli *bicep.Cli
-	// target is the deployment scope (subscription or resource group) used to derive snapshot options.
-	// It may be nil, in which case snapshot options are left empty.
-	target infra.Deployment
-	// envLocation is the Azure location to provide to the Bicep snapshot for resource group
-	// deployments, enabling Bicep to resolve resourceGroup().location. This is looked up from
-	// the actual resource group (when it exists) or falls back to AZURE_LOCATION.
+	target   infra.Deployment
+	// envLocation lets Bicep resolve resourceGroup().location during local validation.
 	envLocation string
 	checks      []ProvisionValidationCheck
 }
 
-// newProvisionValidator creates a new instance of provisionValidator.
-// modulePath is the path to the source Bicep module file (e.g. "infra/main.bicep").
-// bicepCli is the Bicep CLI wrapper used to invoke bicep commands.
-// target is the deployment scope used to populate snapshot options; it may be nil.
-// envLocation is the resolved location for RG deployments (from RG lookup or AZURE_LOCATION).
-func newProvisionValidator(
-	modulePath string, bicepCli *bicep.Cli, target infra.Deployment, envLocation string,
-) *provisionValidator {
-	return &provisionValidator{
-		modulePath:  modulePath,
-		bicepCli:    bicepCli,
-		target:      target,
-		envLocation: envLocation,
-	}
+func newProvisionValidator(bicepCli *bicep.Cli, target infra.Deployment, envLocation string) *provisionValidator {
+	return &provisionValidator{bicepCli: bicepCli, target: target, envLocation: envLocation}
 }
 
 // AddCheck registers a validation check to be executed during validate.
@@ -421,37 +398,16 @@ func (l *provisionValidator) validate(
 		return nil, nil, fmt.Errorf("parsing ARM template: %w", err)
 	}
 
-	// Determine the .bicepparam file to use for the snapshot.
-	// If the module path already points to a .bicepparam file, use it directly.
-	// Otherwise, create a temporary .bicepparam file next to the .bicep module with the resolved parameters.
-	var bicepParamFile string
-	if filepath.Ext(l.modulePath) == ".bicepparam" {
-		bicepParamFile = l.modulePath
-	} else {
-		bicepFileName := filepath.Base(l.modulePath)
-		moduleDir := filepath.Dir(l.modulePath)
-
-		bicepParamContent := generateBicepParam(bicepFileName, armParameters)
-
-		tmpFile, err := os.CreateTemp(moduleDir, "validation-*.bicepparam")
-		if err != nil {
-			return nil, nil, fmt.Errorf("creating temp bicepparam file: %w", err)
+	bicepParamFile, cleanup, err := stageSnapshot(armTemplate, armParameters)
+	if err != nil {
+		log.Printf("provision validation: skipping checks, cannot stage snapshot: %v", err)
+		if console != nil {
+			console.Message(ctx, "Warning: Skipped local provision checks because the snapshot could not be staged safely.")
 		}
-		bicepParamFile = tmpFile.Name()
-		defer func() {
-			tmpFile.Close()
-			os.Remove(bicepParamFile)
-		}()
-
-		if _, err := tmpFile.WriteString(bicepParamContent); err != nil {
-			return nil, nil, fmt.Errorf("writing temp bicepparam file: %w", err)
-		}
-		if err := tmpFile.Close(); err != nil {
-			return nil, nil, fmt.Errorf("closing temp bicepparam file: %w", err)
-		}
+		return nil, nil, nil
 	}
+	defer cleanup()
 
-	// Build snapshot options from the deployment target scope.
 	snapshotOpts := bicep.NewSnapshotOptions()
 	if l.target != nil {
 		snapshotOpts = snapshotOpts.WithSubscriptionID(l.target.SubscriptionId())
@@ -470,8 +426,8 @@ func (l *provisionValidator) validate(
 	}
 
 	// Run the Bicep snapshot command to produce a deployment snapshot from the bicepparam file.
-	// The snapshot contains the fully resolved deployment graph with expressions evaluated,
-	// conditions applied, and copy loops expanded.
+	// Bicep evaluates expressions using the staged inputs, applies conditions, and
+	// expands copy loops. Properties that depend on omitted secrets may be unresolved.
 	// If the snapshot fails (e.g., older Bicep binary without snapshot support), skip local
 	// validation rather than blocking the deployment.
 	data, err := l.bicepCli.Snapshot(ctx, bicepParamFile, snapshotOpts)
@@ -529,97 +485,6 @@ func (l *provisionValidator) parseTemplate(raw azure.RawArmTemplate) (*armTempla
 	}
 
 	return &tmpl, nil
-}
-
-// generateBicepParam produces a .bicepparam file content string from the given ARM parameters
-// and the name of the Bicep file they target. The output follows the Bicep parameters file
-// format:
-//
-//	using '<bicepFile>'
-//
-//	param <name> = <value>
-//
-// Parameter names are emitted in sorted order for deterministic output. Values are serialized
-// as Bicep literals: strings use single quotes, arrays and objects use JSON-like syntax with
-// single-quoted string values, booleans and numbers are written as-is, and null produces the
-// Bicep null keyword. Key Vault references are skipped because they cannot be represented
-// directly as Bicep parameter values.
-func generateBicepParam(bicepFile string, params azure.ArmParameters) string {
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("using '%s'\n", bicepFile))
-
-	for _, name := range slices.Sorted(maps.Keys(params)) {
-		param := params[name]
-
-		// Key Vault references cannot be expressed as bicepparam values; skip them.
-		if param.KeyVaultReference != nil {
-			continue
-		}
-
-		sb.WriteString(fmt.Sprintf("\nparam %s = %s\n", name, toBicepValue(param.Value)))
-	}
-
-	return sb.String()
-}
-
-// toBicepValue converts a Go value into its Bicep literal representation.
-// Supported types: string→'single-quoted', bool→true/false, nil→null,
-// numeric types→number literal, arrays→[...], maps/objects→{key: value}.
-func toBicepValue(v any) string {
-	if v == nil {
-		return "null"
-	}
-
-	switch val := v.(type) {
-	case string:
-		// Bicep strings use single quotes; escape embedded single quotes by doubling them.
-		escaped := strings.ReplaceAll(val, "'", "''")
-		return fmt.Sprintf("'%s'", escaped)
-	case bool:
-		if val {
-			return "true"
-		}
-		return "false"
-	case json.Number:
-		return val.String()
-	case float64:
-		// JSON numbers decode as float64 by default.
-		if val == float64(int64(val)) {
-			return fmt.Sprintf("%d", int64(val))
-		}
-		return fmt.Sprintf("%g", val)
-	case float32:
-		if val == float32(int32(val)) {
-			return fmt.Sprintf("%d", int32(val))
-		}
-		return fmt.Sprintf("%g", val)
-	case int:
-		return fmt.Sprintf("%d", val)
-	case int64:
-		return fmt.Sprintf("%d", val)
-	case []any:
-		items := make([]string, 0, len(val))
-		for _, item := range val {
-			items = append(items, toBicepValue(item))
-		}
-		return fmt.Sprintf("[\n  %s\n]", strings.Join(items, "\n  "))
-	case map[string]any:
-		if len(val) == 0 {
-			return "{}"
-		}
-		entries := make([]string, 0, len(val))
-		for _, k := range slices.Sorted(maps.Keys(val)) {
-			entries = append(entries, fmt.Sprintf("  %s: %s", k, toBicepValue(val[k])))
-		}
-		return fmt.Sprintf("{\n%s\n}", strings.Join(entries, "\n"))
-	default:
-		// Fallback: marshal to JSON.
-		b, err := json.Marshal(val)
-		if err != nil {
-			return fmt.Sprintf("'%v'", val)
-		}
-		return string(b)
-	}
 }
 
 // resourcesProperties contains derived properties from analyzing the collected validation resources.

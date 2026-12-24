@@ -42,6 +42,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 func Test_PipelineManager_Initialize(t *testing.T) {
@@ -638,8 +639,25 @@ func Test_promptForCiFiles(t *testing.T) {
 		require.NoError(t, err)
 		content, err := os.ReadFile(expectedPath)
 		require.NoError(t, err)
-		assert.Contains(t, string(content), "uses: hashicorp/setup-terraform@v3")
 		assert.Equal(t, 1, strings.Count(string(content), "AZURE_LOCATION:"))
+
+		type workflowStep struct {
+			Uses string            `yaml:"uses"`
+			With map[string]string `yaml:"with"`
+		}
+		var workflow struct {
+			Jobs map[string]struct {
+				Steps []workflowStep `yaml:"steps"`
+			} `yaml:"jobs"`
+		}
+		require.NoError(t, yaml.Unmarshal(content, &workflow))
+
+		steps := workflow.Jobs["build"].Steps
+		idx := slices.IndexFunc(steps, func(s workflowStep) bool {
+			return s.Uses == "hashicorp/setup-terraform@v3"
+		})
+		require.NotEqual(t, -1, idx, "expected setup-terraform step in generated workflow")
+		assert.Equal(t, "1.x", steps[idx].With["terraform_version"])
 	})
 
 	t.Run("required extensions are installed for azdo", func(t *testing.T) {

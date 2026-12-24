@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
 	"strings"
 	"testing"
 
 	"azure.ai.projects/internal/exterrors"
+	"azure.ai.projects/synthesis"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -426,6 +428,137 @@ func TestDestroyDoesNotCleanAgentsWithoutMatchingDeployment(t *testing.T) {
 	}
 }
 
+func TestDestroyRecoversFoundryDeploymentFromAnotherCheckout(t *testing.T) {
+	t.Setenv(synthesis.ACRReuseEnvVar, "false")
+	const deploymentsPath = "/subscriptions/sub/providers/Microsoft.Resources/deployments"
+	const original = "azd-foundry-test-12345678"
+	const existing = "azd-foundry-test-87654321"
+	const duplicate = "azd-foundry-test-abcdef01"
+	const nextPage = "https://management.azure.com" + deploymentsPath + "?api-version=2022-09-01&$skiptoken=next"
+	const registryID = agentCleanupGroupID +
+		"/providers/Microsoft.ContainerRegistry/registries/testregistry"
+	for _, tt := range []struct {
+		name           string
+		managedACR     bool
+		ambiguous      bool
+		wantAgentClean bool
+	}{
+		{name: "no registry", wantAgentClean: true},
+		{name: "legacy managed registry", managedACR: true, wantAgentClean: true},
+		{name: "multiple matching deployments", ambiguous: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			project := agentCleanupDeployment(agentCleanupProjectID, agentCleanupProjectID)
+			if tt.managedACR {
+				outputs, ok := project["outputs"].(map[string]any)
+				require.True(t, ok, "fixture must include the deployment outputs")
+				outputs["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = map[string]string{
+					"type": "String", "value": registryID,
+				}
+			}
+			referenceOnly := agentCleanupDeployment(agentCleanupProjectID, agentCleanupAccountID+"/projects/existing")
+			deployment := func(name, environment string, properties map[string]any) map[string]any {
+				return map[string]any{
+					"name": name, "id": deploymentsPath + "/" + name, "properties": properties,
+					"tags": map[string]string{"azd-env-name": environment},
+				}
+			}
+			var agentDeleted, originalRecordDeleted bool
+			p, groupDeleted := newAgentCleanupTestProvider(t, nil, func(req *http.Request) (*http.Response, error) {
+				require.True(t, tt.wantAgentClean, "an ambiguous deployment must not authorize data-plane calls")
+				agent := agents.Agent{Name: "hosted", ID: "id-hosted", Kind: agents.KindHosted}
+				switch req.Method + " " + req.URL.Path {
+				case "GET " + agentCleanupPrefix:
+					return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{
+						"data": []agents.Agent{agent}, "has_more": false,
+					})
+				case "GET " + agentCleanupPrefix + "/hosted":
+					return acrTestHTTPReply(t, req, http.StatusOK, agent)
+				case "DELETE " + agentCleanupPrefix + "/hosted":
+					agentDeleted = true
+					return acrTestHTTPReply(t, req, http.StatusNoContent, nil)
+				default:
+					t.Fatalf("unexpected data-plane request: %s %s", req.Method, req.URL.Path)
+					return nil, nil
+				}
+			})
+			p.projectPath = t.TempDir()
+			require.NotEqual(t, original, p.deploymentName())
+			p.synthesisEnv = map[string]string{"AZURE_AI_PROJECT_ID": agentCleanupProjectID}
+			if tt.managedACR {
+				p.synthesisEnv["AZURE_SUBSCRIPTION_ID"] = "sub"
+				p.synthesisEnv["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"] = registryID
+				p.synthesisEnv["AZURE_CONTAINER_REGISTRY_ENDPOINT"] = "https://testregistry.azurecr.io"
+			}
+			localDeploymentPath := deploymentsPath + "/" + p.deploymentName()
+			transport := p.armClientOptions.Transport
+			p.armClientOptions.Transport = acrTestTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "management.azure.com" {
+					return transport.Do(req)
+				}
+				switch req.Method + " " + req.URL.Path {
+				case "GET " + localDeploymentPath, "DELETE " + localDeploymentPath:
+					return acrTestHTTPReply(t, req, http.StatusNotFound, nil)
+				case "GET " + deploymentsPath, "GET " + deploymentsPath + "/":
+					if req.URL.Query().Get("$skiptoken") == "next" {
+						return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{
+							"value": []any{deployment(original, "test", nil)},
+						})
+					}
+					firstPage := []any{
+						deployment("azd-foundry-test-87654320", "another", nil),
+						deployment(existing, "test", nil),
+					}
+					if tt.ambiguous {
+						firstPage = append(firstPage, deployment(duplicate, "test", nil))
+					}
+					return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{
+						"value":    firstPage,
+						"nextLink": nextPage,
+					})
+				case "GET " + deploymentsPath + "/" + original, "GET " + deploymentsPath + "/" + duplicate:
+					return acrTestHTTPReply(t, req, http.StatusOK, deployment(path.Base(req.URL.Path), "test", project))
+				case "GET " + deploymentsPath + "/" + existing:
+					return acrTestHTTPReply(t, req, http.StatusOK, deployment(existing, "test", referenceOnly))
+				case "GET " + deploymentsPath + "/" + original + "/operations":
+					require.True(t, tt.managedACR)
+					return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{"value": []any{map[string]any{
+						"properties": map[string]any{
+							"provisioningOperation": "Create", "provisioningState": "Succeeded",
+							"targetResource": map[string]string{
+								"id": registryID, "resourceType": "Microsoft.ContainerRegistry/registries",
+							},
+						},
+					}}})
+				case "GET " + agentCleanupProjectID:
+					return acrTestHTTPReply(t, req, http.StatusOK, map[string]any{
+						"id": agentCleanupProjectID, "identity": map[string]string{"principalId": "project-principal"},
+						"properties": map[string]any{"endpoints": map[string]string{"AI Foundry API": agentCleanupEndpoint}},
+					})
+				case "DELETE " + deploymentsPath + "/" + original:
+					require.True(t, *groupDeleted, "keep the deployment record until infrastructure is gone")
+					originalRecordDeleted = true
+					return acrTestHTTPReply(t, req, http.StatusNoContent, nil)
+				default:
+					return transport.Do(req)
+				}
+			})
+
+			var messages []string
+			_, err := p.Destroy(t.Context(), &azdext.ProvisioningDestroyOptions{Force: true}, func(message string) {
+				messages = append(messages, message)
+			})
+			require.NoError(t, err)
+			assert.True(t, *groupDeleted)
+			assert.Equal(t, tt.wantAgentClean, agentDeleted)
+			assert.Equal(t, tt.wantAgentClean, originalRecordDeleted)
+			if tt.ambiguous {
+				assert.Contains(t, strings.Join(messages, "\n"), "multiple Foundry deployments match")
+			}
+		})
+	}
+}
+
 func TestDestroyReusedProjectKeepsAgentsAndPrintsManualCleanup(t *testing.T) {
 	t.Parallel()
 	p := &FoundryProvisioningProvider{brownfieldEndpoint: agentCleanupEndpoint, existingProjectReuseOnly: true}
@@ -434,7 +567,8 @@ func TestDestroyReusedProjectKeepsAgentsAndPrintsManualCleanup(t *testing.T) {
 		messages = append(messages, message)
 	})
 	require.NoError(t, err)
-	assert.Contains(t, strings.Join(messages, "\n"), `azd ai agent delete "<name>" --force`)
+	assert.Contains(t, strings.Join(messages, "\n"), `azd ai agent delete "<service-name>" --force`)
+	assert.Contains(t, strings.Join(messages, "\n"), "Foundry portal")
 }
 
 func TestDestroyAgentInventoryFailurePrintsOnlyMatchingSavedIdentityIDs(t *testing.T) {

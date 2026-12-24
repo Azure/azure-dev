@@ -23,4 +23,4 @@ tags:
     - project
 usage: azd ai project <command> [options]
 version: 1.1.4
-requiredAzdVersion: ">=1.37.0"
+requiredAzdVersion: ">=1.42.0"

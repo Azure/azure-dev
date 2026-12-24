@@ -49,6 +49,7 @@ const (
 	envKeyFoundryRG      = "AZURE_FOUNDRY_RESOURCE_GROUP"
 	envKeyFoundryRGOwner = "AZD_FOUNDRY_RESOURCE_GROUP_ID"
 	envKeyTenantID       = "AZURE_TENANT_ID"
+	envKeyProjectID      = "AZURE_AI_PROJECT_ID"
 	envKeyProjectName    = "AZURE_AI_PROJECT_NAME"
 )
 
@@ -115,6 +116,7 @@ type FoundryProvisioningProvider struct {
 	acrExistingPrincipalID    string
 	acrExistingProjectSalt    string
 	accountPurge              *accountPurgeRecord
+	teardownDeployment        string // ARM deployment selected for this Destroy call
 	acrRemoteBuild            bool
 	acrDeferPromptedEnv       bool
 	acrPromptedEnv            map[string]string
@@ -2054,6 +2056,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 	options *azdext.ProvisioningDestroyOptions,
 	progress grpcbroker.ProgressFunc,
 ) (*azdext.ProvisioningDestroyResult, error) {
+	p.teardownDeployment = ""
 	if err := p.requireACRReuse(); err != nil {
 		return nil, err
 	}
@@ -2066,7 +2069,8 @@ func (p *FoundryProvisioningProvider) Destroy(
 	}
 	if p.brownfieldEndpoint != "" {
 		progress("Warning: Agents in the existing Foundry project are left in place. " +
-			"To remove one manually, run `azd ai agent delete \"<name>\" --force` against that project.")
+			"Delete them in the Foundry portal, or use `azd ai agent delete \"<service-name>\" --force` " +
+			"for a service deployed by azd.")
 		if p.existingProjectReuseOnly {
 			progress("Existing Foundry project is not owned by azd; leaving it in place")
 			return &azdext.ProvisioningDestroyResult{}, nil
@@ -2117,7 +2121,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 					return nil, scopeErr
 				}
 				// Legacy ownership needs deployed creation proof.
-				if err := p.recoverDeployedACRBinding(ctx); err != nil {
+				if err := p.recoverACRBinding(ctx, acrRecoveryDestroy); err != nil {
 					return nil, err
 				}
 				if p.acrBinding == nil || p.acrBinding.Mode != "create" {
@@ -2132,7 +2136,7 @@ func (p *FoundryProvisioningProvider) Destroy(
 			}
 		}
 		if mode == "create" && recorded != "" {
-			if err := p.recoverDeployedACRBinding(ctx); err != nil {
+			if err := p.recoverACRBinding(ctx, acrRecoveryDestroy); err != nil {
 				return nil, err
 			}
 			if err := p.validateACRCreateBinding(recorded); err != nil {

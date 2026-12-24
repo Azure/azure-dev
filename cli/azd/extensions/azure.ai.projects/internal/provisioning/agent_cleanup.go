@@ -20,7 +20,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v3"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeployments"
 	"github.com/azure/azure-dev/cli/azd/pkg/grpcbroker"
 	"github.com/azure/azure-dev/cli/shared/foundry/agents"
 	"github.com/google/uuid"
@@ -49,7 +48,11 @@ func (p *FoundryProvisioningProvider) cleanupProjectAgents(
 	projectID, err := p.deployedAgentCleanupProject(cleanupCtx)
 	if err != nil {
 		if ctx.Err() == nil {
-			warnAgentCleanup(progress, "Could not verify which Foundry project to clean up", err, nil)
+			message := "Could not verify which Foundry project to clean up"
+			if errors.Is(err, errAmbiguousFoundryDeployment) {
+				message += ": " + errAmbiguousFoundryDeployment.Error()
+			}
+			warnAgentCleanup(progress, message, err, nil)
 		}
 		return
 	}
@@ -105,53 +108,30 @@ func (p *FoundryProvisioningProvider) deployedAgentCleanupProject(ctx context.Co
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := client.GetAtSubscriptionScope(ctx, p.deploymentName(), nil)
+	deployment, err := client.GetAtSubscriptionScope(ctx, p.destroyDeploymentName(), nil)
+	if isNotFound(err) && p.teardownDeployment == "" {
+		previous, lookupErr := p.findFoundryTeardownDeployment(ctx)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if previous != "" {
+			p.teardownDeployment = previous
+			deployment, err = client.GetAtSubscriptionScope(ctx, previous, nil)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	properties := deployment.Properties
-	if properties == nil || properties.ProvisioningState == nil ||
-		*properties.ProvisioningState != armdeployments.ProvisioningStateSucceeded {
-		return nil, errors.New("no successful Foundry deployment to verify project ownership")
+	if p.teardownDeployment != "" &&
+		!p.matchesRecoveredTeardownDeployment(&deployment.DeploymentExtended, p.teardownDeployment) {
+		p.teardownDeployment = ""
+		return nil, errors.New("the recovered Foundry deployment does not match the current azd environment")
 	}
-	if parameters, ok := properties.Parameters.(map[string]any); ok {
-		for key := range parameters {
-			if strings.EqualFold(key, "projectResourceId") {
-				if id, parsed := armStringParameter(parameters, key); !parsed || strings.TrimSpace(id) != "" {
-					return nil, errors.New("the deployment references an existing Foundry project")
-				}
-			}
-		}
+	project, err := p.teardownProjectFromDeployment(deployment.Properties)
+	if err != nil {
+		p.teardownDeployment = ""
 	}
-	const projectIDKey = "AZURE_AI_PROJECT_ID"
-	outputs, _ := properties.Outputs.(map[string]any)
-	var deployedID string
-	for key := range outputs {
-		if strings.EqualFold(key, projectIDKey) {
-			value, ok := armStringParameter(outputs, key)
-			if !ok || value == "" || (deployedID != "" && !strings.EqualFold(deployedID, value)) {
-				return nil, errors.New("ambiguous Foundry project output in the deployment record")
-			}
-			deployedID = value
-		}
-	}
-	projectID, err := arm.ParseResourceID(deployedID)
-	if err != nil || projectID.Parent == nil || strings.ContainsAny(projectID.Parent.Name+projectID.Name, `/\?#%`) ||
-		!strings.EqualFold(projectID.ResourceType.String(), "Microsoft.CognitiveServices/accounts/projects") ||
-		!strings.EqualFold(projectID.SubscriptionID, p.subID) || !strings.EqualFold(projectID.ResourceGroupName, p.rgName) {
-		return nil, errors.New("no Foundry project output in the target subscription and resource group")
-	}
-	if saved := strings.TrimSpace(p.synthesisEnv[projectIDKey]); saved != "" && !strings.EqualFold(saved, deployedID) {
-		return nil, errors.New("the deployed Foundry project does not match the current environment's project")
-	}
-	// A deployment can output the ID of an existing project. Require ARM to
-	// also identify the exact project as a resource provisioned by the deployment.
-	if !slices.ContainsFunc(deploymentResources(properties), func(resource *armdeployments.ResourceReference) bool {
-		return resource != nil && resource.ID != nil && strings.EqualFold(*resource.ID, projectID.String())
-	}) {
-		return nil, errors.New("the Foundry project is not listed among the resources provisioned by this deployment")
-	}
-	return projectID, nil
+	return project, err
 }
 
 func deleteEligibleProjectAgents(

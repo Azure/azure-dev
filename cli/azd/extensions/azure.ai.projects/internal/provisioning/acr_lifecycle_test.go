@@ -1226,7 +1226,7 @@ func TestACRUnverifiedLegacyOutputCannotDeleteResourceGroup(t *testing.T) {
 	}
 	p.acrRequest = func(_ context.Context, method, path, _ string, _ any) error {
 		require.Equal(t, http.MethodGet, method)
-		require.Contains(t, path, "/providers/Microsoft.Resources/deployments/")
+		require.Contains(t, path, "/providers/Microsoft.Resources/deployments")
 		return &azcore.ResponseError{StatusCode: http.StatusNotFound}
 	}
 	_, err := p.Destroy(t.Context(), &azdext.ProvisioningDestroyOptions{Force: true}, func(string) {})

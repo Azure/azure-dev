@@ -4,7 +4,8 @@
 
 Manage Microsoft Foundry Project resources from your terminal.
 
-Requires azd 1.37.0 or later. Deployment preview uses the stable v1 API.
+Requires azd 1.42.0 or later for teardown warnings, including in JSON output.
+Deployment preview uses the stable v1 API.
 
 ## Extension telemetry API
 
@@ -318,8 +319,10 @@ eligible agents before tearing down the Foundry project. This also applies to
 ejected Bicep that uses the `microsoft.foundry` provider. Agent deletion starts
 after you confirm teardown or pass `--force`. `--purge` alone still requires
 confirmation. The agent cleanup targets only the Foundry project verified from
-the selected environment's deployment record. The provider's usual Azure
-resource group deletion scope still applies.
+the selected environment's deployment record. If you run `azd down` from a
+different checkout, azd uses the environment's saved project ID to recover the
+matching ARM deployment. The provider's usual Azure resource group deletion
+scope still applies.
 
 Before deleting agents, azd completes model deployment deletion and prepares any
 ordered AKS teardown. It then checks Azure management locks, delete permissions,
@@ -334,7 +337,9 @@ are left in place. See [telephony binding cleanup](../azure.ai.agents/README.md#
 Automatic agent cleanup skips Digital Workers and agents with shared identity
 blueprints or blueprint references that azd cannot identify as the agent's
 default. If you adopted an existing Foundry project, use
-`azd ai agent delete "<name>" --force` against that project to remove an agent manually.
+`azd ai agent delete "<service-name>" --force` with the local service name in
+`azure.yaml`. For agents without an azd service, delete them in the
+[Foundry portal](https://ai.azure.com/).
 
 If Foundry can't be reached, the project can't be verified, or an agent can't
 be deleted, resource teardown can continue. Review the reported Microsoft Entra

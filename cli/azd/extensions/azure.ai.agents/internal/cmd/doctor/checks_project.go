@@ -157,11 +157,13 @@ func newCheckProjectEndpointSet(deps Dependencies) Check {
 			// The project endpoint does not need caller-supplied query or fragment data.
 			endpoint.RawQuery, endpoint.Fragment, endpoint.RawFragment = "", "", ""
 			endpoint.ForceQuery = false
+			// Probes append resource paths; trim literal slashes without decoding escaped ones.
+			normalized := strings.TrimRight(endpoint.String(), "/")
 			return Result{
 				Status:  StatusPass,
-				Message: fmt.Sprintf("%s = %s", projectEndpointVar, endpoint),
+				Message: fmt.Sprintf("%s = %s", projectEndpointVar, normalized),
 				Details: map[string]any{
-					"projectEndpoint": endpoint.String(),
+					"projectEndpoint": normalized,
 				},
 			}
 		},

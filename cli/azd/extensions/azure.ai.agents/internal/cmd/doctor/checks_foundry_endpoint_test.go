@@ -241,7 +241,7 @@ func TestCheckFoundryEndpoint_FailsOnUnexpectedStatus(t *testing.T) {
 
 	require.Equal(t, StatusFail, got.Status)
 	require.Contains(t, got.Message, "unexpected HTTP 418")
-	require.Contains(t, got.Suggestion, "verbose")
+	require.Contains(t, got.Suggestion, "FOUNDRY_PROJECT_ENDPOINT")
 }
 
 func TestCheckFoundryEndpoint_DiagnosesProbeFailuresByStage(t *testing.T) {

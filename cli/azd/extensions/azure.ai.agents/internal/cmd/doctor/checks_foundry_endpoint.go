@@ -260,8 +260,7 @@ func classifyFoundryResult(endpoint string, res foundryProbeResult) Result {
 			Status: StatusFail,
 			Message: fmt.Sprintf(
 				"Foundry returned unexpected HTTP %d.", res.statusCode),
-			Suggestion: "Inspect the response in `--verbose` mode and verify " +
-				"`FOUNDRY_PROJECT_ENDPOINT` is correct.",
+			Suggestion: "Verify `FOUNDRY_PROJECT_ENDPOINT` points directly to your Foundry project.",
 			Details: details,
 		}
 	}

@@ -281,7 +281,7 @@ func TestCheckProjectEndpointSet_ValidValue_Passes(t *testing.T) {
 		&fakeProjectServer{},
 		&fakeEnvironmentServer{valueResp: &azdext.KeyValueResponse{
 			Key:   projectEndpointVar,
-			Value: endpoint + "?sig=query-secret#fragment-secret",
+			Value: endpoint + "///?sig=query-secret#fragment-secret",
 		}})
 	check := newCheckProjectEndpointSet(Dependencies{AzdClient: client})
 

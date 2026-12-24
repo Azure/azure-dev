@@ -10925,6 +10925,42 @@
               "version": "~1.1.1"
             }
           ]
+        },
+        {
+          "version": "1.5.0",
+          "requiredAzdVersion": ">=1.37.0",
+          "usage": "",
+          "examples": null,
+          "dependencies": [
+            {
+              "id": "azure.ai.agents",
+              "version": "~1.5.0"
+            },
+            {
+              "id": "azure.ai.connections",
+              "version": "~1.0.2"
+            },
+            {
+              "id": "azure.ai.inspector",
+              "version": "~1.0.0"
+            },
+            {
+              "id": "azure.ai.projects",
+              "version": "~1.1.2"
+            },
+            {
+              "id": "azure.ai.routines",
+              "version": "~1.0.0"
+            },
+            {
+              "id": "azure.ai.skills",
+              "version": "~1.0.1"
+            },
+            {
+              "id": "azure.ai.toolboxes",
+              "version": "~1.1.1"
+            }
+          ]
         }
       ],
       "tags": [

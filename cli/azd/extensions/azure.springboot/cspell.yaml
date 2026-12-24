@@ -45,6 +45,7 @@ words:
   - PGDBNAME
   - PGHOST
   - PGPORT
+  - POMBOM
   - principaltype
   - proname
   - pronamespace
@@ -81,5 +82,6 @@ words:
   - UAMI
   - ufeff
   - userbyid
+  - webmvc
   - xact
   - zaxxer

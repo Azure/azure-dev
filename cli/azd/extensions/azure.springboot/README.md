@@ -71,11 +71,36 @@ Provide `DATABASE_ADMIN_NAME` (and optionally `DATABASE_ADMIN_OBJECT_ID` to sele
 - **Application-owned schema**: Bootstrap verifies the app's managed-identity login and least-privilege grants (`CONNECT` on the database plus `USAGE`/`CREATE` on `public`), not application table creation. Spring startup owns schema/data SQL (`spring.sql.init.mode=always`). `predeploy` verifies readiness and fingerprints without running admin SQL; rerun `azd provision` to reconcile SQL drift.
 - **Internal state**: Do not hand-edit or copy `SPRING_DATABASE_USER_ACCESS_TENANT_ID`, `SPRING_DATABASE_ACCESS_CONFIGURED`, or `SPRING_DATABASE_PROVISIONED_*` across environments.
 
+## Maven Project Detection (`internal/springmodel`)
+
+`springmodel.DetectMavenProject` statically analyzes Maven-based Spring Boot repositories offline (no `mvn` execution or network access) and produces deterministic, JSON-serializable metadata for downstream tooling.
+
+### Supported Maven Project Shapes
+
+- **Single-module and multi-module reactors**: Recursive `<modules>` traversal with symlink containment, cycle detection, and deterministic lexical ordering.
+- **Packaging & Boot versions**: `jar` and `war` services across Spring Boot 2.x, 3.x, 4.x, and 5.x+ (parent POM, `spring-boot-dependencies` BOM-only, plugin, or starter version resolution).
+- **Parent inheritance & static profiles**: Contained local `<parent>` chains honoring `<relativePath>` (including `<relativePath/>`), property interpolation, and inherited/local `<profiles>` activated by `<activeByDefault>true</activeByDefault>` or `<file><exists|missing>` relative to the child module directory.
+- **Module classification**: Distinguishes runnable Spring Boot services from skipped `parent_pom`, `library`, `test_only`, `build_only`, and `non_spring` modules, respecting `<build><plugins>` vs `<build><pluginManagement>`, `<skip>true</skip>`, and `repackage` `<phase>none</phase>`.
+- **Networking, Actuator & sibling links**: Extracts explicit `server.port` / `management.server.port` (omitted when unset rather than fabricating `8080`), normalized `server.servlet.context-path`, Actuator defaults/overrides, active and available profiles, and sibling localhost/loopback `ServiceReferences` (both `${ENV_VAR:url}` and literal URLs).
+- **Dependency classification**: Classifies effective runtime/compile dependencies (excluding `test` and `system` scopes) into the initial four Azure resource kinds (`postgresql`, `azure-storage`, `azure-servicebus`, `azure-keyvault`) while preserving all other runtime/compile dependencies in `OtherDependencies`.
+
+### Static-Analysis Limitations
+
+- **No Maven runtime resolution**: External parent POMs, remote BOMs, transitive dependencies, and CLI `-P` profile flags are not resolved from Maven repositories.
+- **Externalized Spring configuration**: Properties served exclusively by Spring Cloud Config Server (`configserver:`) or runtime environment variables without defaults are not statically available and emit non-blocking diagnostics.
+- **Complex profile expressions & ambiguous references**: Complex `spring.config.activate.on-profile` boolean expressions (such as `&` / `|`), ambiguous sibling port+context-path collisions, and multiple `@SpringBootApplication` classes without `start-class`/`mainClass` are reported via non-blocking diagnostics rather than failing detection.
+
 ## Testing
 
 The extension test suite is self-contained and does not vendor external application repositories:
 
 ```shell
 go test ./...
+```
+
+To run the opt-in external repository detection check against a local Maven Spring Boot clone:
+
+```shell
+AZD_SPRINGBOOT_DETECT_REPO=/path/to/repo go test -v ./internal/springmodel -run TestDetectExternalMavenRepository
 ```
 

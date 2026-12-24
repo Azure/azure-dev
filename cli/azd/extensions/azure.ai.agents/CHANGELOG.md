@@ -11,7 +11,7 @@
 
 ### Bugs Fixed
 
-- Fix `azd ai agent doctor` to reject invalid Foundry project endpoints before connecting, report redirects without following them, and omit URL credentials, query strings, and fragments from diagnostics.
+- [[#11233]](https://github.com/Azure/azure-dev/pull/11233) Fix `azd ai agent doctor` to reject invalid Foundry project endpoints before connecting, report redirects without following them, and omit URL credentials, query strings, and fragments from diagnostics.
 
 ## 1.4.0 (2026-12-17)
 

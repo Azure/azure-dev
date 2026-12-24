@@ -283,7 +283,7 @@ func wantsContinue(req *http.Request) bool {
 // expectation in one value still gets the interim response.
 func expectsContinue(h http.Header) bool {
 	for _, value := range h.Values("Expect") {
-		for _, token := range strings.Split(value, ",") {
+		for token := range strings.SplitSeq(value, ",") {
 			if strings.EqualFold(strings.TrimSpace(token), "100-continue") {
 				return true
 			}

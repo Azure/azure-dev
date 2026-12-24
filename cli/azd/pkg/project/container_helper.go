@@ -1182,6 +1182,9 @@ func (ch *ContainerHelper) runRemoteBuild(
 	if len(acrBuildArgs) > 0 {
 		buildRequest.Arguments = acrBuildArgs
 	}
+	if dockerOptions.Target != "" {
+		buildRequest.Target = new(dockerOptions.Target)
+	}
 
 	previewerWriter := ch.console.ShowPreviewer(ctx,
 		&input.ShowPreviewerOptions{

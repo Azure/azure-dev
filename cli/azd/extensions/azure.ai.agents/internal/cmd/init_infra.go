@@ -556,6 +556,14 @@ func prepareInfraEject(
 			"check the endpoint, deployments, and network fields under your azure.ai.project service",
 		)
 	}
+	if provider == project.TerraformProviderName && res.Hosting != nil && terraformHosting == nil {
+		return nil, exterrors.Validation(
+			exterrors.CodeInvalidServiceConfig,
+			"BYO AKS Terraform export requires agentHosting on an azure.ai.project service",
+			"migrate the legacy Foundry service to azure.ai.project, then run "+
+				"`azd ai agent init --infra=terraform` from a clean project",
+		)
+	}
 	for _, warning := range res.Warnings {
 		fmt.Fprintln(os.Stderr, color.YellowString("Warning: "+warning))
 	}

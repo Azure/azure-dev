@@ -60,11 +60,12 @@ func TestBYOAKSTerraformTemplateContract(t *testing.T) {
 		`acdd72a7-3385-48ef-bd42-f606fba81ae7`,
 		`85cb6faf-e071-4c9b-8136-154b5a04f717`,
 		`ba92f5b4-2d11-453d-a403-e96b0029c9fe`,
-		`shared_access_key_enabled       = false`,
-		`allow_nested_items_to_be_public = false`,
-		`https_traffic_only_enabled      = true`,
-		`min_tls_version                 = "TLS1_2"`,
-		`is_hns_enabled                  = false`,
+		`resource "azapi_resource" "hosting_storage"`,
+		`allowSharedKeyAccess     = false`,
+		`allowBlobPublicAccess    = false`,
+		`supportsHttpsTrafficOnly = true`,
+		`minimumTlsVersion        = "TLS1_2"`,
+		`isHnsEnabled             = false`,
 		`https://aka.ms/byo-aks-onboarding-prerequisites`,
 	} {
 		assert.Contains(t, aks, value)
@@ -307,13 +308,16 @@ func byoAKSTerraformPlanCases(t *testing.T) string {
 		result.WriteString(" }\n")
 		result.WriteString(" override_data {\n  target = data.azurerm_subscription.aks\n  values = " +
 			encode(map[string]any{"tenant_id": aksTenant}) + "\n }\n")
+		result.WriteString(" override_data {\n  target = data.azurerm_subscription.foundry\n  values = " +
+			encode(map[string]any{"tenant_id": tenant}) + "\n }\n")
 		result.WriteString(" override_data {\n  target = data.azapi_resource.aks_cluster\n  values = " +
 			encode(map[string]any{"output": cluster}) + "\n }\n")
 		result.WriteString(" override_data {\n  target = data.azapi_resource_list.aks_agent_pools\n  values = " +
 			encode(map[string]any{"output": map[string]any{"pools": pools}}) + "\n }\n")
 		result.WriteString(" override_data {\n  target = data.azurerm_role_definition.federation\n  values = " +
 			encode(map[string]any{
-				"role_definition_id": "/subscriptions/" + foundrySub +
+				"role_definition_id": "7e559ce2-48d7-4b27-9128-fa1b247f1308",
+				"id": "/subscriptions/" + foundrySub +
 					"/providers/Microsoft.Authorization/roleDefinitions/7e559ce2-48d7-4b27-9128-fa1b247f1308",
 			}) + "\n }\n")
 		if tt.failure {

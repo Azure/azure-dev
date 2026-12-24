@@ -76,7 +76,7 @@ resource "azapi_resource" "foundry_account" {
         name                                = "default"
         clusterResourceId                   = var.agent_hosting.cluster_resource_id
         hostingManagementIdentityResourceId = azurerm_user_assigned_identity.hosting.id
-        storageAccountResourceId            = azurerm_storage_account.hosting.id
+        storageAccountResourceId            = azapi_resource.hosting_storage.id
         workloadIdentityResourceId          = azurerm_user_assigned_identity.workload.id
       }]
     }

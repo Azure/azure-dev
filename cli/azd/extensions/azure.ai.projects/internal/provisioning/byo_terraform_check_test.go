@@ -23,18 +23,28 @@ const byoTerraformCheckClusterID = "/subscriptions/00000000-0000-0000-0000-00000
 
 func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 	cases := []struct {
-		name, provider, marker   string
-		hosting, invalid, layers bool
-		feature                  string
-		wantCode                 string
+		name, provider, marker, infra string
+		hosting, invalid, layers      bool
+		feature                       string
+		wantCode                      string
 	}{
 		{name: "ordinary terraform", provider: TerraformProviderName},
+		{
+			name:  "ordinary terraform custom path",
+			infra: "infra:\n  provider: terraform\n  path: .\n",
+		},
 		{
 			name: "ordinary marker without hosting", provider: TerraformProviderName,
 			marker: synthesis.FoundryTerraformV1,
 		},
 		{name: "bicep hosting", provider: BicepProviderName, hosting: true},
 		{name: "native hosting", provider: FoundryProviderName, hosting: true},
+		{
+			name: "native foundry with terraform app layer", hosting: true,
+			infra: "infra:\n  provider: microsoft.foundry\n  layers:\n" +
+				"    - name: app\n      path: infra/app\n      provider: terraform\n" +
+				"    - name: foundry\n      path: infra/foundry\n      provider: microsoft.foundry\n",
+		},
 		{
 			name: "BYO marker without hosting", provider: TerraformProviderName,
 			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
@@ -90,6 +100,8 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 			infra := "infra:\n  provider: " + tt.provider + "\n"
 			if tt.layers {
 				infra = "infra:\n  provider: terraform\n  layers:\n    - name: foundry\n      path: infra/foundry\n"
+			} else if tt.infra != "" {
+				infra = tt.infra
 			}
 			raw := "name: gate\n" + infra + "services:\n  project:\n    host: azure.ai.project\n" +
 				hostingYAML + "    env:\n      " + synthesis.BYOAKSEnvVar + ": \"true\"\n"

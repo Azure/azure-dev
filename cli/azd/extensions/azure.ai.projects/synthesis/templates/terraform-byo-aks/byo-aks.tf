@@ -93,6 +93,10 @@ data "azurerm_subscription" "aks" {
   subscription_id = local.aks_subscription_id
 }
 
+data "azurerm_subscription" "foundry" {
+  subscription_id = var.subscription_id
+}
+
 data "azapi_resource" "aks_cluster" {
   provider    = azapi.aks
   type        = "Microsoft.ContainerService/managedClusters@2026-07-01"
@@ -185,7 +189,7 @@ resource "terraform_data" "aks_prerequisites" {
       error_message = "The same qualifying AKS User pool must set agents.ai.azure.com/sandbox-node=true. Review https://aka.ms/byo-aks-onboarding-prerequisites."
     }
     precondition {
-      condition     = lower(data.azurerm_subscription.aks.tenant_id) == lower(var.tenant_id)
+      condition     = lower(data.azurerm_subscription.aks.tenant_id) == lower(data.azurerm_subscription.foundry.tenant_id)
       error_message = "The AKS and Foundry subscriptions must belong to the same Microsoft Entra tenant."
     }
     precondition {
@@ -212,24 +216,27 @@ resource "azurerm_user_assigned_identity" "workload" {
   tags                = var.tags
 }
 
-resource "azurerm_storage_account" "hosting" {
-  name                            = local.storage_account_name
-  resource_group_name             = azurerm_resource_group.this.name
-  location                        = azurerm_resource_group.this.location
-  tags                            = var.tags
-  account_kind                    = "StorageV2"
-  account_tier                    = "Standard"
-  account_replication_type        = contains(local.storage_zrs_unsupported_regions, lower(var.location)) ? "LRS" : "ZRS"
-  access_tier                     = "Hot"
-  is_hns_enabled                  = false
-  shared_access_key_enabled       = false
-  allow_nested_items_to_be_public = false
-  https_traffic_only_enabled      = true
-  min_tls_version                 = "TLS1_2"
-  public_network_access_enabled   = true
-
-  network_rules {
-    default_action = "Allow"
+resource "azapi_resource" "hosting_storage" {
+  type      = "Microsoft.Storage/storageAccounts@2023-05-01"
+  name      = local.storage_account_name
+  parent_id = azurerm_resource_group.this.id
+  location  = azurerm_resource_group.this.location
+  tags      = var.tags
+  body = {
+    kind = "StorageV2"
+    sku = {
+      name = contains(local.storage_zrs_unsupported_regions, lower(var.location)) ? "Standard_LRS" : "Standard_ZRS"
+    }
+    properties = {
+      accessTier               = "Hot"
+      isHnsEnabled             = false
+      publicNetworkAccess      = "Enabled"
+      networkAcls              = { defaultAction = "Allow" }
+      minimumTlsVersion        = "TLS1_2"
+      supportsHttpsTrafficOnly = true
+      allowBlobPublicAccess    = false
+      allowSharedKeyAccess     = false
+    }
   }
 }
 
@@ -257,16 +264,16 @@ resource "azurerm_role_assignment" "hosting_aks_extension_contributor" {
 }
 
 resource "azurerm_role_assignment" "hosting_federation" {
-  name               = uuidv5("url", lower(join("|", [azurerm_user_assigned_identity.workload.id, azurerm_user_assigned_identity.hosting.principal_id, data.azurerm_role_definition.federation.role_definition_id])))
+  name               = uuidv5("url", lower(join("|", [azurerm_user_assigned_identity.workload.id, azurerm_user_assigned_identity.hosting.principal_id, data.azurerm_role_definition.federation.id])))
   scope              = azurerm_user_assigned_identity.workload.id
-  role_definition_id = data.azurerm_role_definition.federation.role_definition_id
+  role_definition_id = data.azurerm_role_definition.federation.id
   principal_id       = azurerm_user_assigned_identity.hosting.principal_id
   principal_type     = "ServicePrincipal"
 }
 
 resource "azurerm_role_assignment" "workload_storage_blob" {
-  name               = uuidv5("url", lower(join("|", [azurerm_storage_account.hosting.id, azurerm_user_assigned_identity.workload.principal_id, local.blob_contributor_role_definition_id])))
-  scope              = azurerm_storage_account.hosting.id
+  name               = uuidv5("url", lower(join("|", [azapi_resource.hosting_storage.id, azurerm_user_assigned_identity.workload.principal_id, local.blob_contributor_role_definition_id])))
+  scope              = azapi_resource.hosting_storage.id
   role_definition_id = local.blob_contributor_role_definition_id
   principal_id       = azurerm_user_assigned_identity.workload.principal_id
   principal_type     = "ServicePrincipal"

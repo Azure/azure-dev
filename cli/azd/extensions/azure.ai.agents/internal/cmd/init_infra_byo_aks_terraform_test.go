@@ -343,6 +343,22 @@ func TestEjectInfra_BYOAKSTerraformRejectsOutOfScopeInputs(t *testing.T) {
 			},
 			code: exterrors.CodeInvalidParameter,
 		},
+		{
+			name: "legacy foundry hosting service",
+			projectYAML: `name: legacy-byo
+infra:
+  provider: microsoft.foundry
+services:
+  legacy:
+    host: microsoft.foundry
+    agentHosting:
+      clusterResourceId: ` + byoTerraformClusterID + `
+    agents:
+      - name: worker
+        kind: hosted
+`,
+			code: exterrors.CodeInvalidServiceConfig,
+		},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

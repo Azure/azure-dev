@@ -95,6 +95,16 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 			"use a new azd environment and clean project, then run `azd ai agent init --infra=terraform`",
 		)
 	}
+	if infra.path != "infra" {
+		if hosting == nil {
+			return nil
+		}
+		return exterrors.Validation(
+			exterrors.CodeInvalidServiceConfig,
+			fmt.Sprintf("BYO AKS Terraform requires the standard %q infrastructure path", "infra"),
+			"use a new azd environment and clean project, then run `azd ai agent init --infra=terraform`",
+		)
+	}
 	projectRoot, err := os.OpenRoot(project.GetPath())
 	if err != nil {
 		return fmt.Errorf("open project root before BYO AKS Terraform validation: %w", err)
@@ -197,7 +207,9 @@ func byoAKSTerraformInfra(rawYAML []byte) (byoAKSTerraformInfraSelection, error)
 			Provider string `yaml:"provider"`
 			Path     string `yaml:"path"`
 			Layers   []struct {
+				Name     string `yaml:"name"`
 				Provider string `yaml:"provider"`
+				Path     string `yaml:"path"`
 			} `yaml:"layers"`
 		} `yaml:"infra"`
 	}
@@ -209,35 +221,42 @@ func byoAKSTerraformInfra(rawYAML []byte) (byoAKSTerraformInfraSelection, error)
 		)
 	}
 	rootProvider := strings.TrimSpace(document.Infra.Provider)
-	terraform := false
 	if len(document.Infra.Layers) == 0 {
-		terraform = rootProvider == TerraformProviderName
-	} else {
-		for _, layer := range document.Infra.Layers {
-			provider := strings.TrimSpace(layer.Provider)
-			if provider == "" {
-				provider = rootProvider
-			}
-			terraform = terraform || provider == TerraformProviderName
+		if rootProvider != TerraformProviderName {
+			return byoAKSTerraformInfraSelection{}, nil
+		}
+		path := strings.TrimSpace(document.Infra.Path)
+		if path == "" {
+			path = "infra"
+		}
+		return byoAKSTerraformInfraSelection{
+			terraform: true,
+			path:      filepath.ToSlash(filepath.Clean(filepath.FromSlash(path))),
+		}, nil
+	}
+
+	for _, layer := range document.Infra.Layers {
+		provider := strings.TrimSpace(layer.Provider)
+		if provider == "" {
+			provider = rootProvider
+		}
+		if provider == FoundryProviderName {
+			return byoAKSTerraformInfraSelection{}, nil
 		}
 	}
-	if !terraform {
-		return byoAKSTerraformInfraSelection{}, nil
+	for _, layer := range document.Infra.Layers {
+		provider := strings.TrimSpace(layer.Provider)
+		if provider == "" {
+			provider = rootProvider
+		}
+		if strings.TrimSpace(layer.Name) != "foundry" || provider != TerraformProviderName {
+			continue
+		}
+		return byoAKSTerraformInfraSelection{
+			terraform: true,
+			layered:   true,
+			path:      filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(layer.Path)))),
+		}, nil
 	}
-	path := strings.TrimSpace(document.Infra.Path)
-	if path == "" {
-		path = "infra"
-	}
-	if !filepath.IsLocal(filepath.FromSlash(path)) || path == "." {
-		return byoAKSTerraformInfraSelection{}, exterrors.Validation(
-			exterrors.CodeInvalidServiceConfig,
-			fmt.Sprintf("BYO AKS Terraform infrastructure path %q must be project-relative", path),
-			"use the generated default infra path",
-		)
-	}
-	return byoAKSTerraformInfraSelection{
-		terraform: true,
-		layered:   len(document.Infra.Layers) > 0,
-		path:      filepath.ToSlash(filepath.Clean(filepath.FromSlash(path))),
-	}, nil
+	return byoAKSTerraformInfraSelection{}, nil
 }

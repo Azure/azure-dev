@@ -4,10 +4,14 @@
 package cmd
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
+	"azurespringboot/internal/validation"
+
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
@@ -15,6 +19,22 @@ import (
 func TestConfigureExtensionHostMatchesManifest(t *testing.T) {
 	manifestPath := filepath.Join("..", "..", "extension.yaml")
 	require.NoError(t, azdext.VerifyProvidersMatchManifest(configureExtensionHost, manifestPath))
+
+	// #nosec G304 -- fixed relative path to extension manifest in test
+	manifestBytes, err := os.ReadFile(filepath.Clean(manifestPath))
+	require.NoError(t, err)
+	var manifest struct {
+		Capabilities []string `yaml:"capabilities"`
+	}
+	require.NoError(t, yaml.Unmarshal(manifestBytes, &manifest))
+	require.Contains(t, manifest.Capabilities, "validation-provider")
+
+	checks := validationCheckRegistrations(nil, nil)
+	require.Len(t, checks, 1)
+	require.Equal(t, azdext.ValidationCheckTypeArmProvision, checks[0].CheckType)
+	require.Equal(t, validation.ResourceCompatibilityRuleID, checks[0].RuleID)
+	require.NotNil(t, checks[0].Factory)
+	require.NotNil(t, checks[0].Factory())
 
 	host := azdext.NewExtensionHost(nil)
 	configureExtensionHost(host)

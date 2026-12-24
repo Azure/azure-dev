@@ -1,9 +1,11 @@
 import: ../../.vscode/cspell.yaml
 words:
+  - ACRSKU
   - armpostgresqlflexibleservers
   - authid
   - azurespringboot
   - bicepprovider
+  - Burstable
   - bypassrls
   - configserver
   - coreproject
@@ -11,12 +13,14 @@ words:
   - createrole
   - datdba
   - datname
+  - dbforpostgresql
   - dbname
   - dbcp
   - Dmaven
   - Dspring
   - extensionless
   - exterrors
+  - flexibleservers
   - flywaydb
   - gitcommitid
   - goruntime
@@ -30,6 +34,7 @@ words:
   - JNDI
   - jooq
   - liquibase
+  - managedenvironments
   - managedidentity
   - managedidentityenabled
   - mybatis
@@ -73,6 +78,7 @@ words:
   - sslrootcert
   - temurin
   - testutil
+  - tolower
   - typname
   - typnamespace
   - typowner
@@ -81,5 +87,8 @@ words:
   - UAMI
   - ufeff
   - userbyid
+  - vcore
+  - Vcores
   - xact
   - zaxxer
+  - zoneredundant

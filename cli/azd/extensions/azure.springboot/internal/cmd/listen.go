@@ -9,12 +9,28 @@ import (
 	"azurespringboot/internal/deploy"
 	"azurespringboot/internal/lifecycle"
 	"azurespringboot/internal/springmodel"
+	"azurespringboot/internal/validation"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 )
 
 func configureExtensionHost(host *azdext.ExtensionHost) {
 	configureExtensionHostWithNoPrompt(host, false)
+}
+
+func validationCheckRegistrations(
+	client *azdext.AzdClient,
+	envStore springmodel.EnvironmentStore,
+) []azdext.ValidationCheckRegistration {
+	return []azdext.ValidationCheckRegistration{
+		{
+			CheckType: azdext.ValidationCheckTypeArmProvision,
+			RuleID:    validation.ResourceCompatibilityRuleID,
+			Factory: func() azdext.ValidationCheckProvider {
+				return validation.NewResourceCompatibilityChecker(client, envStore)
+			},
+		},
+	}
 }
 
 func configureExtensionHostWithNoPrompt(host *azdext.ExtensionHost, noPrompt bool) {
@@ -36,4 +52,8 @@ func configureExtensionHostWithNoPrompt(host *azdext.ExtensionHost, noPrompt boo
 		WithServiceEventHandler("predeploy", func(ctx context.Context, args *azdext.ServiceEventArgs) error {
 			return runtime.PreDeploy(ctx, args)
 		}, &azdext.ServiceEventOptions{Host: springmodel.SpringHost})
+
+	for _, reg := range validationCheckRegistrations(host.Client(), runtime.EnvironmentStore()) {
+		host.WithValidationCheck(reg)
+	}
 }

@@ -5,7 +5,7 @@ displayName: Foundry agents
 description: Ship prompt, hosted, and voice agents with Microsoft Foundry from your terminal.
 usage: azd ai agent <command> [options]
 # NOTE: Make sure version.txt is in sync with this version.
-version: 1.4.0
+version: 2.0.0
 requiredAzdVersion: ">=1.37.0"
 dependencies:
   - id: azure.ai.inspector

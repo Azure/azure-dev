@@ -1,5 +1,11 @@
 # Release History
 
+## 2.0.0 (2026-12-24)
+
+### Breaking Changes
+
+- Update bundled `azure.ai.agents` dependency to `~2.0.0`, which removes inline `egressPolicy.mode` support.
+
 ## 1.4.0 (2026-12-17)
 
 ### Features Added

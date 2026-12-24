@@ -2,6 +2,13 @@
 
 <!-- cspell:ignore Deeksharma JerryYangKai kseager vebudumu yiliuTo Yimin -->
 
+## 2.0.0 (2026-12-24)
+
+### Breaking Changes
+
+- [[#11217]](https://github.com/Azure/azure-dev/pull/11217) Remove support for inline `egressPolicy.mode` in hosted agent definitions; remove the field and configure enforcement in the RAI policy referenced by `policies[].raiPolicyName`.
+- [[#11217]](https://github.com/Azure/azure-dev/pull/11217) Require a migrated latest remote agent version before `azd ai agent optimize deploy` can copy a definition containing the removed inline mode.
+
 ## 1.4.0 (2026-12-17)
 
 ### Features Added

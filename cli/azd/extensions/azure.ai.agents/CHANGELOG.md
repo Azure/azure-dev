@@ -2,7 +2,7 @@
 
 <!-- cspell:ignore Deeksharma JerryYangKai kseager vebudumu yiliuTo Yimin -->
 
-## 2.0.0 (2026-12-24)
+## 1.5.0 (2026-12-24)
 
 ### Breaking Changes
 

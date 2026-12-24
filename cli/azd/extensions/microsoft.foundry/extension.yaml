@@ -5,11 +5,11 @@ id: microsoft.foundry
 tags:
     - ai
     - foundry
-version: 2.0.0
+version: 1.5.0
 requiredAzdVersion: ">=1.37.0"
 dependencies:
   - id: azure.ai.agents
-    version: "~2.0.0"
+    version: "~1.5.0"
   - id: azure.ai.connections
     version: "~1.0.2"
   - id: azure.ai.inspector

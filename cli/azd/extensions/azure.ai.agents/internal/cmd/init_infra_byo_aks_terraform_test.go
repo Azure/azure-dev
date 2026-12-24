@@ -6,6 +6,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -76,12 +77,12 @@ services:
 	}, fileNames)
 	assert.Equal(t, map[string]string{
 		".azd-foundry":          "bf9aacb2bc0857ee66c7b39c22e267f25dc5a454d8489d9355f2458447c3dbe4",
-		"container-registry.tf": "fd6f73de3324773aa1210af71070be594c93129c58a3c0c0b4b98e4efb4eeb11",
-		"main.tf":               "8921af9c60bbec92406bec30772ea53bd393637136faffbd9d7a4aad52f8981d",
+		"container-registry.tf": "9ff9b58a968d36a17d4cde1a18662dd02e91a69952ec17bf18705dc434dbc22b",
+		"main.tf":               "7cbb35965c47479336be1f517bb357a0639e6177bc64a6ed6e779f88d676eba8",
 		"main.tfvars.json":      "d0a9a3c6b462ed10e3de1f5332f48bb3da1c199d365924394cfc12605452d996",
-		"outputs.tf":            "e44b3d44dac6289d4413ed2ce94effb47e36649d615765afe89191d236d434f2",
-		"provider.tf":           "f78c2829e369989cec70e7835ffc05aff8bfb1656a08371033a6256e3a035229",
-		"variables.tf":          "277781663284ca2f33a744d67ffdf2195e42a6857d6b50ee981f1a32a2ac00e7",
+		"outputs.tf":            "c94346d2645ed5a7e90386c5d2f281eef66e910af94ed33e3c32d41aa7f4df4d",
+		"provider.tf":           "f1cb9d17a25855efac50b1ef60fc3e3f30045dfa28d79b356db4c2f49d1e8a69",
+		"variables.tf":          "3ff56452f5fc8b283f6115ffc724702a5c26865ec7da091eb6b8cf31d5487d90",
 	}, generatedInfraHashes(files))
 }
 
@@ -471,6 +472,9 @@ func readGeneratedInfraFiles(t *testing.T, root string) map[string][]byte {
 func generatedInfraHashes(files map[string][]byte) map[string]string {
 	hashes := make(map[string]string, len(files))
 	for name, content := range files {
+		// Git may check text files out with CRLF on Windows and LF elsewhere.
+		// Compare canonical repository content while retaining full-file hashes.
+		content = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
 		hash := sha256.Sum256(content)
 		hashes[name] = hex.EncodeToString(hash[:])
 	}

@@ -1168,7 +1168,7 @@
       "description": "Prepares Spring Boot services for deployment to Azure Container Apps.",
       "versions": [
         {
-          "version": "0.1.0-nightly.7214708",
+          "version": "0.1.0-nightly.7218418",
           "requiredAzdVersion": ">=1.37.2",
           "capabilities": [
             "lifecycle-events",
@@ -1188,7 +1188,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "57ee49c3d7219a6e9b29a4dc1b5a8657d9bc19a1f99ef25459c01619aa28b025"
+                "value": "cb808e20feb8a8dfa7d11ab93d1ac0643b3bd10ab170799376b13cdedade0bde"
               },
               "entryPoint": "azure-springboot-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-springboot/nightly/azure-springboot-darwin-amd64.zip"
@@ -1196,7 +1196,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "8b848ce37d772aa7fe2c1368eee3534ac252c77411b911033b749b92f796d19f"
+                "value": "3e7f175ed9fa3fb47c586e184fb74dafae93b70365ead64f35eea630c751feaf"
               },
               "entryPoint": "azure-springboot-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-springboot/nightly/azure-springboot-darwin-arm64.zip"
@@ -1204,7 +1204,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "8756bdfee287abb2ea502d6cca7f24856109acc8347920628d1f1604507f5b83"
+                "value": "a6d7c8a9baa850bd74e82801b95a32cf4d00f6f0f19047990e761a06f6e11019"
               },
               "entryPoint": "azure-springboot-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-springboot/nightly/azure-springboot-linux-amd64.tar.gz"
@@ -1212,7 +1212,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "a389de0e8d9d316ac4c8ba56dfceb72b17fd98b4bca8ae19e46d2dbeebdcdf7d"
+                "value": "36f58c8bce3a4fcc9ad9d4db0ac955a4be4e84b3ceebe53d09ff360aa01f9018"
               },
               "entryPoint": "azure-springboot-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-springboot/nightly/azure-springboot-linux-arm64.tar.gz"
@@ -1220,7 +1220,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "1d301b88aa2ac6296c8e0917c3555a42452da18ef72ad65c216a453decf51a5b"
+                "value": "6abd9791001a18bdbd8589804d31e3d8d3f490891ac3f945d345c9fab2718ad3"
               },
               "entryPoint": "azure-springboot-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-springboot/nightly/azure-springboot-windows-amd64.zip"
@@ -1228,7 +1228,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "f2ae657f01916cbd5e40c5bfc8365f89613bc28de77028e13edc553c14ad58de"
+                "value": "63b04bb750daca4e2a4d8d7e95690edf9d325658ab79d6f0dc0747415fd443a8"
               },
               "entryPoint": "azure-springboot-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-springboot/nightly/azure-springboot-windows-arm64.zip"

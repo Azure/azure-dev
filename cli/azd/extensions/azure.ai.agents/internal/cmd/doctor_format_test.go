@@ -71,6 +71,28 @@ func TestPrintDoctorReportText_ConciseDefaults(t *testing.T) {
 	assert.NotContains(t, got, "0 info", "info count must be hidden when zero")
 }
 
+func TestPrintDoctorReportText_ConciseAgentRedirectWarning(t *testing.T) {
+	report := doctor.Report{
+		Checks: []doctor.Result{{
+			ID:     "remote.agent-status",
+			Name:   "Hosted agents are active",
+			Status: doctor.StatusWarn,
+			Message: "2 of 2 agent probes received unexpected redirect responses (HTTP 302, HTTP 307); " +
+				"redirects are not followed.\n" +
+				"  first: unexpected HTTP 302 response; redirects are not followed.\n" +
+				"  second: unexpected HTTP 307 response; redirects are not followed.",
+		}},
+		Summary: doctor.Summary{Warn: 1},
+	}
+
+	got := renderConcise(t, report, nil, false)
+
+	assert.Contains(t, got, "       2 of 2 agent probes received unexpected redirect responses (HTTP 302, HTTP 307); "+
+		"redirects are not followed.\n")
+	assert.NotContains(t, got, "first: unexpected")
+	assert.NotContains(t, got, "second: unexpected")
+}
+
 // TestPrintDoctorReportText_VerboseDebug locks the --debug rendering: full
 // Message + full Suggestion + Links are emitted, with first-letter
 // capitalization applied to Message/Suggestion.
@@ -335,6 +357,44 @@ func TestPrintDoctorReportText_ToFixBlockMixedMappedAndUnmapped(t *testing.T) {
 	assert.Contains(t, got, "Also review the fix: notes above for any remaining failed checks.",
 		"unmapped failure alongside mapped one appends a pointer to per-check fix: lines")
 	assert.Contains(t, got, "Then re-run `azd ai agent doctor` to verify.")
+}
+
+func TestPrintDoctorReportText_ToFixBlockOnFoundryRedirect(t *testing.T) {
+	redirect := doctor.Result{
+		ID:      "remote.foundry-endpoint",
+		Name:    "Foundry endpoint",
+		Status:  doctor.StatusFail,
+		Message: "Foundry returned HTTP 302; the probe does not follow redirects.",
+		Suggestion: "Verify `FOUNDRY_PROJECT_ENDPOINT` points directly to the Foundry project " +
+			"and check whether a proxy is redirecting requests.",
+		Details: map[string]any{"statusCode": 302},
+	}
+
+	t.Run("redirect only", func(t *testing.T) {
+		got := renderConcise(t, doctor.Report{
+			Checks:  []doctor.Result{redirect},
+			Summary: doctor.Summary{Fail: 1},
+		}, nil, false)
+
+		assert.Contains(t, got, "fix: Verify `FOUNDRY_PROJECT_ENDPOINT`")
+		assert.Contains(t, got, "check whether a proxy is redirecting requests")
+		assert.Contains(t, got, "Review the fix: notes above for each failed check.")
+		assert.NotContains(t, got, "azd provision")
+	})
+
+	t.Run("with another canonical command", func(t *testing.T) {
+		got := renderConcise(t, doctor.Report{
+			Checks: []doctor.Result{
+				{ID: "local.environment-selected", Name: "environment", Status: doctor.StatusFail},
+				redirect,
+			},
+			Summary: doctor.Summary{Fail: 2},
+		}, nil, false)
+
+		assert.Contains(t, got, "1. azd env new")
+		assert.Contains(t, got, "Also review the fix: notes above for any remaining failed checks.")
+		assert.NotContains(t, got, "azd provision")
+	})
 }
 
 // TestPrintDoctorReportText_EmptyReport verifies defensive behavior: a

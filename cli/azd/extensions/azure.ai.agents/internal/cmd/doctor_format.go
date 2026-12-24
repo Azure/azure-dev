@@ -6,6 +6,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -235,7 +236,7 @@ func writeSummaryLine(w io.Writer, s doctor.Summary) error {
 }
 
 // writeToFixBlock emits the "To fix" footer on failed reports. When at least
-// one failed check maps to a canonical remediation (`remediationForCheckID`),
+// one failed check maps to a canonical remediation (`remediationForCheck`),
 // the footer is a numbered, deduplicated command list in execution order
 // (auth → provision → deploy). When all failures are unmapped (or there are
 // any unmapped failures alongside mapped ones), the footer also defers to
@@ -302,14 +303,14 @@ func writeToFixBlock(w io.Writer, report doctor.Report) error {
 }
 
 // hasUnmappedFailure reports whether any failed check lacks a canonical
-// remediation entry in `remediationForCheckID`. Used by `writeToFixBlock`
+// remediation entry in `remediationForCheck`. Used by `writeToFixBlock`
 // to know when to append the "also review fix: notes" pointer.
 func hasUnmappedFailure(report doctor.Report) bool {
 	for _, c := range report.Checks {
 		if c.Status != doctor.StatusFail {
 			continue
 		}
-		if _, ok := remediationForCheckID(c.ID); !ok {
+		if _, ok := remediationForCheck(c); !ok {
 			return true
 		}
 	}
@@ -323,7 +324,7 @@ type remediation struct {
 	order   int
 }
 
-// orderedRemediations maps failed check IDs onto an ordered, deduplicated
+// orderedRemediations maps failed checks onto an ordered, deduplicated
 // list of remediations. The order field expresses the canonical execution
 // sequence (login → provision → deploy → init).
 func orderedRemediations(report doctor.Report) []remediation {
@@ -332,7 +333,7 @@ func orderedRemediations(report doctor.Report) []remediation {
 		if c.Status != doctor.StatusFail {
 			continue
 		}
-		r, ok := remediationForCheckID(c.ID)
+		r, ok := remediationForCheck(c)
 		if !ok {
 			continue
 		}
@@ -354,11 +355,18 @@ func orderedRemediations(report doctor.Report) []remediation {
 	return out
 }
 
-// remediationForCheckID is the canonical mapping from failed check ID to
-// remediation command. Unknown IDs return ok=false; the per-check fix: text
-// is the source of truth in that case.
-func remediationForCheckID(id string) (remediation, bool) {
-	switch id {
+// remediationForCheck maps failed checks to canonical remediation commands.
+// When no command applies, the per-check fix: text is the source of truth.
+func remediationForCheck(c doctor.Result) (remediation, bool) {
+	if c.ID == "remote.foundry-endpoint" {
+		if code, ok := c.Details["statusCode"].(int); ok &&
+			code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
+			// A redirect calls for checking the configured endpoint and proxy,
+			// not provisioning resources. The check's fix: note explains this.
+			return remediation{}, false
+		}
+	}
+	switch c.ID {
 	case "remote.auth":
 		return remediation{command: "azd auth login", desc: "sign in to Azure", order: 10}, true
 	case "remote.foundry-endpoint",

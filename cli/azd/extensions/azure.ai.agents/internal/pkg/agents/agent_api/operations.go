@@ -64,8 +64,16 @@ func (o *SessionRequestOptions) ApplyHeaders(headers http.Header) {
 	}
 }
 
-// NewAgentClient creates a new AgentClient
+// NewAgentClient creates a new AgentClient.
 func NewAgentClient(endpoint string, cred azcore.TokenCredential) *AgentClient {
+	return NewAgentClientWithHTTPClient(endpoint, cred, nil)
+}
+
+// NewAgentClientWithHTTPClient creates an AgentClient with an explicit HTTP client.
+// A nil HTTP client keeps the defaults used by NewAgentClient.
+func NewAgentClientWithHTTPClient(
+	endpoint string, cred azcore.TokenCredential, httpClient *http.Client,
+) *AgentClient {
 	clientOptions := &policy.ClientOptions{
 		Logging: policy.LogOptions{
 			AllowedHeaders: []string{"X-Ms-Correlation-Request-Id", "X-Request-Id"},
@@ -82,7 +90,9 @@ func NewAgentClient(endpoint string, cred azcore.TokenCredential) *AgentClient {
 			exterrors.NewResponseReadClassificationPolicy(),
 		},
 	}
-	if recordproxy.Transport != nil {
+	if httpClient != nil {
+		clientOptions.Transport = httpClient
+	} else if recordproxy.Transport != nil {
 		clientOptions.Transport = &http.Client{Transport: recordproxy.Transport}
 	}
 

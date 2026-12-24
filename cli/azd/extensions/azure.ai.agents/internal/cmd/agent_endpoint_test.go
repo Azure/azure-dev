@@ -38,6 +38,14 @@ func TestParseAgentEndpoint(t *testing.T) {
 			wantProto: agent_api.AgentProtocolInvocations,
 		},
 		{
+			name: "mixed-case ASCII hostname is normalized",
+			raw: "https://MyAcCt.Services.AI.Azure.COM/api/projects/MyProj/agents/hello/" +
+				"endpoint/protocols/invocations",
+			wantProj:  "https://myacct.services.ai.azure.com/api/projects/MyProj",
+			wantAgent: "hello",
+			wantProto: agent_api.AgentProtocolInvocations,
+		},
+		{
 			name:      "responses (openai/v1/responses)",
 			raw:       "https://acct.services.ai.azure.com/api/projects/proj/agents/echo/endpoint/protocols/openai/v1/responses",
 			wantProj:  "https://acct.services.ai.azure.com/api/projects/proj",
@@ -91,6 +99,14 @@ func TestParseAgentEndpoint(t *testing.T) {
 			raw:         "https://evil.com/api/projects/proj/agents/hello/endpoint/protocols/invocations",
 			wantErr:     true,
 			errContains: "Foundry host",
+		},
+		{
+			name: "non-ASCII hostname rejected even when it lowercases to ASCII",
+			// U+212A (Kelvin sign) lowercases to the ASCII letter k.
+			raw: "https://acct\u212a.services.ai.azure.com/api/projects/proj/agents/hello/" +
+				"endpoint/protocols/invocations",
+			wantErr:     true,
+			errContains: "is not a Foundry host",
 		},
 		{
 			name:        "host suffix injection rejected",

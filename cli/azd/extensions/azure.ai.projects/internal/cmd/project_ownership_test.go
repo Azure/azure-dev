@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -2093,6 +2095,224 @@ func TestDiscoverProjectServiceExpandsEndpointFromRef(t *testing.T) {
 	)
 	assert.Equal(t, "./services/project.yaml", service.ServiceRef)
 	assert.NotContains(t, service.Raw, "endpoint")
+}
+
+func TestProjectAddEndpointReference(t *testing.T) {
+	const reference = "${FOUNDRY_PROJECT_ENDPOINT}"
+	const endpoint = "https://account.services.ai.azure.com/api/projects/p"
+	const oldEndpoint = "https://old.services.ai.azure.com/api/projects/old"
+	existing := projectAddFlags{projectEndpoint: endpoint}
+	replace := projectAddFlags{projectEndpoint: endpoint, force: true}
+	greenfield := projectAddFlags{newProject: true}
+	sameProject := projectAddFlags{projectEndpoint: endpoint}
+	managedNetwork := "network:\n  peSubnet:\n    name: endpoints\n    vnet: /subscriptions/subscription/" +
+		"resourceGroups/group/providers/Microsoft.Network/virtualNetworks/vnet\n"
+	managedDeployments := "deployments:\n  - name: chat\n"
+	emptyEndpoint := map[string]string{"FOUNDRY_PROJECT_ENDPOINT": ""}
+	const noTarget = "no project target was specified"
+	const refUnsafe = "cannot be updated safely"
+	const managedMove = "would move managed project configuration"
+	tests := []struct {
+		name         string
+		host         string
+		current      string
+		ref          bool
+		refExtra     string
+		env          map[string]string
+		flags        projectAddFlags
+		wantEnv      string
+		want         any
+		wantErr      string
+		wantMutation string
+	}{
+		{name: "new project unset", host: aiProjectHost, flags: greenfield, want: ""},
+		{name: "new project set", host: aiProjectHost, current: oldEndpoint, flags: greenfield, want: ""},
+		{name: "implicit new project", host: aiProjectHost, want: reference, wantErr: noTarget},
+		{name: "implicit new project legacy", host: "azure.ai.agent", wantErr: noTarget},
+		{name: "implicit new project empty", host: aiProjectHost, env: emptyEndpoint, want: reference, wantErr: noTarget},
+		{name: "implicit new project referenced file", host: aiProjectHost, ref: true, wantErr: noTarget},
+		{name: "new project empty", host: aiProjectHost, env: emptyEndpoint, flags: greenfield, want: ""},
+		{
+			name:    "new project referenced file unset",
+			host:    aiProjectHost,
+			ref:     true,
+			flags:   greenfield,
+			wantErr: refUnsafe,
+		},
+		{
+			name:    "new project referenced file set",
+			host:    aiProjectHost,
+			current: oldEndpoint,
+			ref:     true,
+			flags:   greenfield,
+			wantEnv: oldEndpoint,
+			wantErr: refUnsafe,
+		},
+		{
+			name:         "existing endpoint",
+			host:         aiProjectHost,
+			flags:        existing,
+			wantEnv:      endpoint,
+			want:         reference,
+			wantMutation: "updated",
+		},
+		{
+			name:         "referenced file",
+			host:         aiProjectHost,
+			ref:          true,
+			flags:        existing,
+			wantEnv:      endpoint,
+			wantMutation: "updated",
+		},
+		{
+			name:         "replaced endpoint",
+			host:         aiProjectHost,
+			current:      oldEndpoint,
+			flags:        replace,
+			wantEnv:      endpoint,
+			want:         reference,
+			wantMutation: "updated",
+		},
+		{
+			name:         "replaced endpoint referenced file",
+			host:         aiProjectHost,
+			current:      oldEndpoint,
+			ref:          true,
+			flags:        replace,
+			wantEnv:      endpoint,
+			wantMutation: "updated",
+		},
+		{
+			name:         "same endpoint",
+			host:         aiProjectHost,
+			current:      endpoint,
+			flags:        sameProject,
+			wantEnv:      endpoint,
+			want:         reference,
+			wantMutation: "unchanged",
+		},
+		{
+			name:         "same endpoint referenced network",
+			host:         aiProjectHost,
+			current:      endpoint,
+			ref:          true,
+			refExtra:     managedNetwork,
+			flags:        sameProject,
+			wantEnv:      endpoint,
+			wantMutation: "unchanged",
+		},
+		{
+			name:     "retargeted referenced network",
+			host:     aiProjectHost,
+			current:  oldEndpoint,
+			ref:      true,
+			refExtra: managedNetwork,
+			flags:    replace,
+			wantEnv:  oldEndpoint,
+			wantErr:  managedMove,
+		},
+		{
+			name:     "retargeted referenced deployments disabled",
+			host:     aiProjectHost,
+			current:  oldEndpoint,
+			ref:      true,
+			refExtra: managedDeployments,
+			env: map[string]string{
+				"AI_PROJECT_DEPLOYMENTS": "[]",
+				"AZURE_AI_PROJECT_ID": "/subscriptions/subscription/resourceGroups/group/providers/" +
+					"Microsoft.CognitiveServices/accounts/old/projects/old",
+			},
+			flags:   replace,
+			wantEnv: oldEndpoint,
+			wantErr: managedMove,
+		},
+		{name: "legacy new project unset", host: "azure.ai.agent", flags: greenfield},
+		{name: "legacy new project set", host: "azure.ai.agent", current: oldEndpoint, flags: greenfield},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("FOUNDRY_PROJECT_ENDPOINT", "")
+			require.NoError(t, os.Unsetenv("FOUNDRY_PROJECT_ENDPOINT"))
+			root := t.TempDir()
+			t.Setenv("AZD_EXEC_PROJECT_DIR", root)
+			client, projectServer, environment, _, _ := newSelfInitializingDeploymentClient(t, root)
+			projectServer.project.Services["project"] = &azdext.ServiceConfig{Name: "project", Host: test.host}
+			authored := map[string]any{"host": test.host, "endpoint": reference}
+			if test.ref {
+				require.NoError(t, os.WriteFile(
+					filepath.Join(root, "project.yaml"), []byte("endpoint: "+reference+"\n"+test.refExtra), 0600,
+				))
+				authored = map[string]any{"host": test.host, "$ref": "./project.yaml"}
+			}
+			projectServer.services["project"] = maps.Clone(authored)
+			manifest, err := yaml.Marshal(map[string]any{
+				"name": "test", "services": map[string]any{"project": authored},
+			})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), manifest, 0600))
+			if test.current != "" {
+				environment.values["FOUNDRY_PROJECT_ENDPOINT"] = test.current
+			}
+			maps.Copy(environment.values, test.env)
+			before := maps.Clone(environment.values)
+			test.flags.noPrompt = true
+			test.flags.output = "json"
+			var stdout bytes.Buffer
+			action := &ProjectAddAction{
+				stdout: &stdout,
+				client: client,
+				flags:  &test.flags,
+				extCtx: &azdext.ExtensionContext{Environment: "test"},
+			}
+
+			err = action.Run(t.Context())
+
+			assert.Equal(t, test.wantEnv, environment.values["FOUNDRY_PROJECT_ENDPOINT"])
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				if test.wantErr == noTarget {
+					localError, ok := errors.AsType[*azdext.LocalError](err)
+					require.True(t, ok)
+					assert.Equal(t, azdext.LocalErrorCategoryDependency, localError.Category)
+					assert.Contains(t, localError.Suggestion, "`azd ai project add`")
+					assert.Contains(t, localError.Suggestion, "--new-project")
+					assert.Equal(t, test.ref, strings.Contains(localError.Suggestion, "inline the referenced"))
+				}
+				assert.Equal(t, authored, projectServer.services["project"])
+				assert.Len(t, projectServer.services, 1)
+				assert.Equal(t, before, environment.values)
+				return
+			}
+			require.NoError(t, err)
+			if test.wantMutation != "" {
+				var result projectAddOutput
+				require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+				assert.Equal(t, test.wantMutation, result.Mutation)
+			}
+			if test.host != aiProjectHost {
+				assert.Equal(t, authored, projectServer.services["project"])
+				require.Len(t, projectServer.services, 2)
+				for name, service := range projectServer.services {
+					if name != "project" {
+						assert.Equal(t, test.want, service["endpoint"])
+					}
+				}
+				return
+			}
+			assert.Equal(t, test.want, projectServer.services["project"]["endpoint"])
+		})
+	}
+}
+
+func TestLegacyProjectServiceBodyKeepsReferenceForExistingEndpoint(t *testing.T) {
+	body, err := legacyProjectServiceBody(
+		map[string]any{"host": "azure.ai.agent", "endpoint": "${FOUNDRY_PROJECT_ENDPOINT}"},
+		"https://account.services.ai.azure.com/api/projects/p",
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, "${FOUNDRY_PROJECT_ENDPOINT}", body["endpoint"])
 }
 
 func TestChooseDeploymentNameTrimsExplicitName(t *testing.T) {

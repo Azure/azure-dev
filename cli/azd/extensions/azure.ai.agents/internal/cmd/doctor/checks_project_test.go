@@ -281,7 +281,7 @@ func TestCheckProjectEndpointSet_ValidValue_Passes(t *testing.T) {
 		&fakeProjectServer{},
 		&fakeEnvironmentServer{valueResp: &azdext.KeyValueResponse{
 			Key:   projectEndpointVar,
-			Value: endpoint,
+			Value: endpoint + "///?sig=query-secret#fragment-secret",
 		}})
 	check := newCheckProjectEndpointSet(Dependencies{AzdClient: client})
 
@@ -290,6 +290,27 @@ func TestCheckProjectEndpointSet_ValidValue_Passes(t *testing.T) {
 	require.Equal(t, StatusPass, got.Status)
 	require.Contains(t, got.Message, endpoint)
 	require.Equal(t, endpoint, got.Details["projectEndpoint"])
+	require.NotContains(t, got.Message, "secret")
+}
+
+func TestCheckProjectEndpointSet_RejectsUserinfoWithoutDisclosingIt(t *testing.T) {
+	t.Parallel()
+
+	client := newTestAzdClient(t, &fakeProjectServer{}, &fakeEnvironmentServer{
+		//nolint:gosec // Synthetic credentials exercise URL redaction.
+		valueResp: &azdext.KeyValueResponse{
+			Key:   projectEndpointVar,
+			Value: "https://user:password-secret@my-project.services.ai.azure.com/api/projects/foo",
+		},
+	})
+	check := newCheckProjectEndpointSet(Dependencies{AzdClient: client})
+
+	got := check.Fn(t.Context(), Options{LocalOnly: true}, nil)
+
+	require.Equal(t, StatusFail, got.Status)
+	require.Contains(t, got.Message, "must not contain userinfo")
+	require.NotContains(t, got.Message, "password-secret")
+	require.Empty(t, got.Details)
 }
 
 // ---- Check `local.agent-yaml-valid` ----

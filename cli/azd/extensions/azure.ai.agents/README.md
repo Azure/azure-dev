@@ -506,7 +506,14 @@ See the shared [AI extension non-interactive input reference](../ai-non-interact
 for every prompt's flag, environment/configuration input, or deterministic
 no-prompt behavior.
 
-## Project storage diagnostics
+## Project diagnostics
+
+`azd ai agent doctor` requires `FOUNDRY_PROJECT_ENDPOINT` to use an HTTPS
+`*.services.ai.azure.com` hostname without credentials or an explicit port.
+The project reachability and hosted-agent status checks do not follow redirects.
+Use `azd ai agent doctor --local-only` to skip remote checks.
+
+### Project storage diagnostics
 
 Run `azd ai agent doctor` to check project managed identity permissions for the
 Storage connections named in the project capability host's `storageConnections`.

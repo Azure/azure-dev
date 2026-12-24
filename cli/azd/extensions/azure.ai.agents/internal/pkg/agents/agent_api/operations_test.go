@@ -126,6 +126,26 @@ func TestNewAgentClientUsesRecordProxyTransport(t *testing.T) {
 	)
 }
 
+func TestNewAgentClientWithHTTPClientPrefersExplicitTransport(t *testing.T) {
+	explicit := &captureRoundTripper{}
+	proxy := &captureRoundTripper{}
+	originalTransport := recordproxy.Transport
+	recordproxy.Transport = proxy
+	t.Cleanup(func() { recordproxy.Transport = originalTransport })
+
+	const endpoint = "https://account.services.ai.azure.com/api/projects/proj"
+	client := NewAgentClientWithHTTPClient(endpoint, fakeCredential{}, &http.Client{Transport: explicit})
+	_, err := client.GetAgentVersion(t.Context(), "echo", "1", AgentEndpointAPIVersion, false)
+
+	responseError, ok := errors.AsType[*azcore.ResponseError](err)
+	require.True(t, ok, "expected an Azure response error, got %v", err)
+	require.Equal(t, http.StatusNotFound, responseError.StatusCode)
+	require.Nil(t, proxy.request)
+	require.NotNil(t, explicit.request)
+	require.Equal(t, endpoint+"/agents/echo/versions/1?api-version=v1", explicit.request.URL.String())
+	require.Equal(t, "Bearer test-token", explicit.request.Header.Get("Authorization"))
+}
+
 func TestNewAgentClientTelephonyPipelineUsesRecordProxyAndSharedPolicies(t *testing.T) {
 	transport := &captureRoundTripper{}
 	originalTransport := recordproxy.Transport

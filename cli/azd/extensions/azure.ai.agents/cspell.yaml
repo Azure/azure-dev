@@ -1,5 +1,8 @@
 import: ../../.vscode/cspell.yaml
 overrides:
+  - filename: ["internal/pkg/foundryendpoint/*.go", "internal/cmd/project_endpoint.go", "internal/cmd/doctor/*.go"]
+    words:
+      - foundryendpoint
   - filename: ["internal/phasetelemetry/*.go", "internal/project/*.go", "docs/phase-telemetry.md"]
     words:
       - phasetelemetry

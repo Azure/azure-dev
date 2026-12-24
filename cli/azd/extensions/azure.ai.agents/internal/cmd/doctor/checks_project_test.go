@@ -297,6 +297,7 @@ func TestCheckProjectEndpointSet_RejectsUserinfoWithoutDisclosingIt(t *testing.T
 	t.Parallel()
 
 	client := newTestAzdClient(t, &fakeProjectServer{}, &fakeEnvironmentServer{
+		//nolint:gosec // Synthetic credentials exercise URL redaction.
 		valueResp: &azdext.KeyValueResponse{
 			Key:   projectEndpointVar,
 			Value: "https://user:password-secret@my-project.services.ai.azure.com/api/projects/foo",

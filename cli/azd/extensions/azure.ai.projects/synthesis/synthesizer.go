@@ -857,6 +857,14 @@ func RequiresRemoteACRBuild(in Input) (bool, error) {
 	return needed, err
 }
 
+// UsesCodeConfiguration reports whether an enabled agent selects ZIP/code deployment.
+func UsesCodeConfiguration(in Input) (bool, error) {
+	_, usesCode, err := acrRequirements(in, func(agent agentBlock) bool {
+		return agent.CodeConfiguration != nil
+	})
+	return usesCode, err
+}
+
 func acrRequirements(in Input, needsACR func(agentBlock) bool) (bool, bool, error) {
 	root, projects, err := acrProjectServices(in)
 	if err != nil {

@@ -2738,12 +2738,13 @@ services:
 		require.NoError(t, err)
 		assert.Contains(t, string(raw), "provider: microsoft.foundry")
 	})
-	t.Run("Terraform fails before changing any files", func(t *testing.T) {
+	t.Run("Terraform rejects private networking before changing any files", func(t *testing.T) {
+		t.Setenv(synthesis.BYOAKSEnvVar, "true")
 		dir := t.TempDir()
 		path := filepath.Join(dir, "azure.yaml")
 		mustWriteFile(t, path, config)
 		err := ejectInfra(dir, "terraform")
-		require.ErrorContains(t, err, "BYO AKS requires the microsoft.foundry provisioning provider")
+		require.ErrorContains(t, err, "private networking")
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, config, string(raw))

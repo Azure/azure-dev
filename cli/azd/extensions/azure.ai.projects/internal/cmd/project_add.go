@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore BYOAKSV
 package cmd
 
 import (
@@ -77,8 +78,9 @@ var projectResourceIDPattern = regexp.MustCompile(
 const foundryProjectResourceType = "Microsoft.CognitiveServices/accounts/projects"
 
 const (
-	foundryEjectionMarker         = ".azd-foundry"
-	foundryTerraformMarkerVersion = "terraform-v1\n"
+	foundryEjectionMarker         = synthesis.FoundryTerraformMarker
+	foundryTerraformMarkerVersion = synthesis.FoundryTerraformV1
+	foundryTerraformBYOMarker     = synthesis.FoundryTerraformBYOAKSV1
 	foundryBicepMarkerVersion     = "bicep-v1\n"
 )
 
@@ -1551,7 +1553,8 @@ func isFoundryTerraformLayer(projectRoot, path, module string) bool {
 	// #nosec G304 -- infraDir is derived from project config.
 	marker, err := os.ReadFile(filepath.Join(infraDir, foundryEjectionMarker))
 	if err == nil {
-		return string(marker) == foundryTerraformMarkerVersion
+		return string(marker) == foundryTerraformMarkerVersion ||
+			string(marker) == foundryTerraformBYOMarker
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return false

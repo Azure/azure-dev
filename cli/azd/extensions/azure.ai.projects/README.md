@@ -407,7 +407,11 @@ or, only if recovery is no longer needed, remove the record with
 `azd env config unset extensions.ai-projects.accountPurge --environment "<environment>"`.
 Removing the record does not clean up cloud resources and discards its recovery information.
 
-Embedded provisioning and Bicep eject are supported through `microsoft.foundry`; Terraform eject is rejected before changing files. On-disk Bicep templates and explicit parameters control resource naming, creation and authorization for both default and supplied supporting resources. Bicep compilation, ARM JSON parsing and Foundry Connection compatibility checks apply to on-disk infrastructure. ARM validates the resulting deployment; custom templates are responsible for the resources and grants they declare.
+Embedded provisioning and Bicep eject are supported through `microsoft.foundry`. The preview also supports a public-network, single-layer Terraform MVP for a Greenfield project when `agentHosting.clusterResourceId` is configured and `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS=true` is set in the process environment. Run `azd ai agent init --infra=terraform` from a clean project and new environment; the generated module is marked `terraform-byo-aks-v1`, creates the default Storage account and hosting/workload identities, and is provisioned by azd Core's Terraform provider. Provision and provision preview require the preview switch and the matching marker before Terraform runs; deploy and down do not require the switch.
+
+The BYO AKS Terraform MVP supports local and remote source-container builds through a new Premium ACR with kubelet-only pull access, plus public or private prebuilt images selected with `docker.imagePassthrough: true`. It does not support `network:`, Existing Project, infrastructure layers, custom infrastructure paths, `codeConfiguration`, externally selected source-build registries, or supplied Storage/identity resource IDs. The AKS cluster may be in another subscription in the same tenant, but it must not share the Terraform-managed Foundry resource group. Terraform destroy deletes the dedicated Foundry resource group and everything inside it; the external AKS cluster is retained because export and plan reject placing it in that managed resource group. azd Core does not implement `azd down --purge` for Terraform, so purge soft-deleted accounts manually or use a different resource-name salt when required.
+
+On-disk Bicep templates and explicit parameters control resource naming, creation and authorization for both default and supplied supporting resources. Bicep compilation, ARM JSON parsing and Foundry Connection compatibility checks apply to on-disk infrastructure. ARM validates the resulting deployment; custom templates are responsible for the resources and grants they declare.
 
 Bicep eject includes AKS parameters, preview account resources and `byo-*` modules only when `agentHosting` is configured; enabling the preview switch alone does not include them. Projects without AKS retain the standard networking, monitoring and registry modules. The shared `synthesis/templates/main.bicep.tmpl`, `modules/resources.bicep.tmpl` and `modules/acr.bicep.tmpl` sources render both modes. After editing them, run `go generate` from `synthesis/` with Bicep on PATH to regenerate the full embedded provisioning graph.
 
@@ -652,6 +656,7 @@ deployment permission on the registry resource group.
 When account network isolation is enabled, source builds require an explicitly
 selected external registry; automatic registry creation is rejected before deployment.
 With isolation disabled, both automatic creation and external reuse are supported.
+This external source-build registry path applies to `microsoft.foundry` and Bicep. The BYO AKS Terraform MVP always creates its own Premium ACR for source builds and rejects `AZURE_CONTAINER_REGISTRY_RESOURCE_ID` or equivalent external source-build selection.
 Re-eject existing BYO AKS Bicep templates to obtain the kubelet-only access
 contract; older ejected templates are rejected when registry access is enabled.
 

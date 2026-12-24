@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore BYOAKS
 package cmd
 
 import (
@@ -38,8 +39,8 @@ const (
 	defaultInfraModule     = "main"
 	foundryInfraLayerName  = "foundry"
 	foundryInfraLayerPath  = "infra/foundry"
-	foundryTerraformMarker = ".azd-foundry"
-	foundryTerraformV1     = "terraform-v1\n"
+	foundryTerraformMarker = synthesis.FoundryTerraformMarker
+	foundryTerraformV1     = synthesis.FoundryTerraformV1
 )
 
 // ejectArtifact records one file the eject step produced.
@@ -68,6 +69,7 @@ type infraEjectPreparation struct {
 	projectEndpoint string
 	acrMode         infraEjectAcrMode
 	environments    []map[string]string
+	terraformBYOAKS *synthesis.AgentHostingInput
 }
 
 type infraEjectProjectLookup func(context.Context, string) (*FoundryProjectInfo, error)
@@ -467,6 +469,11 @@ func prepareInfraEject(
 			return nil, err
 		}
 	}
+	terraformHosting, err := detectBYOAKSTerraformHosting(
+		provider, existingProject, rawYAML, svcName, projectRoot)
+	if err != nil {
+		return nil, err
+	}
 
 	layerProvider := foundryLayerProvider(provider)
 	plan, err := planInfraEject(projectRoot, rawYAML, provider, layerProvider)
@@ -491,6 +498,9 @@ func prepareInfraEject(
 		// the ejected main.parameters.json stays environment-portable; the
 		// on-disk provision flow resolves them from the azd environment.
 		PreserveVarRefs: true,
+	}
+	if err := validateBYOAKSTerraformExternalRegistry(synthesisInput, terraformHosting); err != nil {
+		return nil, err
 	}
 	if err := synthesis.RequireACRReuseForEnvironment(context.Background(), nil, "", synthesisInput); err != nil {
 		return nil, err
@@ -577,11 +587,11 @@ func prepareInfraEject(
 	}
 	if provider == project.TerraformProviderName {
 		if res.Hosting != nil {
-			return nil, exterrors.Validation(
-				exterrors.CodeInvalidParameter,
-				"BYO AKS requires the microsoft.foundry provisioning provider",
-				"use embedded provisioning or Bicep eject to create the default AKS supporting resources and grants",
-			)
+			if err := validateBYOAKSTerraformExport(
+				rawYAML, synthesisInput, plan, res,
+			); err != nil {
+				return nil, err
+			}
 		}
 		// Private networking is Bicep-only today: the Terraform module has no
 		// VNet / private-endpoint / DNS / networkInjections resources, so ejecting
@@ -601,6 +611,7 @@ func prepareInfraEject(
 	return &infraEjectPreparation{
 		rawYAML: rawYAML, plan: plan, parameters: res.Parameters, existingProject: existingProject,
 		projectEndpoint: endpoint, acrMode: acrMode, environments: environments,
+		terraformBYOAKS: terraformHosting,
 	}, nil
 }
 
@@ -623,6 +634,9 @@ func writeInfraEject(projectRoot, provider string, prepared *infraEjectPreparati
 	if prepared.existingProject && provider == project.TerraformProviderName {
 		written, err = ejectExistingProjectTerraform(
 			stageDir, plan.targetPath, plan.module, params, prepared.acrMode, prepared.environments)
+	} else if provider == project.TerraformProviderName && prepared.terraformBYOAKS != nil {
+		written, err = ejectBYOAKSTerraform(
+			stageDir, plan.targetPath, plan.module, params, prepared.terraformBYOAKS)
 	} else if provider == project.TerraformProviderName {
 		written, err = ejectTerraform(stageDir, plan.targetPath, plan.module, plan.layer, params)
 	} else if prepared.existingProject {
@@ -887,9 +901,15 @@ func writeTerraformMonitoringFiles(
 }
 
 func writeFoundryTerraformMarker(infraDir, artifactRoot string) (ejectArtifact, error) {
+	return writeFoundryTerraformMarkerVersion(infraDir, artifactRoot, foundryTerraformV1)
+}
+
+func writeFoundryTerraformMarkerVersion(
+	infraDir, artifactRoot, version string,
+) (ejectArtifact, error) {
 	dst := filepath.Join(infraDir, foundryTerraformMarker)
 	//nolint:gosec // G306: generated marker is intended to be readable by project tooling
-	if err := os.WriteFile(dst, []byte(foundryTerraformV1), 0o644); err != nil {
+	if err := os.WriteFile(dst, []byte(version), 0o644); err != nil {
 		return ejectArtifact{}, exterrors.Internal(
 			exterrors.CodeInfraEjectWriteFailed,
 			fmt.Sprintf("write Terraform Foundry marker: %s", err),
@@ -897,7 +917,7 @@ func writeFoundryTerraformMarker(infraDir, artifactRoot string) (ejectArtifact, 
 	}
 	return ejectArtifact{
 		relPath: filepath.ToSlash(filepath.Join(artifactRoot, foundryTerraformMarker)),
-		bytes:   len(foundryTerraformV1),
+		bytes:   len(version),
 	}, nil
 }
 
@@ -1942,6 +1962,22 @@ func writeEmbeddedTerraformTemplates(
 	artifactRoot string,
 	includeAcr bool,
 ) (_ []ejectArtifact, retErr error) {
+	return writeEmbeddedTerraformTemplateSet(
+		infraDir,
+		artifactRoot,
+		includeAcr,
+		"templates/terraform",
+		synthesis.TerraformTemplatesFS(),
+	)
+}
+
+func writeEmbeddedTerraformTemplateSet(
+	infraDir string,
+	artifactRoot string,
+	includeAcr bool,
+	templatesRoot string,
+	tfs fs.FS,
+) (_ []ejectArtifact, retErr error) {
 	//nolint:gosec // G301: ejected infra/ directory must be readable/traversable by IDEs, Git, and CI
 	if err := os.MkdirAll(infraDir, 0o755); err != nil {
 		return nil, exterrors.Internal(
@@ -1955,9 +1991,6 @@ func writeEmbeddedTerraformTemplates(
 			_ = os.RemoveAll(infraDir)
 		}
 	}()
-
-	const templatesRoot = "templates/terraform"
-	tfs := synthesis.TerraformTemplatesFS()
 
 	entries, err := fs.ReadDir(tfs, templatesRoot)
 	if err != nil {

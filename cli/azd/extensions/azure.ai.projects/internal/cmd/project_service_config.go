@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore BYOAKS
 package cmd
 
 import (
@@ -66,6 +67,9 @@ func projectLifecycleHandler(
 ) error {
 	if args == nil || args.Project == nil {
 		return fmt.Errorf("project lifecycle event has no project")
+	}
+	if err := provisioning.ValidateBYOAKSTerraformProject(args.Project); err != nil {
+		return err
 	}
 
 	cfg, found, err := loadProjectServiceConfig(

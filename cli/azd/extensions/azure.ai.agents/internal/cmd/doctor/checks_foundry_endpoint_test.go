@@ -5,8 +5,10 @@ package doctor
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -242,44 +244,151 @@ func TestCheckFoundryEndpoint_FailsOnUnexpectedStatus(t *testing.T) {
 	require.Contains(t, got.Suggestion, "verbose")
 }
 
-func TestCheckFoundryEndpoint_FailsOnTransportError(t *testing.T) {
+func TestCheckFoundryEndpoint_DiagnosesProbeFailuresByStage(t *testing.T) {
 	t.Parallel()
 
-	endpoint := "https://typo.services.ai.azure.com/api/projects/proj"
-	check := newCheckFoundryEndpoint(foundryProbeStub(foundryProbeResult{
-		err: errors.New("dial tcp: lookup typo.services.ai.azure.com: no such host"),
-	}))
+	const endpoint = "https://acct.services.ai.azure.com/api/projects/proj"
+	// Use the same typed DNS error for both stages: credential acquisition can
+	// fail reaching the token provider, not the Foundry project endpoint.
+	dnsErr := &net.DNSError{Err: "no such host", Name: "synthetic-private-dns.test"}
+	cases := []struct {
+		name          string
+		credentialErr error
+		tokenErr      error
+		transportErr  error
+		wantMessage   string
+		wantFix       string
+	}{
+		{
+			name: "credential creation", credentialErr: errors.New("synthetic-credential-error"),
+			wantMessage: "acquire a Foundry token", wantFix: "azd auth login",
+		},
+		{
+			name: "token acquisition", tokenErr: dnsErr,
+			wantMessage: "acquire a Foundry token", wantFix: "azd auth login",
+		},
+		{
+			name: "token acquisition deadline", tokenErr: context.DeadlineExceeded,
+			wantMessage: "Token acquisition timed out", wantFix: "remote.auth",
+		},
+		{
+			name: "endpoint DNS failure", transportErr: dnsErr,
+			wantMessage: "DNS lookup failed", wantFix: "FOUNDRY_PROJECT_ENDPOINT",
+		},
+		{
+			name: "endpoint TLS failure", transportErr: tls.RecordHeaderError{Msg: "synthetic-tls-error"},
+			wantMessage: "TLS connection", wantFix: "TLS proxy",
+		},
+		{
+			name:         "endpoint network failure",
+			transportErr: &net.OpError{Op: "dial", Err: errors.New("synthetic-dial-error")},
+			wantMessage:  "Network error", wantFix: "firewall",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			requests := 0
+			client := newFoundryProbeHTTPClient()
+			client.Transport = foundryProbeRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				requests++
+				require.Error(t, tc.transportErr, "no request should be sent after an auth failure")
+				return nil, tc.transportErr
+			})
+			probe := makeFoundryEndpointProbe("v1", func() (azcore.TokenCredential, error) {
+				if tc.credentialErr != nil {
+					return nil, tc.credentialErr
+				}
+				return foundryProbeTokenFunc(func(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
+					return azcore.AccessToken{Token: "synthetic-token"}, tc.tokenErr
+				}), nil
+			}, client)
+			check := newCheckFoundryEndpoint(Dependencies{AgentAPIVersion: "v1", probeFoundryEndpoint: probe})
 
-	got := check.Fn(t.Context(), Options{}, passingPriors(endpoint))
+			got := check.Fn(t.Context(), Options{}, passingPriors(endpoint))
 
-	require.Equal(t, StatusFail, got.Status)
-	require.Contains(t, got.Message, "could not reach")
-	require.Contains(t, got.Message, "typo.services.ai.azure.com")
-	require.Contains(t, got.Suggestion, "FOUNDRY_PROJECT_ENDPOINT")
+			require.Equal(t, StatusFail, got.Status)
+			require.Contains(t, got.Message, tc.wantMessage)
+			require.Contains(t, got.Suggestion, tc.wantFix)
+			require.NotContains(t, got.Details, "statusCode")
+			if tc.transportErr != nil {
+				require.Equal(t, 1, requests)
+				require.NotContains(t, got.Suggestion, "azd auth login")
+			} else {
+				require.Zero(t, requests)
+			}
+			encoded, err := json.Marshal(got)
+			require.NoError(t, err)
+			for _, secret := range []string{
+				"synthetic-private-dns.test", "synthetic-credential-error", "synthetic-tls-error", "synthetic-dial-error",
+			} {
+				require.NotContains(t, string(encoded), secret)
+			}
+		})
+	}
 }
 
-func TestCheckFoundryEndpoint_RedactsTransportErrorAndURLs(t *testing.T) {
+func TestCheckFoundryEndpoint_ReportsRedirectsWithoutDisclosingLocations(t *testing.T) {
 	t.Parallel()
 
-	endpoint := "https://acct.services.ai.azure.com/api/projects/proj"
-	check := newCheckFoundryEndpoint(foundryProbeStub(foundryProbeResult{
-		err: errors.New("bad Location https://sample-user:sample-password@example.test/" +
-			"?key=location-value#location-fragment"),
-		requestedURL: endpoint + "/agents?key=request-value#request-fragment",
-	}))
+	const endpoint = "https://acct.services.ai.azure.com/api/projects/proj"
+	//nolint:gosec // Synthetic credentials exercise redirect redaction.
+	const location = "https://sample-user:sample-password@redirect.test/location-path"
+	const locationParameters = "?key=location-value#location-fragment"
+	cases := []struct {
+		name        string
+		location    string
+		wantMessage string
+		wantStatus  bool
+	}{
+		{
+			name: "valid", location: location + locationParameters,
+			wantMessage: "does not follow redirects", wantStatus: true,
+		},
+		{
+			name: "malformed", location: location + "%zz" + locationParameters,
+			wantMessage: "No usable HTTP response",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := newFoundryProbeHTTPClient()
+			requests := 0
+			client.Transport = foundryProbeRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				requests++
+				require.Equal(t, 1, requests, "must not send a follow-up request")
+				return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {tc.location}}}, nil
+			})
+			probe := makeFoundryEndpointProbe("v1", func() (azcore.TokenCredential, error) {
+				return foundryProbeTokenFunc(func(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
+					return azcore.AccessToken{Token: "synthetic-token"}, nil
+				}), nil
+			}, client)
+			check := newCheckFoundryEndpoint(Dependencies{AgentAPIVersion: "v1", probeFoundryEndpoint: probe})
 
-	got := check.Fn(t.Context(), Options{}, passingPriors(endpoint+"?key=endpoint-value#endpoint-fragment"))
+			got := check.Fn(t.Context(), Options{}, passingPriors(endpoint+"?key=endpoint-value#endpoint-fragment"))
 
-	require.Equal(t, StatusFail, got.Status)
-	require.Equal(t, endpoint, got.Details["endpoint"])
-	require.Equal(t, endpoint+"/agents", got.Details["requestedURL"])
-	encoded, err := json.Marshal(got)
-	require.NoError(t, err)
-	for _, secret := range []string{
-		"sample-user", "sample-password", "location-value", "location-fragment",
-		"endpoint-value", "endpoint-fragment", "request-value", "request-fragment",
-	} {
-		require.NotContains(t, string(encoded), secret)
+			require.Equal(t, 1, requests)
+			require.Equal(t, StatusFail, got.Status)
+			require.Contains(t, got.Message, tc.wantMessage)
+			if tc.wantStatus {
+				require.Contains(t, got.Message, "HTTP 302")
+				require.Equal(t, http.StatusFound, got.Details["statusCode"])
+			} else {
+				require.NotContains(t, got.Details, "statusCode")
+			}
+			require.Equal(t, endpoint, got.Details["endpoint"])
+			require.Equal(t, endpoint+"/agents", got.Details["requestedURL"])
+			encoded, err := json.Marshal(got)
+			require.NoError(t, err)
+			for _, secret := range []string{
+				"sample-user", "sample-password", "redirect.test", "location-path", "location-value", "location-fragment",
+				"endpoint-value", "endpoint-fragment", "api-version=", "limit=",
+			} {
+				require.NotContains(t, string(encoded), secret)
+			}
+		})
 	}
 }
 

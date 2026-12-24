@@ -5,9 +5,11 @@ package doctor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -559,7 +561,7 @@ func TestCheckAgentStatus_Aggregate_ActiveAndTransient_PassWithNote(t *testing.T
 	require.Equal(t, StatusPass, res.Status)
 	require.Contains(t, res.Message, "1 of 2 agents active")
 	require.Contains(t, res.Message, "probe(s) skipped")
-	require.Contains(t, res.Message, "network unreachable")
+	require.Contains(t, res.Message, "probe failed without a usable HTTP response")
 	// No Suggestion needed for a Pass.
 	require.Empty(t, res.Suggestion)
 }
@@ -579,7 +581,7 @@ func TestCheckAgentStatus_Aggregate_AllTransient_Skip(t *testing.T) {
 	prior := healthyPriorResults([]string{"echo"}, "https://example.foundry")
 	res := runCheckWithDeps(t, deps, prior)
 	require.Equal(t, StatusSkip, res.Status)
-	require.Contains(t, res.Message, "network unreachable")
+	require.Contains(t, res.Message, "probe failed without a usable HTTP response")
 	require.Contains(t, res.Suggestion, "Retry")
 }
 
@@ -642,7 +644,7 @@ func TestProbeOneService_TransportError_Transient(t *testing.T) {
 		}),
 	)
 	require.Equal(t, agentClassTransientErr, entry.Classification)
-	require.Contains(t, entry.Detail, "dns lookup failed")
+	require.Contains(t, entry.Detail, "probe failed without a usable HTTP response")
 }
 
 func TestProbeOneService_ContextCancelled_Transient(t *testing.T) {
@@ -905,6 +907,122 @@ func TestProbeAgentStatus_AuthenticatedRequestDoesNotFollowRedirects(t *testing.
 			} else {
 				require.Error(t, res.err)
 			}
+		})
+	}
+}
+
+func TestCheckAgentStatus_ProbeHTTPFailures(t *testing.T) {
+	t.Parallel()
+
+	const endpoint = "https://account.services.ai.azure.com/api/projects/proj"
+	//nolint:gosec // Synthetic credentials exercise URL non-disclosure.
+	const location = "https://probe-user:probe-secret@probe-target.test/probe-path?sig=probe-query#probe-fragment"
+	for _, tc := range []struct {
+		name       string
+		statusCode int
+		location   string
+		err        error
+		wantStatus Status
+		wantText   string
+	}{
+		{
+			name: "redirect", statusCode: http.StatusFound, location: location,
+			wantStatus: StatusWarn, wantText: "HTTP 302",
+		},
+		{
+			name: "malformed redirect", statusCode: http.StatusTemporaryRedirect, location: location + "%xx",
+			wantStatus: StatusWarn, wantText: "HTTP 307",
+		},
+		{
+			name: "3xx without location", statusCode: http.StatusNotModified,
+			wantStatus: StatusWarn, wantText: "HTTP 304",
+		},
+		{
+			name: "transport", err: errors.New("failed to connect via " + location),
+			wantStatus: StatusPass, wantText: "probe failed without a usable HTTP response",
+		},
+		{
+			name: "cancelled transport", err: context.Canceled,
+			wantStatus: StatusPass, wantText: "probe was cancelled",
+		},
+		{
+			name: "timed out transport", err: context.DeadlineExceeded,
+			wantStatus: StatusPass, wantText: "probe did not respond within",
+		},
+		{
+			name: "forbidden", statusCode: http.StatusForbidden,
+			wantStatus: StatusPass, wantText: "HTTP 403",
+		},
+		{
+			name: "missing", statusCode: http.StatusNotFound,
+			wantStatus: StatusFail, wantText: "was not found",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			httpClient := newFoundryProbeHTTPClient()
+			httpClient.Transport = agentStatusRoundTripper(func(req *http.Request) (*http.Response, error) {
+				header := http.Header{"Content-Type": {"application/json"}}
+				statusCode, body := http.StatusOK, `{"status":"Active"}`
+				switch req.URL.String() {
+				case endpoint + "/agents/active/versions/1?api-version=v1":
+				case endpoint + "/agents/problem/versions/1?api-version=v1":
+					if tc.err != nil {
+						// Use a nested URL error: simply redacting the outer client URL is insufficient.
+						return nil, &url.Error{Op: "connect", URL: location, Err: tc.err}
+					}
+					statusCode, body = tc.statusCode, `{"error":{"message":"`+location+`"}}`
+					if tc.location != "" {
+						header.Set("Location", tc.location)
+					}
+				default:
+					t.Error("unexpected probe request (doctor must not follow redirects)")
+					return nil, errors.New("unexpected request")
+				}
+				return &http.Response{
+					StatusCode: statusCode,
+					Header:     header,
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    req,
+				}, nil
+			})
+			credential := agentStatusCredentialFunc(func(
+				context.Context, policy.TokenRequestOptions,
+			) (azcore.AccessToken, error) {
+				return azcore.AccessToken{Token: "synthetic-token", ExpiresOn: time.Now().Add(time.Hour)}, nil
+			})
+			probe := makeProbeAgentStatus("v1", func() (azcore.TokenCredential, error) {
+				return credential, nil
+			}, httpClient)
+
+			res := runCheckWithDeps(t, Dependencies{
+				readAgentNameVersionFn: fixedNameVersionReader(map[string]pair{
+					"active":  {name: "active", version: "1"},
+					"problem": {name: "problem", version: "1"},
+				}),
+				probeAgentStatus: func(ctx context.Context, endpoint, name, version string) agentStatusProbeResult {
+					ctx = policy.WithRetryOptions(ctx, policy.RetryOptions{MaxRetries: -1})
+					return probe(ctx, endpoint, name, version)
+				},
+			}, healthyPriorResults([]string{"active", "problem"}, endpoint))
+
+			serialized, err := json.Marshal(res)
+			require.NoError(t, err)
+			for _, part := range []string{
+				endpoint, "probe-user", "probe-secret", "probe-target", "probe-path", "probe-query", "probe-fragment",
+			} {
+				require.NotContains(t, string(serialized), part)
+			}
+			require.Equal(t, tc.wantStatus, res.Status)
+			require.Contains(t, res.Message, tc.wantText)
+			entries, ok := res.Details["services"].([]agentStatusEntry)
+			require.True(t, ok)
+			require.Len(t, entries, 2)
+			require.Equal(t, agentClassActive, entries[0].Classification)
+			require.Equal(t, "problem", entries[1].Service)
+			require.Equal(t, tc.statusCode, entries[1].HTTPStatus)
+			require.Contains(t, entries[1].Detail, tc.wantText)
 		})
 	}
 }

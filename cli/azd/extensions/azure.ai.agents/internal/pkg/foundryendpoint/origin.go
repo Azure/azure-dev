@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // HostSuffix is the DNS suffix of supported Foundry project endpoints.
@@ -15,8 +16,18 @@ const HostSuffix = ".services.ai.azure.com"
 
 // IsHost reports whether hostname is a DNS name under the Foundry suffix.
 func IsHost(hostname string) bool {
+	if len(hostname) > 253 {
+		return false
+	}
+	// Compare ASCII DNS names only. Unicode case folding can change the name
+	// checked here without changing the name used by the HTTP transport.
+	for i := range len(hostname) {
+		if hostname[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
 	prefix, ok := strings.CutSuffix(strings.ToLower(hostname), HostSuffix)
-	if !ok || prefix == "" || len(hostname) > 253 {
+	if !ok || prefix == "" {
 		return false
 	}
 	for label := range strings.SplitSeq(prefix, ".") {

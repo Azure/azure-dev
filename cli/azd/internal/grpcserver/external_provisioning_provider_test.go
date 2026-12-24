@@ -19,6 +19,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/azapi"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
+	"github.com/azure/azure-dev/cli/azd/pkg/input"
 	"github.com/azure/azure-dev/cli/azd/pkg/prompt"
 	"github.com/azure/azure-dev/cli/azd/test/mocks/mockinput"
 )
@@ -140,6 +141,22 @@ func Test_ExternalProvisioningProvider_NameAndProgress(t *testing.T) {
 		provider.reportProgress(t.Context(), "deploying")
 		provider.stopProgress(t.Context(), nil)
 		provider.stopProgress(t.Context(), assert.AnError)
+	})
+
+	t.Run("warnings stay visible when progress changes", func(t *testing.T) {
+		console := mockinput.NewMockConsole()
+		provider := factory(console).(*ExternalProvisioningProvider)
+		provider.reportProgress(t.Context(), "Checking Foundry agents")
+		provider.reportProgress(t.Context(), "Warning: Could not delete an agent")
+		provider.reportProgress(t.Context(), "Deleting Azure resources")
+
+		require.Len(t, console.Output(), 1)
+		assert.Contains(t, console.Output()[0], "WARNING: Could not delete an agent")
+		assert.Equal(t, []mockinput.SpinnerOp{
+			{Op: mockinput.SpinnerOpShow, Message: "Checking Foundry agents", Format: input.Step},
+			{Op: mockinput.SpinnerOpStop, Format: input.Step},
+			{Op: mockinput.SpinnerOpShow, Message: "Deleting Azure resources", Format: input.Step},
+		}, console.SpinnerOps())
 	})
 
 	t.Run("progress with nil console", func(t *testing.T) {

@@ -1779,6 +1779,11 @@
                     "title": "The platform target",
                     "default": "amd64"
                 },
+                "target": {
+                    "type": "string",
+                    "title": "Optional. The Dockerfile build stage to build",
+                    "description": "Name of a stage in a multi-stage Dockerfile. Passed as --target to docker build, and as the target stage for remote builds."
+                },
                 "registry": {
                     "type": "string",
                     "title": "Optional. The container registry to push the image to.",

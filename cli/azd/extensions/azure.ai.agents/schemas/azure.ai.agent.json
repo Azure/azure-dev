@@ -330,6 +330,7 @@
     "policies": {
       "type": "array",
       "description": "Governance policies attached to the agent (e.g., Responsible AI).",
+      "maxItems": 1,
       "items": { "$ref": "#/definitions/Policy" }
     },
     "inputSchema": {
@@ -345,6 +346,24 @@
   },
   "additionalProperties": true,
   "allOf": [
+    {
+      "$comment": "Invocations moderation needs a hosted agent that serves invocations. With $ref, kind and protocols live in the referenced file.",
+      "if": {
+        "properties": { "policies": { "type": "array", "contains": { "required": ["invocationsModeration"] } } },
+        "required": ["policies"],
+        "not": { "required": ["$ref"] }
+      },
+      "then": {
+        "properties": {
+          "kind": { "const": "hosted" },
+          "protocols": {
+            "type": "array",
+            "contains": { "properties": { "protocol": { "const": "invocations" } }, "required": ["protocol"] }
+          }
+        },
+        "required": ["kind", "protocols"]
+      }
+    },
     {
       "if": { "required": ["egressPolicy"] },
       "then": { "properties": { "kind": { "const": "hosted" } } }
@@ -1280,11 +1299,11 @@
       "type": "object",
       "description": "A safety or governance policy attached to the agent.",
       "properties": {
-        "type": { "type": "string", "description": "Policy type (e.g., 'rai_policy')." },
-        "raiPolicyName": { "type": "string", "description": "ARM resource ID of the RAI policy (for type 'rai_policy')." },
+        "type": { "type": "string", "const": "rai_policy", "description": "Policy type. Only 'rai_policy' is supported." },
+        "raiPolicyName": { "type": "string", "minLength": 1, "description": "ARM resource ID of the RAI policy (for type 'rai_policy')." },
         "invocationsModeration": { "$ref": "#/definitions/InvocationsModeration" }
       },
-      "required": ["type"],
+      "required": ["type", "raiPolicyName"],
       "additionalProperties": false
     },
     "InvocationsModeration": {

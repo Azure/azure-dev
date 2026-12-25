@@ -162,6 +162,51 @@ func TestBYOAKSTerraformValidationErrorsUseAzureYAMLClassification(t *testing.T)
 	})
 }
 
+func TestEjectInfra_BYOAKSTerraformProjectReferences(t *testing.T) {
+	t.Setenv(synthesis.BYOAKSEnvVar, "true")
+	for _, network := range []bool{false, true} {
+		name := "hosting"
+		if network {
+			name = "network"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			mustWriteFile(t, filepath.Join(root, "azure.yaml"), `name: byo-ref
+infra:
+  provider: microsoft.foundry
+services:
+  project:
+    $ref: project.yaml
+`+byoTerraformPrebuiltAgent(""))
+			projectYAML := "host: azure.ai.project\n" +
+				"agentHosting:\n  clusterResourceId: " + byoTerraformClusterID + "\n" +
+				"monitoring: {enabled: false}\n"
+			if network {
+				projectYAML += "network:\n  peSubnet: {vnet: \"${VNET_ID}\", name: endpoints}\n"
+			}
+			mustWriteFile(t, filepath.Join(root, "project.yaml"), projectYAML)
+
+			err := ejectInfra(root, project.TerraformProviderName)
+			if network {
+				require.Error(t, err)
+				local, ok := errors.AsType[*azdext.LocalError](err)
+				require.True(t, ok)
+				assert.Equal(t, exterrors.CodeInfraEjectNetworkUnsupported, local.Code)
+				assert.NoDirExists(t, filepath.Join(root, "infra"))
+				return
+			}
+			require.NoError(t, err)
+			raw, readErr := os.ReadFile(filepath.Join(root, "infra", "main.tfvars.json")) //nolint:gosec
+			require.NoError(t, readErr)
+			var tfvars map[string]any
+			require.NoError(t, json.Unmarshal(raw, &tfvars))
+			hosting, ok := tfvars["agent_hosting"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, byoTerraformClusterID, hosting["cluster_resource_id"])
+		})
+	}
+}
+
 func TestEjectInfra_BYOAKSTerraformSourceBuildsShareModule(t *testing.T) {
 	t.Setenv(synthesis.BYOAKSEnvVar, "true")
 	outputs := map[bool]map[string][]byte{}

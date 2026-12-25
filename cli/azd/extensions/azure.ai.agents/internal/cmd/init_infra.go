@@ -26,6 +26,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -226,13 +227,13 @@ func hasFoundryServiceForEject(projectRoot string) (bool, error) {
 		return false, err
 	}
 
-	return hasFoundryServiceInYAML(rawYAML)
+	return hasFoundryServiceInYAML(rawYAML, projectRoot)
 }
 
 // hasFoundryServiceInYAML is hasFoundryServiceForEject for callers that have
 // already read azure.yaml and need it for more than the service scan.
-func hasFoundryServiceInYAML(rawYAML []byte) (bool, error) {
-	if _, err := findFoundryServiceForEject(rawYAML); err != nil {
+func hasFoundryServiceInYAML(rawYAML []byte, projectRoots ...string) (bool, error) {
+	if _, err := findFoundryServiceForEject(rawYAML, projectRoots...); err != nil {
 		if localErr, ok := errors.AsType[*azdext.LocalError](err); ok &&
 			localErr.Code == exterrors.CodeInfraEjectNoFoundryService {
 			return false, nil
@@ -312,7 +313,7 @@ func resolveInfraGate(provider string) (infraGate, error) {
 
 	// Scanned before the infra.path check so a malformed azure.yaml keeps its
 	// established CodeInvalidAzureYaml classification.
-	hasFoundry, err := hasFoundryServiceInYAML(rawYAML)
+	hasFoundry, err := hasFoundryServiceInYAML(rawYAML, projectRoot)
 	if err != nil {
 		return infraGate{}, err
 	}
@@ -447,7 +448,7 @@ func prepareInfraEject(
 		return nil, err
 	}
 
-	svcName, err := findFoundryServiceForEject(rawYAML)
+	svcName, err := findFoundryServiceForEject(rawYAML, projectRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -1732,13 +1733,9 @@ func mappingScalar(mapping *yaml.Node, key string) string {
 // findFoundryServiceForEject scans azure.yaml for the azure.ai.project service
 // and returns its name, using eject-specific error codes so telemetry can
 // distinguish init-time eject from provision failures.
-func findFoundryServiceForEject(raw []byte) (string, error) {
-	type svc struct {
-		Host    string    `yaml:"host"`
-		Network yaml.Node `yaml:"network,omitempty"`
-	}
+func findFoundryServiceForEject(raw []byte, projectRoots ...string) (string, error) {
 	type root struct {
-		Services map[string]svc `yaml:"services"`
+		Services map[string]map[string]any `yaml:"services"`
 	}
 
 	var r root
@@ -1750,9 +1747,32 @@ func findFoundryServiceForEject(raw []byte) (string, error) {
 		)
 	}
 
+	projectRoot := ""
+	if len(projectRoots) > 0 {
+		projectRoot = projectRoots[0]
+	}
+	resolvedServices := make(map[string]map[string]any, len(r.Services))
 	var matches []string
-	for name, s := range r.Services {
-		if slices.Contains(project.FoundryProjectServiceHosts, s.Host) {
+	for name, service := range r.Services {
+		resolved := service
+		host, _ := service["host"].(string)
+		_, hasRootRef := service["$ref"]
+		if host == "" && hasRootRef && projectRoot != "" {
+			var err error
+			resolved, err = foundry.ResolveFileRefs(service, projectRoot)
+			if err != nil {
+				return "", exterrors.Validation(
+					exterrors.CodeInvalidAzureYaml,
+					fmt.Sprintf("resolve project service %q before infrastructure export: %s", name, err),
+					"fix the service $ref path or referenced file and retry",
+				)
+			}
+		}
+		resolvedServices[name] = resolved
+		if host == "" {
+			host, _ = resolved["host"].(string)
+		}
+		if slices.Contains(project.FoundryProjectServiceHosts, host) {
 			matches = append(matches, name)
 		}
 	}
@@ -1763,11 +1783,13 @@ func findFoundryServiceForEject(raw []byte) (string, error) {
 	case 0:
 		var misplacedNetwork []string
 		var legacyMatches []string
-		for name, s := range r.Services {
-			if project.IsFoundryNetworkHost(s.Host) && !s.Network.IsZero() {
+		for name, service := range resolvedServices {
+			host, _ := service["host"].(string)
+			network, hasNetwork := service["network"]
+			if project.IsFoundryNetworkHost(host) && hasNetwork && network != nil {
 				misplacedNetwork = append(misplacedNetwork, name)
 			}
-			if slices.Contains(project.FoundryLegacyProvisioningHosts, s.Host) {
+			if slices.Contains(project.FoundryLegacyProvisioningHosts, host) {
 				legacyMatches = append(legacyMatches, name)
 			}
 		}

@@ -32,6 +32,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	armresources "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -225,6 +226,21 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 		defer client.Close()
 	}
 	a.client = client
+	if a.flags.infra == provisioning.TerraformProviderName {
+		exists, err := projectFileExists(projectRoot)
+		if err != nil {
+			return err
+		}
+		if exists {
+			response, err := client.Project().Get(ctx, &azdext.EmptyRequest{})
+			if err != nil {
+				return fmt.Errorf("read project before Terraform export validation: %w", err)
+			}
+			if err := validateProjectAddBYOAKSTerraform(response.GetProject(), a.flags.infra); err != nil {
+				return err
+			}
+		}
+	}
 	endValidation()
 
 	if err := a.preflightProjectACR(ctx, projectRoot); err != nil {
@@ -258,9 +274,6 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 	}
 	service, projectConfig, err := reconciler.discoverProjectService(ctx)
 	if err != nil {
-		return err
-	}
-	if err := validateProjectAddBYOAKSTerraform(service, a.flags.infra); err != nil {
 		return err
 	}
 	if service != nil && service.Legacy {
@@ -1719,15 +1732,48 @@ type projectInfraEjectTarget struct {
 	layer  bool
 }
 
-func validateProjectAddBYOAKSTerraform(service *projectServiceInfo, provider string) error {
-	if provider != provisioning.TerraformProviderName || service == nil {
+func validateProjectAddBYOAKSTerraform(project *azdext.ProjectConfig, provider string) error {
+	if provider != provisioning.TerraformProviderName || project == nil {
 		return nil
 	}
-	hosting, exists := service.Resolved["agentHosting"]
-	if !exists || hosting == nil {
-		return nil
+	for _, name := range slices.Sorted(maps.Keys(project.GetServices())) {
+		service := project.GetServices()[name]
+		properties := projectServiceProperties(service)
+		if properties == nil {
+			continue
+		}
+		values := properties.AsMap()
+		host := service.GetHost()
+		if hosting, exists := values["agentHosting"]; host == aiProjectHost && exists && hosting != nil {
+			return projectAddBYOAKSTerraformError()
+		}
+		if host != "" && host != aiProjectHost {
+			continue
+		}
+		_, hasRootRef := values["$ref"]
+		if !hasRootRef {
+			continue
+		}
+		if project.GetPath() != "" {
+			resolved, err := foundry.ResolveFileRefs(values, project.GetPath())
+			if err != nil {
+				return exterrors.Validation(
+					exterrors.CodeInvalidAzureYaml,
+					fmt.Sprintf("resolve project service %q before Terraform export: %s", name, err),
+					"fix the service $ref path or referenced file and retry",
+				)
+			}
+			values = resolved
+		}
+		if host == "" {
+			host, _ = values["host"].(string)
+		}
+		hosting, exists := values["agentHosting"]
+		if host == aiProjectHost && exists && hosting != nil {
+			return projectAddBYOAKSTerraformError()
+		}
 	}
-	return projectAddBYOAKSTerraformError()
+	return nil
 }
 
 func projectAddBYOAKSTerraformError() error {

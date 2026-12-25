@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,15 +108,59 @@ services:
 }
 
 func TestValidateProjectAddBYOAKSTerraform(t *testing.T) {
-	hosting := &projectServiceInfo{Resolved: map[string]any{
-		"agentHosting": map[string]any{"clusterResourceId": "cluster"},
-	}}
-	require.Error(t, validateProjectAddBYOAKSTerraform(hosting, provisioning.TerraformProviderName))
-	require.NoError(t, validateProjectAddBYOAKSTerraform(hosting, provisioning.BicepProviderName))
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), []byte(
+		"host: azure.ai.project\nagentHosting:\n  clusterResourceId: cluster\n"), 0o600))
+	project := &azdext.ProjectConfig{
+		Path: root,
+		Services: map[string]*azdext.ServiceConfig{
+			"project": {
+				AdditionalProperties: mustProjectProperties(t, map[string]any{"$ref": "project.yaml"}),
+			},
+		},
+	}
+	require.Error(t, validateProjectAddBYOAKSTerraform(project, provisioning.TerraformProviderName))
+	require.NoError(t, validateProjectAddBYOAKSTerraform(project, provisioning.BicepProviderName))
 	require.NoError(t, validateProjectAddBYOAKSTerraform(
-		&projectServiceInfo{Resolved: map[string]any{}},
+		&azdext.ProjectConfig{Services: map[string]*azdext.ServiceConfig{
+			"project": {Host: aiProjectHost},
+		}},
 		provisioning.TerraformProviderName,
 	))
+}
+
+func TestProjectAddBYOAKSTerraformRejectionDoesNotSelectEnvironment(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("AZD_EXEC_PROJECT_DIR", root)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(`name: gate
+services:
+  project:
+    $ref: project.yaml
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "project.yaml"), []byte(
+		"host: azure.ai.project\nagentHosting:\n  clusterResourceId: cluster\n"), 0o600))
+	client, projectServer, environmentServer, _, _ := newSelfInitializingDeploymentClient(t, root)
+	projectServer.project.Services["project"] = &azdext.ServiceConfig{
+		Name:                 "project",
+		AdditionalProperties: mustProjectProperties(t, map[string]any{"$ref": "project.yaml"}),
+	}
+	projectServer.services["project"] = map[string]any{"$ref": "project.yaml"}
+	action := &ProjectAddAction{
+		client: client,
+		flags:  &projectAddFlags{infra: provisioning.TerraformProviderName},
+		extCtx: &azdext.ExtensionContext{Environment: "other"},
+		stdout: io.Discard,
+		stderr: io.Discard,
+	}
+
+	err := action.Run(t.Context())
+	require.Error(t, err)
+	local, ok := errors.AsType[*azdext.LocalError](err)
+	require.True(t, ok)
+	assert.Equal(t, exterrors.CodeInvalidParameter, local.Code)
+	assert.Equal(t, "test", environmentServer.current)
+	assert.NoDirExists(t, filepath.Join(root, "infra"))
 }
 
 func TestBYOAKSTerraformMarkerIsRecognizedAsEjectedInfrastructure(t *testing.T) {

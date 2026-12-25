@@ -6,6 +6,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"azure.ai.projects/synthesis"
@@ -35,34 +36,69 @@ services:
 		[]byte(synthesis.FoundryTerraformBYOAKSV1),
 		0o600,
 	))
-	project := &azdext.ProjectConfig{Path: root}
+	server := &recordingProjectEnvironmentServer{
+		envName: "dev",
+		values:  map[string]string{projectDeploymentsEnvKey: "[]"},
+	}
+	client := newProjectEnvironmentClient(t, server)
+	project := &azdext.ProjectConfig{
+		Path: root,
+		Services: map[string]*azdext.ServiceConfig{
+			"project": {
+				Name: "project",
+				Host: aiProjectHost,
+				AdditionalProperties: mustProjectProperties(t, map[string]any{
+					"agentHosting": map[string]any{"clusterResourceId": clusterID},
+				}),
+			},
+		},
+	}
 
-	require.NoError(t, projectLifecycleHandler(t.Context(), nil, &azdext.ProjectEventArgs{Project: project}))
+	require.NoError(t, projectLifecycleHandler(t.Context(), client, &azdext.ProjectEventArgs{Project: project}))
+	assert.GreaterOrEqual(t, server.getValuesCalls, 1)
+	assert.Empty(t, server.envNameSet)
 }
 
 func TestBYOAKSTerraformMarkerIsRecognizedAsEjectedInfrastructure(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(`name: gate
+	for _, version := range []string{
+		synthesis.FoundryTerraformV1,
+		synthesis.FoundryTerraformBYOAKSV1,
+	} {
+		for _, lineEnding := range []string{"LF", "CRLF"} {
+			t.Run(strings.TrimSpace(version)+"/"+lineEnding, func(t *testing.T) {
+				root := t.TempDir()
+				require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(`name: gate
 infra:
   provider: terraform
 services:
   project:
     host: azure.ai.project
 `), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "infra"), 0o750))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "infra", synthesis.FoundryTerraformMarker),
-		[]byte(synthesis.FoundryTerraformBYOAKSV1),
-		0o600,
-	))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "infra", "main.tf"), []byte(
-		`resource "azapi_resource" "foundry_account" {}`+"\n"+
-			`resource "azapi_resource" "project" {}`+"\n",
-	), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "infra", "main.tfvars.json"), []byte("{}\n"), 0o600))
-	project := &azdext.ProjectConfig{Path: root}
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "infra"), 0o750))
+				marker := version
+				if lineEnding == "CRLF" {
+					marker = strings.ReplaceAll(marker, "\n", "\r\n")
+				}
+				require.NoError(t, os.WriteFile(
+					filepath.Join(root, "infra", synthesis.FoundryTerraformMarker),
+					[]byte(marker),
+					0o600,
+				))
+				require.NoError(t, os.WriteFile(filepath.Join(root, "infra", "main.tf"), []byte(
+					`resource "azapi_resource" "foundry_account" {}`+"\n"+
+						`resource "azapi_resource" "project" {}`+"\n",
+				), 0o600))
+				require.NoError(t, os.WriteFile(
+					filepath.Join(root, "infra", "main.tfvars.json"),
+					[]byte("{}\n"),
+					0o600,
+				))
+				project := &azdext.ProjectConfig{Path: root}
 
-	found, err := projectOnDiskFoundryTemplatePresent(project)
-	require.NoError(t, err)
-	assert.True(t, found)
+				found, err := projectOnDiskFoundryTemplatePresent(project)
+				require.NoError(t, err)
+				assert.True(t, found)
+			})
+		}
+	}
 }

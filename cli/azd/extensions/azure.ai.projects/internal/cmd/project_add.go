@@ -1553,8 +1553,11 @@ func isFoundryTerraformLayer(projectRoot, path, module string) bool {
 	// #nosec G304 -- infraDir is derived from project config.
 	marker, err := os.ReadFile(filepath.Join(infraDir, foundryEjectionMarker))
 	if err == nil {
-		return string(marker) == foundryTerraformMarkerVersion ||
-			string(marker) == foundryTerraformBYOMarker
+		return synthesis.IsFoundryTerraformMarker(
+			marker,
+			foundryTerraformMarkerVersion,
+			foundryTerraformBYOMarker,
+		)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return false

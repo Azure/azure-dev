@@ -120,8 +120,7 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 		}
 		return byoAKSTerraformMarkerError()
 	}
-	normalizedMarker := strings.ReplaceAll(string(marker), "\r\n", "\n")
-	if normalizedMarker != synthesis.FoundryTerraformBYOAKSV1 {
+	if !synthesis.IsFoundryTerraformMarker(marker, synthesis.FoundryTerraformBYOAKSV1) {
 		if hosting == nil {
 			return nil
 		}

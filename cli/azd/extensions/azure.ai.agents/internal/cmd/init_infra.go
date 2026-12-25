@@ -1631,9 +1631,11 @@ func isFoundryTerraformInfra(infraDir, module string) (bool, error) {
 		if err != nil {
 			return false, invalidFoundryTerraformMarker(markerPath, err.Error())
 		}
-		normalizedMarker := bytes.ReplaceAll(marker, []byte("\r\n"), []byte("\n"))
-		if !bytes.Equal(normalizedMarker, []byte(foundryTerraformV1)) &&
-			!bytes.Equal(normalizedMarker, []byte(foundryTerraformBYOAKSV1)) {
+		if !synthesis.IsFoundryTerraformMarker(
+			marker,
+			foundryTerraformV1,
+			foundryTerraformBYOAKSV1,
+		) {
 			return false, invalidFoundryTerraformMarker(markerPath, "marker version is unsupported or edited")
 		}
 		return true, nil

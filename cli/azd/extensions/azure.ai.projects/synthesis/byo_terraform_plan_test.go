@@ -82,6 +82,28 @@ func TestBYOAKSTerraformTemplateContract(t *testing.T) {
 	assert.Contains(t, registry, `clientId   = local.project_principal_id`)
 }
 
+func TestIsFoundryTerraformMarker(t *testing.T) {
+	for _, tt := range []struct {
+		name, marker string
+		want         bool
+	}{
+		{name: "ordinary LF", marker: FoundryTerraformV1, want: true},
+		{name: "ordinary CRLF", marker: strings.ReplaceAll(FoundryTerraformV1, "\n", "\r\n"), want: true},
+		{name: "BYO LF", marker: FoundryTerraformBYOAKSV1, want: true},
+		{name: "BYO CRLF", marker: strings.ReplaceAll(FoundryTerraformBYOAKSV1, "\n", "\r\n"), want: true},
+		{name: "edited", marker: "terraform-byo-aks-v1 \r\n"},
+		{name: "extra content", marker: FoundryTerraformBYOAKSV1 + "edited\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsFoundryTerraformMarker(
+				[]byte(tt.marker),
+				FoundryTerraformV1,
+				FoundryTerraformBYOAKSV1,
+			))
+		})
+	}
+}
+
 func TestBYOAKSTerraformPrerequisitePlans(t *testing.T) {
 	terraform := os.Getenv("AZD_TEST_TERRAFORM_PATH")
 	if terraform == "" {

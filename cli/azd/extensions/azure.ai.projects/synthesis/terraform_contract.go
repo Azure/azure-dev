@@ -4,6 +4,8 @@
 // cspell:ignore BYOAKSV
 package synthesis
 
+import "bytes"
+
 const (
 	// FoundryTerraformMarker is the generated Terraform module marker file.
 	FoundryTerraformMarker = ".azd-foundry"
@@ -12,3 +14,15 @@ const (
 	// FoundryTerraformBYOAKSV1 identifies the existing-AKS Terraform module.
 	FoundryTerraformBYOAKSV1 = "terraform-byo-aks-v1\n"
 )
+
+// IsFoundryTerraformMarker reports whether marker exactly matches one of the
+// supported versions after normalizing Windows line endings.
+func IsFoundryTerraformMarker(marker []byte, versions ...string) bool {
+	marker = bytes.ReplaceAll(marker, []byte("\r\n"), []byte("\n"))
+	for _, version := range versions {
+		if bytes.Equal(marker, []byte(version)) {
+			return true
+		}
+	}
+	return false
+}

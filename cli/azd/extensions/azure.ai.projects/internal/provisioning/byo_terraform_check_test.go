@@ -25,6 +25,7 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 	cases := []struct {
 		name, provider, marker, infra, raw string
 		hosting, invalid, layers, network  bool
+		projectRef                         bool
 		terraformFile                      bool
 		feature                            string
 		wantCode                           string
@@ -87,7 +88,7 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 			wantCode: exterrors.CodeInvalidServiceConfig,
 		},
 		{
-			name: "network from project reference", hosting: true, network: true,
+			name: "network from project reference", hosting: true, network: true, projectRef: true,
 			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
 			raw:      "name: gate\ninfra:\n  provider: terraform\nservices:\n  project:\n    $ref: project.yaml\n",
 			wantCode: exterrors.CodeInvalidServiceConfig,
@@ -189,6 +190,15 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 				raw = tt.raw
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0o600))
+			if tt.projectRef {
+				require.NoError(t, os.WriteFile(
+					filepath.Join(root, "project.yaml"),
+					[]byte("host: azure.ai.project\n"+
+						"agentHosting:\n  clusterResourceId: "+byoTerraformCheckClusterID+"\n"+
+						"network:\n  peSubnet: {vnet: \"${VNET_ID}\", name: endpoints}\n"),
+					0o600,
+				))
+			}
 			if tt.terraformFile {
 				require.NoError(t, os.MkdirAll(filepath.Join(root, "infra"), 0o750))
 				require.NoError(t, os.WriteFile(

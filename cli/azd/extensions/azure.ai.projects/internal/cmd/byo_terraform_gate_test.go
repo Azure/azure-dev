@@ -4,11 +4,14 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"azure.ai.projects/internal/exterrors"
+	"azure.ai.projects/internal/provisioning"
 	"azure.ai.projects/synthesis"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -57,6 +60,61 @@ services:
 	require.NoError(t, projectLifecycleHandler(t.Context(), client, &azdext.ProjectEventArgs{Project: project}))
 	assert.GreaterOrEqual(t, server.getValuesCalls, 1)
 	assert.Empty(t, server.envNameSet)
+}
+
+func TestProjectAddTerraformExportRejectsBYOAKSBeforeWrites(t *testing.T) {
+	root := t.TempDir()
+	const clusterID = "/subscriptions/00000000-0000-0000-0000-000000000002/" +
+		"resourceGroups/rg-aks/providers/Microsoft.ContainerService/managedClusters/aks"
+	raw := []byte(`name: gate
+infra:
+  provider: microsoft.foundry
+services:
+  project:
+    host: azure.ai.project
+    agentHosting:
+      clusterResourceId: ` + clusterID + `
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), raw, 0o600))
+	client, projectServer, _, _, _ := newSelfInitializingDeploymentClient(t, root)
+	projectServer.project.Infra = &azdext.InfraOptions{Provider: provisioningFoundryProvider}
+	projectServer.project.Services["project"] = &azdext.ServiceConfig{
+		Name: "project",
+		Host: aiProjectHost,
+		AdditionalProperties: mustProjectProperties(t, map[string]any{
+			"agentHosting": map[string]any{"clusterResourceId": clusterID},
+		}),
+	}
+	projectServer.services["project"] = map[string]any{
+		"host": aiProjectHost,
+		"agentHosting": map[string]any{
+			"clusterResourceId": clusterID,
+		},
+	}
+
+	err := ejectProjectInfra(t.Context(), client, root, "project", provisioning.TerraformProviderName)
+	require.Error(t, err)
+	local, ok := errors.AsType[*azdext.LocalError](err)
+	require.True(t, ok)
+	assert.Equal(t, exterrors.CodeInvalidParameter, local.Code)
+	assert.Contains(t, local.Suggestion, "azd ai agent init --infra=terraform")
+	assert.NoDirExists(t, filepath.Join(root, "infra"))
+	assert.Equal(t, provisioningFoundryProvider, projectServer.project.GetInfra().GetProvider())
+	after, readErr := os.ReadFile(filepath.Join(root, "azure.yaml"))
+	require.NoError(t, readErr)
+	assert.Equal(t, raw, after)
+}
+
+func TestValidateProjectAddBYOAKSTerraform(t *testing.T) {
+	hosting := &projectServiceInfo{Resolved: map[string]any{
+		"agentHosting": map[string]any{"clusterResourceId": "cluster"},
+	}}
+	require.Error(t, validateProjectAddBYOAKSTerraform(hosting, provisioning.TerraformProviderName))
+	require.NoError(t, validateProjectAddBYOAKSTerraform(hosting, provisioning.BicepProviderName))
+	require.NoError(t, validateProjectAddBYOAKSTerraform(
+		&projectServiceInfo{Resolved: map[string]any{}},
+		provisioning.TerraformProviderName,
+	))
 }
 
 func TestBYOAKSTerraformMarkerIsRecognizedAsEjectedInfrastructure(t *testing.T) {

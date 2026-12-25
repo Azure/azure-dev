@@ -23,10 +23,11 @@ const byoTerraformCheckClusterID = "/subscriptions/00000000-0000-0000-0000-00000
 
 func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 	cases := []struct {
-		name, provider, marker, infra string
-		hosting, invalid, layers      bool
-		feature                       string
-		wantCode                      string
+		name, provider, marker, infra, raw string
+		hosting, invalid, layers, network  bool
+		terraformFile                      bool
+		feature                            string
+		wantCode                           string
 	}{
 		{name: "ordinary terraform", provider: TerraformProviderName},
 		{
@@ -39,6 +40,8 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 		},
 		{name: "bicep hosting", provider: BicepProviderName, hosting: true},
 		{name: "native hosting", provider: FoundryProviderName, hosting: true},
+		{name: "bicep invalid hosting remains isolated", provider: BicepProviderName, invalid: true},
+		{name: "native invalid hosting remains isolated", provider: FoundryProviderName, invalid: true},
 		{
 			name: "native foundry with terraform app layer", hosting: true,
 			infra: "infra:\n  provider: microsoft.foundry\n  layers:\n" +
@@ -79,14 +82,81 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
 		},
 		{
+			name: "network added after export", provider: TerraformProviderName, hosting: true, network: true,
+			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
+			wantCode: exterrors.CodeInvalidServiceConfig,
+		},
+		{
+			name: "network from project reference", hosting: true, network: true,
+			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
+			raw:      "name: gate\ninfra:\n  provider: terraform\nservices:\n  project:\n    $ref: project.yaml\n",
+			wantCode: exterrors.CodeInvalidServiceConfig,
+		},
+		{
 			name: "CRLF marker", provider: TerraformProviderName, hosting: true,
 			marker: "terraform-byo-aks-v1\r\n", feature: "true",
+		},
+		{
+			name: "auto-detected Terraform", hosting: true, terraformFile: true,
+			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
+		},
+		{
+			name: "auto-detected Terraform missing marker", hosting: true, terraformFile: true, feature: "true",
+			wantCode: exterrors.CodeInvalidServiceConfig,
+		},
+		{
+			name: "ordinary auto-detected Terraform", terraformFile: true,
 		},
 		{
 			name:     "arbitrarily named Terraform layer rejected",
 			provider: TerraformProviderName, hosting: true, layers: true,
 			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
 			wantCode: exterrors.CodeInvalidServiceConfig,
+		},
+		{
+			name: "top-level project layer rejected", hosting: true, feature: "true",
+			raw: "name: gate\nlayers:\n" +
+				"  - name: foundry\n    infra:\n" +
+				"      - name: foundry\n        provider: terraform\n        path: infra/foundry\n" +
+				"    services:\n      project:\n        host: azure.ai.project\n" +
+				"        agentHosting:\n          clusterResourceId: " + byoTerraformCheckClusterID + "\n",
+			wantCode: exterrors.CodeInvalidServiceConfig,
+		},
+		{
+			name:    "top-level project layer auto-detected Terraform rejected",
+			hosting: true, terraformFile: true, feature: "true",
+			raw: "name: gate\nlayers:\n" +
+				"  - name: foundry\n    infra:\n" +
+				"      - name: foundry\n        path: infra\n" +
+				"    services:\n      project:\n        host: azure.ai.project\n" +
+				"        agentHosting:\n          clusterResourceId: " + byoTerraformCheckClusterID + "\n",
+			wantCode: exterrors.CodeInvalidServiceConfig,
+		},
+		{
+			name: "top-level native Foundry layer exempt", hosting: true,
+			raw: "name: gate\nlayers:\n" +
+				"  - name: foundry\n    infra:\n" +
+				"      - name: foundry\n        provider: microsoft.foundry\n        path: infra/foundry\n" +
+				"    services:\n      project:\n        host: azure.ai.project\n" +
+				"        agentHosting:\n          clusterResourceId: " + byoTerraformCheckClusterID + "\n",
+		},
+		{
+			name:    "unrelated native layer does not exempt Terraform hosting layer",
+			hosting: true, feature: "true",
+			raw: "name: gate\nlayers:\n" +
+				"  - name: hosting\n    infra:\n" +
+				"      - name: hosting\n        provider: terraform\n        path: infra/hosting\n" +
+				"    services:\n      project:\n        host: azure.ai.project\n" +
+				"        agentHosting:\n          clusterResourceId: " + byoTerraformCheckClusterID + "\n" +
+				"  - name: native\n    infra:\n" +
+				"      - name: native\n        provider: microsoft.foundry\n        path: infra/native\n" +
+				"    services:\n      other:\n        host: containerapp\n",
+			wantCode: exterrors.CodeInvalidServiceConfig,
+		},
+		{
+			name:    "empty top-level layers do not auto-detect stray Terraform",
+			hosting: true, terraformFile: true,
+			raw: "name: gate\nlayers: []\n",
 		},
 	}
 	for _, tt := range cases {
@@ -102,6 +172,11 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 				hostingYAML = "    agentHosting:\n      clusterResourceId: {}\n"
 				properties["agentHosting"] = map[string]any{"clusterResourceId": map[string]any{}}
 			}
+			if tt.network {
+				properties["network"] = map[string]any{
+					"peSubnet": map[string]any{"vnet": "${VNET_ID}", "name": "endpoints"},
+				}
+			}
 			infra := "infra:\n  provider: " + tt.provider + "\n"
 			if tt.layers {
 				infra = "infra:\n  provider: terraform\n  layers:\n    - name: infrastructure\n      path: infra/custom\n"
@@ -110,7 +185,18 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 			}
 			raw := "name: gate\n" + infra + "services:\n  project:\n    host: azure.ai.project\n" +
 				hostingYAML + "    env:\n      " + synthesis.BYOAKSEnvVar + ": \"true\"\n"
+			if tt.raw != "" {
+				raw = tt.raw
+			}
 			require.NoError(t, os.WriteFile(filepath.Join(root, "azure.yaml"), []byte(raw), 0o600))
+			if tt.terraformFile {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "infra"), 0o750))
+				require.NoError(t, os.WriteFile(
+					filepath.Join(root, "infra", "main.tf"),
+					[]byte("# auto-detected Terraform\n"),
+					0o600,
+				))
+			}
 			if tt.marker != "" {
 				require.NoError(t, os.MkdirAll(filepath.Join(root, "infra"), 0o750))
 				require.NoError(t, os.WriteFile(
@@ -152,7 +238,9 @@ services:
 		0o600,
 	))
 
-	project := byoTerraformCheckProject(t, root, map[string]any{"$ref": "project.yaml"})
+	project := byoTerraformCheckProject(t, root, map[string]any{
+		"agentHosting": map[string]any{"clusterResourceId": byoTerraformCheckClusterID},
+	})
 	require.NoError(t, ValidateBYOAKSTerraformProject(project))
 }
 

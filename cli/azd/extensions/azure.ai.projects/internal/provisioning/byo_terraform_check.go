@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,19 +75,25 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 	if len(rawYAML) == 0 {
 		return nil
 	}
-	infra, err := byoAKSTerraformInfra(rawYAML)
+	serviceCandidate, _ := byoAKSTerraformService(project, false)
+	infra, err := byoAKSTerraformInfra(
+		rawYAML,
+		project.GetPath(),
+		serviceCandidate.name,
+		serviceCandidate.name != "",
+	)
 	if err != nil {
 		return err
 	}
 	if !infra.terraform {
 		return nil
 	}
-	hosting, err := byoAKSTerraformHosting(rawYAML, project.GetPath())
+	service, err := byoAKSTerraformService(project, true)
 	if err != nil {
 		return err
 	}
 	if infra.layered {
-		if hosting == nil {
+		if service.hosting == nil {
 			return nil
 		}
 		return exterrors.Validation(
@@ -95,7 +103,7 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 		)
 	}
 	if infra.path != "infra" {
-		if hosting == nil {
+		if service.hosting == nil {
 			return nil
 		}
 		return exterrors.Validation(
@@ -115,19 +123,26 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("read BYO AKS Terraform marker: %w", err)
 		}
-		if hosting == nil {
+		if service.hosting == nil {
 			return nil
 		}
 		return byoAKSTerraformMarkerError()
 	}
 	if !synthesis.IsFoundryTerraformMarker(marker, synthesis.FoundryTerraformBYOAKSV1) {
-		if hosting == nil {
+		if service.hosting == nil {
 			return nil
 		}
 		return byoAKSTerraformMarkerError()
 	}
-	if hosting == nil {
+	if service.hosting == nil {
 		return byoAKSTerraformHostingMismatchError()
+	}
+	if service.network {
+		return exterrors.Validation(
+			exterrors.CodeInvalidServiceConfig,
+			"private networking is not supported with BYO AKS Terraform",
+			"remove the network: block for the public-network Terraform MVP, or use Bicep instead",
+		)
 	}
 
 	enabled, err := strconv.ParseBool(os.Getenv(synthesis.BYOAKSEnvVar))
@@ -141,38 +156,89 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 	)
 }
 
-func byoAKSTerraformHosting(rawYAML []byte, projectRoot string) (*synthesis.AgentHostingInput, error) {
-	var document struct {
-		Services map[string]yaml.Node `yaml:"services"`
-	}
-	if err := yaml.Unmarshal(rawYAML, &document); err != nil {
-		return nil, exterrors.Validation(
-			exterrors.CodeInvalidAzureYaml,
-			fmt.Sprintf("parse azure.yaml services: %s", err),
-			"verify azure.yaml is valid YAML",
-		)
-	}
-	var selected *synthesis.AgentHostingInput
-	for name := range document.Services {
-		hosting, err := synthesis.AgentHostingForService(rawYAML, name, projectRoot)
+type byoAKSTerraformServiceSelection struct {
+	name    string
+	hosting *synthesis.AgentHostingInput
+	network bool
+}
+
+func byoAKSTerraformService(
+	project *azdext.ProjectConfig,
+	validate bool,
+) (byoAKSTerraformServiceSelection, error) {
+	var selected byoAKSTerraformServiceSelection
+	for _, name := range slices.Sorted(maps.Keys(project.GetServices())) {
+		service := project.GetServices()[name]
+		if service.GetHost() != FoundryProjectHost {
+			continue
+		}
+		properties := service.GetAdditionalProperties()
+		if properties == nil || len(properties.GetFields()) == 0 {
+			properties = service.GetConfig()
+		}
+		if properties == nil {
+			continue
+		}
+		fields := properties.AsMap()
+		hostingValue, exists := fields["agentHosting"]
+		if !exists || hostingValue == nil {
+			continue
+		}
+		network, networkExists := fields["network"]
+		if !validate {
+			if selected.name == "" {
+				selected.name = name
+				selected.network = networkExists && network != nil
+			}
+			continue
+		}
+		raw, err := yaml.Marshal(fields)
 		if err != nil {
-			return nil, exterrors.Validation(
+			return byoAKSTerraformServiceSelection{}, fmt.Errorf(
+				"encode effective service %q before BYO AKS Terraform validation: %w", name, err)
+		}
+		var node yaml.Node
+		if err := yaml.Unmarshal(raw, &node); err != nil {
+			return byoAKSTerraformServiceSelection{}, exterrors.Validation(
+				exterrors.CodeInvalidAzureYaml,
+				fmt.Sprintf("decode effective service %q before BYO AKS Terraform validation: %v", name, err),
+				"fix the azure.ai.project service configuration and retry",
+			)
+		}
+		if len(node.Content) == 0 {
+			return byoAKSTerraformServiceSelection{}, exterrors.Validation(
+				exterrors.CodeInvalidAzureYaml,
+				fmt.Sprintf("effective service %q is empty", name),
+				"fix the azure.ai.project service configuration and retry",
+			)
+		}
+		if err := synthesis.ValidateAgentHostingInputs(*node.Content[0], name); err != nil {
+			return byoAKSTerraformServiceSelection{}, exterrors.Validation(
 				exterrors.CodeInvalidAzureYaml,
 				fmt.Sprintf("validate agentHosting for BYO AKS Terraform: %s", err),
 				"fix the azure.ai.project agentHosting configuration and retry",
 			)
 		}
-		if hosting == nil {
-			continue
+		var decoded struct {
+			AgentHosting *synthesis.AgentHostingInput `yaml:"agentHosting"`
 		}
-		if selected != nil {
-			return nil, exterrors.Validation(
+		if err := yaml.Unmarshal(raw, &decoded); err != nil {
+			return byoAKSTerraformServiceSelection{}, exterrors.Validation(
+				exterrors.CodeInvalidAzureYaml,
+				fmt.Sprintf("decode services.%s.agentHosting: %s", name, err),
+				"fix the azure.ai.project agentHosting configuration and retry",
+			)
+		}
+		if selected.hosting != nil {
+			return byoAKSTerraformServiceSelection{}, exterrors.Validation(
 				exterrors.CodeInvalidAzureYaml,
 				"multiple azure.ai.project services declare agentHosting",
 				"keep exactly one azure.ai.project service with agentHosting for BYO AKS Terraform",
 			)
 		}
-		selected = hosting
+		selected.name = name
+		selected.hosting = decoded.AgentHosting
+		selected.network = networkExists && network != nil
 	}
 	return selected, nil
 }
@@ -200,7 +266,17 @@ type byoAKSTerraformInfraSelection struct {
 	path      string
 }
 
-func byoAKSTerraformInfra(rawYAML []byte) (byoAKSTerraformInfraSelection, error) {
+type byoAKSTerraformInfraEntry struct {
+	provider string
+	path     string
+}
+
+func byoAKSTerraformInfra(
+	rawYAML []byte,
+	projectRoot string,
+	serviceName string,
+	autoDetect bool,
+) (byoAKSTerraformInfraSelection, error) {
 	var document struct {
 		Infra struct {
 			Provider string `yaml:"provider"`
@@ -211,6 +287,13 @@ func byoAKSTerraformInfra(rawYAML []byte) (byoAKSTerraformInfraSelection, error)
 				Path     string `yaml:"path"`
 			} `yaml:"layers"`
 		} `yaml:"infra"`
+		Layers []struct {
+			Infra []struct {
+				Provider string `yaml:"provider"`
+				Path     string `yaml:"path"`
+			} `yaml:"infra"`
+			Services map[string]yaml.Node `yaml:"services"`
+		} `yaml:"layers"`
 	}
 	if err := yaml.Unmarshal(rawYAML, &document); err != nil {
 		return byoAKSTerraformInfraSelection{}, exterrors.Validation(
@@ -219,43 +302,136 @@ func byoAKSTerraformInfra(rawYAML []byte) (byoAKSTerraformInfraSelection, error)
 			"verify azure.yaml is valid YAML",
 		)
 	}
+
 	rootProvider := strings.TrimSpace(document.Infra.Provider)
-	if len(document.Infra.Layers) == 0 {
-		if rootProvider != TerraformProviderName {
-			return byoAKSTerraformInfraSelection{}, nil
+	projectLayers := document.Layers != nil
+	layered := len(document.Infra.Layers) > 0 || projectLayers
+	var entries []byoAKSTerraformInfraEntry
+	switch {
+	case projectLayers:
+		layers := document.Layers
+		if serviceName != "" {
+			for index := range document.Layers {
+				if _, exists := document.Layers[index].Services[serviceName]; exists {
+					layers = document.Layers[index : index+1]
+					break
+				}
+			}
 		}
-		path := strings.TrimSpace(document.Infra.Path)
-		if path == "" {
-			path = "infra"
+		for _, layer := range layers {
+			for _, infra := range layer.Infra {
+				entries = append(entries, byoAKSTerraformInfraEntry{
+					provider: strings.TrimSpace(infra.Provider),
+					path:     byoAKSTerraformInfraPath(infra.Path),
+				})
+			}
 		}
-		return byoAKSTerraformInfraSelection{
-			terraform: true,
-			path:      filepath.ToSlash(filepath.Clean(filepath.FromSlash(path))),
-		}, nil
+	case len(document.Infra.Layers) > 0:
+		for _, layer := range document.Infra.Layers {
+			provider := strings.TrimSpace(layer.Provider)
+			if provider == "" {
+				provider = rootProvider
+			}
+			entries = append(entries, byoAKSTerraformInfraEntry{
+				provider: provider,
+				path:     byoAKSTerraformInfraPath(layer.Path),
+			})
+		}
+	default:
+		entries = append(entries, byoAKSTerraformInfraEntry{
+			provider: rootProvider,
+			path:     byoAKSTerraformInfraPath(document.Infra.Path),
+		})
 	}
 
-	for _, layer := range document.Infra.Layers {
-		provider := strings.TrimSpace(layer.Provider)
-		if provider == "" {
-			provider = rootProvider
-		}
-		if provider == FoundryProviderName {
+	for _, entry := range entries {
+		if entry.provider == FoundryProviderName {
 			return byoAKSTerraformInfraSelection{}, nil
 		}
 	}
-	for _, layer := range document.Infra.Layers {
-		provider := strings.TrimSpace(layer.Provider)
+
+	projectDir, err := os.OpenRoot(projectRoot)
+	if err != nil {
+		return byoAKSTerraformInfraSelection{}, fmt.Errorf(
+			"open project root before infrastructure provider detection: %w", err)
+	}
+	defer projectDir.Close()
+	for _, entry := range entries {
+		provider := entry.provider
 		if provider == "" {
-			provider = rootProvider
+			if !autoDetect {
+				continue
+			}
+			provider, err = detectBYOAKSTerraformProvider(projectDir, entry.path)
+			if err != nil {
+				return byoAKSTerraformInfraSelection{}, err
+			}
 		}
 		if provider != TerraformProviderName {
 			continue
 		}
 		return byoAKSTerraformInfraSelection{
 			terraform: true,
-			layered:   true,
-			path:      filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(layer.Path)))),
+			layered:   layered,
+			path:      entry.path,
 		}, nil
 	}
 	return byoAKSTerraformInfraSelection{}, nil
+}
+
+func byoAKSTerraformInfraPath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		path = "infra"
+	}
+	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
+}
+
+func detectBYOAKSTerraformProvider(projectRoot *os.Root, path string) (string, error) {
+	dir, err := projectRoot.Open(filepath.FromSlash(path))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", exterrors.Validation(
+			exterrors.CodeInvalidAzureYaml,
+			fmt.Sprintf("inspect infrastructure path %q for provider detection: %s", path, err),
+			"keep infrastructure paths within the project directory and ensure they are readable",
+		)
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return "", exterrors.Validation(
+			exterrors.CodeInvalidAzureYaml,
+			fmt.Sprintf("inspect infrastructure path %q for provider detection: %s", path, err),
+			"ensure the infrastructure path is a readable directory",
+		)
+	}
+	var bicep, terraform bool
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		case ".bicep", ".bicepparam":
+			bicep = true
+		case ".tf", ".tfvars":
+			terraform = true
+		}
+	}
+	if bicep && terraform {
+		return "", exterrors.Validation(
+			exterrors.CodeInvalidAzureYaml,
+			fmt.Sprintf("both Bicep and Terraform files were detected in infrastructure path %q", path),
+			"set the infrastructure provider explicitly to bicep or terraform",
+		)
+	}
+	if terraform {
+		return TerraformProviderName, nil
+	}
+	if bicep {
+		return BicepProviderName, nil
+	}
+	return "", nil
 }

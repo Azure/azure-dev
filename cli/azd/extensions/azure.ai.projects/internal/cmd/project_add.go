@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
-// cspell:ignore BYOAKSV
+// cspell:ignore BYOAKS BYOAKSV
 package cmd
 
 import (
@@ -258,6 +258,9 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 	}
 	service, projectConfig, err := reconciler.discoverProjectService(ctx)
 	if err != nil {
+		return err
+	}
+	if err := validateProjectAddBYOAKSTerraform(service, a.flags.infra); err != nil {
 		return err
 	}
 	if service != nil && service.Legacy {
@@ -1716,6 +1719,25 @@ type projectInfraEjectTarget struct {
 	layer  bool
 }
 
+func validateProjectAddBYOAKSTerraform(service *projectServiceInfo, provider string) error {
+	if provider != provisioning.TerraformProviderName || service == nil {
+		return nil
+	}
+	hosting, exists := service.Resolved["agentHosting"]
+	if !exists || hosting == nil {
+		return nil
+	}
+	return projectAddBYOAKSTerraformError()
+}
+
+func projectAddBYOAKSTerraformError() error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidParameter,
+		"azd ai project add does not support BYO AKS Terraform export",
+		"use a new azd environment and clean project, then run `azd ai agent init --infra=terraform`",
+	)
+}
+
 func resolveProjectInfraEjectTarget(
 	projectRoot string,
 	declaration projectInfraDeclaration,
@@ -1990,6 +2012,9 @@ func ejectProjectInfra(
 			fmt.Sprintf("cannot synthesize Foundry infrastructure: %s", err),
 			"fix the project service configuration and retry",
 		)
+	}
+	if provider == provisioning.TerraformProviderName && result.Hosting != nil {
+		return projectAddBYOAKSTerraformError()
 	}
 	if err := applyProjectEjectDeployments(result, environment); err != nil {
 		return err

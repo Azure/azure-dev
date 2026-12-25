@@ -293,16 +293,16 @@ func (c *Client) FindByMsaAppID(ctx context.Context, msaAppID string) (*BotRefer
 }
 
 // EnsureBot idempotently creates (or updates) the single-tenant Azure Bot bound
-// to MsaAppID and ensures the Microsoft Teams channel is enabled. The bot Create
-// call is a PUT (create-or-update), so re-running after every deploy is a no-op
-// when nothing changed and refreshes the messaging endpoint when it did.
+// to MsaAppID and ensures the Microsoft Teams channel is enabled. Pass the bot
+// returned by GetBot, or nil for a new bot, to preserve its SKU and display name
+// while refreshing the messaging endpoint and identity.
 //
 // This is a required Azure connector, not an optional extra: the Bot Service
 // resource and its Teams channel are what let the agent receive Activity traffic,
 // and the bot is bound to the agent identity via MsaAppID (the Bot Service token
 // is validated against that identity). It is the resource-plane Teams *channel*
 // only — the Teams *app* (M365 packaging/sideload) is a separate manual step.
-func (c *Client) EnsureBot(ctx context.Context, cfg BotConfig) error {
+func (c *Client) EnsureBot(ctx context.Context, cfg BotConfig, existing *armbotservice.Bot) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -319,6 +319,15 @@ func (c *Client) EnsureBot(ctx context.Context, cfg BotConfig) error {
 			MsaAppType:     to.Ptr(armbotservice.MsaAppTypeSingleTenant),
 			MsaAppTenantID: new(cfg.TenantID),
 		},
+	}
+
+	if existing != nil {
+		if existing.SKU != nil && existing.SKU.Name != nil {
+			bot.SKU.Name = existing.SKU.Name
+		}
+		if props := existing.Properties; props != nil && props.DisplayName != nil {
+			bot.Properties.DisplayName = props.DisplayName
+		}
 	}
 
 	if _, err := c.bots.Create(ctx, cfg.ResourceGroup, cfg.BotName, bot, nil); err != nil {

@@ -1103,7 +1103,8 @@ func TestDocSchemaInvocationsModerationSelectors(t *testing.T) {
 	schema := loadDocSchema(t, extensionRoot(t))
 	agent := func(selector map[string]any) map[string]any {
 		return map[string]any{
-			"kind": "hosted",
+			"kind":      "hosted",
+			"protocols": []any{map[string]any{"protocol": "invocations", "version": "1.0.0"}},
 			"policies": []any{
 				map[string]any{
 					"type":          "rai_policy",

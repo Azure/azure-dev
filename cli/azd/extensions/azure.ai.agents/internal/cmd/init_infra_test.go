@@ -343,28 +343,32 @@ services:
 }
 
 func TestEjectInfra_RefusesEditedGeneratedTerraformRoot(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	yamlBody := `name: my-project
+	for _, marker := range []string{foundryTerraformV1, foundryTerraformBYOAKSV1} {
+		t.Run(strings.TrimSpace(marker), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			yamlBody := `name: my-project
 infra:
   provider: terraform
 services:
   my-foundry:
     host: azure.ai.project
 `
-	mustWriteFile(t, filepath.Join(dir, "azure.yaml"), yamlBody)
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "infra"), 0o750))
-	mustWriteFile(t, filepath.Join(dir, "infra", "main.tf"), "# edited generated terraform\n")
-	mustWriteFile(t, filepath.Join(dir, "infra", "main.tfvars.json"), "{}\n")
-	mustWriteFile(t, filepath.Join(dir, "infra", foundryTerraformMarker), foundryTerraformV1)
+			mustWriteFile(t, filepath.Join(dir, "azure.yaml"), yamlBody)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "infra"), 0o750))
+			mustWriteFile(t, filepath.Join(dir, "infra", "main.tf"), "# edited generated terraform\n")
+			mustWriteFile(t, filepath.Join(dir, "infra", "main.tfvars.json"), "{}\n")
+			mustWriteFile(t, filepath.Join(dir, "infra", foundryTerraformMarker), marker)
 
-	err := ejectInfra(dir, "terraform")
-	require.Error(t, err)
-	localErr, ok := errors.AsType[*azdext.LocalError](err)
-	require.True(t, ok)
-	assert.Equal(t, exterrors.CodeInfraEjectExists, localErr.Code)
-	assert.Contains(t, localErr.Message, "Foundry infrastructure already exists")
-	assert.NoDirExists(t, filepath.Join(dir, "infra", "foundry"))
+			err := ejectInfra(dir, "terraform")
+			require.Error(t, err)
+			localErr, ok := errors.AsType[*azdext.LocalError](err)
+			require.True(t, ok)
+			assert.Equal(t, exterrors.CodeInfraEjectExists, localErr.Code)
+			assert.Contains(t, localErr.Message, "Foundry infrastructure already exists")
+			assert.NoDirExists(t, filepath.Join(dir, "infra", "foundry"))
+		})
+	}
 }
 
 func TestEjectInfra_MigratesOrdinaryTerraformProjectWithTfvars(t *testing.T) {
@@ -2738,12 +2742,13 @@ services:
 		require.NoError(t, err)
 		assert.Contains(t, string(raw), "provider: microsoft.foundry")
 	})
-	t.Run("Terraform fails before changing any files", func(t *testing.T) {
+	t.Run("Terraform rejects private networking before changing any files", func(t *testing.T) {
+		t.Setenv(synthesis.BYOAKSEnvVar, "true")
 		dir := t.TempDir()
 		path := filepath.Join(dir, "azure.yaml")
 		mustWriteFile(t, path, config)
 		err := ejectInfra(dir, "terraform")
-		require.ErrorContains(t, err, "BYO AKS requires the microsoft.foundry provisioning provider")
+		require.ErrorContains(t, err, "private networking")
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, config, string(raw))

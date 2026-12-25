@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore BYOAKS BYOAKSV
 package cmd
 
 import (
@@ -31,6 +32,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	armresources "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources/v4"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -77,8 +79,9 @@ var projectResourceIDPattern = regexp.MustCompile(
 const foundryProjectResourceType = "Microsoft.CognitiveServices/accounts/projects"
 
 const (
-	foundryEjectionMarker         = ".azd-foundry"
-	foundryTerraformMarkerVersion = "terraform-v1\n"
+	foundryEjectionMarker         = synthesis.FoundryTerraformMarker
+	foundryTerraformMarkerVersion = synthesis.FoundryTerraformV1
+	foundryTerraformBYOMarker     = synthesis.FoundryTerraformBYOAKSV1
 	foundryBicepMarkerVersion     = "bicep-v1\n"
 )
 
@@ -223,6 +226,21 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 		defer client.Close()
 	}
 	a.client = client
+	if a.flags.infra == provisioning.TerraformProviderName {
+		exists, err := projectFileExists(projectRoot)
+		if err != nil {
+			return err
+		}
+		if exists {
+			response, err := client.Project().Get(ctx, &azdext.EmptyRequest{})
+			if err != nil {
+				return fmt.Errorf("read project before Terraform export validation: %w", err)
+			}
+			if err := validateProjectAddBYOAKSTerraform(response.GetProject(), a.flags.infra); err != nil {
+				return err
+			}
+		}
+	}
 	endValidation()
 
 	if err := a.preflightProjectACR(ctx, projectRoot); err != nil {
@@ -1551,7 +1569,11 @@ func isFoundryTerraformLayer(projectRoot, path, module string) bool {
 	// #nosec G304 -- infraDir is derived from project config.
 	marker, err := os.ReadFile(filepath.Join(infraDir, foundryEjectionMarker))
 	if err == nil {
-		return string(marker) == foundryTerraformMarkerVersion
+		return synthesis.IsFoundryTerraformMarker(
+			marker,
+			foundryTerraformMarkerVersion,
+			foundryTerraformBYOMarker,
+		)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return false
@@ -1708,6 +1730,58 @@ type projectInfraEjectTarget struct {
 	path   string
 	module string
 	layer  bool
+}
+
+func validateProjectAddBYOAKSTerraform(project *azdext.ProjectConfig, provider string) error {
+	if provider != provisioning.TerraformProviderName || project == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(project.GetServices())) {
+		service := project.GetServices()[name]
+		properties := projectServiceProperties(service)
+		if properties == nil {
+			continue
+		}
+		values := properties.AsMap()
+		host := service.GetHost()
+		if hosting, exists := values["agentHosting"]; host == aiProjectHost && exists && hosting != nil {
+			return projectAddBYOAKSTerraformError()
+		}
+		if host != "" && host != aiProjectHost {
+			continue
+		}
+		_, hasRootRef := values["$ref"]
+		if !hasRootRef {
+			continue
+		}
+		if project.GetPath() != "" {
+			resolved, err := foundry.ResolveFileRefs(values, project.GetPath())
+			if err != nil {
+				return exterrors.Validation(
+					exterrors.CodeInvalidAzureYaml,
+					fmt.Sprintf("resolve project service %q before Terraform export: %s", name, err),
+					"fix the service $ref path or referenced file and retry",
+				)
+			}
+			values = resolved
+		}
+		if host == "" {
+			host, _ = values["host"].(string)
+		}
+		hosting, exists := values["agentHosting"]
+		if host == aiProjectHost && exists && hosting != nil {
+			return projectAddBYOAKSTerraformError()
+		}
+	}
+	return nil
+}
+
+func projectAddBYOAKSTerraformError() error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidParameter,
+		"azd ai project add does not support BYO AKS Terraform export",
+		"use a new azd environment and clean project, then run `azd ai agent init --infra=terraform`",
+	)
 }
 
 func resolveProjectInfraEjectTarget(
@@ -1984,6 +2058,9 @@ func ejectProjectInfra(
 			fmt.Sprintf("cannot synthesize Foundry infrastructure: %s", err),
 			"fix the project service configuration and retry",
 		)
+	}
+	if provider == provisioning.TerraformProviderName && result.Hosting != nil {
+		return projectAddBYOAKSTerraformError()
 	}
 	if err := applyProjectEjectDeployments(result, environment); err != nil {
 		return err

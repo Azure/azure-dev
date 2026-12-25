@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// cspell:ignore BYOAKS BYOAKSV
 package cmd
 
 import (
@@ -25,6 +26,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -38,8 +40,8 @@ const (
 	defaultInfraModule     = "main"
 	foundryInfraLayerName  = "foundry"
 	foundryInfraLayerPath  = "infra/foundry"
-	foundryTerraformMarker = ".azd-foundry"
-	foundryTerraformV1     = "terraform-v1\n"
+	foundryTerraformMarker = synthesis.FoundryTerraformMarker
+	foundryTerraformV1     = synthesis.FoundryTerraformV1
 )
 
 // ejectArtifact records one file the eject step produced.
@@ -68,6 +70,7 @@ type infraEjectPreparation struct {
 	projectEndpoint string
 	acrMode         infraEjectAcrMode
 	environments    []map[string]string
+	terraformBYOAKS *synthesis.AgentHostingInput
 }
 
 type infraEjectProjectLookup func(context.Context, string) (*FoundryProjectInfo, error)
@@ -224,13 +227,13 @@ func hasFoundryServiceForEject(projectRoot string) (bool, error) {
 		return false, err
 	}
 
-	return hasFoundryServiceInYAML(rawYAML)
+	return hasFoundryServiceInYAML(rawYAML, projectRoot)
 }
 
 // hasFoundryServiceInYAML is hasFoundryServiceForEject for callers that have
 // already read azure.yaml and need it for more than the service scan.
-func hasFoundryServiceInYAML(rawYAML []byte) (bool, error) {
-	if _, err := findFoundryServiceForEject(rawYAML); err != nil {
+func hasFoundryServiceInYAML(rawYAML []byte, projectRoots ...string) (bool, error) {
+	if _, err := findFoundryServiceForEject(rawYAML, projectRoots...); err != nil {
 		if localErr, ok := errors.AsType[*azdext.LocalError](err); ok &&
 			localErr.Code == exterrors.CodeInfraEjectNoFoundryService {
 			return false, nil
@@ -310,7 +313,7 @@ func resolveInfraGate(provider string) (infraGate, error) {
 
 	// Scanned before the infra.path check so a malformed azure.yaml keeps its
 	// established CodeInvalidAzureYaml classification.
-	hasFoundry, err := hasFoundryServiceInYAML(rawYAML)
+	hasFoundry, err := hasFoundryServiceInYAML(rawYAML, projectRoot)
 	if err != nil {
 		return infraGate{}, err
 	}
@@ -445,7 +448,7 @@ func prepareInfraEject(
 		return nil, err
 	}
 
-	svcName, err := findFoundryServiceForEject(rawYAML)
+	svcName, err := findFoundryServiceForEject(rawYAML, projectRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -466,6 +469,11 @@ func prepareInfraEject(
 		if err := validateExistingProjectEjectEnvironment(endpoint, environments[0]); err != nil {
 			return nil, err
 		}
+	}
+	terraformHosting, err := detectBYOAKSTerraformHosting(
+		provider, existingProject, rawYAML, svcName, projectRoot)
+	if err != nil {
+		return nil, err
 	}
 
 	layerProvider := foundryLayerProvider(provider)
@@ -491,6 +499,9 @@ func prepareInfraEject(
 		// the ejected main.parameters.json stays environment-portable; the
 		// on-disk provision flow resolves them from the azd environment.
 		PreserveVarRefs: true,
+	}
+	if err := validateBYOAKSTerraformExternalRegistry(synthesisInput, terraformHosting); err != nil {
+		return nil, err
 	}
 	if err := synthesis.RequireACRReuseForEnvironment(context.Background(), nil, "", synthesisInput); err != nil {
 		return nil, err
@@ -546,6 +557,14 @@ func prepareInfraEject(
 			"check the endpoint, deployments, and network fields under your azure.ai.project service",
 		)
 	}
+	if provider == project.TerraformProviderName && res.Hosting != nil && terraformHosting == nil {
+		return nil, exterrors.Validation(
+			exterrors.CodeInvalidServiceConfig,
+			"BYO AKS Terraform export requires agentHosting on an azure.ai.project service",
+			"migrate the legacy Foundry service to azure.ai.project, then run "+
+				"`azd ai agent init --infra=terraform` from a clean project",
+		)
+	}
 	for _, warning := range res.Warnings {
 		fmt.Fprintln(os.Stderr, color.YellowString("Warning: "+warning))
 	}
@@ -577,11 +596,11 @@ func prepareInfraEject(
 	}
 	if provider == project.TerraformProviderName {
 		if res.Hosting != nil {
-			return nil, exterrors.Validation(
-				exterrors.CodeInvalidParameter,
-				"BYO AKS requires the microsoft.foundry provisioning provider",
-				"use embedded provisioning or Bicep eject to create the default AKS supporting resources and grants",
-			)
+			if err := validateBYOAKSTerraformExport(
+				rawYAML, synthesisInput, plan, res,
+			); err != nil {
+				return nil, err
+			}
 		}
 		// Private networking is Bicep-only today: the Terraform module has no
 		// VNet / private-endpoint / DNS / networkInjections resources, so ejecting
@@ -601,6 +620,7 @@ func prepareInfraEject(
 	return &infraEjectPreparation{
 		rawYAML: rawYAML, plan: plan, parameters: res.Parameters, existingProject: existingProject,
 		projectEndpoint: endpoint, acrMode: acrMode, environments: environments,
+		terraformBYOAKS: terraformHosting,
 	}, nil
 }
 
@@ -623,6 +643,9 @@ func writeInfraEject(projectRoot, provider string, prepared *infraEjectPreparati
 	if prepared.existingProject && provider == project.TerraformProviderName {
 		written, err = ejectExistingProjectTerraform(
 			stageDir, plan.targetPath, plan.module, params, prepared.acrMode, prepared.environments)
+	} else if provider == project.TerraformProviderName && prepared.terraformBYOAKS != nil {
+		written, err = ejectBYOAKSTerraform(
+			stageDir, plan.targetPath, plan.module, params, prepared.terraformBYOAKS)
 	} else if provider == project.TerraformProviderName {
 		written, err = ejectTerraform(stageDir, plan.targetPath, plan.module, plan.layer, params)
 	} else if prepared.existingProject {
@@ -887,9 +910,15 @@ func writeTerraformMonitoringFiles(
 }
 
 func writeFoundryTerraformMarker(infraDir, artifactRoot string) (ejectArtifact, error) {
+	return writeFoundryTerraformMarkerVersion(infraDir, artifactRoot, foundryTerraformV1)
+}
+
+func writeFoundryTerraformMarkerVersion(
+	infraDir, artifactRoot, version string,
+) (ejectArtifact, error) {
 	dst := filepath.Join(infraDir, foundryTerraformMarker)
 	//nolint:gosec // G306: generated marker is intended to be readable by project tooling
-	if err := os.WriteFile(dst, []byte(foundryTerraformV1), 0o644); err != nil {
+	if err := os.WriteFile(dst, []byte(version), 0o644); err != nil {
 		return ejectArtifact{}, exterrors.Internal(
 			exterrors.CodeInfraEjectWriteFailed,
 			fmt.Sprintf("write Terraform Foundry marker: %s", err),
@@ -897,7 +926,7 @@ func writeFoundryTerraformMarker(infraDir, artifactRoot string) (ejectArtifact, 
 	}
 	return ejectArtifact{
 		relPath: filepath.ToSlash(filepath.Join(artifactRoot, foundryTerraformMarker)),
-		bytes:   len(foundryTerraformV1),
+		bytes:   len(version),
 	}, nil
 }
 
@@ -1603,7 +1632,11 @@ func isFoundryTerraformInfra(infraDir, module string) (bool, error) {
 		if err != nil {
 			return false, invalidFoundryTerraformMarker(markerPath, err.Error())
 		}
-		if string(marker) != foundryTerraformV1 {
+		if !synthesis.IsFoundryTerraformMarker(
+			marker,
+			foundryTerraformV1,
+			foundryTerraformBYOAKSV1,
+		) {
 			return false, invalidFoundryTerraformMarker(markerPath, "marker version is unsupported or edited")
 		}
 		return true, nil
@@ -1700,13 +1733,9 @@ func mappingScalar(mapping *yaml.Node, key string) string {
 // findFoundryServiceForEject scans azure.yaml for the azure.ai.project service
 // and returns its name, using eject-specific error codes so telemetry can
 // distinguish init-time eject from provision failures.
-func findFoundryServiceForEject(raw []byte) (string, error) {
-	type svc struct {
-		Host    string    `yaml:"host"`
-		Network yaml.Node `yaml:"network,omitempty"`
-	}
+func findFoundryServiceForEject(raw []byte, projectRoots ...string) (string, error) {
 	type root struct {
-		Services map[string]svc `yaml:"services"`
+		Services map[string]map[string]any `yaml:"services"`
 	}
 
 	var r root
@@ -1718,9 +1747,32 @@ func findFoundryServiceForEject(raw []byte) (string, error) {
 		)
 	}
 
+	projectRoot := ""
+	if len(projectRoots) > 0 {
+		projectRoot = projectRoots[0]
+	}
+	resolvedServices := make(map[string]map[string]any, len(r.Services))
 	var matches []string
-	for name, s := range r.Services {
-		if slices.Contains(project.FoundryProjectServiceHosts, s.Host) {
+	for name, service := range r.Services {
+		resolved := service
+		host, _ := service["host"].(string)
+		_, hasRootRef := service["$ref"]
+		if host == "" && hasRootRef && projectRoot != "" {
+			var err error
+			resolved, err = foundry.ResolveFileRefs(service, projectRoot)
+			if err != nil {
+				return "", exterrors.Validation(
+					exterrors.CodeInvalidAzureYaml,
+					fmt.Sprintf("resolve project service %q before infrastructure export: %s", name, err),
+					"fix the service $ref path or referenced file and retry",
+				)
+			}
+		}
+		resolvedServices[name] = resolved
+		if host == "" {
+			host, _ = resolved["host"].(string)
+		}
+		if slices.Contains(project.FoundryProjectServiceHosts, host) {
 			matches = append(matches, name)
 		}
 	}
@@ -1731,11 +1783,13 @@ func findFoundryServiceForEject(raw []byte) (string, error) {
 	case 0:
 		var misplacedNetwork []string
 		var legacyMatches []string
-		for name, s := range r.Services {
-			if project.IsFoundryNetworkHost(s.Host) && !s.Network.IsZero() {
+		for name, service := range resolvedServices {
+			host, _ := service["host"].(string)
+			network, hasNetwork := service["network"]
+			if project.IsFoundryNetworkHost(host) && hasNetwork && network != nil {
 				misplacedNetwork = append(misplacedNetwork, name)
 			}
-			if slices.Contains(project.FoundryLegacyProvisioningHosts, s.Host) {
+			if slices.Contains(project.FoundryLegacyProvisioningHosts, host) {
 				legacyMatches = append(legacyMatches, name)
 			}
 		}
@@ -1942,6 +1996,22 @@ func writeEmbeddedTerraformTemplates(
 	artifactRoot string,
 	includeAcr bool,
 ) (_ []ejectArtifact, retErr error) {
+	return writeEmbeddedTerraformTemplateSet(
+		infraDir,
+		artifactRoot,
+		includeAcr,
+		"templates/terraform",
+		synthesis.TerraformTemplatesFS(),
+	)
+}
+
+func writeEmbeddedTerraformTemplateSet(
+	infraDir string,
+	artifactRoot string,
+	includeAcr bool,
+	templatesRoot string,
+	tfs fs.FS,
+) (_ []ejectArtifact, retErr error) {
 	//nolint:gosec // G301: ejected infra/ directory must be readable/traversable by IDEs, Git, and CI
 	if err := os.MkdirAll(infraDir, 0o755); err != nil {
 		return nil, exterrors.Internal(
@@ -1955,9 +2025,6 @@ func writeEmbeddedTerraformTemplates(
 			_ = os.RemoveAll(infraDir)
 		}
 	}()
-
-	const templatesRoot = "templates/terraform"
-	tfs := synthesis.TerraformTemplatesFS()
 
 	entries, err := fs.ReadDir(tfs, templatesRoot)
 	if err != nil {

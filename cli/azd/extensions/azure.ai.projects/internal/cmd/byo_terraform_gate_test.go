@@ -100,6 +100,7 @@ services:
 	assert.Contains(t, local.Suggestion, "azd ai agent init --infra=terraform")
 	assert.NoDirExists(t, filepath.Join(root, "infra"))
 	assert.Equal(t, provisioningFoundryProvider, projectServer.project.GetInfra().GetProvider())
+	//nolint:gosec // Test-owned azure.yaml path under t.TempDir().
 	after, readErr := os.ReadFile(filepath.Join(root, "azure.yaml"))
 	require.NoError(t, readErr)
 	assert.Equal(t, raw, after)

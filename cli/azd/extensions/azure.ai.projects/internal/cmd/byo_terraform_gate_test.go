@@ -4,22 +4,18 @@
 package cmd
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"azure.ai.projects/internal/exterrors"
-	"azure.ai.projects/internal/provisioning"
 	"azure.ai.projects/synthesis"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
-func TestProjectLifecycleHandlerBYOTerraformGatePrecedesEnvironmentWrites(t *testing.T) {
+func TestProjectLifecycleHandlerDoesNotDuplicateBYOTerraformValidation(t *testing.T) {
 	t.Setenv(synthesis.BYOAKSEnvVar, "false")
 	root := t.TempDir()
 	const clusterID = "/subscriptions/00000000-0000-0000-0000-000000000002/" +
@@ -39,26 +35,9 @@ services:
 		[]byte(synthesis.FoundryTerraformBYOAKSV1),
 		0o600,
 	))
-	properties, err := structpb.NewStruct(map[string]any{
-		"agentHosting": map[string]any{"clusterResourceId": clusterID},
-	})
-	require.NoError(t, err)
-	project := &azdext.ProjectConfig{
-		Path: root,
-		Services: map[string]*azdext.ServiceConfig{
-			"project": {
-				Name:                 "project",
-				Host:                 provisioning.FoundryProjectHost,
-				AdditionalProperties: properties,
-			},
-		},
-	}
+	project := &azdext.ProjectConfig{Path: root}
 
-	err = projectLifecycleHandler(t.Context(), nil, &azdext.ProjectEventArgs{Project: project})
-	require.Error(t, err)
-	local, ok := errors.AsType[*azdext.LocalError](err)
-	require.True(t, ok)
-	assert.Equal(t, exterrors.CodeFeatureNotEnabled, local.Code)
+	require.NoError(t, projectLifecycleHandler(t.Context(), nil, &azdext.ProjectEventArgs{Project: project}))
 }
 
 func TestBYOAKSTerraformMarkerIsRecognizedAsEjectedInfrastructure(t *testing.T) {

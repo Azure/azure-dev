@@ -134,6 +134,34 @@ func TestEjectInfra_BYOAKSTerraformFeatureGatePrecedesWrites(t *testing.T) {
 	}
 }
 
+func TestBYOAKSTerraformValidationErrorsUseAzureYAMLClassification(t *testing.T) {
+	t.Setenv(synthesis.BYOAKSEnvVar, "true")
+	t.Run("agent hosting", func(t *testing.T) {
+		_, err := detectBYOAKSTerraformHosting(
+			project.TerraformProviderName,
+			false,
+			[]byte("services:\n  project:\n    host: azure.ai.project\n    agentHosting:\n      clusterResourceId: {}\n"),
+			"project",
+			t.TempDir(),
+		)
+		require.Error(t, err)
+		local, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok)
+		assert.Equal(t, exterrors.CodeInvalidAzureYaml, local.Code)
+		assert.Contains(t, local.Message, `service "project"`)
+	})
+	t.Run("agent container requirements", func(t *testing.T) {
+		err := validateBYOAKSTerraformExternalRegistry(
+			synthesis.Input{RawAzureYAML: []byte("services: [")},
+			&synthesis.AgentHostingInput{},
+		)
+		require.Error(t, err)
+		local, ok := errors.AsType[*azdext.LocalError](err)
+		require.True(t, ok)
+		assert.Equal(t, exterrors.CodeInvalidAzureYaml, local.Code)
+	})
+}
+
 func TestEjectInfra_BYOAKSTerraformSourceBuildsShareModule(t *testing.T) {
 	t.Setenv(synthesis.BYOAKSEnvVar, "true")
 	outputs := map[bool]map[string][]byte{}
@@ -154,6 +182,10 @@ func TestEjectInfra_BYOAKSTerraformSourceBuildsShareModule(t *testing.T) {
 		assert.Contains(t, string(outputs[remote]["container-registry.tf"]),
 			"clientId   = local.project_principal_id")
 		assert.Contains(t, string(outputs[remote]["provider.tf"]), `alias           = "aks"`)
+		assert.Equal(t, 1, strings.Count(
+			string(outputs[remote]["provider.tf"]),
+			`resource_provider_registrations = "none"`,
+		))
 		assert.Contains(t, string(outputs[remote]["provider.tf"]), `version = "~> 2.7"`)
 		assert.Contains(t, string(outputs[remote]["provider.tf"]), `required_version = ">= 1.11.0, < 2.0.0"`)
 

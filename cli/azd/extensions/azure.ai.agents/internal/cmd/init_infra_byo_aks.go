@@ -32,7 +32,10 @@ func detectBYOAKSTerraformHosting(
 	}
 	hosting, err := synthesis.AgentHostingForService(rawYAML, serviceName, projectRoot)
 	if err != nil {
-		return nil, err
+		return nil, invalidBYOAKSTerraformAzureYAML(
+			fmt.Sprintf("validate agentHosting for service %q", serviceName),
+			err,
+		)
 	}
 	if hosting != nil {
 		if err := featureflags.Check(featureflags.BYOAKS); err != nil {
@@ -51,7 +54,7 @@ func validateBYOAKSTerraformExternalRegistry(
 	}
 	requiresACR, err := synthesis.RequiresACR(synthesisInput)
 	if err != nil {
-		return err
+		return invalidBYOAKSTerraformAzureYAML("resolve agent container requirements", err)
 	}
 	if !requiresACR ||
 		strings.TrimSpace(synthesisInput.Env["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"]) == "" &&
@@ -63,6 +66,14 @@ func validateBYOAKSTerraformExternalRegistry(
 		"BYO AKS Terraform source builds cannot select an external container registry",
 		"use the Terraform-managed Premium registry, or use a prebuilt image with "+
 			"docker.imagePassthrough: true and registryConnectionId",
+	)
+}
+
+func invalidBYOAKSTerraformAzureYAML(operation string, err error) error {
+	return exterrors.Validation(
+		exterrors.CodeInvalidAzureYaml,
+		fmt.Sprintf("%s for BYO AKS Terraform: %s", operation, err),
+		"fix the azure.ai.project and azure.ai.agent configuration in azure.yaml, then retry",
 	)
 }
 

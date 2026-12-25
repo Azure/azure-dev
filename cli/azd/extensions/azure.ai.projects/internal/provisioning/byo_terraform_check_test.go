@@ -79,7 +79,12 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
 		},
 		{
-			name: "layers rejected", provider: TerraformProviderName, hosting: true, layers: true,
+			name: "CRLF marker", provider: TerraformProviderName, hosting: true,
+			marker: "terraform-byo-aks-v1\r\n", feature: "true",
+		},
+		{
+			name:     "arbitrarily named Terraform layer rejected",
+			provider: TerraformProviderName, hosting: true, layers: true,
 			marker: synthesis.FoundryTerraformBYOAKSV1, feature: "true",
 			wantCode: exterrors.CodeInvalidServiceConfig,
 		},
@@ -99,7 +104,7 @@ func TestValidateBYOAKSTerraformProjectIsolation(t *testing.T) {
 			}
 			infra := "infra:\n  provider: " + tt.provider + "\n"
 			if tt.layers {
-				infra = "infra:\n  provider: terraform\n  layers:\n    - name: foundry\n      path: infra/foundry\n"
+				infra = "infra:\n  provider: terraform\n  layers:\n    - name: infrastructure\n      path: infra/custom\n"
 			} else if tt.infra != "" {
 				infra = tt.infra
 			}

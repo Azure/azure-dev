@@ -68,9 +68,6 @@ func projectLifecycleHandler(
 	if args == nil || args.Project == nil {
 		return fmt.Errorf("project lifecycle event has no project")
 	}
-	if err := provisioning.ValidateBYOAKSTerraformProject(args.Project); err != nil {
-		return err
-	}
 
 	cfg, found, err := loadProjectServiceConfig(
 		args.Project.Services,

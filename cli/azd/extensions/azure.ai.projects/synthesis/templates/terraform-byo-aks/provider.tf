@@ -25,9 +25,10 @@ provider "azapi" {
 }
 
 provider "azurerm" {
-  alias           = "aks"
-  subscription_id = local.aks_subscription_id
-  tenant_id       = var.tenant_id
+  alias                           = "aks"
+  subscription_id                 = local.aks_subscription_id
+  tenant_id                       = var.tenant_id
+  resource_provider_registrations = "none"
   features {}
 }
 

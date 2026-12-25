@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
-// cspell:ignore BYOAKS
+// cspell:ignore BYOAKS BYOAKSV
 package cmd
 
 import (
@@ -1631,7 +1631,9 @@ func isFoundryTerraformInfra(infraDir, module string) (bool, error) {
 		if err != nil {
 			return false, invalidFoundryTerraformMarker(markerPath, err.Error())
 		}
-		if string(marker) != foundryTerraformV1 {
+		normalizedMarker := bytes.ReplaceAll(marker, []byte("\r\n"), []byte("\n"))
+		if !bytes.Equal(normalizedMarker, []byte(foundryTerraformV1)) &&
+			!bytes.Equal(normalizedMarker, []byte(foundryTerraformBYOAKSV1)) {
 			return false, invalidFoundryTerraformMarker(markerPath, "marker version is unsupported or edited")
 		}
 		return true, nil

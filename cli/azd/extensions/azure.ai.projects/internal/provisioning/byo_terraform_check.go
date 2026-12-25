@@ -61,8 +61,7 @@ func byoAKSTerraformCheckFailure(err error) *azdext.ValidationCheckResponse {
 	}}}
 }
 
-// ValidateBYOAKSTerraformProject is the hard preprovision guard. It performs
-// only local manifest and marker reads.
+// ValidateBYOAKSTerraformProject performs only local manifest and marker reads.
 func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 	if project == nil || project.GetPath() == "" {
 		return nil
@@ -121,7 +120,8 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 		}
 		return byoAKSTerraformMarkerError()
 	}
-	if string(marker) != synthesis.FoundryTerraformBYOAKSV1 {
+	normalizedMarker := strings.ReplaceAll(string(marker), "\r\n", "\n")
+	if normalizedMarker != synthesis.FoundryTerraformBYOAKSV1 {
 		if hosting == nil {
 			return nil
 		}
@@ -249,7 +249,7 @@ func byoAKSTerraformInfra(rawYAML []byte) (byoAKSTerraformInfraSelection, error)
 		if provider == "" {
 			provider = rootProvider
 		}
-		if strings.TrimSpace(layer.Name) != "foundry" || provider != TerraformProviderName {
+		if provider != TerraformProviderName {
 			continue
 		}
 		return byoAKSTerraformInfraSelection{

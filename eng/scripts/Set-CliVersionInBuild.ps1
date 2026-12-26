@@ -17,7 +17,8 @@ Write-Host "Build reason: $BuildReason"
 
 $prereleaseCategory = ""
 
-if ($BuildReason -eq "Manual") {
+# TEMPORARY (PR #11129, do not merge): PR builds use version.txt as-is for Visual Studio validation.
+if ($BuildReason -eq "Manual" -or $BuildReason -eq "PullRequest") {
     Write-Host "Skipping prerelease tagging for release build."
     exit 0
 }

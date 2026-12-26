@@ -120,7 +120,8 @@ stages:
             Get-Childitem -Recurse win/ | Select-Object -Property Length,FullName
           displayName: Prepare assets for signing
 
-        - ${{ if and(in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI', 'Manual'), eq(variables['Build.Repository.Name'], 'Azure/azure-dev')) }}:
+        # TEMPORARY (PR #11129, do not merge): also sign Windows PR builds for Visual Studio validation.
+        - ${{ if and(in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI', 'Manual', 'PullRequest'), eq(variables['Build.Repository.Name'], 'Azure/azure-dev')) }}:
           - template: pipelines/steps/azd-cli-win-signing.yml@azure-sdk-build-tools
             parameters:
               WinPath:  win
@@ -145,7 +146,8 @@ stages:
             # the MSI will allow downgrades which is desirable for CI builds.
             ShouldBuildForRelease: ${{ eq(variables['Build.Reason'], 'Manual') }}
 
-        - ${{ if and(in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI', 'Manual'), eq(variables['Build.Repository.Name'], 'Azure/azure-dev')) }}:
+        # TEMPORARY (PR #11129, do not merge): also sign Windows PR builds for Visual Studio validation.
+        - ${{ if and(in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI', 'Manual', 'PullRequest'), eq(variables['Build.Repository.Name'], 'Azure/azure-dev')) }}:
           - template: pipelines/steps/azd-cli-win-signing.yml@azure-sdk-build-tools
             parameters:
               WinPath:  cli/installer/windows/bin/Release

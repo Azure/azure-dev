@@ -652,6 +652,19 @@ rules:
         title: "azd auth login reference"
 
   - patterns:
+      - "AADSTS700213:"
+    message: "Microsoft Entra ID could not find a matching federated identity credential."
+    suggestion: >-
+      Compare the subject in the error with the federated credentials on your app registration or managed identity.
+      The subject, issuer, and audience must match exactly.
+      For GitHub Actions, check whether the job uses a GitHub environment or the repository uses a custom subject template.
+    links:
+      - url: "https://learn.microsoft.com/entra/workload-id/workload-identity-federation"
+        title: "Microsoft Entra workload identity federation"
+      - url: "https://docs.github.com/actions/reference/security/oidc#example-subject-claims"
+        title: "GitHub Actions OIDC subject examples"
+
+  - patterns:
       - "AADSTS7002381:"
     message: "Your tenant rejected the GitHub Actions token because it did not identify an approved GitHub enterprise."
     suggestion: >-

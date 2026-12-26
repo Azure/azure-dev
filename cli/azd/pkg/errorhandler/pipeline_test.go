@@ -732,6 +732,19 @@ func TestErrorSuggestionsYaml_AADSTS700082_SpecificRule(t *testing.T) {
 	assert.Contains(t, result.Links[0].URL, "azd-auth-login")
 }
 
+func TestErrorSuggestionsYaml_AADSTS700213_FederatedSubjectMismatch(t *testing.T) {
+	t.Parallel()
+	err := errors.New("AADSTS700213: No matching federated identity record found for presented assertion subject " +
+		"'repo:org/repo:environment:prod'.")
+	wrapped := fmt.Errorf("ClientAssertionCredential authentication failed: %w", err)
+	result := NewErrorHandlerPipeline(nil).Process(t.Context(), wrapped)
+	require.NotNil(t, result)
+	assert.ErrorIs(t, result.Err, err)
+	assert.Contains(t, result.Message, "federated identity credential")
+	assert.Contains(t, result.Suggestion, "subject, issuer, and audience")
+	assert.Contains(t, result.Suggestion, "GitHub environment")
+}
+
 func TestErrorSuggestionsYaml_AADSTS7002381_GitHubEnterprisePolicy(t *testing.T) {
 	t.Parallel()
 	err := errors.New("AADSTS7002381: Federated identity credentials issued by " +

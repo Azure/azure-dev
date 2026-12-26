@@ -5,15 +5,20 @@ package pipeline
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/azure/azure-dev/cli/azd/internal"
 	"github.com/azure/azure-dev/cli/azd/pkg/entraid"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
 	"github.com/azure/azure-dev/cli/azd/pkg/exec"
 	"github.com/azure/azure-dev/cli/azd/pkg/infra/provisioning"
+	"github.com/azure/azure-dev/cli/azd/pkg/input"
+	"github.com/azure/azure-dev/cli/azd/pkg/output"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/git"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/github"
 	"github.com/azure/azure-dev/cli/azd/test/mocks"
@@ -413,6 +418,92 @@ func Test_credentialOptions_withOIDCCustomSubject(t *testing.T) {
 				"repository_id:599293758",
 			prCred.Subject,
 		)
+	})
+
+	t.Run("OIDC subject selection", func(t *testing.T) {
+		const detected = `{"use_default":true}`
+		const unsupported = `{"use_default":false,"include_claim_keys":["repo","repository_visibility","context"]}`
+		setup := func(t *testing.T, config string) *mocks.MockContext {
+			t.Helper()
+			mc := mocks.NewMockContext(t.Context())
+			setupGithubCliMocks(mc)
+			mc.CommandRunner.When(func(_ exec.RunArgs, cmd string) bool {
+				return strings.Contains(cmd, "/actions/oidc/customization/sub")
+			}).Respond(exec.NewRunResult(0, config, ""))
+			return mc
+		}
+
+		for _, tc := range []struct {
+			name, config, stdin string
+			wantErr             error
+		}{
+			{"exhausted input with detected subjects", detected, "", io.EOF},
+			{"enter accepts detected subjects", detected, "\n", nil},
+			{"exhausted input with unsupported template", unsupported, "", io.EOF},
+			{"explicit cancel", unsupported, "Cancel setup\r\n", internal.ErrAbortedByUser},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				provider := createGitHubCiProvider(t, setup(t, tc.config)).(*GitHubCiProvider)
+				var out strings.Builder
+				provider.console = input.NewConsole(false, false, input.Writers{Output: &out},
+					input.ConsoleHandles{Stdin: strings.NewReader(tc.stdin), Stdout: &out, Stderr: &out},
+					&output.NoneFormatter{}, nil)
+				opts, err := provider.credentialOptions(
+					t.Context(), repoDetails, provisioning.Options{}, AuthTypeFederated, nil)
+				if tc.config == unsupported {
+					require.Contains(t, out.String(), "repository_visibility")
+					require.Contains(t, out.String(), "  Enter custom subjects\n  Cancel setup\n")
+				}
+				if tc.wantErr != nil {
+					require.ErrorIs(t, err, tc.wantErr)
+					require.Nil(t, opts)
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, opts.FederatedCredentialOptions, 2)
+				require.Equal(t, "repo:"+repoSlug+":ref:refs/heads/main", opts.FederatedCredentialOptions[1].Subject)
+			})
+		}
+
+		for _, tc := range []struct {
+			name, config, defaultChoice string
+			branchDefault, prDefault    string
+		}{
+			{name: "manual entry without defaults", config: unsupported, defaultChoice: oidcOptionCustom},
+			{
+				name: "override detected subjects", config: detected, defaultChoice: oidcOptionUseDetected,
+				branchDefault: "repo:" + repoSlug + ":ref:refs/heads/main",
+				prDefault:     "repo:" + repoSlug + ":pull_request",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				mc := setup(t, tc.config)
+				mc.Console.WhenSelect(func(o input.ConsoleOptions) bool { return true }).RespondFn(
+					func(o input.ConsoleOptions) (any, error) {
+						require.Equal(t, tc.defaultChoice, o.DefaultValue)
+						require.Contains(t, o.Options, oidcOptionCustom)
+						return slices.Index(o.Options, oidcOptionCustom), nil
+					})
+				prefix := "repo:" + repoSlug + ":repository_visibility:private:"
+				mc.Console.WhenPrompt(func(o input.ConsoleOptions) bool { return true }).RespondFn(
+					func(o input.ConsoleOptions) (any, error) {
+						if strings.Contains(o.Message, "'main'") {
+							require.Equal(t, tc.branchDefault, o.DefaultValue)
+							return prefix + "ref:refs/heads/main", nil
+						}
+						require.Contains(t, o.Message, "pull request")
+						require.Equal(t, tc.prDefault, o.DefaultValue)
+						return prefix + "pull_request", nil
+					})
+				provider := createGitHubCiProvider(t, mc)
+				opts, err := provider.credentialOptions(
+					t.Context(), repoDetails, provisioning.Options{}, AuthTypeFederated, nil)
+				require.NoError(t, err)
+				require.Len(t, opts.FederatedCredentialOptions, 2)
+				require.Equal(t, prefix+"pull_request", opts.FederatedCredentialOptions[0].Subject)
+				require.Equal(t, prefix+"ref:refs/heads/main", opts.FederatedCredentialOptions[1].Subject)
+			})
+		}
 	})
 
 	t.Run("error on OIDC API failure", func(t *testing.T) {

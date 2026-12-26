@@ -400,3 +400,156 @@ extends:
                         azd down --force --purge --no-prompt
                       ) 2>&1 || true
                     done
+
+          - job: PromptAgent
+            displayName: Prompt agent — init/provision/deploy/update/invoke/down
+            pool:
+              name: $(LINUXPOOL)
+              image: $(LINUXVMIMAGE)
+              os: linux
+            # Single prompt-agent lifecycle run (60 min runTimeout + build/cleanup margin).
+            timeoutInMinutes: 80
+            templateContext:
+              outputs:
+                - output: pipelineArtifact
+                  path: $(Build.ArtifactStagingDirectory)
+                  artifact: prompt-agent-live-logs-$(Build.BuildId)-$(System.JobAttempt)
+                  condition: always()
+                  displayName: Publish prompt agent test logs
+            steps:
+              - checkout: self
+
+              - template: /eng/pipelines/templates/steps/setup-go.yml
+
+              - bash: go build -o azd .
+                workingDirectory: cli/azd
+                displayName: Build azd
+
+              - bash: go build -o azure-ai-agents .
+                workingDirectory: cli/azd/extensions/azure.ai.agents
+                displayName: Build azure.ai.agents extension
+
+              - bash: go build -o azure-ai-projects .
+                workingDirectory: cli/azd/extensions/azure.ai.projects
+                displayName: Build azure.ai.projects extension
+
+              - bash: echo "##vso[task.prependpath]$(Build.SourcesDirectory)/cli/azd"
+                displayName: Add azd to PATH
+
+              - bash: |
+                  set -euo pipefail
+                  ARCH=`uname -m`
+                  case "$ARCH" in
+                    x86_64|amd64) GOARCH=amd64 ;;
+                    aarch64|arm64) GOARCH=arm64 ;;
+                    *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+                  esac
+                  AGENTS_BIN_NAME="azure-ai-agents-linux-${GOARCH}"
+                  AGENTS_EXT_DIR="$HOME/.azd/extensions/azure.ai.agents"
+                  mkdir -p "$AGENTS_EXT_DIR"
+                  cp cli/azd/extensions/azure.ai.agents/azure-ai-agents "$AGENTS_EXT_DIR/$AGENTS_BIN_NAME"
+                  chmod +x "$AGENTS_EXT_DIR/$AGENTS_BIN_NAME"
+
+                  PROJECTS_BIN_NAME="azure-ai-projects-linux-${GOARCH}"
+                  PROJECTS_EXT_DIR="$HOME/.azd/extensions/azure.ai.projects"
+                  mkdir -p "$PROJECTS_EXT_DIR"
+                  cp cli/azd/extensions/azure.ai.projects/azure-ai-projects "$PROJECTS_EXT_DIR/$PROJECTS_BIN_NAME"
+                  chmod +x "$PROJECTS_EXT_DIR/$PROJECTS_BIN_NAME"
+
+                  command -v yq >/dev/null 2>&1 || go install github.com/mikefarah/yq/v4@v4.44.3
+                  export AGENTS_BIN_NAME PROJECTS_BIN_NAME
+                  yq -n -o=json '
+                    load("cli/azd/extensions/azure.ai.agents/extension.yaml") as $agents |
+                    load("cli/azd/extensions/azure.ai.projects/extension.yaml") as $projects |
+                    {
+                      "extension": {"installed": {
+                        ($agents.id): {
+                          "id": $agents.id,
+                          "namespace": $agents.namespace,
+                          "capabilities": $agents.capabilities,
+                          "providers": $agents.providers,
+                          "displayName": $agents.displayName,
+                          "description": $agents.description,
+                          "version": $agents.version,
+                          "usage": $agents.usage,
+                          "path": "extensions/azure.ai.agents/" + env(AGENTS_BIN_NAME),
+                          "source": "azd"
+                        },
+                        ($projects.id): {
+                          "id": $projects.id,
+                          "namespace": $projects.namespace,
+                          "capabilities": $projects.capabilities,
+                          "providers": $projects.providers,
+                          "displayName": $projects.displayName,
+                          "description": $projects.description,
+                          "version": $projects.version,
+                          "usage": $projects.usage,
+                          "path": "extensions/azure.ai.projects/" + env(PROJECTS_BIN_NAME),
+                          "source": "azd"
+                        }
+                      }}
+                    }' > "$HOME/.azd/config.json"
+                displayName: Install azure.ai.agents and azure.ai.projects extensions
+
+              - task: AzureCLI@2
+                displayName: Run prompt agent live E2E
+                timeoutInMinutes: 70
+                inputs:
+                  azureSubscription: ${{ parameters.serviceConnection }}
+                  keepAzSessionActive: true
+                  visibleAzLogin: false
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  workingDirectory: cli/azd/extensions/azure.ai.agents
+                  inlineScript: |
+                    set -euo pipefail
+                    azd config set auth.useAzCliAuth true
+                    E2E_SUBSCRIPTION="$(az account show --query id -o tsv)"
+                    E2E_TENANT="$(az account show --query tenantId -o tsv)"
+                    if [ -z "$E2E_SUBSCRIPTION" ] || [ -z "$E2E_TENANT" ]; then
+                      echo "ERROR: failed to resolve subscription/tenant from az account show" >&2
+                      exit 1
+                    fi
+                    export E2E_SUBSCRIPTION E2E_TENANT
+                    echo "Using subscription: $E2E_SUBSCRIPTION"
+                    mkdir -p "$(Build.ArtifactStagingDirectory)/logs"
+                    go test -run TestPromptAgentLive -count=1 -timeout 65m -v ./tests/e2e-live/ 2>&1 \
+                      | tee "$(Build.ArtifactStagingDirectory)/logs/prompt-agent.log"
+                env:
+                  AZURE_AI_AGENTS_E2E_LIVE: "1"
+                  E2E_CREATE_PROJECT: "true"
+                  E2E_LOCATION: eastus2
+                  E2E_USE_AZ_CLI_AUTH: "true"
+
+              - task: AzureCLI@2
+                condition: always()
+                continueOnError: true
+                displayName: Cleanup leaked Azure resources
+                inputs:
+                  azureSubscription: ${{ parameters.serviceConnection }}
+                  keepAzSessionActive: true
+                  visibleAzLogin: false
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    azd config set auth.useAzCliAuth true
+                    echo "Best-effort teardown of any leaked resources..."
+                    delete_after=$(date -u -d '+2 days' +%Y-%m-%dT%H:%M:%SZ)
+                    for dir in /tmp/e2e-tests/tier2-prompt/; do
+                      [ -d "$dir" ] || continue
+                      proj=$(find "$dir" -maxdepth 2 -name azure.yaml -exec dirname {} \; | head -1)
+                      [ -n "$proj" ] || continue
+                      (
+                        cd "$proj"
+                        for d in .azure/*/; do
+                          [ -d "$d" ] || continue
+                          name=${d#.azure/}
+                          name=${name%/}
+                          rg="rg-$name"
+                          echo "Tagging $rg (env=$name) with DeleteAfter=$delete_after"
+                          az group update --name "$rg" \
+                            --set "tags.DeleteAfter=$delete_after" --output none || true
+                        done
+                        azd down --force --purge --no-prompt
+                      ) 2>&1 || true
+                    done

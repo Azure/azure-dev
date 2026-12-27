@@ -178,3 +178,26 @@ func TestInstall_FailedInstallRemovesPartiallyCreatedDirectory(t *testing.T) {
 	require.ErrorContains(t, err, "failed to set executable permission")
 	requireNotInstalled(t, manager, configDir, "test.partial")
 }
+
+// A dependency upgrade that fails is reported for that dependency only. The pack and the dependency keep the
+// records and versions they had before, so a failed upgrade does not lose anything the user already had.
+func TestFailedDependencyUpgradeKeepsInstalledState(t *testing.T) {
+	pack, child := packWithLeaf("1.0.0", "1.0.0", "2.0.0")
+	pack.Versions[0].Dependencies[0].Version = ">=2.0.0"
+	child.Versions[1].Artifacts = map[string]ExtensionArtifact{"unsupported-platform": {}}
+	manager := newInstallTestManager(t, &mockSource{
+		name: MainRegistryName, extensions: []*ExtensionMetadata{pack, child},
+	})
+	require.NoError(t, manager.userConfig.Set(installedConfigKey, map[string]*Extension{
+		pack.Id:  installedRecord(pack.Id, "1.0.0", false, child.Id),
+		child.Id: installedRecord(child.Id, "1.0.0", true),
+	}))
+
+	_, results, err := manager.ReconcileDependencies(t.Context(), pack, DefaultUpgradeOptions(""))
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, UpgradeStatusFailed, results[0].Status)
+
+	requireInstalled(t, manager, "", pack.Id, "1.0.0")
+	requireInstalled(t, manager, "", child.Id, "1.0.0")
+}

@@ -105,8 +105,8 @@ func TestPolicySchemaMatchesValidation(t *testing.T) {
 			ref("hosted.yaml", map[string]any{"protocols": responses, "policies": []any{moderated}}), false,
 		},
 		"$ref with inline prompt kind": {
-			ref("prompt.yaml", map[string]any{"kind": "prompt", "protocols": invocations,
-				"policies": []any{moderated}}), false,
+			ref("prompt.yaml", map[string]any{"kind": "prompt", "model": "gpt-4.1", "instructions": "Help",
+				"protocols": invocations, "policies": []any{moderated}}), false,
 		},
 	}
 	for name, test := range tests {

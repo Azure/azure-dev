@@ -55,6 +55,12 @@ func (p PromptAgent) ValidatePolicies() error {
 			if strings.TrimSpace(policy.RaiPolicyName) == "" {
 				return fmt.Errorf("policies[%d] requires a Responsible AI policy name", i)
 			}
+			// Prompt agents have no invocations protocol, so the block would never run.
+			if policy.InvocationsModeration != nil {
+				return fmt.Errorf(
+					"policies[%d] invocationsModeration is only supported for '%s' agents, got kind '%s'",
+					i, AgentKindHosted, AgentKindPrompt)
+			}
 		case "":
 			return fmt.Errorf("policies[%d] requires a type", i)
 		default:

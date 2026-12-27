@@ -1035,11 +1035,15 @@ func (m *Manager) installInternal(
 		InstalledAsDependency: asDependency,
 	}
 
+	// extensions is the manager's cached map, so a record that could not be written must not stay in it:
+	// the next save, for example the rollback of an earlier dependency, would write it to disk.
 	if err := m.userConfig.Set(installedConfigKey, extensions); err != nil {
+		delete(extensions, extension.Id)
 		return nil, fmt.Errorf("failed to set extensions section: %w", err)
 	}
 
 	if err := m.configManager.Save(m.userConfig); err != nil {
+		delete(extensions, extension.Id)
 		return nil, fmt.Errorf("failed to save user config: %w", err)
 	}
 

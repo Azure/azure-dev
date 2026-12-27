@@ -4,7 +4,10 @@
 package extensions
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -49,6 +52,16 @@ func newRollbackManager(
 	t *testing.T, registry []*ExtensionMetadata, brokenDownloads ...string,
 ) (*Manager, string, *mocks.MockContext) {
 	t.Helper()
+	return newRollbackManagerWithConfig(
+		t, config.NewFileConfigManager(config.NewManager()), registry, brokenDownloads...)
+}
+
+// newRollbackManagerWithConfig is newRollbackManager with a caller supplied config file manager, which lets a
+// test fail a particular save.
+func newRollbackManagerWithConfig(
+	t *testing.T, fileConfig config.FileConfigManager, registry []*ExtensionMetadata, brokenDownloads ...string,
+) (*Manager, string, *mocks.MockContext) {
+	t.Helper()
 
 	configDir := t.TempDir()
 	t.Setenv("AZD_CONFIG_DIR", configDir)
@@ -70,7 +83,7 @@ func newRollbackManager(
 		return mocks.CreateHttpResponseWithBody(request, http.StatusOK, []byte("binary"))
 	})
 
-	userConfigManager := config.NewUserConfigManager(config.NewFileConfigManager(config.NewManager()))
+	userConfigManager := config.NewUserConfigManager(fileConfig)
 	sourceManager := NewSourceManager(mockContext.Container, userConfigManager, mockContext.HttpClient)
 	runner := lazy.NewLazy(func() (*Runner, error) {
 		return NewRunner(mockContext.CommandRunner), nil
@@ -200,4 +213,85 @@ func TestFailedDependencyUpgradeKeepsInstalledState(t *testing.T) {
 
 	requireInstalled(t, manager, "", pack.Id, "1.0.0")
 	requireInstalled(t, manager, "", child.Id, "1.0.0")
+}
+
+// A directory that was already there before the install is not ours to delete, even when the install fails.
+func TestInstall_FailedInstallKeepsDirectoryItDidNotCreate(t *testing.T) {
+	extension := rollbackExtension("test.partial", "1.0.0", true)
+	extension.Versions[0].Artifacts[runtime.GOOS] = ExtensionArtifact{
+		URL: rollbackTestArtifactBase + "rollback-test.partial",
+	}
+	extension.Versions[0].EntryPoint = "missing-entry-point"
+	manager, configDir, mockContext := newRollbackManager(t, []*ExtensionMetadata{extension})
+	marker := filepath.Join(configDir, "extensions", "test.partial", "keep.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o700))
+	require.NoError(t, os.WriteFile(marker, []byte("not ours"), 0o600))
+
+	_, err := manager.Install(*mockContext.Context, findRollbackExtension(t, manager, mockContext, "test.partial"), "")
+
+	require.ErrorContains(t, err, "failed to set executable permission")
+	require.FileExists(t, marker)
+}
+
+// Ctrl+C during an install cancels the context it runs with, and the rollback must still finish. Only the
+// Windows implementation of osutil.RemoveAll honors the context, so this can only fail there.
+func TestInstall_RollbackRunsAfterCancellation(t *testing.T) {
+	manager, configDir, mockContext := newRollbackManager(t, []*ExtensionMetadata{
+		rollbackExtension("test.pack", "1.0.0", false, "test.first", "test.second"),
+		rollbackExtension("test.first", "1.0.0", true),
+		rollbackExtension("test.second", "1.0.0", true),
+	})
+	ctx, cancel := context.WithCancel(*mockContext.Context)
+	defer cancel()
+	mockContext.HttpClient.When(func(request *http.Request) bool {
+		return strings.HasSuffix(request.URL.String(), "rollback-test.second")
+	}).RespondFn(func(request *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, context.Canceled
+	})
+
+	pack := findRollbackExtension(t, manager, mockContext, "test.pack")
+	_, err := manager.Install(ctx, pack, "")
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "rolled back test.first")
+	requireNotInstalled(t, manager, configDir, "test.pack", "test.first", "test.second")
+}
+
+// failingSaveConfig fails the save with the given number and passes every other save through.
+type failingSaveConfig struct {
+	config.FileConfigManager
+	calls, failAt int
+}
+
+func (c *failingSaveConfig) Save(cfg config.Config, path string) error {
+	c.calls++
+	if c.calls == c.failAt {
+		return errors.New("injected save failure")
+	}
+	return c.FileConfigManager.Save(cfg, path)
+}
+
+// When saving the config fails, the record of the extension that was being installed must not survive in
+// memory, otherwise the next save (the rollback of an earlier dependency) writes it to disk with no files.
+func TestInstall_FailedConfigSaveDoesNotPersistTheRecord(t *testing.T) {
+	fileConfig := &failingSaveConfig{FileConfigManager: config.NewFileConfigManager(config.NewManager()), failAt: 3}
+	manager, configDir, mockContext := newRollbackManagerWithConfig(t, fileConfig, []*ExtensionMetadata{
+		rollbackExtension("test.pack", "1.0.0", false, "test.first", "test.second"),
+		rollbackExtension("test.first", "1.0.0", true),
+		rollbackExtension("test.second", "1.0.0", true),
+	})
+
+	pack := findRollbackExtension(t, manager, mockContext, "test.pack")
+	_, err := manager.Install(*mockContext.Context, pack, "")
+
+	require.ErrorContains(t, err, "injected save failure")
+	require.ErrorContains(t, err, "rolled back test.first")
+	requireNotInstalled(t, manager, configDir, "test.pack", "test.first", "test.second")
+
+	// A manager that reads the file from disk sees the same thing.
+	userConfig := config.NewUserConfigManager(config.NewFileConfigManager(config.NewManager()))
+	reread, err := NewManager(userConfig, manager.sourceManager, manager.lazyRunner, mockContext.HttpClient)
+	require.NoError(t, err)
+	requireNotInstalled(t, reread, configDir, "test.pack", "test.first", "test.second")
 }

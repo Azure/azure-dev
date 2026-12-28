@@ -667,6 +667,14 @@ files, secrets and local state, language caches and dependency folders (such as
 files. `azd ai agent init` writes the same defaults to a new `.agentignore` so
 you can edit them.
 
+Files listed in an installed Python package's `*.dist-info/RECORD` (at the service
+root or one folder below, such as `vendor/`) are not removed by the default `bin/`,
+`obj/`, `node_modules/`, `*.user`, `*.suo`, `.vs/`, `Dockerfile` and
+`.dockerignore` rules. This also applies to those exact lines in a generated
+`.agentignore` (one that keeps its first comment line). Python cache rules, secret
+rules and console scripts in the install folder's `bin/` still apply. To exclude
+package content, write a more specific pattern, such as `onnx/bin/`.
+
 When a `.agentignore` exists, its patterns replace the built-in defaults, except
 for two sets that azd always applies before your patterns:
 

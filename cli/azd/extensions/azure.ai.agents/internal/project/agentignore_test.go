@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -403,7 +404,7 @@ func TestAgentIgnore_InstalledPackagesWithUserIgnore(t *testing.T) {
 	dir := t.TempDir()
 	// An .agentignore generated before this fix has the old lines.
 	require.NoError(t, os.WriteFile(
-		filepath.Join(dir, ".agentignore"), []byte("bin/\nnode_modules/\nonnx/tests/\n"), 0600))
+		filepath.Join(dir, ".agentignore"), []byte(generatedAgentIgnoreHeader+"\nbin/\nnode_modules/\nonnx/tests/\n"), 0600))
 	writeInstalledDist(t, dir, "onnx-1.23.2", []string{
 		"onnx/bin/__init__.py",
 		"onnx/tests/test_a.py",
@@ -436,18 +437,74 @@ func TestAgentIgnore_ConsoleScriptsInRootBinStillExcluded(t *testing.T) {
 	require.True(t, m.ShouldExclude("bin", true))
 }
 
+func TestAgentIgnore_RecordPathsOutsideTargetIgnored(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "pkg-1.0", nil)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "pkg-1.0.dist-info", "RECORD"), []byte("../../etc/passwd,,\n/abs/path,,\n"), 0600))
+
+	require.Nil(t, loadInstalledPackages(dir))
+}
+
 func TestAgentIgnore_BadRecordFallsBackToDefaults(t *testing.T) {
 	dir := t.TempDir()
-	distInfo := filepath.Join(dir, "pkg-1.0.dist-info")
-	require.NoError(t, os.MkdirAll(distInfo, 0700))
+	writeInstalledDist(t, dir, "pkg-1.0", nil)
 	require.NoError(t, os.WriteFile(
-		filepath.Join(distInfo, "RECORD"), []byte("\"unterminated,quote\n../../etc/passwd,,\n/abs/path,,\n"), 0600))
-	// A dist-info directory with no RECORD at all.
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "other-2.0.dist-info"), 0700))
+		filepath.Join(dir, "pkg-1.0.dist-info", "RECORD"), []byte("\"unterminated,quote\n"), 0600))
 
 	m, err := newAgentIgnoreMatcher(t.Context(), dir)
 	require.NoError(t, err)
 	require.True(t, m.ShouldExclude("pkg/bin", true))
+}
+
+func TestAgentIgnore_HandWrittenRulesStayAuthoritative(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".agentignore"), []byte("Dockerfile\n"), 0600))
+	writeInstalledDist(t, dir, "pkg-1.0", []string{"pkg/Dockerfile"})
+
+	require.NotContains(t, zipEntryNames(t, dir), "pkg/Dockerfile")
+}
+
+func TestZipSourceDirOverlappingRulesAndUnlistedSiblings(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "onnx-1.23.2", []string{"onnx/bin/__init__.py", "onnx/.env.user"})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "onnx", "bin", "local.txt"), []byte("x"), 0600))
+
+	names := zipEntryNames(t, dir)
+
+	require.Contains(t, names, "onnx/bin/__init__.py")
+	require.NotContains(t, names, "onnx/bin/local.txt")
+	require.NotContains(t, names, "onnx/.env.user")
+}
+
+func TestZipSourceDirPackagesVendoredInstalls(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, filepath.Join(dir, "vendor"), "onnx-1.23.2", []string{"onnx/bin/__init__.py", "bin/cli"})
+
+	names := zipEntryNames(t, dir)
+
+	require.Contains(t, names, "vendor/onnx/bin/__init__.py")
+	require.NotContains(t, names, "vendor/bin/cli")
+}
+
+func TestZipSourceDirKeepsExecutableMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no executable permission bits")
+	}
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "tool")
+	require.NoError(t, os.WriteFile(tool, []byte("x"), 0600))
+	require.NoError(t, os.Chmod(tool, 0700))
+
+	zipPath, _, err := zipSourceDir(t.Context(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(zipPath) })
+	archive, err := zip.OpenReader(zipPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archive.Close() })
+
+	require.Len(t, archive.File, 1)
+	require.Equal(t, os.FileMode(0755), archive.File[0].Mode().Perm())
 }
 
 func TestZipSourceDirPackagesInstalledForeignEcosystemPaths(t *testing.T) {

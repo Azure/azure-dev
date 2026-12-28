@@ -20,7 +20,7 @@ const recordMaxSize = 32 << 20 // 32 MB
 // Node projects (build output, IDE state, container files). They are written without
 // a leading slash, so they also match inside installed Python packages, where those
 // names are ordinary content: onnx/bin/, nodejs_wheel/bin/, vllm/.../obj/ and so on.
-// Keys are the pattern text exactly as the matcher reports it.
+// Keys are the rule lines as azd generates them.
 var foreignEcosystemPatterns = map[string]struct{}{
 	"bin/":          {},
 	"obj/":          {},
@@ -32,9 +32,15 @@ var foreignEcosystemPatterns = map[string]struct{}{
 	".dockerignore": {},
 }
 
-func isForeignEcosystemPattern(pattern string) bool {
-	_, ok := foreignEcosystemPatterns[strings.TrimSpace(pattern)]
-	return ok
+// withoutForeignEcosystemRules removes the lines that are exactly one of those rules.
+func withoutForeignEcosystemRules(content string) string {
+	var kept []string
+	for line := range strings.SplitSeq(content, "\n") {
+		if _, foreign := foreignEcosystemPatterns[strings.TrimSpace(line)]; !foreign {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // installedPackages is the set of paths that pip installed into the service directory
@@ -59,10 +65,10 @@ func (p *installedPackages) contains(relPath string, isDir bool) bool {
 	return ok
 }
 
-// loadInstalledPackages reads the RECORD file of every top-level *.dist-info directory
-// in srcDir. It returns nil when there are none, or when none can be read. Reading is
-// best effort: an unreadable or malformed RECORD only means that package's files get
-// no special treatment, which is the behavior before this existed.
+// loadInstalledPackages reads the RECORD files of *.dist-info directories in srcDir
+// and in its immediate subdirectories (vendor/, lib/), matching what
+// validatePythonBundledDeps accepts. It returns nil when none can be read. Reading is
+// best effort: a bad RECORD only means its files get no special treatment.
 func loadInstalledPackages(srcDir string) *installedPackages {
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
@@ -73,12 +79,15 @@ func loadInstalledPackages(srcDir string) *installedPackages {
 		files: map[string]struct{}{},
 		dirs:  map[string]struct{}{},
 	}
+	result.addTarget(srcDir, "", entries)
 	for _, e := range entries {
-		// DirEntry reports the entry itself, so a symlink to a directory is not IsDir.
-		if !e.IsDir() || !strings.HasSuffix(e.Name(), ".dist-info") {
+		if !e.IsDir() || strings.HasSuffix(e.Name(), ".dist-info") {
 			continue
 		}
-		result.addRecord(filepath.Join(srcDir, e.Name(), "RECORD"))
+		target := filepath.Join(srcDir, e.Name())
+		if subEntries, err := os.ReadDir(target); err == nil {
+			result.addTarget(target, e.Name(), subEntries)
+		}
 	}
 
 	if len(result.files) == 0 {
@@ -87,7 +96,18 @@ func loadInstalledPackages(srcDir string) *installedPackages {
 	return result
 }
 
-func (p *installedPackages) addRecord(recordPath string) {
+// addTarget reads the RECORD files in one pip install target. prefix is the target's
+// path relative to the service directory.
+func (p *installedPackages) addTarget(targetDir, prefix string, entries []os.DirEntry) {
+	for _, e := range entries {
+		// DirEntry reports the entry itself, so a symlink to a directory is not IsDir.
+		if e.IsDir() && strings.HasSuffix(e.Name(), ".dist-info") {
+			p.addRecord(filepath.Join(targetDir, e.Name(), "RECORD"), prefix)
+		}
+	}
+}
+
+func (p *installedPackages) addRecord(recordPath, prefix string) {
 	info, err := os.Lstat(recordPath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > recordMaxSize {
 		return
@@ -110,12 +130,12 @@ func (p *installedPackages) addRecord(recordPath string) {
 			return
 		}
 		if len(rec) > 0 {
-			p.add(rec[0])
+			p.add(prefix, rec[0])
 		}
 	}
 }
 
-func (p *installedPackages) add(recordEntry string) {
+func (p *installedPackages) add(prefix, recordEntry string) {
 	rel := path.Clean(recordEntry)
 	if rel == "." || rel == ".." || path.IsAbs(rel) || strings.HasPrefix(rel, "../") {
 		return // outside the target directory
@@ -126,6 +146,7 @@ func (p *installedPackages) add(recordEntry string) {
 		return
 	}
 
+	rel = path.Join(prefix, rel)
 	p.files[rel] = struct{}{}
 	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
 		if _, seen := p.dirs[dir]; seen {

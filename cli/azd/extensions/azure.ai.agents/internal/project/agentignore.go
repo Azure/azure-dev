@@ -62,9 +62,11 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 type agentIgnoreMatcher struct {
 	ignore        gitignore.GitIgnore // from .agentignore file or defaults
 	hasUserIgnore bool
-	// installed holds files that pip installed into srcDir. The default .NET and Node
-	// rules don't apply to them. Nil when nothing is installed there.
+	// installed holds files that pip installed into srcDir. Nil when there are none.
 	installed *installedPackages
+	// packageIgnore is used for installed paths. It is ignore without the generated
+	// .NET and Node rules, so every other rule keeps its original order.
+	packageIgnore gitignore.GitIgnore
 }
 
 // newAgentIgnoreMatcher creates a matcher by reading .agentignore from srcDir.
@@ -76,18 +78,24 @@ func newAgentIgnoreMatcher(ctx context.Context, srcDir string) (*agentIgnoreMatc
 	m := &agentIgnoreMatcher{}
 
 	// Try to load user's .agentignore
-	ig, err := loadAgentIgnore(ctx, srcDir)
+	ig, packageIg, err := loadAgentIgnore(ctx, srcDir)
 	if err != nil {
 		return nil, err
 	}
 
 	if ig != nil {
 		m.ignore = ig
+		m.packageIgnore = packageIg
 		m.hasUserIgnore = true
 	} else {
 		// No .agentignore file — use defaults
 		m.ignore = gitignore.New(
 			strings.NewReader(defaultExclusionsContent),
+			srcDir,
+			nil,
+		)
+		m.packageIgnore = gitignore.New(
+			strings.NewReader(withoutForeignEcosystemRules(defaultExclusionsContent)),
 			srcDir,
 			nil,
 		)
@@ -102,63 +110,83 @@ func newAgentIgnoreMatcher(ctx context.Context, srcDir string) (*agentIgnoreMatc
 // relPath is the path relative to srcDir using forward slashes.
 // isDir indicates whether the path is a directory.
 //
-// The default rules for other ecosystems (bin/, obj/, node_modules/, Dockerfile and so
-// on) have no leading slash, so they also match inside installed Python packages, where
-// they would break imports (onnx/bin/) or remove bundled tools (nodejs_wheel/bin/node).
-// Those rules are skipped for paths that a package's RECORD file lists. Everything else
-// still applies to them: secrets, user-written rules and the Python rules.
+// The generated .NET and Node rules (bin/, obj/, node_modules/, Dockerfile and so on)
+// have no leading slash, so they also match inside installed Python packages. Paths
+// that a package's RECORD lists are matched without those rules. Unlisted paths keep
+// the normal behavior, including exclusions inherited from a parent directory.
 func (m *agentIgnoreMatcher) ShouldExclude(relPath string, isDir bool) bool {
-	match := m.ignore.Relative(relPath, isDir)
-	if match == nil || !match.Ignore() {
-		return false
+	if m.installed.contains(relPath, isDir) {
+		return matches(m.packageIgnore, relPath, isDir)
 	}
-	if isForeignEcosystemPattern(match.String()) && m.installed.contains(relPath, isDir) {
-		return false
+	// The walk may have entered an excluded directory to reach installed files.
+	for i, r := range relPath {
+		if r == '/' && matches(m.ignore, relPath[:i], true) {
+			return true
+		}
 	}
-	return true
+	return matches(m.ignore, relPath, isDir)
+}
+
+func matches(ignore gitignore.GitIgnore, relPath string, isDir bool) bool {
+	match := ignore.Relative(relPath, isDir)
+	return match != nil && match.Ignore()
 }
 
 // loadAgentIgnore reads an .agentignore file from srcDir.
-// Returns nil, nil if no file exists.
-func loadAgentIgnore(ctx context.Context, srcDir string) (gitignore.GitIgnore, error) {
+// It returns the matcher for project paths and the one for installed package paths,
+// or all nils if no file exists.
+func loadAgentIgnore(
+	ctx context.Context,
+	srcDir string,
+) (gitignore.GitIgnore, gitignore.GitIgnore, error) {
 	_ = ctx // reserved for future cancellation support
 	path := filepath.Join(srcDir, agentIgnoreFileName)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", agentIgnoreFileName, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", agentIgnoreFileName, err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s must be a regular file", agentIgnoreFileName)
+		return nil, nil, fmt.Errorf("%s must be a regular file", agentIgnoreFileName)
 	}
 	if info.Size() > agentIgnoreMaxSize {
-		return nil, fmt.Errorf("%s exceeds maximum size (%d bytes)", agentIgnoreFileName, agentIgnoreMaxSize)
+		return nil, nil, fmt.Errorf("%s exceeds maximum size (%d bytes)", agentIgnoreFileName, agentIgnoreMaxSize)
 	}
 
 	f, err := os.Open(path) //nolint:gosec // path is constructed from a known directory + constant filename
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", agentIgnoreFileName, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", agentIgnoreFileName, err)
 	}
 	defer f.Close()
 
 	data, err := io.ReadAll(io.LimitReader(f, agentIgnoreMaxSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", agentIgnoreFileName, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", agentIgnoreFileName, err)
 	}
 	if int64(len(data)) > agentIgnoreMaxSize {
-		return nil, fmt.Errorf("%s exceeds maximum size (%d bytes)", agentIgnoreFileName, agentIgnoreMaxSize)
+		return nil, nil, fmt.Errorf("%s exceeds maximum size (%d bytes)", agentIgnoreFileName, agentIgnoreMaxSize)
 	}
 
 	// Strip UTF-8 BOM
 	data = bytes.TrimPrefix(data, utf8BOM)
 
+	// Only a file that azd generated has its .NET and Node rules relaxed for installed
+	// packages. Rules in a hand-written file are authoritative.
+	packageData := data
+	if bytes.Contains(data, []byte(generatedAgentIgnoreHeader)) {
+		packageData = []byte(withoutForeignEcosystemRules(string(data)))
+	}
+
 	// Always-applied exclusions go first. gitignore lets later patterns win, so they hold
 	// unless the user's file explicitly re-includes a path with a negation.
-	data = append([]byte(sensitiveExclusionsContent+"\n"+azdManagedExclusionsContent+"\n"), data...)
+	prefix := sensitiveExclusionsContent + "\n" + azdManagedExclusionsContent + "\n"
+	build := func(content []byte) gitignore.GitIgnore {
+		return gitignore.New(strings.NewReader(prefix+string(content)), srcDir, nil)
+	}
 
-	return gitignore.New(bytes.NewReader(data), srcDir, nil), nil
+	return build(data), build(packageData), nil
 }
 
 // walkCodePackageFiles calls visit for every file that code deploy packages from srcDir:
@@ -235,10 +263,13 @@ func matchesSensitivePath(relPath string, isDir bool) bool {
 	return match != nil && match.Ignore()
 }
 
+// generatedAgentIgnoreHeader is the first line of the file azd generates.
+const generatedAgentIgnoreHeader = "# Files excluded from agent code deployment packaging."
+
 // DefaultAgentIgnoreContent returns the default .agentignore file content
 // that should be generated during `azd ai agent init`.
 func DefaultAgentIgnoreContent() string {
-	return `# Files excluded from agent code deployment packaging.
+	return generatedAgentIgnoreHeader + `
 # Uses .gitignore syntax.
 # Note: only the root .agentignore is read; subdirectory files are not supported.
 #

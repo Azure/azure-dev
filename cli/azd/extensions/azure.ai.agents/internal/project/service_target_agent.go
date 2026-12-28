@@ -4012,7 +4012,9 @@ func zipSourceDir(ctx context.Context, srcDir string) (string, string, error) {
 			return fmt.Errorf("failed to stat %s: %w", relPath, err)
 		}
 		header := &zip.FileHeader{Name: relPath, Method: zip.Deflate}
-		if info.Mode().Perm()&0o111 != 0 {
+		// Windows has no execute bits, so also recognize Linux binaries and scripts by content.
+		if info.Mode().Perm()&0o111 != 0 ||
+			bytes.HasPrefix(fileData, []byte("\x7fELF")) || bytes.HasPrefix(fileData, []byte("#!")) {
 			header.SetMode(0o755)
 		}
 		writer, err := zipWriter.CreateHeader(header)

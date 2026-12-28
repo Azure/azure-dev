@@ -446,15 +446,41 @@ func TestAgentIgnore_RecordPathsOutsideTargetIgnored(t *testing.T) {
 	require.Nil(t, loadInstalledPackages(dir))
 }
 
-func TestAgentIgnore_BadRecordFallsBackToDefaults(t *testing.T) {
+func TestAgentIgnore_BadRecordKeepsEntriesReadBeforeDamage(t *testing.T) {
 	dir := t.TempDir()
 	writeInstalledDist(t, dir, "pkg-1.0", nil)
 	require.NoError(t, os.WriteFile(
-		filepath.Join(dir, "pkg-1.0.dist-info", "RECORD"), []byte("\"unterminated,quote\n"), 0600))
+		filepath.Join(dir, "pkg-1.0.dist-info", "RECORD"),
+		[]byte("pkg/bin/good.py,,\n\"unterminated\npkg/obj/later.py,,\n"), 0600))
 
 	m, err := newAgentIgnoreMatcher(t.Context(), dir)
 	require.NoError(t, err)
-	require.True(t, m.ShouldExclude("pkg/bin", true))
+	require.False(t, m.ShouldExclude("pkg/bin/good.py", false))
+	require.True(t, m.ShouldExclude("pkg/obj", true))
+}
+
+func TestAgentIgnore_HeaderMustBeFirstLine(t *testing.T) {
+	dir := t.TempDir()
+	content := "# mine\n" + generatedAgentIgnoreHeader + "\nbin/\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".agentignore"), []byte(content), 0600))
+	writeInstalledDist(t, dir, "pkg-1.0", []string{"pkg/bin/tool.py"})
+
+	require.NotContains(t, zipEntryNames(t, dir), "pkg/bin/tool.py")
+}
+
+func TestZipSourceDirMarksLinuxBinaryExecutable(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "node"), []byte("\x7fELF"), 0600))
+
+	zipPath, _, err := zipSourceDir(t.Context(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(zipPath) })
+	archive, err := zip.OpenReader(zipPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archive.Close() })
+
+	require.Len(t, archive.File, 1)
+	require.Equal(t, os.FileMode(0755), archive.File[0].Mode().Perm())
 }
 
 func TestAgentIgnore_HandWrittenRulesStayAuthoritative(t *testing.T) {

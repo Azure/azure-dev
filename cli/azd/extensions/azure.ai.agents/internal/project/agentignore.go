@@ -175,7 +175,8 @@ func loadAgentIgnore(
 	// Only a file that azd generated has its .NET and Node rules relaxed for installed
 	// packages. Rules in a hand-written file are authoritative.
 	packageData := data
-	if bytes.Contains(data, []byte(generatedAgentIgnoreHeader)) {
+	firstLine, _, _ := bytes.Cut(data, []byte("\n"))
+	if string(bytes.TrimRight(firstLine, "\r")) == generatedAgentIgnoreHeader {
 		packageData = []byte(withoutForeignEcosystemRules(string(data)))
 	}
 

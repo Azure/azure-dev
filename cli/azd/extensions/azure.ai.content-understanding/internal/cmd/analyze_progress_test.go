@@ -140,7 +140,7 @@ func TestAnalysisProgressColorAndWidth(t *testing.T) {
 			assert.LessOrEqual(t, ansi.StringWidth(output), 39)
 			assert.Contains(t, ansi.Strip(output), "Analyzing")
 			if noColor == "" {
-				assert.Contains(t, output, "\x1b[94m")
+				assert.Contains(t, output, "\x1b[90m")
 			} else {
 				assert.Equal(t, output, ansi.Strip(output))
 			}
@@ -215,12 +215,16 @@ func TestAnalysisProgressTTY(t *testing.T) {
 				return cuclient.AnalyzeResponse{JSON: json.RawMessage(analyzeEnvelope)}, nil
 			}
 			root := fixture.root()
-			root.SetOut(terminal)
-			root.SetErr(io.Discard)
+			var stdout bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(terminal)
 			results := filepath.Join(directory, "results")
 			report := filepath.Join(directory, "report.json")
 			root.SetArgs([]string{"analyze", input, "--output-dir", results, "--report-file", report, "--no-prompt"})
 			require.NoError(t, root.ExecuteContext(t.Context()))
+			assert.True(t, json.Valid(stdout.Bytes()))
+			assert.NotContains(t, stdout.String(), "Analyzing")
+			assert.NotContains(t, stdout.String(), "\x1b")
 			assert.EqualValues(t, 1, fixture.client.calls.Load())
 			files, err := filepath.Glob(filepath.Join(results, "*"))
 			require.NoError(t, err)

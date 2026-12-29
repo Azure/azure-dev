@@ -1,5 +1,47 @@
 # Release History
 
+## 0.1.3-preview (2026-12-18)
+
+### Features Added
+
+- Save complete `azd ai cu analyze` responses by default, beside local inputs
+  or under `./cu-results/` for URLs. Use `--reuse` (`-u`) to render a saved
+  result without another analysis, analyzing only when none exists;
+  `--on-existing reuse-only` to never analyze; `--force` (`-f`) to analyze
+  again (charges may apply); or `--no-result-json` to opt out of automatic
+  result saving. A saved result is reused only when its `analyzerId` and
+  `apiVersion` match the current selection.
+- Write a per-input JSON report by default for batch analysis. Use
+  `--report-file` to choose a report path or request a report for a single input.
+
+### Breaking Changes
+
+- `azd ai cu analyze --output json` no longer prints a single result's JSON to
+  stdout when the result JSON is saved, which is the default. It prints one
+  `SAVED:` or `REUSED:` line naming the file to stderr instead. Scripts that
+  parsed stdout should read the saved `*.result.json` file. JSON is still
+  printed to stdout with `--no-result-json` and no `--output-file`.
+- `--on-existing skip` and `CU_ON_EXISTS=skip` are removed and now fail with
+  guidance. Use `reuse` (`-u`), which also skips an existing output, renders a
+  missing output from a valid saved result, and analyzes when none exists.
+- By default, `azd ai cu analyze` fails an input if its saved result or requested
+  output already exists. Use `-u` to reuse a saved result or `-f` to analyze
+  again. A skipped single-input run under `reuse` leaves stdout empty; use
+  `--report-file` to capture its status.
+- `azd ai cu analyze` no longer prints a JSON execution summary to stdout when
+  it writes files or runs a batch. Stdout contains only analysis results; stderr
+  names saved files and the report. Read per-input statuses and usage from the
+  report (`--report-file` for a single input).
+- Analysis reports now use `cu-cli/analyze-report/v2`. Update scripts to accept
+  `analyzed` and `reused` in place of `succeeded`, and use
+  `counts.analyzed + counts.reused` for the total success count.
+
+### Bugs Fixed
+
+- Show command errors on the terminal when stdout is redirected, for example
+  `azd ai cu analyze invoice.pdf > out.md`. azd still writes its text-mode
+  copy of the error to stdout.
+
 ## 0.1.2-preview (2026-11-12)
 
 ### Features Added

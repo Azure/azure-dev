@@ -351,6 +351,22 @@ func TestAnalysisInlineRejectsPendingAndWrongHTTPStatus(t *testing.T) {
 	}
 }
 
+func TestAnalysisTypedFieldsInSuccessfulResponse(t *testing.T) {
+	for _, malformed := range malformedAnalysisResponses("prebuilt-layout") {
+		t.Run(malformed.Name, func(t *testing.T) {
+			request, step, _ := analysisSubmission(AnalysisModeInline, false)
+			step.response = malformed.Body
+			client := newWireClient(t, PreviewAPIVersion, step)
+			_, err := client.Analyze(t.Context(), request)
+			var envelope map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(malformed.Body), &envelope))
+			require.Error(t, err, "fresh response")
+			_, _, err = SavedAnalysisIdentity(json.RawMessage(malformed.Body), envelope)
+			require.Error(t, err, "saved response")
+		})
+	}
+}
+
 func TestAnalysisInlineWithoutMIMEType(t *testing.T) {
 	const body = `{"status":"Succeeded","result":{"contents":[{"kind":"document","markdown":"# Invoice",` +
 		`"startPageNumber":1,"endPageNumber":1}]},"usage":{"documentPagesStandardInline":1}}`

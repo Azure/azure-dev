@@ -84,7 +84,7 @@ func (p *analysisProgress) draw(index int) {
 	if p.err != nil || len(p.active) == 0 && !p.visible {
 		return
 	}
-	line := "\r\x1b[2K"
+	line := "\r" + ansi.EraseEntireLine
 	if len(p.active) != 0 {
 		if index < 0 {
 			indices := slices.Sorted(maps.Keys(p.active))
@@ -92,7 +92,7 @@ func (p *analysisProgress) draw(index int) {
 		}
 		target := p.active[index]
 		label := fmt.Sprintf("%c Analyzing %s...", "|/-\\"[p.frame%4], target)
-		line += actionText("default", ansi.Truncate(label, max(1, p.width-1), "..."))
+		line += commentText("default", ansi.Truncate(label, max(1, p.width-1), "..."))
 		p.frame++
 	}
 	n, err := io.WriteString(p.writer, line)
@@ -148,7 +148,7 @@ func executeAnalysis(
 		return result, errors.Join(&azdext.LocalError{
 			Code: "progress_write_failed", Category: azdext.LocalErrorCategoryInternal,
 			Message:    "Analysis progress could not be written to the terminal.",
-			Suggestion: "Check the terminal or redirect stdout to disable progress before retrying.",
+			Suggestion: "Check the terminal or redirect stderr to disable progress before retrying.",
 		}, runErr, err)
 	}
 	return result, runErr

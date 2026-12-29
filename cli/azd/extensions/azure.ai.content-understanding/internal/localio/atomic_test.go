@@ -26,6 +26,12 @@ func TestBoundedStateReadsAndExecutablePublication(t *testing.T) {
 	body, err := Read(path)
 	require.NoError(t, err)
 	assert.Equal(t, "state", string(body))
+	_, _, err = ReadBounded(path, int64(len(body)-1))
+	require.Error(t, err)
+	bounded, info, err := ReadBounded(path, int64(len(body)))
+	require.NoError(t, err)
+	assert.Equal(t, body, bounded)
+	assert.EqualValues(t, len(body), info.Size())
 	require.NoError(t, MakeExecutable(path))
 	for _, invalid := range []string{filepath.Dir(path), path + "-absent", filepath.Join(path, "child")} {
 		_, err := Read(invalid)

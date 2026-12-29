@@ -162,17 +162,18 @@ azd ai cu doctor
 ```
 
 Download the public sample invoice for a first check that needs no language or
-embeddings model:
+embeddings model. Run this in a directory without a saved `invoice.pdf.result.json`:
 
 ```sh
 curl --fail --location --output invoice.pdf \
   https://raw.githubusercontent.com/Azure-Samples/azure-ai-content-understanding-assets/main/document/invoice.pdf
-azd ai cu analyze --file invoice.pdf --analyzer prebuilt-layout
+azd ai cu analyze --file invoice.pdf --analyzer prebuilt-layout --on-existing error
 ```
 
 When model deployments and Content Understanding defaults are ready, generate a
 schema, review and edit its fields and model mappings, then validate and create
-a custom analyzer:
+a custom analyzer. Its analysis is a separate request that may incur charges.
+Use a new result filename so it does not conflict with the `prebuilt-layout` result:
 
 ```sh
 azd ai cu analyzer schema create --name invoice_v1 --from-sample invoice.pdf --output-file invoice-schema.json
@@ -180,7 +181,8 @@ azd ai cu analyzer schema create --name invoice_v1 --from-sample invoice.pdf --o
 # Review and edit invoice-schema.json before continuing.
 azd ai cu analyzer validate --schema invoice-schema.json --spec --strict
 azd ai cu analyzer create --name invoice_v1 --schema invoice-schema.json
-azd ai cu analyze --file invoice.pdf --analyzer invoice_v1
+azd ai cu analyze --file invoice.pdf --analyzer invoice_v1 \
+  --result-json-file invoice.custom.result.json --on-existing error
 ```
 
 Custom analyzer IDs use letters, numbers, or underscores, not hyphens.

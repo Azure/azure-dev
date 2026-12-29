@@ -16,17 +16,35 @@ overrides:
     words:
       - exterrors
       - cuclient
+      - restclient
       - analyzercopy
       - armclient
       - armcognitiveservices
       - contentunderstanding
+      - caser
       - fnmatch
       - localio
       - renderable
       - projectless
+      - uninspectable
   - filename: "README.md"
     words:
       - projectless
+  - filename: "AGENTS.md"
+    words:
+      - localio
+  - filename: "docs/usage.md"
+    words:
+      - versionid
+  - filename: "internal/analysis/url_index.go"
+    words:
+      - saoid
+      - scid
+      - skdutid
+      - skoid
+      - sktid
+      - suoid
+      - versionid
   - filename: "cu-rest-client/polling.go"
     words:
       - notstarted
@@ -41,6 +59,15 @@ overrides:
       - Btrfs
       - tmpfs
       - overlayfs
+  - filename: "internal/localio/path_case_linux.go"
+    words:
+      - CASEFOLD
+      - GETFLAGS
+      - TMPFS
+      - BTRFS
+  - filename: "internal/localio/path_case_darwin.go"
+    words:
+      - unistd
   - filename: "internal/localio/guard_darwin.go"
     words:
       - Fstypename
@@ -50,6 +77,12 @@ overrides:
   - filename: "internal/localio/guard_windows*.go"
     words:
       - OICI
+  - filename: "internal/localio/same_entry_windows.go"
+    words:
+      - finddata
+  - filename: "internal/testutil/shortpath_windows.go"
+    words:
+      - testutil
   - filename: "internal/exterrors/redact.go"
     words:
       - accountkey

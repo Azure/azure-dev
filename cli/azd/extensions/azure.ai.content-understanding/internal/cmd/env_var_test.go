@@ -21,7 +21,7 @@ func TestEnvironmentVariableListingIsAllowlistedAndSecretSafe(t *testing.T) {
 	for _, key := range []string{"private-key", ""} {
 		values := map[string]string{
 			"CU_ENDPOINT": "https://configured.example/", "CU_API_KEY": key, "CU_AUTH_MODE": "key",
-			"CU_ON_EXISTS": "skip", "AZD_ENVIRONMENT": "dev", "AZURE_TENANT_ID": "tenant",
+			"CU_ON_EXISTS": "reuse-only", "AZD_ENVIRONMENT": "dev", "AZURE_TENANT_ID": "tenant",
 			"AZD_ACCESS_TOKEN": "private-host-token", "AZURE_CLIENT_SECRET": "private-client-secret",
 			"UNRELATED_VARIABLE": "private-unrelated", "CU_NO_UPDATE_CHECK": "private-unsupported",
 			"FOUNDRY_ENDPOINT": "private-not-a-process-override",

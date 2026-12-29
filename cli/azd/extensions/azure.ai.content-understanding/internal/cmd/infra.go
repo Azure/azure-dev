@@ -143,7 +143,7 @@ func runInfraGenerate(
 	}
 	showGuidance := !extCtx.NoPrompt && extCtx.OutputFormat != "json" && extCtx.OutputFormat != "none"
 	if showGuidance {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(),
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
 			guidanceText(extCtx.OutputFormat, "`azd ai cu infra generate` -> %s\n\n"+
 				"`azd ai cu infra generate` generates an azd template. After the Microsoft Foundry resource "+
 				"is provisioned, its post-provision script can optionally deploy supported chat completion "+
@@ -171,7 +171,7 @@ func runInfraGenerate(
 	choices.SubscriptionID, choices.SubscriptionName, choices.TenantID =
 		subscription.GetId(), subscription.GetName(), subscription.GetTenantId()
 	if showGuidance {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  Azure subscription: %s (%s)\n\n",
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "  Azure subscription: %s (%s)\n\n",
 			choices.SubscriptionName, choices.SubscriptionID); err != nil {
 			return fmt.Errorf("write infrastructure subscription: %w", err)
 		}
@@ -210,9 +210,6 @@ func runInfraGenerate(
 		return writeServiceResult(cmd, extCtx.OutputFormat, result)
 	}
 	var summary strings.Builder
-	if showGuidance {
-		summary.WriteByte('\n')
-	}
 	action := "Generated"
 	if result.ReusedExistingTemplate {
 		action = "Updated"

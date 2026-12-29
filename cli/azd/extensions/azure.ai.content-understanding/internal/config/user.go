@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+// Reads and validates Content Understanding defaults stored in azd user configuration.
+
 package config
 
 import (
@@ -17,16 +19,17 @@ import (
 const UserConfigPath = "extensions.ai-content-understanding"
 
 // SettingNames lists the canonical CU settings supported by user defaults.
-var SettingNames = []string{"CU_ENDPOINT", "CU_DEFAULT_ANALYZER", "CU_API_VERSION"}
+var SettingNames = []string{"CU_ENDPOINT", "CU_DEFAULT_ANALYZER", "CU_API_VERSION", "CU_ON_EXISTS"}
 
 // ValidateSettingName rejects unsupported names without echoing the input.
 func ValidateSettingName(name string) error {
 	switch name {
-	case "CU_ENDPOINT", "CU_DEFAULT_ANALYZER", "CU_API_VERSION":
+	case "CU_ENDPOINT", "CU_DEFAULT_ANALYZER", "CU_API_VERSION", "CU_ON_EXISTS":
 		return nil
 	default:
 		return invalid("unsupported_setting",
-			"Supported setting names are CU_ENDPOINT, CU_DEFAULT_ANALYZER, and CU_API_VERSION (case-sensitive).")
+			"Supported setting names are CU_ENDPOINT, CU_DEFAULT_ANALYZER, CU_API_VERSION, "+
+				"and CU_ON_EXISTS (case-sensitive).")
 	}
 }
 
@@ -44,9 +47,26 @@ func ValidateSetting(name, value string) error {
 		return err
 	case "CU_DEFAULT_ANALYZER":
 		return cuclient.ValidateAnalyzerID(value)
+	case "CU_ON_EXISTS":
+		return ValidateExistingPolicy(value)
 	default:
 		_, err := cuclient.NormalizeAPIVersion(value)
 		return err
+	}
+}
+
+// ValidateExistingPolicy accepts the same values for flags and saved defaults.
+func ValidateExistingPolicy(value string) error {
+	switch value {
+	case "error", "reuse", "reuse-only", "reanalyze":
+		return nil
+	case "skip":
+		return invalid("invalid_existing_policy",
+			"The existing-result policy skip was removed; use reuse (-u) instead. "+
+				"The policy must be error, reuse, reuse-only, or reanalyze.")
+	default:
+		return invalid("invalid_existing_policy",
+			"The existing-result policy must be error, reuse, reuse-only, or reanalyze.")
 	}
 }
 

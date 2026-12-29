@@ -28,7 +28,7 @@ func TestMarkdownOperationUsage(t *testing.T) {
 		{"kind":"document","mimeType":"application/pdf","metadata":{"usage":"document metadata"},"markdown":"First"},
 		{"kind":"document","mimeType":"application/pdf","markdown":"Second"}]}`)
 	usage := json.RawMessage(`{"large":9007199254740993,"fraction":1.234567890123456789,"zero":0,"future":[null,{}]}`)
-	output, err := renderLLM(raw, usage)
+	output, err := renderLLM(raw, usage, false)
 	require.NoError(t, err)
 	blocks := strings.Split(output, "\n\n*****\n\n")
 	require.Len(t, blocks, 2)
@@ -44,9 +44,9 @@ func TestMarkdownOperationUsage(t *testing.T) {
 	original, err := RenderLLM(raw)
 	require.NoError(t, err)
 	assert.NotContains(t, frontMatter(t, original), "usage")
-	_, err = renderLLM(raw, json.RawMessage(`{`))
+	_, err = renderLLM(raw, json.RawMessage(`{`), false)
 	require.Error(t, err)
-	missing, err := renderLLM(raw, json.RawMessage(`null`))
+	missing, err := renderLLM(raw, json.RawMessage(`null`), false)
 	require.NoError(t, err)
 	assert.Nil(t, frontMatter(t, missing)["usage"])
 }

@@ -18,6 +18,6 @@ func main() {
 	root := cmd.NewRootCommand()
 	log.SetListener(cmd.SDKLogListener(root))
 	azdext.Run(root, azdext.WithPreExecute(func(_ context.Context, root *cobra.Command) error {
-		return cmd.ValidateInvocation(root, os.Args[1:])
+		return cmd.EchoRedirectedError(root, os.Args[1:], cmd.ValidateInvocation(root, os.Args[1:]))
 	}))
 }

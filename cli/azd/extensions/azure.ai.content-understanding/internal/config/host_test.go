@@ -523,6 +523,61 @@ func TestUserDefaultsDoNotHideExplicitEnvironmentFailures(t *testing.T) {
 	assert.Equal(t, []string{"get:missing"}, h.calls())
 }
 
+func TestLoadExistingPolicyEnvironmentAndUserDefaults(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		environment string
+		value       string
+		user        string
+		noProject   bool
+		want        string
+		wantErr     string
+		wantCalls   []string
+	}{
+		{
+			name: "environment overrides user default", environment: "dev",
+			value: "reuse-only", user: `{"CU_ON_EXISTS":"reuse"}`, want: "reuse-only",
+			wantCalls: []string{"get:dev", "values:dev"},
+		},
+		{
+			name: "user default without a project", user: `{"CU_ON_EXISTS":"reuse"}`,
+			noProject: true, want: "reuse",
+			wantCalls: []string{"current", "user:" + UserConfigPath},
+		},
+		{
+			name: "invalid environment does not fall back", environment: "dev",
+			value: "invalid", user: `{"CU_ON_EXISTS":"reuse"}`,
+			wantErr: "existing-result policy", wantCalls: []string{"get:dev", "values:dev"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := validHost()
+			h.values = append(h.values, &azdext.KeyValue{Key: "CU_ON_EXISTS", Value: test.value})
+			if test.user != "" {
+				h.user = []byte(test.user)
+			}
+			if test.noProject {
+				h.fail = "current"
+				h.err = status.Error(codes.Unknown, "no project exists; to create a new project, run `azd init`")
+			}
+
+			value, err := LoadExistingPolicy(
+				azdext.WithAccessToken(t.Context(), "private-host-token"),
+				hostClient(t, h),
+				test.environment,
+			)
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				assert.Equal(t, test.value, value)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, test.want, value)
+			}
+			assert.Equal(t, test.wantCalls, h.calls())
+		})
+	}
+}
+
 func TestUserDefaultsWithApplicableEnvironmentAndRuntimeEndpoint(t *testing.T) {
 	for _, runtimeEndpoint := range []bool{false, true} {
 		h := validHost()

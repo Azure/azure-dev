@@ -60,7 +60,7 @@ func TestInfraGenerateContextPrecedence(t *testing.T) {
 			args := append([]string{"infra", "generate", "-d", target, "--models", "none"}, test.args...)
 			stdout, stderr, err := executeInfra(t, host, args...)
 			require.NoError(t, err)
-			assert.Empty(t, stderr)
+			assert.Contains(t, stderr, "Choose the Azure subscription used to provision resources")
 			assert.Equal(t, []generationPrompts{test.prompts}, host.prompts)
 			environment := test.environment
 			if test.prompts.environment {
@@ -104,12 +104,11 @@ func TestInfraGeneratePromptCancellation(t *testing.T) {
 	host := infraCommandFixture(t)
 	host.prompt = func(choices infra.Choices) (infra.Choices, error) { return choices, context.Canceled }
 	target := filepath.Join(testutil.TempDir(t), "project")
-	stdout, _, err := executeInfra(t, host, "infra", "generate", "-d", target, "--models", "none")
+	stdout, stderr, err := executeInfra(t, host, "infra", "generate", "-d", target, "--models", "none")
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Contains(t, stdout, "`azd ai cu infra generate` generates an azd template.")
-	assert.Contains(t, stdout, "It doesn't create any Azure resources itself")
-	assert.NotContains(t, stdout, "Generated project:")
-	assert.NotContains(t, stdout, "Next steps:")
+	assert.Contains(t, stderr, "`azd ai cu infra generate` generates an azd template.")
+	assert.Contains(t, stderr, "It doesn't create any Azure resources itself")
+	assert.Empty(t, stdout)
 	assert.NoDirExists(t, target)
 	assert.Equal(t, "close", host.calls[len(host.calls)-1])
 }
@@ -122,13 +121,14 @@ func TestInfraGenerateOverviewBeforeSubscription(t *testing.T) {
 			showOverview := mode == "default" || mode == "explicit subscription"
 			host.onSubscription = func() {
 				if showOverview {
-					assert.Contains(t, stdout.String(), "`azd ai cu infra generate` generates an azd template.")
-					assert.Contains(t, stdout.String(), "It doesn't create any Azure resources itself")
-					assert.Contains(t, stdout.String(), "Choose the Azure subscription used to provision resources")
+					assert.Contains(t, stderr.String(), "`azd ai cu infra generate` generates an azd template.")
+					assert.Contains(t, stderr.String(), "It doesn't create any Azure resources itself")
+					assert.Contains(t, stderr.String(), "Choose the Azure subscription used to provision resources")
 				} else {
-					assert.Empty(t, stdout.String())
+					assert.Empty(t, stderr.String())
 				}
-				assert.NotContains(t, stdout.String(), "Azure subscription: Subscription")
+				assert.Empty(t, stdout.String())
+				assert.NotContains(t, stderr.String(), "Azure subscription: Subscription")
 				assert.Empty(t, host.prompts)
 			}
 			root := newRootCommandWithInfra(nil, func(*cobra.Command, *azdext.ExtensionContext) (infraHost, error) {
@@ -147,12 +147,15 @@ func TestInfraGenerateOverviewBeforeSubscription(t *testing.T) {
 			}
 			root.SetArgs(args)
 			require.NoError(t, root.ExecuteContext(t.Context()))
-			assert.Empty(t, stderr.String())
 			assert.Contains(t, host.calls, "subscription")
+			assert.NotContains(t, stdout.String(), "Choose the Azure subscription used to provision resources")
 			if showOverview {
-				text := stdout.String()
+				text := stderr.String()
+				assert.Contains(t, text, "Azure subscription: Subscription")
 				assert.Less(t, strings.Index(text, "It doesn't create any Azure resources itself"),
 					strings.Index(text, "Azure subscription: Subscription"))
+			} else {
+				assert.Empty(t, stderr.String())
 			}
 		})
 	}
@@ -292,7 +295,7 @@ func TestInfraGenerateSectionsAndActionColors(t *testing.T) {
 			host := infraCommandFixture(t)
 			var stdout, stderr bytes.Buffer
 			host.prompt = func(choices infra.Choices) (infra.Choices, error) {
-				_, err := stdout.WriteString("Interactive selections complete.\n")
+				_, err := stderr.WriteString("Interactive selections complete.\n")
 				return choices, err
 			}
 			root := newRootCommandWithInfra(nil, func(*cobra.Command, *azdext.ExtensionContext) (infraHost, error) {
@@ -309,8 +312,14 @@ func TestInfraGenerateSectionsAndActionColors(t *testing.T) {
 			}
 			root.SetArgs(args)
 			require.NoError(t, root.ExecuteContext(t.Context()))
-			assert.Empty(t, stderr.String())
 			text := stdout.String()
+			guidance := stderr.String()
+			if mode == "default" || mode == "NO_COLOR" {
+				assert.Contains(t, guidance, "Interactive selections complete.\n")
+				assert.NotContains(t, text, "Interactive selections complete.")
+			} else {
+				assert.Empty(t, guidance)
+			}
 			switch mode {
 			case "json":
 				var result infra.Generation
@@ -320,21 +329,18 @@ func TestInfraGenerateSectionsAndActionColors(t *testing.T) {
 			case "none":
 				assert.Empty(t, text)
 			default:
-				if mode == "no-prompt" {
-					assert.True(t, strings.HasPrefix(text, "Generated project:"))
-				} else {
-					assert.Contains(t, text, "Interactive selections complete.\n\nGenerated project:")
-				}
+				assert.True(t, strings.HasPrefix(text, "Generated project:"))
 				assert.Contains(t, text, "\n\nFiles written:\n")
 				assert.Contains(t, text, "\n\nNo Azure resources were deployed.\n\nNext steps:\n")
 				assert.Contains(t, text, "\n\nThe post-provision hook")
 				if mode == "NO_COLOR" {
 					assert.NotContains(t, text, "\x1b")
+					assert.NotContains(t, guidance, "\x1b")
 				} else {
 					if mode == "default" {
-						assert.Contains(t, text, "`\x1b[94mazd ai cu infra generate\x1b[0m`")
-						assert.Contains(t, text, "`\x1b[94mprebuilt-invoice\x1b[0m`")
-						assert.Contains(t, text, "`\x1b[94mazd up\x1b[0m`")
+						assert.Contains(t, guidance, "`\x1b[94mazd ai cu infra generate\x1b[0m`")
+						assert.Contains(t, guidance, "`\x1b[94mprebuilt-invoice\x1b[0m`")
+						assert.Contains(t, guidance, "`\x1b[94mazd up\x1b[0m`")
 					}
 					assert.Contains(t, text, "\x1b[94mazd auth login\x1b[0m\x1b[90m    # (one-time)\x1b[0m")
 					assert.Contains(t, text,
@@ -460,8 +466,9 @@ func TestInfraGenerationPromptDiagnosticColors(t *testing.T) {
 			assert.Contains(t, text, "RBAC roles")
 			assert.NotContains(t, text, "../invalid")
 			if mode == "default" {
-				assert.Contains(t, text, "\x1b[31mInvalid input:")
+				assert.Contains(t, text, "\x1b[33mWarning:\x1b[0m Invalid input:")
 				assert.Contains(t, text, "\x1b[33mRBAC roles")
+				assert.NotContains(t, text, "\x1b[31m")
 			} else {
 				assert.NotContains(t, text, "\x1b")
 			}
@@ -672,7 +679,7 @@ func TestInfraModelPickerSelections(t *testing.T) {
 				assert.Contains(t, options.Choices[0].GetLabel(), "gpt-5.2@1 | completion | GlobalStandard")
 				if scenario == "ambiguous recommendation" {
 					assert.Contains(t, options.GetMessage(), "No models preselected:")
-					assert.Contains(t, options.GetMessage(), "\x1b[33mNo models preselected:")
+					assert.Contains(t, options.GetMessage(), "\x1b[33mWarning:\x1b[0m No models preselected:")
 					assert.Contains(t, options.GetMessage(), "Select live CU-supported models to deploy")
 					for _, choice := range options.Choices {
 						assert.False(t, choice.GetSelected())
@@ -687,7 +694,8 @@ func TestInfraModelPickerSelections(t *testing.T) {
 						return &azdext.MultiSelectResponse{Values: options.Choices[:2]}, nil
 					}
 					assert.Contains(t, options.GetMessage(), "Invalid selection:")
-					assert.Contains(t, options.GetMessage(), "\x1b[31mInvalid selection:")
+					assert.Contains(t, options.GetMessage(), "\x1b[33mWarning:\x1b[0m Invalid selection:")
+					assert.NotContains(t, options.GetMessage(), "\x1b[31m")
 					assert.Contains(t, options.GetMessage(), "A model family was selected more than once.")
 					assert.Contains(t, options.GetMessage(), "Select only one version of each family")
 					assert.Contains(t, options.GetMessage(), "Select live CU-supported models to deploy")
@@ -841,7 +849,7 @@ func TestInfraGenerateIntroductionWriteFailure(t *testing.T) {
 		return host, nil
 	})
 	target := filepath.Join(testutil.TempDir(t), "project")
-	root.SetOut(failingWriter{})
+	root.SetErr(failingWriter{})
 	root.SetArgs([]string{"infra", "generate", "-d", target, "--models", "none"})
 	err := root.ExecuteContext(t.Context())
 	require.Error(t, err)
@@ -881,10 +889,10 @@ func TestInfraGenerationThroughHostRPC(t *testing.T) {
 			}
 			target := filepath.Join(testutil.TempDir(t), "project")
 			stdout, stderr, err := executeRoot(t, "infra", "generate", "-d", target, "--models", "none")
-			assert.Empty(t, stderr)
-			assert.Contains(t, stdout, "Azure subscription: Subscription (sub)")
-			assert.Contains(t, stdout, "`azd ai cu infra generate` generates an azd template.")
-			assert.Contains(t, stdout, "It doesn't create any Azure resources itself")
+			assert.Contains(t, stderr, "Azure subscription: Subscription (sub)")
+			assert.Contains(t, stderr, "`azd ai cu infra generate` generates an azd template.")
+			assert.Contains(t, stderr, "It doesn't create any Azure resources itself")
+			assert.NotContains(t, stdout, "Azure subscription: Subscription (sub)")
 			if stage == "success" {
 				require.NoError(t, err)
 				assert.Contains(t, stdout, "Environment: chosen")

@@ -165,9 +165,9 @@ func formatDoctorResult(result doctorResult) string {
 	if result.Ready {
 		output.WriteString("\n[OK] Generative readiness: ready\n")
 	} else {
-		output.WriteString(warningText("default", "\n[WARN] Generative readiness: not ready\n"))
+		fmt.Fprintf(&output, "\n%s Generative readiness: not ready\n", warningText("default", "[WARN]"))
 		for _, missing := range result.Missing {
-			output.WriteString(warningText("default", fmt.Sprintf("  - %s\n", missing)))
+			fmt.Fprintf(&output, "  - %s\n", missing)
 		}
 		output.WriteString("\nNext steps:\n")
 		output.WriteString(actionText("default",

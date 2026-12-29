@@ -218,8 +218,7 @@ func TestDoctorWarningColorDoesNotChangeReadinessOrJSON(t *testing.T) {
 			assert.Empty(t, stderr)
 			switch format {
 			case "default":
-				assert.Contains(t, stdout, "\x1b[33m")
-				assert.Contains(t, stdout, "[WARN] Generative readiness: not ready")
+				assert.Contains(t, stdout, "\x1b[33m[WARN]\x1b[0m Generative readiness: not ready")
 				assert.Contains(t, strings.ReplaceAll(stdout, "\x1b[0m", ""), "\n\nNext steps:\n")
 				assert.Contains(t, stdout, "\x1b[94m  Configure mappings with azd ai cu defaults set")
 				assert.Contains(t, stdout,

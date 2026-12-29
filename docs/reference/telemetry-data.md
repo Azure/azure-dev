@@ -397,10 +397,10 @@ Set **only when an external command-line tool invocation fails**, during error c
 |-----------|------|-------------|
 | `pipeline.provider` | string | `GitHub` or `Azure DevOps`; omitted if the command fails before a provider is selected |
 | `pipeline.provider.source` | string | How the provider was selected: `flag`, `azure_yaml`, `env`, `detected`, or `prompt`; omitted until selected |
-| `pipeline.auth` | string | The selected option: `federated`, `client-credentials`, or `skip`; omitted until selected |
+| `pipeline.auth` | string | The selected option: `federated`, `client-credentials`, or `skip`; omitted until selected. Older versions emitted this only when `--auth-type` was passed, using the flag value, so wider coverage and `skip` don't indicate a change in usage |
 | `pipeline.auth.identity` | string | Selected identity kind: `msi`, `app-registration`, or `none` for skip |
 | `pipeline.auth.source` | string | What decided the effective option: `flag`, `prompt`, `env`, or `default` |
-| `pipeline.step` | string | Last stage reached: `provider_resolution`, `infra`, `pre_check`, `auth`, `definition`, `git_remote`, `credentials`, `variables`, or `push`; combine with the command result to find where failures occur |
+| `pipeline.step` | string | Last stage reached: `provider_resolution`, `infra`, `pre_check`, `auth`, `definition`, `git_remote`, `credentials`, `variables`, `ci_pipeline`, or `push`; combine with the command result to find where failures occur |
 </details>
 
 <details>

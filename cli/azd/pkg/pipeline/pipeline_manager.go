@@ -799,6 +799,7 @@ func (pm *PipelineManager) Configure(
 	}
 	pm.console.StopSpinner(ctx, displayMsg, input.GetStepResultFormat(err))
 
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("ci_pipeline"))
 	// config pipeline handles setting or creating the provider pipeline to be used
 	ciPipeline, err := pm.ciProvider.configurePipeline(ctx, gitRepoInfo, pm.configOptions)
 	if err != nil {

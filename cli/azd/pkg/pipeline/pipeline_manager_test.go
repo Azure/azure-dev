@@ -54,6 +54,56 @@ func pipelineUsageAttributes() []attribute.KeyValue {
 	})
 }
 
+func assertPipelineAuthUsage(t *testing.T, auth, identity, source string) {
+	t.Helper()
+	assert.Subset(t, pipelineUsageAttributes(), []attribute.KeyValue{
+		fields.PipelineAuthKey.String(auth),
+		fields.PipelineAuthIdentityKey.String(identity),
+		fields.PipelineAuthSourceKey.String(source),
+	})
+}
+
+func TestPipelineConfigProviderSourceTelemetry(t *testing.T) {
+	tests := []struct {
+		name     string
+		yaml     string
+		env      map[string]string
+		yamlFile ciProviderType
+		prompt   ciProviderType
+		want     string
+		source   string
+	}{
+		{name: "azure.yaml", yaml: "pipeline:\n  provider: azdo\n", want: "Azure DevOps", source: "azure_yaml"},
+		{name: "environment", env: map[string]string{envPersistedKey: gitHubCode}, want: "GitHub", source: "env"},
+		{name: "detected", yamlFile: ciProviderAzureDevOps, want: "Azure DevOps", source: "detected"},
+		{name: "prompt", prompt: ciProviderAzureDevOps, want: "Azure DevOps", source: "prompt"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			projectFile := filepath.Join(dir, "azure.yaml")
+			resetAzureYaml(t, projectFile)
+			appendToAzureYaml(t, projectFile, tt.yaml)
+			if tt.yamlFile != "" {
+				createYamlFiles(t, dir, tt.yamlFile)
+			}
+			mc := resetContext(dir, t.Context())
+			simulateUserInteraction(mc, tt.prompt, true)
+			tracing.ResetUsageAttributesForTest()
+			t.Cleanup(tracing.ResetUsageAttributesForTest)
+
+			_, err := createPipelineManager(
+				mc, azdcontext.NewAzdContextWithDirectory(dir), environment.NewWithValues("test", tt.env), nil)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []attribute.KeyValue{
+				fields.PipelineProviderKey.String(tt.want),
+				fields.PipelineProviderSourceKey.String(tt.source),
+				fields.PipelineStepKey.String("provider_resolution"),
+			}, pipelineUsageAttributes())
+		})
+	}
+}
+
 func TestPipelineConfigProviderOnEarlyFailure(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1380,6 +1430,7 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 	legacyEnv := map[string]string{AzurePipelineClientIdEnvVarName: "app-id"}
 	for _, tc := range []struct {
 		name, flag       string
+		wantSource       string
 		env              map[string]string
 		prompt           bool
 		existingSp       bool
@@ -1388,30 +1439,34 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 		wantReminder     bool
 		wantUnknownHint  bool
 	}{
-		{name: "interactive", prompt: true},
+		{name: "interactive", prompt: true, wantSource: "prompt"},
 		{
 			name:             "interactive with existing workflow",
 			prompt:           true,
+			wantSource:       "prompt",
 			existingWorkflow: true,
 			wantReminder:     true,
 			wantUnknownHint:  true,
 		},
-		{name: "explicit flag", flag: string(AuthTypeClientCredentials)},
+		{name: "explicit flag", flag: string(AuthTypeClientCredentials), wantSource: "flag"},
 		{
 			name:             "new env explicit flag with existing workflow",
 			flag:             string(AuthTypeClientCredentials),
+			wantSource:       "flag",
 			existingWorkflow: true,
 			wantReminder:     true,
 			wantUnknownHint:  true,
 		},
 		{
 			name:             "rerun keeps saved method",
+			wantSource:       "env",
 			env:              map[string]string{AzurePipelineAuthTypeEnvVarName: string(AuthTypeClientCredentials)},
 			existingSp:       true,
 			existingWorkflow: true,
 		},
 		{
 			name:             "legacy env prompt with existing workflow",
+			wantSource:       "prompt",
 			env:              legacyEnv,
 			prompt:           true,
 			existingSp:       true,
@@ -1419,6 +1474,7 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 		},
 		{
 			name:             "legacy env explicit switch with existing workflow",
+			wantSource:       "flag",
 			flag:             string(AuthTypeClientCredentials),
 			env:              legacyEnv,
 			existingSp:       true,
@@ -1428,6 +1484,7 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 		},
 		{
 			name:       "failed upload then unflagged retry",
+			wantSource: "env",
 			flag:       string(AuthTypeClientCredentials),
 			failUpload: true,
 		},
@@ -1494,6 +1551,8 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 			for k, v := range tc.env {
 				env.DotenvSet(k, v)
 			}
+			tracing.ResetUsageAttributesForTest()
+			t.Cleanup(tracing.ResetUsageAttributesForTest)
 			pm, err := createPipelineManager(mc, azdcontext.NewAzdContextWithDirectory(dir), env, &PipelineManagerArgs{
 				PipelineServicePrincipalName: appName,
 				PipelineProvider:             gitHubCode,
@@ -1507,6 +1566,7 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 			})
 			if tc.failUpload {
 				require.Error(t, err)
+				assert.Contains(t, pipelineUsageAttributes(), fields.PipelineStepKey.String("credentials"))
 				// The last save before the failed upload must already hold the client ID and requested method.
 				require.NotEmpty(t, *saves)
 				saved := (*saves)[len(*saves)-1]
@@ -1520,6 +1580,7 @@ func TestPipelineConfig_GitHubClientCredentialsWorkflow(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.ElementsMatch(t, []string{"AZURE_CREDENTIALS", "ARM_CLIENT_SECRET"}, secrets)
+			assertPipelineAuthUsage(t, string(AuthTypeClientCredentials), "app-registration", tc.wantSource)
 			assert.Equal(t, string(AuthTypeClientCredentials), env.Getenv(AzurePipelineAuthTypeEnvVarName))
 			assert.Equal(t, tc.prompt, prompted)
 			out := strings.Join(mc.Console.Output(), "\n")
@@ -1547,17 +1608,21 @@ func TestPipelineConfig_GitHubFederatedWorkflowReminder(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		env             map[string]string
+		noFlag          bool
+		wantSource      string
 		existingSp      bool
 		prompt          bool
 		wantReminder    bool
 		wantUnknownHint bool
 	}{
 		{
-			name:   "fresh env with existing workflow stays silent",
-			prompt: true,
+			name:       "fresh env with existing workflow stays silent",
+			prompt:     true,
+			wantSource: "prompt",
 		},
 		{
 			name:            "legacy env explicit federated shows unknown-previous reminder",
+			wantSource:      "flag",
 			env:             map[string]string{AzurePipelineClientIdEnvVarName: "app-id"},
 			existingSp:      true,
 			wantReminder:    true,
@@ -1565,9 +1630,16 @@ func TestPipelineConfig_GitHubFederatedWorkflowReminder(t *testing.T) {
 		},
 		{
 			name:         "switch from saved client-credentials shows federated reminder",
+			wantSource:   "flag",
 			env:          map[string]string{AzurePipelineAuthTypeEnvVarName: string(AuthTypeClientCredentials)},
 			existingSp:   true,
 			wantReminder: true,
+		},
+		{
+			name:       "existing app registration without a saved method defaults to federated",
+			existingSp: true,
+			noFlag:     true,
+			wantSource: "default",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1621,11 +1693,17 @@ func TestPipelineConfig_GitHubFederatedWorkflowReminder(t *testing.T) {
 			for k, v := range tc.env {
 				env.DotenvSet(k, v)
 			}
+			authTypeArg := string(AuthTypeFederated)
+			if tc.noFlag {
+				authTypeArg = ""
+			}
+			tracing.ResetUsageAttributesForTest()
+			t.Cleanup(tracing.ResetUsageAttributesForTest)
 			pm, err := createPipelineManager(mc, azdcontext.NewAzdContextWithDirectory(dir), env, &PipelineManagerArgs{
 				PipelineServicePrincipalName: appName,
 				PipelineProvider:             gitHubCode,
 				PipelineRemoteName:           "origin",
-				PipelineAuthTypeName:         string(AuthTypeFederated),
+				PipelineAuthTypeName:         authTypeArg,
 			})
 			require.NoError(t, err)
 
@@ -1633,6 +1711,7 @@ func TestPipelineConfig_GitHubFederatedWorkflowReminder(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, string(AuthTypeFederated), env.Getenv(AzurePipelineAuthTypeEnvVarName))
+			assertPipelineAuthUsage(t, string(AuthTypeFederated), "app-registration", tc.wantSource)
 			out := strings.Join(mc.Console.Output(), "\n")
 			assert.Equal(t, tc.wantReminder, strings.Contains(out, reminder))
 			assert.Equal(t, tc.wantUnknownHint, strings.Contains(out, unknownHint))
@@ -1828,6 +1907,7 @@ func TestPipelineConfig_AzdoAuthSwitch(t *testing.T) {
 				// The reminder prints after the remaining setup, so it must not appear before this step.
 				configurePipelineFn: func(_ context.Context, repo *gitRepositoryDetails,
 					_ *configurePipelineOptions) (CiPipeline, error) {
+					assert.Contains(t, pipelineUsageAttributes(), fields.PipelineStepKey.String("ci_pipeline"))
 					out := runOutput(start)
 					assert.NotContains(t, out, removeReminder)
 					assert.NotContains(t, out, addReminder)
@@ -1905,9 +1985,13 @@ func TestPipelineConfig_NestedProjectWithUnpublishedWorkflow(t *testing.T) {
 		PipelineProvider: gitHubCode, PipelineRemoteName: "origin",
 	})
 	require.NoError(t, err)
+	tracing.ResetUsageAttributesForTest()
+	t.Cleanup(tracing.ResetUsageAttributesForTest)
 	result, err := pm.Configure(t.Context(), "test", &project.Infra{})
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(root, ".github", "workflows", "azure-dev.yml"))
+	assertPipelineAuthUsage(t, "skip", "none", "prompt")
+	assert.Contains(t, pipelineUsageAttributes(), fields.PipelineStepKey.String("push"))
 	assert.True(t, checkedWorkflow)
 	assert.Equal(t, repoURL+"/actions", result.PipelineLink)
 }

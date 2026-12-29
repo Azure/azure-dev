@@ -72,6 +72,7 @@ type byoARMFake struct {
 	clusterVersion string
 	clusterSKUName string
 	clusterID      string
+	vnetID         string
 	kubeletID      string
 	nodeSubnetID   string
 	nodePrefix     string
@@ -121,17 +122,21 @@ func (f *byoARMFake) Do(request *http.Request) (*http.Response, error) {
 				}},
 		}}), nil
 	}
-	if request.Method == http.MethodGet && request.URL.Path == offlineVNetID {
+	vnetID := f.vnetID
+	if vnetID == "" {
+		vnetID = offlineVNetID
+	}
+	if request.Method == http.MethodGet && request.URL.Path == vnetID {
 		return f.response(request, 200, map[string]any{
-			"id": offlineVNetID, "location": "westus", "properties": map[string]any{
+			"id": vnetID, "location": "westus", "properties": map[string]any{
 				"provisioningState": "Succeeded", "addressSpace": map[string]any{
 					"addressPrefixes": []string{"172.16.0.0/16"},
 				},
 			},
 		}), nil
 	}
-	if request.Method == http.MethodGet && (request.URL.Path == offlineVNetID+"/subnets/agents" ||
-		request.URL.Path == offlineVNetID+"/subnets/nodes" || request.URL.Path == offlineVNetID+"/subnets/pe") {
+	if request.Method == http.MethodGet && (request.URL.Path == vnetID+"/subnets/agents" ||
+		request.URL.Path == vnetID+"/subnets/nodes" || request.URL.Path == vnetID+"/subnets/pe") {
 		prefix := "172.16.0.0/23"
 		var delegations []any
 		if strings.HasSuffix(request.URL.Path, "/nodes") {
@@ -175,7 +180,8 @@ func (f *byoARMFake) Do(request *http.Request) (*http.Response, error) {
 				"type": "BuiltInRole"},
 		}}}), nil
 	}
-	path := "/subscriptions/target-sub/providers/Microsoft.Resources/deployments/" + f.provider.deploymentName()
+	path := "/subscriptions/" + f.provider.subID + "/providers/Microsoft.Resources/deployments/" +
+		f.provider.deploymentName()
 	if request.Method == http.MethodGet && request.URL.Path == path {
 		return f.response(request, http.StatusNotFound, map[string]any{
 			"error": map[string]string{"code": "DeploymentNotFound", "message": "no previous deployment"},
@@ -285,10 +291,7 @@ func offlineBYOProvider(t *testing.T) (*FoundryProvisioningProvider, *byoARMFake
 		t: t, provider: p, clusterVersion: "1.31.0", clusterSKUName: "Base", clusterID: offlineClusterID,
 		kubeletID: offlineKubeletObjectID, nodePrefix: "172.16.2.0/24",
 	}
-	p.bicepCliInstance = &stubCompiler{buildParamResult: bicep.BuildResult{
-		Compiled: `{"parametersJson":"{\"parameters\":{\"result\":{\"value\":\"abcdefghijklm\"},` +
-			`\"resourceToken\":{\"value\":\"abcdefghijklm\"}}}"}`,
-	}}
+	p.bicepCliInstance = &stubCompiler{snapshotResult: suppliedSnapshotJSON(t, 0, offlineClusterID)}
 	p.armClientOptions = &arm.ClientOptions{
 		Transport: fake, Retry: policy.RetryOptions{MaxRetries: -1}}
 	return p, fake
@@ -492,7 +495,8 @@ func TestBYODeployReturnsStandardProjectOutputs(t *testing.T) {
 	}
 	assert.Empty(t, server.set)
 	assert.Empty(t, compiler.buildCalls)
-	assert.NotEmpty(t, compiler.buildParamCalls, "actual template naming is evaluated with the existing Bicep tool")
+	assert.Empty(t, compiler.buildParamCalls)
+	assert.Empty(t, compiler.snapshotCalls, "embedded template uses the fixed contract without invoking Bicep")
 	assert.NotContains(t, fake.parameters, "kubeletObjectId")
 	assert.Contains(t, fake.parameters, "federatedIdentityRoleDefinitionId")
 }
@@ -680,7 +684,31 @@ func TestBYOAllowsCustomizedOnDiskTemplateAndParameters(t *testing.T) {
 				"unknown network injections": "networkInjections",
 			}[scenario]
 			noNetworkSelection := scenario == "empty network selections"
+			const (
+				targetSubUUID  = "00000000-0000-0000-0000-000000000010"
+				supportSubUUID = "00000000-0000-0000-0000-000000000020"
+				foundrySubUUID = "00000000-0000-0000-0000-000000000030"
+				clusterSubUUID = "00000000-0000-0000-0000-000000000040"
+				networkSubUUID = "00000000-0000-0000-0000-000000000050"
+				tenantUUID     = "00000000-0000-0000-0000-000000000099"
+				realClusterID  = "/subscriptions/" + clusterSubUUID +
+					"/resourceGroups/aks-rg/providers/Microsoft.ContainerService/managedClusters/aks"
+				realVNetID = "/subscriptions/" + networkSubUUID +
+					"/resourceGroups/net-rg/providers/Microsoft.Network/virtualNetworks/net"
+			)
 			provider, requests := offlineBYOProvider(t)
+			provider.subID = targetSubUUID
+			provider.tenantID = tenantUUID
+			requests.clusterID = realClusterID
+			requests.vnetID = realVNetID
+			realYAML := "services:\n  project:\n    host: azure.ai.project\n" +
+				"    monitoring: {enabled: false}\n    agentHosting: {clusterResourceId: " + realClusterID + "}\n"
+			synthRes, synthErr := synthesis.Synthesize(synthesis.Input{
+				ServiceName: "project", RawAzureYAML: []byte(realYAML),
+			})
+			require.NoError(t, synthErr)
+			provider.synthResult = synthRes
+
 			root := t.TempDir()
 			require.NoError(t, fs.WalkDir(synthesis.TemplatesFS(), "templates",
 				func(path string, entry fs.DirEntry, err error) error {
@@ -719,26 +747,26 @@ func TestBYOAllowsCustomizedOnDiskTemplateAndParameters(t *testing.T) {
 				require.Contains(t, edited, replacement.from)
 				edited = strings.Replace(edited, replacement.from, replacement.to, 1)
 			}
-			subscription := "target-sub"
+			subscription := targetSubUUID
 			if scenario == "cross subscription" || scenario == "cross subscription unknown workload" {
-				subscription = "support-sub"
+				subscription = supportSubUUID
 				edited = strings.Replace(edited, "name: 'byo-prerequisites'",
-					"name: 'byo-prerequisites'\n  scope: resourceGroup('support-sub', 'support-rg')", 1)
+					"name: 'byo-prerequisites'\n  scope: resourceGroup('"+supportSubUUID+"', 'support-rg')", 1)
 				for _, kind := range []string{"Microsoft.Storage/storageAccounts",
 					"Microsoft.ManagedIdentity/userAssignedIdentities"} {
 					edited = strings.ReplaceAll(edited, "resourceId('"+kind+"', ",
-						"resourceId('support-sub', 'support-rg', '"+kind+"', ")
+						"resourceId('"+supportSubUUID+"', 'support-rg', '"+kind+"', ")
 				}
 			}
 			if scenario == "cross subscription Foundry" {
-				subscription = "foundry-sub"
+				subscription = foundrySubUUID
 				path := filepath.Join(root, "main.bicep")
 				//nolint:gosec // Embedded fixture copied to t.TempDir.
 				raw, err := os.ReadFile(path)
 				require.NoError(t, err)
 				require.Contains(t, string(raw), "scope: resourceGroup")
 				raw = []byte(strings.Replace(string(raw), "scope: resourceGroup",
-					"scope: az.resourceGroup('foundry-sub', 'foundry-rg')", 1))
+					"scope: az.resourceGroup('"+foundrySubUUID+"', 'foundry-rg')", 1))
 				//nolint:gosec // G703: test-owned main.bicep under t.TempDir.
 				require.NoError(t, os.WriteFile(path, raw, 0o600))
 			}
@@ -758,12 +786,13 @@ func TestBYOAllowsCustomizedOnDiskTemplateAndParameters(t *testing.T) {
 					"var workloadIdentityName = actualWorkloadName", 1)
 			}
 			if scenario == "actual cluster selection" {
-				requests.clusterID = offlineClusterID + "-edited"
+				requests.clusterID = realClusterID + "-edited"
 				requests.kubeletID = "22222222-2222-4222-8222-222222222222"
 				edited = strings.ReplaceAll(edited, "clusterResourceId: agentHosting.clusterResourceId",
 					"clusterResourceId: '"+requests.clusterID+"'")
 			}
-			missingStorage := suppliedGroupID + "/providers/Microsoft.Storage/storageAccounts/missingstore"
+			missingStorage := "/subscriptions/" + targetSubUUID +
+				"/resourceGroups/target-rg/providers/Microsoft.Storage/storageAccounts/missingstore"
 			if scenario == "known missing Storage reference" {
 				start := strings.Index(edited, "var storageAccountResourceId = ")
 				end := strings.Index(edited[start:], "\n\n")
@@ -804,10 +833,10 @@ func TestBYOAllowsCustomizedOnDiskTemplateAndParameters(t *testing.T) {
 				scenario == "overlapping selected Node subnet" ||
 				unknownField != "" || noNetworkSelection
 			if network {
-				requests.nodeSubnetID = offlineVNetID + "/subnets/nodes"
+				requests.nodeSubnetID = realVNetID + "/subnets/nodes"
 				parameters["includeAcr"] = map[string]any{"value": false}
 				for key, value := range map[string]any{
-					"enableNetworkIsolation": true, "vnetId": offlineVNetID,
+					"enableNetworkIsolation": true, "vnetId": realVNetID,
 					"agentSubnetName": "agents", "peSubnetName": "pe",
 				} {
 					parameters[key] = map[string]any{"value": value}
@@ -819,48 +848,46 @@ func TestBYOAllowsCustomizedOnDiskTemplateAndParameters(t *testing.T) {
 					requests.nodePrefix = "172.16.0.0/24"
 				}
 			}
+			t.Setenv("AZD_BICEP_TOOL_PATH", tool)
 			provider.onDiskSource = &templateSource{
 				mode: templateModeBicep, sourcePath: main, armTemplate: actual,
 				parameters: parameters,
 			}
-			provider.bicepCliInstance = &stubCompiler{buildParam: func(
-				ctx context.Context, path string, env []string,
-			) (bicep.BuildResult, error) {
-				//nolint:gosec // The provider's local expression probe uses the explicit offline tool.
-				command := exec.CommandContext(ctx, tool, "build-params", path, "--stdout")
-				command.Env = append(os.Environ(), env...)
-				raw, err := command.Output()
-				return bicep.BuildResult{Compiled: string(raw)}, err
-			}}
+			provider.bicepCliInstance = newProvisioningBicepCompiler()
 			var progress strings.Builder
 			if scenario == "cross subscription Foundry" {
 				source, err := provider.resolveTemplate(t.Context(), func(string) {})
 				require.NoError(t, err)
-				identified, err := provider.identifyBYOTemplatePlan(t.Context(), source, nil)
+				identified, err := provider.identifyBYOTemplatePlan(t.Context(), source)
 				require.NoError(t, err)
 				assert.Equal(t, subscription, identified.SubscriptionID)
-				assert.Contains(t, identified.OwningSubscriptions, "target-sub")
+				assert.Contains(t, identified.OwningSubscriptions, targetSubUUID)
 				assert.Contains(t, identified.OwningSubscriptions, subscription)
+			}
+			if scenario == "known missing Storage reference" {
+				source, err := provider.resolveTemplate(t.Context(), func(string) {})
+				require.NoError(t, err)
+				identified, err := provider.identifyBYOTemplatePlan(t.Context(), source)
+				require.NoError(t, err)
+				assert.Equal(t, missingStorage, identified.Storage.ID)
+				assert.False(t, identified.Storage.Supplied)
+				assert.Equal(t, snapshotUnknownLifecycle, identified.Storage.LifecycleMissing)
 			}
 			if network {
 				source, err := provider.resolveTemplate(t.Context(), func(string) {})
 				require.NoError(t, err)
-				identified, err := provider.identifyBYOTemplatePlan(t.Context(), source, nil)
+				identified, err := provider.identifyBYOTemplatePlan(t.Context(), source)
 				require.NoError(t, err)
 				if unknownField == "networkInjections" || noNetworkSelection {
 					assert.Empty(t, identified.AgentSubnet.ID)
 				} else {
-					assert.Equal(t, offlineVNetID+"/subnets/agents", identified.AgentSubnet.ID)
+					assert.Equal(t, realVNetID+"/subnets/agents", identified.AgentSubnet.ID)
 					assert.Equal(t, scenario != "new selected subnets", identified.AgentSubnet.Supplied)
 				}
 			}
 			_, err = provider.Deploy(t.Context(), func(message string) { progress.WriteString(message) })
 			if scenario == "unknown Storage and known AKS failure" {
 				require.ErrorContains(t, err, "The running Kubernetes version is below the required minimum of 1.31")
-				assert.Zero(t, requests.writes)
-			} else if scenario == "known missing Storage reference" {
-				require.ErrorContains(t, err, "does not exist")
-				assert.Contains(t, requests.requests, "GET "+missingStorage)
 				assert.Zero(t, requests.writes)
 			} else if scenario == "overlapping selected Node subnet" {
 				require.ErrorContains(t, err, "Agent subnet overlaps the selected AKS node pool's node subnet")
@@ -869,19 +896,28 @@ func TestBYOAllowsCustomizedOnDiskTemplateAndParameters(t *testing.T) {
 				require.NoError(t, err, progress.String())
 				assert.Equal(t, 1, requests.writes)
 			}
+			if scenario == "known missing Storage reference" {
+				assert.NotContains(t, requests.requests, "GET "+missingStorage,
+					"unselected external Storage outside agentHosting is marked LifecycleMissing and skips preflight GET")
+			}
+			if scenario == "cross subscription" {
+				assert.Equal(t, map[string]any{"value": "/subscriptions/" + supportSubUUID + "/providers/" +
+					"Microsoft.Authorization/roleDefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+					requests.parameters["federatedIdentityRoleDefinitionId"])
+			}
 			if scenario == "unknown workload name" || scenario == "cross subscription unknown workload" {
-				assert.Equal(t, map[string]any{"value": "/subscriptions/" + subscription + "/providers/" +
+				assert.Equal(t, map[string]any{"value": "/subscriptions/" + targetSubUUID + "/providers/" +
 					"Microsoft.Authorization/roleDefinitions/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
 					requests.parameters["federatedIdentityRoleDefinitionId"])
 			}
 			if scenario == "actual cluster selection" {
 				assert.Contains(t, requests.requests, "GET "+requests.clusterID)
-				assert.NotContains(t, requests.requests, "GET "+offlineClusterID,
+				assert.NotContains(t, requests.requests, "GET "+realClusterID,
 					"the account's actual cluster controls AKS evidence, not the YAML selector")
 				assert.Equal(t, map[string]any{"value": requests.kubeletID}, requests.parameters["kubeletObjectId"])
 			}
 			if scenario == "new selected subnets" {
-				assert.NotContains(t, requests.requests, "GET "+offlineVNetID+"/subnets/agents")
+				assert.NotContains(t, requests.requests, "GET "+realVNetID+"/subnets/agents")
 			}
 			assert.NotContains(t, requests.requests, "GET "+defaultStorageID,
 				"an edited or unknown name must not fall back to the standard naming formula")

@@ -488,3 +488,58 @@ func TestSuggestions_PreviewGuardDoesNotMaskSpecificCauses(t *testing.T) {
 	assert.Equal(t, "Your subscription quota for this SKU is exceeded.", result.Message,
 		"specific quota rule must outrank the generic preview guard")
 }
+
+// Specific availability/capacity error codes must outrank the bare Conflict
+// catch-all rule so users are not told a resource name already exists when the
+// region is unavailable or out of capacity. Regression test for issue #7985.
+func TestSuggestions_ConflictDoesNotMaskCapacityErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		innerCode   string
+		innerMsg    string
+		wantMessage string
+	}{
+		{
+			name:        "ServiceUnavailable inside Conflict",
+			innerCode:   "ServiceUnavailable",
+			innerMsg:    "Sorry, we are currently experiencing high demand in South Central US region.",
+			wantMessage: "The Azure service is temporarily unavailable or experiencing high demand in the selected region.",
+		},
+		{
+			name:        "InsufficientResourcesAvailable inside Conflict",
+			innerCode:   "InsufficientResourcesAvailable",
+			innerMsg:    "The region is currently out of the resources required to provision new services.",
+			wantMessage: "The selected region currently lacks capacity for this resource.",
+		},
+	}
+
+	pipeline := errorhandler.NewErrorHandlerPipeline(nil)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			armError := fmt.Sprintf(`{
+			  "error": {
+			    "code": "DeploymentFailed",
+			    "details": [{
+			      "code": "Conflict",
+			      "details": [{
+			        "code": %q,
+			        "message": %q
+			      }]
+			    }]
+			  }
+			}`, tt.innerCode, tt.innerMsg)
+
+			deployErr := NewAzureDeploymentError(
+				deploymentErrorTitle(DeploymentOperationDeploy), armError, DeploymentOperationDeploy)
+			wrapped := fmt.Errorf("deployment failed: %w",
+				fmt.Errorf("error deploying infrastructure: %w", deployErr))
+
+			result := pipeline.Process(t.Context(), wrapped)
+
+			require.NotNil(t, result)
+			assert.Equal(t, tt.wantMessage, result.Message)
+			assert.NotContains(t, result.Message, "already exists")
+		})
+	}
+}

@@ -26,6 +26,8 @@ func TestValidateBYOAKSTerraformProjectMarkerGate(t *testing.T) {
 		{name: "marker missing"},
 		{name: "ordinary marker", marker: synthesis.FoundryTerraformV1},
 		{name: "ordinary CRLF marker", marker: "terraform-v1\r\n"},
+		{name: "Bicep marker", marker: synthesis.FoundryBicepV1},
+		{name: "Bicep CRLF marker", marker: "bicep-v1\r\n"},
 		{
 			name: "unsupported marker", marker: "terraform-byo-aks-v2\n",
 			wantCode: exterrors.CodeInvalidServiceConfig,

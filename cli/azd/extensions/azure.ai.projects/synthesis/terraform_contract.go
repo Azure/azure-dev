@@ -13,6 +13,8 @@ const (
 	FoundryTerraformV1 = "terraform-v1\n"
 	// FoundryTerraformBYOAKSV1 identifies the existing-AKS Terraform module.
 	FoundryTerraformBYOAKSV1 = "terraform-byo-aks-v1\n"
+	// FoundryBicepV1 identifies generated Foundry Bicep infrastructure.
+	FoundryBicepV1 = "bicep-v1\n"
 )
 
 // IsFoundryTerraformMarker reports whether marker exactly matches one of the

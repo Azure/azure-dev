@@ -82,7 +82,7 @@ const (
 	foundryEjectionMarker         = synthesis.FoundryTerraformMarker
 	foundryTerraformMarkerVersion = synthesis.FoundryTerraformV1
 	foundryTerraformBYOMarker     = synthesis.FoundryTerraformBYOAKSV1
-	foundryBicepMarkerVersion     = "bicep-v1\n"
+	foundryBicepMarkerVersion     = synthesis.FoundryBicepV1
 )
 
 // ProjectAddAction implements project add.
@@ -1736,19 +1736,28 @@ func validateProjectAddBYOAKSTerraform(project *azdext.ProjectConfig, provider s
 	if provider != provisioning.TerraformProviderName || project == nil {
 		return nil
 	}
+	var projectServices, legacyServices []string
 	for _, name := range slices.Sorted(maps.Keys(project.GetServices())) {
+		switch host := project.GetServices()[name].GetHost(); {
+		case host == aiProjectHost:
+			projectServices = append(projectServices, name)
+		case slices.Contains(provisioning.FoundryLegacyProvisioningHosts, host):
+			legacyServices = append(legacyServices, name)
+		}
+	}
+	candidates := projectServices
+	if len(candidates) == 0 {
+		candidates = legacyServices
+	}
+	for _, name := range candidates {
 		service := project.GetServices()[name]
 		properties := projectServiceProperties(service)
 		if properties == nil {
 			continue
 		}
 		values := properties.AsMap()
-		host := service.GetHost()
-		if hosting, exists := values["agentHosting"]; host == aiProjectHost && exists && hosting != nil {
+		if hosting, exists := values["agentHosting"]; exists && hosting != nil {
 			return projectAddBYOAKSTerraformError()
-		}
-		if host != "" && host != aiProjectHost {
-			continue
 		}
 		_, hasRootRef := values["$ref"]
 		if !hasRootRef {
@@ -1765,11 +1774,8 @@ func validateProjectAddBYOAKSTerraform(project *azdext.ProjectConfig, provider s
 			}
 			values = resolved
 		}
-		if host == "" {
-			host, _ = values["host"].(string)
-		}
 		hosting, exists := values["agentHosting"]
-		if host == aiProjectHost && exists && hosting != nil {
+		if exists && hosting != nil {
 			return projectAddBYOAKSTerraformError()
 		}
 	}

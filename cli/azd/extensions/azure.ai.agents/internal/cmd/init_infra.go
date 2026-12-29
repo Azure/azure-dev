@@ -1754,24 +1754,23 @@ func findFoundryServiceForEject(raw []byte, projectRoots ...string) (string, err
 	resolvedServices := make(map[string]map[string]any, len(r.Services))
 	var matches []string
 	for name, service := range r.Services {
-		resolved := service
 		host, _ := service["host"].(string)
 		_, hasRootRef := service["$ref"]
+		resolved := service
 		if host == "" && hasRootRef && projectRoot != "" {
-			var err error
-			resolved, err = foundry.ResolveFileRefs(service, projectRoot)
-			if err != nil {
-				return "", exterrors.Validation(
-					exterrors.CodeInvalidAzureYaml,
-					fmt.Sprintf("resolve project service %q before infrastructure export: %s", name, err),
-					"fix the service $ref path or referenced file and retry",
-				)
+			if referenced, err := foundry.ResolveFileRefs(service, projectRoot); err == nil {
+				resolved = referenced
+				host, _ = referenced["host"].(string)
+				if slices.Contains(project.FoundryProvisioningServiceHosts, host) {
+					return "", exterrors.Validation(
+						exterrors.CodeInvalidAzureYaml,
+						fmt.Sprintf("service %q must declare host %q inline next to $ref", name, host),
+						fmt.Sprintf("add `host: %s` to services.%s in azure.yaml", host, name),
+					)
+				}
 			}
 		}
 		resolvedServices[name] = resolved
-		if host == "" {
-			host, _ = resolved["host"].(string)
-		}
 		if slices.Contains(project.FoundryProjectServiceHosts, host) {
 			matches = append(matches, name)
 		}

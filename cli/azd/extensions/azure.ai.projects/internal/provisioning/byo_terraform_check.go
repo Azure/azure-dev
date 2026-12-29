@@ -81,7 +81,11 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 	if err != nil {
 		return fmt.Errorf("read BYO AKS Terraform marker: %w", err)
 	}
-	if synthesis.IsFoundryTerraformMarker(marker, synthesis.FoundryTerraformV1) {
+	if synthesis.IsFoundryTerraformMarker(
+		marker,
+		synthesis.FoundryTerraformV1,
+		synthesis.FoundryBicepV1,
+	) {
 		return nil
 	}
 	if !synthesis.IsFoundryTerraformMarker(marker, synthesis.FoundryTerraformBYOAKSV1) {

@@ -176,10 +176,10 @@ infra:
   provider: microsoft.foundry
 services:
   project:
+    host: azure.ai.project
     $ref: project.yaml
 `+byoTerraformPrebuiltAgent(""))
-			projectYAML := "host: azure.ai.project\n" +
-				"agentHosting:\n  clusterResourceId: " + byoTerraformClusterID + "\n" +
+			projectYAML := "agentHosting:\n  clusterResourceId: " + byoTerraformClusterID + "\n" +
 				"monitoring: {enabled: false}\n"
 			if network {
 				projectYAML += "network:\n  peSubnet: {vnet: \"${VNET_ID}\", name: endpoints}\n"
@@ -205,6 +205,28 @@ services:
 			assert.Equal(t, byoTerraformClusterID, hosting["cluster_resource_id"])
 		})
 	}
+}
+
+func TestEjectInfra_RejectsFoundryHostDeclaredOnlyInRootRef(t *testing.T) {
+	t.Setenv(synthesis.BYOAKSEnvVar, "true")
+	root := t.TempDir()
+	mustWriteFile(t, filepath.Join(root, "azure.yaml"), `name: byo-ref
+infra:
+  provider: microsoft.foundry
+services:
+  project:
+    $ref: project.yaml
+`)
+	mustWriteFile(t, filepath.Join(root, "project.yaml"),
+		"host: azure.ai.project\nagentHosting:\n  clusterResourceId: "+byoTerraformClusterID+"\n")
+
+	err := ejectInfra(root, project.TerraformProviderName)
+	require.Error(t, err)
+	local, ok := errors.AsType[*azdext.LocalError](err)
+	require.True(t, ok)
+	assert.Equal(t, exterrors.CodeInvalidAzureYaml, local.Code)
+	assert.Contains(t, local.Message, "must declare host")
+	assert.NoDirExists(t, filepath.Join(root, "infra"))
 }
 
 func TestEjectInfra_BYOAKSTerraformSourceBuildsShareModule(t *testing.T) {

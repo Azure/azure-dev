@@ -22,6 +22,8 @@ public class TestBase
 
     protected string _certBytes = string.Empty;
 
+    protected string _authToken = string.Empty;
+
     protected string[] _projects;
 
     // Environment name for live tests
@@ -49,6 +51,7 @@ public class TestBase
         _envName = config["AZURE_ENV_NAME"] ?? "vs-server-env";
         _projects = config["APP_HOST_PATHS"].Split(",");
         _certBytes = config["CERTIFICATE_BYTES"] ?? throw new InvalidOperationException("CERTIFICATE_BYTES is not set");
+        _authToken = config["AUTH_TOKEN"] ?? throw new InvalidOperationException("AUTH_TOKEN is not set");
 
         var host = $"wss://127.0.0.1:{_port}";
         var expectedCert = new X509Certificate2(Convert.FromBase64String(_certBytes));
@@ -57,24 +60,28 @@ public class TestBase
         wsClientES.Options.RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => {
             return certificate != null && certificate.Equals(expectedCert!);
         };
+        wsClientES.Options.SetRequestHeader("Authorization", $"Bearer {_authToken}");
         await wsClientES.ConnectAsync(new Uri($"{host}/EnvironmentService/v1.0"), CancellationToken.None);
 
         ClientWebSocket wsClientAS = new ClientWebSocket();
         wsClientAS.Options.RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => {
             return certificate != null && certificate.Equals(expectedCert!);
         };
+        wsClientAS.Options.SetRequestHeader("Authorization", $"Bearer {_authToken}");
         await wsClientAS.ConnectAsync(new Uri($"{host}/AspireService/v1.0"), CancellationToken.None);
 
         ClientWebSocket wsClientSS = new ClientWebSocket();
         wsClientSS.Options.RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => {
             return certificate != null && certificate.Equals(expectedCert!);
         };
+        wsClientSS.Options.SetRequestHeader("Authorization", $"Bearer {_authToken}");
         await wsClientSS.ConnectAsync(new Uri($"{host}/ServerService/v1.0"), CancellationToken.None);
 
         ClientWebSocket wsClientDS = new ClientWebSocket();
         wsClientDS.Options.RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => {
             return certificate != null && certificate.Equals(expectedCert!);
         };
+        wsClientDS.Options.SetRequestHeader("Authorization", $"Bearer {_authToken}");
         await wsClientDS.ConnectAsync(new Uri($"{host}/TestDebugService/v1.0"), CancellationToken.None);
 
         esSvc = JsonRpc.Attach<IEnvironmentService>(new WebSocketMessageHandler(wsClientES));

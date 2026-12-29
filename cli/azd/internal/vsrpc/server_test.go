@@ -248,16 +248,98 @@ func TestServe_WithDebugEndpoints(t *testing.T) {
 	s.cancelTelemetryUpload()
 }
 
+const testAuthToken = "test-auth-token" //nolint:gosec // G101: not a real credential
+
 func newTestServer() *Server {
-	return NewServer(nil)
+	return NewServer(nil, testAuthToken)
 }
 
 func TestNewServer(t *testing.T) {
-	s := NewServer(nil)
+	s := NewServer(nil, testAuthToken)
 	require.NotNil(t, s)
+	require.Equal(t, testAuthToken, s.authToken)
 	require.NotNil(t, s.sessions)
 	require.Empty(t, s.sessions)
 	require.NotNil(t, s.getTelemetrySystem)
+}
+
+func TestServe_RequiresAuthToken(t *testing.T) {
+	s := NewServer(nil, "")
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+
+	require.ErrorContains(t, s.Serve(l), "requires an auth token")
+}
+
+func TestServe_Authentication(t *testing.T) {
+	s := newTestServer()
+	s.getTelemetrySystem = func() telemetrySystem {
+		return nil
+	}
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.Serve(l)
+	}()
+	t.Cleanup(func() {
+		require.NoError(t, l.Close())
+		<-done
+		s.cancelTelemetryUpload()
+	})
+
+	serverUrl := "ws://" + l.Addr().String() + "/ServerService/v1.0"
+
+	tests := []struct {
+		name          string
+		authorization string
+		wantStatus    int
+	}{
+		{"missing header", "", http.StatusUnauthorized},
+		{"wrong token", "Bearer wrong-token", http.StatusUnauthorized},
+		{"token without scheme", testAuthToken, http.StatusUnauthorized},
+		{"wrong scheme", "Basic " + testAuthToken, http.StatusUnauthorized},
+		{"empty token", "Bearer ", http.StatusUnauthorized},
+		{"valid token", "Bearer " + testAuthToken, http.StatusSwitchingProtocols},
+		{"lowercase scheme", "bearer " + testAuthToken, http.StatusSwitchingProtocols},
+		{"multiple separator spaces", "Bearer   " + testAuthToken, http.StatusSwitchingProtocols},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			header := http.Header{}
+			if tt.authorization != "" {
+				header.Set("Authorization", tt.authorization)
+			}
+
+			wsConn, resp, err := websocket.DefaultDialer.DialContext(t.Context(), serverUrl, header)
+			require.NotNil(t, resp)
+			defer resp.Body.Close()
+			require.Equal(t, tt.wantStatus, resp.StatusCode)
+
+			if tt.wantStatus != http.StatusSwitchingProtocols {
+				require.ErrorIs(t, err, websocket.ErrBadHandshake)
+				require.Equal(t, "Bearer", resp.Header.Get("WWW-Authenticate"))
+				return
+			}
+
+			require.NoError(t, err)
+			defer wsConn.Close()
+
+			rpcConn := jsonrpc2.NewConn(newWebSocketStream(wsConn))
+			rpcConn.Go(t.Context(), nil)
+
+			var session Session
+			_, err = rpcConn.Call(t.Context(), "InitializeAsync", []any{"", InitializeServerOptions{}}, &session)
+			require.NoError(t, err)
+			require.NotEmpty(t, session.Id)
+		})
+	}
 }
 
 func TestServeRpc_MethodNotFound(t *testing.T) {

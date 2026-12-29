@@ -363,6 +363,7 @@ func TestVsServerResult_JSON(t *testing.T) {
 		result := VsServerResult{
 			Port:             5000,
 			Pid:              12345,
+			AuthToken:        "token-value",
 			CertificateBytes: &cert,
 		}
 		result.Azd.Version = "1.5.0"
@@ -377,6 +378,7 @@ func TestVsServerResult_JSON(t *testing.T) {
 
 		assert.Equal(t, float64(5000), parsed["port"])
 		assert.Equal(t, float64(12345), parsed["pid"])
+		assert.Equal(t, "token-value", parsed["authToken"])
 		assert.Equal(t, "MIIC+zCCAeOgAwIBAgIJAL...", parsed["certificateBytes"])
 
 		// Embedded VersionResult

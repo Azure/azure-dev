@@ -64,7 +64,7 @@ func TestPipelineConfigProviderOnEarlyFailure(t *testing.T) {
 			name:     "selected before environment save fails",
 			override: "AZDO",
 			want: []attribute.KeyValue{
-				fields.PipelineProviderKey.String("azdo"),
+				fields.PipelineProviderKey.String("Azure DevOps"),
 				fields.PipelineProviderSourceKey.String("flag"),
 			},
 		},
@@ -1696,7 +1696,7 @@ func TestPipelineConfig_FailedMsiSetupClearsSavedMethod(t *testing.T) {
 	_, err = pm.Configure(t.Context(), "test", &project.Infra{})
 	require.ErrorContains(t, err, "OIDC")
 	assert.ElementsMatch(t, []attribute.KeyValue{
-		fields.PipelineProviderKey.String("github"),
+		fields.PipelineProviderKey.String("GitHub"),
 		fields.PipelineProviderSourceKey.String("flag"),
 		fields.PipelineAuthKey.String("federated"),
 		fields.PipelineAuthIdentityKey.String("msi"),

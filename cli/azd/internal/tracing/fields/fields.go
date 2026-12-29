@@ -446,7 +446,7 @@ var (
 var (
 	// The pipeline provider being configured.
 	//
-	// Example: "github", "azdo"
+	// Example: "GitHub", "Azure DevOps"
 	PipelineProviderKey = AttributeKey{
 		Key:            attribute.Key("pipeline.provider"),
 		Classification: SystemMetadata,

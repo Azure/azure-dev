@@ -395,7 +395,7 @@ Set **only when an external command-line tool invocation fails**, during error c
 
 | Field Key | Type | Description |
 |-----------|------|-------------|
-| `pipeline.provider` | string | `github` or `azdo`; omitted if the command fails before a provider is selected |
+| `pipeline.provider` | string | `GitHub` or `Azure DevOps`; omitted if the command fails before a provider is selected |
 | `pipeline.provider.source` | string | How the provider was selected: `flag`, `azure_yaml`, `env`, `detected`, or `prompt`; omitted until selected |
 | `pipeline.auth` | string | The selected option: `federated`, `client-credentials`, or `skip`; omitted until selected |
 | `pipeline.auth.identity` | string | Selected identity kind: `msi`, `app-registration`, or `none` for skip |

@@ -1096,7 +1096,7 @@ func (pm *PipelineManager) resolveProviderAndDetermine(
 
 func setProviderUsage(provider ciProviderType, source string) {
 	tracing.SetUsageAttributes(
-		fields.PipelineProviderKey.String(string(provider)),
+		fields.PipelineProviderKey.String(pipelineProviderFiles[provider].DisplayName),
 		fields.PipelineProviderSourceKey.String(source),
 	)
 }

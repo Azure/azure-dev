@@ -658,6 +658,7 @@ func Test_ContainerHelper_RunRemoteBuild_PassesBuildArgs(t *testing.T) {
 	serviceConfig.Project.Path = projectRoot
 	serviceConfig.Docker.Registry = osutil.NewExpandableString("contoso.azurecr.io")
 	serviceConfig.Docker.RemoteBuild = true
+	serviceConfig.Docker.Target = "production"
 	serviceConfig.Docker.BuildArgs = []osutil.ExpandableString{
 		osutil.NewExpandableString("EXPLICIT=value"),
 		osutil.NewExpandableString("MULTI=a=b"),
@@ -687,6 +688,7 @@ func Test_ContainerHelper_RunRemoteBuild_PassesBuildArgs(t *testing.T) {
 	require.NotEmpty(t, scheduleRunBody)
 
 	var requestBody struct {
+		Target    string `json:"target"`
 		Arguments []struct {
 			Name     string `json:"name"`
 			Value    string `json:"value"`
@@ -694,6 +696,7 @@ func Test_ContainerHelper_RunRemoteBuild_PassesBuildArgs(t *testing.T) {
 		} `json:"arguments"`
 	}
 	require.NoError(t, json.Unmarshal(scheduleRunBody, &requestBody))
+	require.Equal(t, "production", requestBody.Target)
 	require.Equal(t, map[string]string{
 		"EXPLICIT":       "value",
 		"MULTI":          "a=b",

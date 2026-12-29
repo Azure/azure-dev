@@ -299,41 +299,7 @@ func TestSaveProjectLayersRejectsMixedFormatsBeforeWrite(t *testing.T) {
 func TestProjectLayersAlphaSchema(t *testing.T) {
 	t.Parallel()
 
-	rawSchema, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "schemas", "alpha", "azure.yaml.json"))
-	require.NoError(t, err)
-	var schemaDocument map[string]any
-	require.NoError(t, json.Unmarshal(rawSchema, &schemaDocument))
-
-	const resourceURI = "mem://azure.yaml.json"
-	compiler := jsonschema.NewCompiler()
-	require.NoError(t, compiler.AddResource(resourceURI, schemaDocument))
-	repositoryRoot := filepath.Join("..", "..", "..", "..")
-	jsonGlob := filepath.Join(repositoryRoot, "cli", "azd", "extensions", "*", "schemas", "*.json")
-	extensionSchemas, err := filepath.Glob(jsonGlob)
-	require.NoError(t, err)
-	for _, schemaPath := range extensionSchemas {
-		rawExtensionSchema, err := os.ReadFile(schemaPath)
-		require.NoError(t, err)
-		var extensionSchema map[string]any
-		require.NoError(t, json.Unmarshal(rawExtensionSchema, &extensionSchema))
-		relativePath, err := filepath.Rel(repositoryRoot, schemaPath)
-		require.NoError(t, err)
-		require.NoError(t, compiler.AddResource(
-			"https://raw.githubusercontent.com/Azure/azure-dev/main/"+filepath.ToSlash(relativePath),
-			extensionSchema,
-		))
-	}
-	schema, err := compiler.Compile(resourceURI)
-	require.NoError(t, err)
-
-	rawStableSchema, err := os.ReadFile(filepath.Join(repositoryRoot, "schemas", "v1.0", "azure.yaml.json"))
-	require.NoError(t, err)
-	var stableDocument map[string]any
-	require.NoError(t, json.Unmarshal(rawStableSchema, &stableDocument))
-	const stableURI = "mem://azure.v1.yaml.json"
-	require.NoError(t, compiler.AddResource(stableURI, stableDocument))
-	stableSchema, err := compiler.Compile(stableURI)
-	require.NoError(t, err)
+	schema, stableSchema := compileProjectSchemas(t)
 	for _, providerSchema := range []*jsonschema.Schema{schema, stableSchema} {
 		config := map[string]any{"private": nil, "settings": []any{true, "custom"}}
 		require.NoError(t, providerSchema.Validate(map[string]any{
@@ -435,6 +401,65 @@ func TestProjectLayersAlphaSchema(t *testing.T) {
 			incompatibleProperty: map[string]any{},
 		}
 		require.Error(t, schema.Validate(projectDocument), incompatibleProperty)
+	}
+}
+
+// compileProjectSchemas compiles the alpha and v1.0 azure.yaml schemas, registering the extension schemas
+// that the alpha schema references.
+func compileProjectSchemas(t *testing.T) (alpha *jsonschema.Schema, stable *jsonschema.Schema) {
+	t.Helper()
+
+	repositoryRoot := filepath.Join("..", "..", "..", "..")
+	compiler := jsonschema.NewCompiler()
+	addSchema := func(uri string, path string) {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		var document map[string]any
+		require.NoError(t, json.Unmarshal(raw, &document))
+		require.NoError(t, compiler.AddResource(uri, document))
+	}
+
+	extensionSchemas, err := filepath.Glob(
+		filepath.Join(repositoryRoot, "cli", "azd", "extensions", "*", "schemas", "*.json"))
+	require.NoError(t, err)
+	for _, schemaPath := range extensionSchemas {
+		relativePath, err := filepath.Rel(repositoryRoot, schemaPath)
+		require.NoError(t, err)
+		addSchema(
+			"https://raw.githubusercontent.com/Azure/azure-dev/main/"+filepath.ToSlash(relativePath),
+			schemaPath,
+		)
+	}
+
+	const alphaURI = "mem://azure.yaml.json"
+	const stableURI = "mem://azure.v1.yaml.json"
+	addSchema(alphaURI, filepath.Join(repositoryRoot, "schemas", "alpha", "azure.yaml.json"))
+	addSchema(stableURI, filepath.Join(repositoryRoot, "schemas", "v1.0", "azure.yaml.json"))
+
+	alpha, err = compiler.Compile(alphaURI)
+	require.NoError(t, err)
+	stable, err = compiler.Compile(stableURI)
+	require.NoError(t, err)
+	return alpha, stable
+}
+
+func TestProjectSchemasAcceptDockerTarget(t *testing.T) {
+	t.Parallel()
+
+	alpha, stable := compileProjectSchemas(t)
+	for name, schema := range map[string]*jsonschema.Schema{"alpha": alpha, "v1.0": stable} {
+		project := func(docker map[string]any) map[string]any {
+			return map[string]any{
+				"name": "docker-target",
+				"services": map[string]any{
+					"api": map[string]any{
+						"project": "./src/api", "language": "js", "host": "containerapp", "docker": docker,
+					},
+				},
+			}
+		}
+		require.NoError(t, schema.Validate(project(map[string]any{"target": "production"})), name)
+		require.Error(t, schema.Validate(project(map[string]any{"unknownDockerOption": "x"})), name)
 	}
 }
 

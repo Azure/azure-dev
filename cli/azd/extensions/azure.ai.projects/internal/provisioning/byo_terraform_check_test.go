@@ -127,6 +127,16 @@ func TestValidateBYOAKSTerraformProjectRejectsUnreadableMarker(t *testing.T) {
 	require.ErrorContains(t, err, "read BYO AKS Terraform marker")
 }
 
+func TestValidateBYOAKSTerraformProjectAllowsExternalInfraSymlinkWithoutMarker(t *testing.T) {
+	root := t.TempDir()
+	externalInfra := t.TempDir()
+	if err := os.Symlink(externalInfra, filepath.Join(root, "infra")); err != nil {
+		t.Skipf("create external infrastructure symlink: %v", err)
+	}
+
+	require.NoError(t, ValidateBYOAKSTerraformProject(&azdext.ProjectConfig{Path: root}))
+}
+
 func TestValidateBYOAKSTerraformProjectWithoutPathSkips(t *testing.T) {
 	require.NoError(t, ValidateBYOAKSTerraformProject(nil))
 	require.NoError(t, ValidateBYOAKSTerraformProject(&azdext.ProjectConfig{}))

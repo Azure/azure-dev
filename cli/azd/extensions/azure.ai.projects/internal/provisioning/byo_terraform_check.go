@@ -67,14 +67,9 @@ func ValidateBYOAKSTerraformProject(project *azdext.ProjectConfig) error {
 	if project == nil || project.GetPath() == "" {
 		return nil
 	}
-	projectRoot, err := os.OpenRoot(project.GetPath())
-	if err != nil {
-		return fmt.Errorf("open project root before BYO AKS Terraform validation: %w", err)
-	}
-	defer projectRoot.Close()
 
-	markerPath := filepath.Join("infra", synthesis.FoundryTerraformMarker)
-	marker, err := projectRoot.ReadFile(markerPath)
+	markerPath := filepath.Join(project.GetPath(), "infra", synthesis.FoundryTerraformMarker)
+	marker, err := os.ReadFile(markerPath) //nolint:gosec // fixed marker path under the trusted project root
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

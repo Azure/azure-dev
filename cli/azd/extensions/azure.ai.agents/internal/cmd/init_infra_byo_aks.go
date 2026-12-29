@@ -93,6 +93,13 @@ func validateBYOAKSTerraformExport(
 			"remove the network: block for the public-network Terraform MVP, or eject Bicep instead",
 		)
 	}
+	if strings.TrimSpace(synthesisInput.Env["AZURE_AI_PROJECT_ID"]) != "" {
+		return exterrors.Validation(
+			exterrors.CodeInvalidParameter,
+			"BYO AKS Terraform export cannot replace an already-provisioned Foundry project",
+			"use a new azd environment and clean project; migrating existing resources is not supported by this preview",
+		)
+	}
 	declared, err := readDeclaredInfraConfig(rawYAML)
 	if err != nil {
 		return err

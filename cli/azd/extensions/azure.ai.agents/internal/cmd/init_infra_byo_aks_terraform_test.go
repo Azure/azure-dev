@@ -443,6 +443,17 @@ func TestEjectInfra_BYOAKSTerraformRejectsOutOfScopeInputs(t *testing.T) {
 			code: exterrors.CodeInvalidParameter,
 		},
 		{
+			name: "already provisioned native project",
+			projectYAML: byoTerraformProjectYAML(
+				byoTerraformSourceAgent(false), "    monitoring: {enabled: false}\n"),
+			env: map[string]string{
+				"AZURE_AI_PROJECT_ID": "/subscriptions/00000000-0000-0000-0000-000000000001/" +
+					"resourceGroups/rg-foundry/providers/Microsoft.CognitiveServices/accounts/account/" +
+					"projects/project",
+			},
+			code: exterrors.CodeInvalidParameter,
+		},
+		{
 			name: "legacy foundry hosting service",
 			projectYAML: `name: legacy-byo
 infra:

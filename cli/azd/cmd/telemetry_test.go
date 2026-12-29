@@ -269,6 +269,17 @@ func TestTelemetryFieldConstants(t *testing.T) {
 
 		kvAuth := fields.PipelineAuthKey.String("federated")
 		require.Equal(t, "pipeline.auth", string(kvAuth.Key))
+		for expected, field := range map[string]fields.AttributeKey{
+			"pipeline.provider.source": fields.PipelineProviderSourceKey,
+			"pipeline.auth.identity":   fields.PipelineAuthIdentityKey,
+			"pipeline.auth.source":     fields.PipelineAuthSourceKey,
+			"pipeline.step":            fields.PipelineStepKey,
+		} {
+			require.Equal(t, expected, string(field.Key))
+			require.Equal(t, fields.SystemMetadata, field.Classification)
+			require.False(t, field.IsMeasurement)
+		}
+		require.Equal(t, fields.PerformanceAndHealth, fields.PipelineStepKey.Purpose)
 	})
 
 	// Infra command telemetry fields
@@ -1447,7 +1458,7 @@ func TestCommandTelemetryCoverage(t *testing.T) {
 		"infra generate",      // infra.provider
 		"init",                // init.method, appinit.* fields
 		"package",             // (via hooks middleware)
-		"pipeline config",     // pipeline.provider, pipeline.auth
+		"pipeline config",     // provider, selected auth tuple, and last stage
 		"provision",           // infra.provider (resolved provider, via provisioning manager)
 		"restore",             // (via hooks middleware)
 		"tool check",          // tool.check.updates_available

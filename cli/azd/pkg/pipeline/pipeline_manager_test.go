@@ -17,6 +17,8 @@ import (
 	"testing"
 
 	msi "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
+	"github.com/azure/azure-dev/cli/azd/internal/tracing"
+	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
 	"github.com/azure/azure-dev/cli/azd/pkg/account"
 	"github.com/azure/azure-dev/cli/azd/pkg/armmsi"
 	"github.com/azure/azure-dev/cli/azd/pkg/config"
@@ -42,7 +44,75 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 )
+
+// pipelineUsageAttributes returns the pipeline usage attributes set since the last reset.
+func pipelineUsageAttributes() []attribute.KeyValue {
+	return slices.DeleteFunc(tracing.GetUsageAttributes(), func(attr attribute.KeyValue) bool {
+		return !strings.HasPrefix(string(attr.Key), "pipeline.")
+	})
+}
+
+func TestPipelineConfigProviderOnEarlyFailure(t *testing.T) {
+	tests := []struct {
+		name     string
+		override string
+		want     []attribute.KeyValue
+	}{
+		{
+			name:     "selected before environment save fails",
+			override: "AZDO",
+			want: []attribute.KeyValue{
+				fields.PipelineProviderKey.String("azdo"),
+				fields.PipelineProviderSourceKey.String("flag"),
+			},
+		},
+		{
+			name:     "invalid flag is not collected",
+			override: "customer-defined-value",
+		},
+		{
+			name: "canceled provider prompt",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			resetAzureYaml(t, filepath.Join(dir, "azure.yaml"))
+			mc := resetContext(dir, t.Context())
+			env := environment.New("dev")
+			saveErr := errors.New("save failed")
+			envManager := &mockenv.MockEnvManager{}
+			envManager.On("Save", mock.Anything, env).Return(saveErr).Maybe()
+			mc.Console.WhenSelect(func(o input.ConsoleOptions) bool {
+				return o.Message == "Select a provider:"
+			}).RespondFn(func(input.ConsoleOptions) (any, error) {
+				return 0, context.Canceled
+			})
+			tracing.ResetUsageAttributesForTest()
+			t.Cleanup(tracing.ResetUsageAttributesForTest)
+			pm := &PipelineManager{
+				azdCtx:     azdcontext.NewAzdContextWithDirectory(dir),
+				gitCli:     git.NewCli(mc.CommandRunner),
+				env:        env,
+				envManager: envManager,
+				console:    mc.Console,
+			}
+			err := pm.initialize(t.Context(), tt.override)
+			switch tt.override {
+			case "AZDO":
+				require.ErrorIs(t, err, saveErr)
+			case "":
+				require.ErrorIs(t, err, context.Canceled)
+			default:
+				require.ErrorContains(t, err, "invalid ci provider type")
+			}
+			want := append(tt.want, fields.PipelineStepKey.String("provider_resolution"))
+			assert.ElementsMatch(t, want, pipelineUsageAttributes())
+		})
+	}
+}
 
 func Test_PipelineManager_Initialize(t *testing.T) {
 	tempDir := t.TempDir()
@@ -1577,6 +1647,8 @@ func TestPipelineConfig_GitHubFederatedWorkflowReminder(t *testing.T) {
 // A failed managed identity setup in an environment that previously saved client-credentials clears the stale
 // saved method alongside saving the managed identity ID.
 func TestPipelineConfig_FailedMsiSetupClearsSavedMethod(t *testing.T) {
+	tracing.ResetUsageAttributesForTest()
+	t.Cleanup(tracing.ResetUsageAttributesForTest)
 	t.Setenv("AZD_GH_TOOL_PATH", "gh")
 	dir := t.TempDir()
 	resetAzureYaml(t, filepath.Join(dir, "azure.yaml"))
@@ -1623,6 +1695,14 @@ func TestPipelineConfig_FailedMsiSetupClearsSavedMethod(t *testing.T) {
 
 	_, err = pm.Configure(t.Context(), "test", &project.Infra{})
 	require.ErrorContains(t, err, "OIDC")
+	assert.ElementsMatch(t, []attribute.KeyValue{
+		fields.PipelineProviderKey.String("github"),
+		fields.PipelineProviderSourceKey.String("flag"),
+		fields.PipelineAuthKey.String("federated"),
+		fields.PipelineAuthIdentityKey.String("msi"),
+		fields.PipelineAuthSourceKey.String("prompt"),
+		fields.PipelineStepKey.String("credentials"),
+	}, pipelineUsageAttributes())
 	assert.Equal(t, msiId, env.Getenv(AzurePipelineMsiResourceId))
 	_, hasAuthType := env.LookupDotenv(AzurePipelineAuthTypeEnvVarName)
 	assert.False(t, hasAuthType)
@@ -1847,6 +1927,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 		wantOptionCount      int
 		want                 pipelineAuthSelection
 		wantErr              string
+		cancelPrompt         bool
 	}{
 		{
 			name:            "prompts and selects MSI by default",
@@ -1856,6 +1937,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingMsi: true,
 				authType: AuthTypeFederated,
+				source:   "prompt",
 			},
 		},
 		{
@@ -1866,6 +1948,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
+				source:               "prompt",
 			},
 		},
 		{
@@ -1876,6 +1959,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
+				source:               "prompt",
 			},
 		},
 		{
@@ -1885,7 +1969,14 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			wantOptionCount: 4,
 			want: pipelineAuthSelection{
 				skipAuth: true,
+				source:   "prompt",
 			},
+		},
+		{
+			name:            "canceled auth prompt makes no selection",
+			wantPrompted:    true,
+			wantOptionCount: 4,
+			cancelPrompt:    true,
 		},
 		{
 			name:        "explicit client-credentials skips prompt and uses service principal",
@@ -1893,6 +1984,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
+				source:               "flag",
 			},
 		},
 		{
@@ -1902,6 +1994,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
+				source:               "env",
 			},
 		},
 		{
@@ -1912,6 +2005,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
+				source:               "flag",
 			},
 		},
 		{
@@ -1935,6 +2029,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
+				source:               "prompt",
 			},
 		},
 		{
@@ -1943,6 +2038,15 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			usingAppRegistration: true,
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
+				source:               "default",
+			},
+		},
+		{
+			name:     "existing managed identity uses federation from the environment",
+			usingMsi: true,
+			want: pipelineAuthSelection{
+				usingMsi: true,
+				source:   "env",
 			},
 		},
 		{
@@ -1958,6 +2062,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
 				answeredLegacyPrompt: true,
+				source:               "prompt",
 			},
 		},
 		{
@@ -1972,6 +2077,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
 				answeredLegacyPrompt: true,
+				source:               "prompt",
 			},
 		},
 		{
@@ -1984,6 +2090,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
 				previousAuthUnknown:  true,
+				source:               "flag",
 			},
 		},
 		{
@@ -1996,6 +2103,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
 				previousAuthUnknown:  true,
+				source:               "flag",
 			},
 		},
 		{
@@ -2006,6 +2114,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
+				source:               "flag",
 			},
 		},
 		{
@@ -2021,6 +2130,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
 				answeredLegacyPrompt: true,
+				source:               "prompt",
 			},
 		},
 		{
@@ -2035,6 +2145,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				usingAppRegistration: true,
 				authType:             AuthTypeFederated,
 				answeredLegacyPrompt: true,
+				source:               "prompt",
 			},
 		},
 		{
@@ -2045,6 +2156,7 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			want: pipelineAuthSelection{
 				usingAppRegistration: true,
 				authType:             AuthTypeClientCredentials,
+				source:               "env",
 			},
 		},
 	}
@@ -2062,6 +2174,9 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 				require.Contains(t, options.Help, tt.wantHelp)
 				require.Len(t, options.Options, tt.wantOptionCount)
 				require.Len(t, options.OptionDetails, tt.wantOptionCount)
+				if tt.cancelPrompt {
+					return 0, context.Canceled
+				}
 				selectOption := cmp.Or(tt.selectOption, options.DefaultValue.(string))
 				for i, opt := range options.Options {
 					if opt == selectOption {
@@ -2086,6 +2201,12 @@ func Test_PipelineManager_resolvePipelineAuth(t *testing.T) {
 			}
 
 			got, err := pm.resolvePipelineAuth(t.Context(), tt.usingMsi, tt.usingAppRegistration)
+			if tt.cancelPrompt {
+				require.ErrorIs(t, err, context.Canceled)
+				require.True(t, prompted)
+				require.Empty(t, got)
+				return
+			}
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				_, ok := errors.AsType[*errorhandler.ErrorWithSuggestion](err)

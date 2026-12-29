@@ -133,7 +133,6 @@ func newPipelineConfigCmd() *cobra.Command {
 
 // pipelineConfigAction defines the action for pipeline config command
 type pipelineConfigAction struct {
-	flags               *pipelineConfigFlags
 	alphaFeatureManager *alpha.FeatureManager
 	manager             pipelineConfigManager
 	provisioningManager *provisioning.Manager
@@ -168,7 +167,6 @@ type pipelineProvisioningProviderActivator interface {
 func newPipelineConfigAction(
 	env *environment.Environment,
 	console input.Console,
-	flags *pipelineConfigFlags,
 	alphaFeatureManager *alpha.FeatureManager,
 	prompters prompt.Prompter,
 	manager *pipeline.PipelineManager,
@@ -178,7 +176,6 @@ func newPipelineConfigAction(
 	projectConfig *project.ProjectConfig,
 ) actions.Action {
 	pca := &pipelineConfigAction{
-		flags:               flags,
 		manager:             manager,
 		alphaFeatureManager: alphaFeatureManager,
 		env:                 env,
@@ -195,6 +192,7 @@ func newPipelineConfigAction(
 
 // Run implements action interface
 func (p *pipelineConfigAction) Run(ctx context.Context) (*actions.ActionResult, error) {
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("infra"))
 	infra, err := p.importManager.ProjectInfrastructure(ctx, p.projectConfig)
 	if err != nil {
 		return nil, err
@@ -204,12 +202,6 @@ func (p *pipelineConfigAction) Run(ctx context.Context) (*actions.ActionResult, 
 	// Command title
 	pipelineProviderName := p.manager.CiProviderName()
 
-	// Track the resolved pipeline provider (after CiProviderName resolves auto-detection).
-	// cmd.flags already indicates whether --provider was explicitly set by the user.
-	tracing.SetUsageAttributes(fields.PipelineProviderKey.String(pipelineProviderName))
-	if p.flags.PipelineAuthTypeName != "" {
-		tracing.SetUsageAttributes(fields.PipelineAuthKey.String(p.flags.PipelineAuthTypeName))
-	}
 	p.console.MessageUxItem(ctx, &ux.MessageTitle{
 		Title: fmt.Sprintf("Configure your %s pipeline", pipelineProviderName),
 	})

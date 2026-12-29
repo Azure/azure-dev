@@ -19,6 +19,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	msi "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
+	"github.com/azure/azure-dev/cli/azd/internal/tracing"
+	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
 	"github.com/azure/azure-dev/cli/azd/pkg/armmsi"
 	"github.com/azure/azure-dev/cli/azd/pkg/config"
 	"github.com/azure/azure-dev/cli/azd/pkg/entraid"
@@ -247,6 +249,7 @@ func servicePrincipal(
 // of creating or setting up the git project, the ci pipeline and the Azure connection.
 func (pm *PipelineManager) Configure(
 	ctx context.Context, projectName string, infra *project.Infra) (result *PipelineConfigResult, err error) {
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("pre_check"))
 	pm.infra = infra
 
 	// check all required tools are installed
@@ -287,6 +290,7 @@ func (pm *PipelineManager) Configure(
 		)
 	}
 
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("auth"))
 	// if AZURE_PIPELINE_MSI_CLIENT_ID is defined, the project is using MSI
 	// When both AZURE_PIPELINE_CLIENT_ID and AZURE_PIPELINE_MSI_CLIENT_ID are defined, the MSI will be used
 	// This could be the case from projects which migrated from SP to MSI
@@ -322,15 +326,26 @@ func (pm *PipelineManager) Configure(
 	usingAppRegistration = authSelection.usingAppRegistration
 	skipAuth := authSelection.skipAuth
 	authType := cmp.Or(authSelection.authType, AuthTypeFederated)
+	switch {
+	case skipAuth:
+		setAuthUsage("skip", "none", authSelection.source)
+	case usingMsi:
+		setAuthUsage(string(AuthTypeFederated), "msi", authSelection.source)
+	case usingAppRegistration:
+		setAuthUsage(string(authType), "app-registration", authSelection.source)
+	}
 
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("definition"))
 	if err := pm.ensurePipelineDefinition(ctx, authType); err != nil {
 		return result, fmt.Errorf("ensuring pipeline definition: %w", err)
 	}
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("git_remote"))
 	gitRepoInfo, err := pm.getGitRepoDetails(ctx)
 	if err != nil {
 		return result, fmt.Errorf("ensuring git remote: %w", err)
 	}
 
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("credentials"))
 	// Service Principal or MSI are both handled by authConfiguration as a top layer abstraction.
 	var authConfig *authConfiguration
 	// authReminder tells the user how to update an existing pipeline definition after switching methods.
@@ -690,6 +705,7 @@ func (pm *PipelineManager) Configure(
 
 	defaultAzdSecrets := map[string]string{}
 	defaultAzdVariables := map[string]string{}
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("variables"))
 	// If the user has set the resource group name as an environment variable, we need to pass it to the pipeline
 	// as this likely means rg-deployment
 	if rgGroup, exists := pm.env.LookupEnv(environment.ResourceGroupEnvVarName); exists {
@@ -795,6 +811,7 @@ func (pm *PipelineManager) Configure(
 		pm.console.Message(ctx, "")
 	}
 
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("push"))
 	// The CI pipeline should be set-up and ready at this point.
 	// azd offers to push changes to the scm to start a new pipeline run
 	doPush, err := pm.console.Confirm(ctx, input.ConsoleOptions{
@@ -1063,18 +1080,41 @@ func (pm *PipelineManager) resolveProviderAndDetermine(
 	// 1) Check if provider is set on azure.yaml, it should override the `lastUsedProvider`
 	if prjConfig.Pipeline.Provider != "" {
 		log.Printf("Provider set in project configuration: %s", prjConfig.Pipeline.Provider)
-		return toCiProviderType(prjConfig.Pipeline.Provider)
+		return pm.resolveConfiguredProvider(prjConfig.Pipeline.Provider, "azure_yaml")
 	}
 
 	// 2) Check if there is a persisted value from a previous run in the environment
 	if lastUsedProvider, configExists := pm.env.LookupEnv(envPersistedKey); configExists {
 		log.Printf("Using persisted provider from environment: %s", lastUsedProvider)
-		return toCiProviderType(lastUsedProvider)
+		return pm.resolveConfiguredProvider(lastUsedProvider, "env")
 	}
 
 	// 3) No config on azure.yaml or from previous run, so use the determineProvider logic
 	log.Printf("No provider set in project configuration or environment. Determining provider based on repository.")
 	return pm.determineProvider(ctx, repoRoot)
+}
+
+func setProviderUsage(provider ciProviderType, source string) {
+	tracing.SetUsageAttributes(
+		fields.PipelineProviderKey.String(string(provider)),
+		fields.PipelineProviderSourceKey.String(source),
+	)
+}
+
+func setAuthUsage(auth, identity, source string) {
+	tracing.SetUsageAttributes(
+		fields.PipelineAuthKey.String(auth),
+		fields.PipelineAuthIdentityKey.String(identity),
+		fields.PipelineAuthSourceKey.String(source),
+	)
+}
+
+func (pm *PipelineManager) resolveConfiguredProvider(value, source string) (ciProviderType, error) {
+	provider, err := toCiProviderType(value)
+	if err == nil {
+		setProviderUsage(provider, source)
+	}
+	return provider, err
 }
 
 // initialize sets up the SCM and CI providers based on the provided override
@@ -1091,6 +1131,7 @@ func (pm *PipelineManager) resolveProviderAndDetermine(
 //   - The provider is persisted in the environment so the next time the function is run,
 //     the same provider is used directly, unless the overrideProvider is used to change the last used configuration.
 func (pm *PipelineManager) initialize(ctx context.Context, override string) error {
+	tracing.SetUsageAttributes(fields.PipelineStepKey.String("provider_resolution"))
 	projectDir := pm.azdCtx.ProjectDirectory()
 	projectPath := pm.azdCtx.ProjectPath()
 	repoRoot, err := pm.gitCli.GetRepoRoot(ctx, projectDir)
@@ -1102,7 +1143,7 @@ func (pm *PipelineManager) initialize(ctx context.Context, override string) erro
 	// Use the provided pipeline provider if specified, otherwise resolve or determine the provider
 	var pipelineProvider ciProviderType
 	if override != "" {
-		p, err := toCiProviderType(strings.ToLower(override))
+		p, err := pm.resolveConfiguredProvider(strings.ToLower(override), "flag")
 		if err != nil {
 			return err
 		}
@@ -1409,16 +1450,22 @@ func (pm *PipelineManager) determineProvider(ctx context.Context, repoRoot strin
 	case (!hasGitHubYml && !hasAzDevOpsYml) || (hasGitHubYml && hasAzDevOpsYml):
 		// No official YAML files found for either provider or both are found
 		log.Printf("Neither or both YAML files found. Prompting user for provider selection.")
-		return pm.promptForProvider(ctx)
+		provider, err := pm.promptForProvider(ctx)
+		if err == nil && provider != "" {
+			setProviderUsage(provider, "prompt")
+		}
+		return provider, err
 
 	case hasGitHubYml && !hasAzDevOpsYml:
 		// GitHub Actions YAML found, Azure DevOps YAML not found
 		log.Printf("Only GitHub Actions YAML found. Selecting GitHub Actions as the provider.")
+		setProviderUsage(ciProviderGitHubActions, "detected")
 		return ciProviderGitHubActions, nil
 
 	case hasAzDevOpsYml && !hasGitHubYml:
 		// Azure DevOps YAML found, GitHub Actions YAML not found
 		log.Printf("Only Azure DevOps YAML found. Selecting Azure DevOps as the provider.")
+		setProviderUsage(ciProviderAzureDevOps, "detected")
 		return ciProviderAzureDevOps, nil
 
 	default:
@@ -1561,6 +1608,7 @@ type pipelineAuthSelection struct {
 	usingAppRegistration bool
 	skipAuth             bool
 	authType             PipelineAuthType
+	source               string
 	// previousAuthUnknown is true when a previously configured environment has no valid saved auth method and the
 	// user passed --auth-type explicitly, skipping the legacy prompt.
 	previousAuthUnknown bool
@@ -1605,6 +1653,10 @@ func (pm *PipelineManager) resolvePipelineAuth(
 	savedAuthValid := savedAuth == AuthTypeFederated || savedAuth == AuthTypeClientCredentials
 
 	if usingMsi || usingAppRegistration {
+		source := "flag"
+		if authType == "" {
+			source = "env"
+		}
 		previousAuthUnknown := false
 		answeredLegacyPrompt := false
 		if usingAppRegistration && authType == "" {
@@ -1613,6 +1665,9 @@ func (pm *PipelineManager) resolvePipelineAuth(
 				return pipelineAuthSelection{}, err
 			}
 			authType = saved
+			if saved == "" {
+				source = "default"
+			}
 		} else if usingAppRegistration && savedClientId != "" && !savedAuthValid {
 			previousAuthUnknown = true
 		}
@@ -1645,12 +1700,14 @@ func (pm *PipelineManager) resolvePipelineAuth(
 				authType = AuthTypeClientCredentials
 			}
 			answeredLegacyPrompt = true
+			source = "prompt"
 		}
 
 		return pipelineAuthSelection{
 			usingMsi:             usingMsi,
 			usingAppRegistration: usingAppRegistration,
 			authType:             authType,
+			source:               source,
 			previousAuthUnknown:  previousAuthUnknown,
 			answeredLegacyPrompt: answeredLegacyPrompt,
 		}, nil
@@ -1660,6 +1717,7 @@ func (pm *PipelineManager) resolvePipelineAuth(
 		return pipelineAuthSelection{
 			usingAppRegistration: true,
 			authType:             AuthTypeClientCredentials,
+			source:               "flag",
 			previousAuthUnknown:  savedClientId != "" && !savedAuthValid,
 		}, nil
 	}
@@ -1699,21 +1757,25 @@ func (pm *PipelineManager) resolvePipelineAuth(
 		return pipelineAuthSelection{
 			usingMsi: true,
 			authType: AuthTypeFederated,
+			source:   "prompt",
 		}, nil
 	case optionOidc:
 		return pipelineAuthSelection{
 			usingAppRegistration: true,
 			authType:             AuthTypeFederated,
+			source:               "prompt",
 		}, nil
 	case optionClientSec:
 		return pipelineAuthSelection{
 			usingAppRegistration: true,
 			authType:             AuthTypeClientCredentials,
+			source:               "prompt",
 		}, nil
 	case optionSkip:
 		return pipelineAuthSelection{
 			skipAuth: true,
 			authType: authType,
+			source:   "prompt",
 		}, nil
 	default:
 		return pipelineAuthSelection{}, fmt.Errorf("unexpected authentication option: %s", options[selectedOption])

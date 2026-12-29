@@ -452,11 +452,35 @@ var (
 		Classification: SystemMetadata,
 		Purpose:        FeatureInsight,
 	}
+	// PipelineProviderSourceKey is the source of the resolved pipeline provider.
+	PipelineProviderSourceKey = AttributeKey{
+		Key:            attribute.Key("pipeline.provider.source"),
+		Classification: SystemMetadata,
+		Purpose:        FeatureInsight,
+	}
 	// The authentication type used for pipeline configuration.
 	PipelineAuthKey = AttributeKey{
 		Key:            attribute.Key("pipeline.auth"),
 		Classification: SystemMetadata,
 		Purpose:        FeatureInsight,
+	}
+	// PipelineAuthIdentityKey is the identity kind selected for pipeline authentication.
+	PipelineAuthIdentityKey = AttributeKey{
+		Key:            attribute.Key("pipeline.auth.identity"),
+		Classification: SystemMetadata,
+		Purpose:        FeatureInsight,
+	}
+	// PipelineAuthSourceKey is the source of the selected authentication option.
+	PipelineAuthSourceKey = AttributeKey{
+		Key:            attribute.Key("pipeline.auth.source"),
+		Classification: SystemMetadata,
+		Purpose:        FeatureInsight,
+	}
+	// PipelineStepKey is the last stage reached by pipeline configuration.
+	PipelineStepKey = AttributeKey{
+		Key:            attribute.Key("pipeline.step"),
+		Classification: SystemMetadata,
+		Purpose:        PerformanceAndHealth,
 	}
 )
 

@@ -13,21 +13,25 @@ terraform {
   }
 }
 
+locals {
+  provider_tenant_id = var.tenant_id == "" ? null : var.tenant_id
+}
+
 provider "azurerm" {
   subscription_id = var.subscription_id
-  tenant_id       = var.tenant_id
+  tenant_id       = local.provider_tenant_id
   features {}
 }
 
 provider "azapi" {
   subscription_id = var.subscription_id
-  tenant_id       = var.tenant_id
+  tenant_id       = local.provider_tenant_id
 }
 
 provider "azurerm" {
   alias                           = "aks"
   subscription_id                 = local.aks_subscription_id
-  tenant_id                       = var.tenant_id
+  tenant_id                       = local.provider_tenant_id
   resource_provider_registrations = "none"
   features {}
 }
@@ -35,5 +39,5 @@ provider "azurerm" {
 provider "azapi" {
   alias           = "aks"
   subscription_id = local.aks_subscription_id
-  tenant_id       = var.tenant_id
+  tenant_id       = local.provider_tenant_id
 }

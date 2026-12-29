@@ -44,6 +44,9 @@ func TestBYOAKSTerraformTemplateContract(t *testing.T) {
 	assert.Contains(t, provider, `version = "~> 2.7"`)
 	assert.Equal(t, 2, strings.Count(provider, `= "aks"`))
 	assert.Equal(t, 1, strings.Count(provider, `resource_provider_registrations = "none"`))
+	assert.Contains(t, provider, `provider_tenant_id = var.tenant_id == "" ? null : var.tenant_id`)
+	assert.Equal(t, 4, strings.Count(provider, `local.provider_tenant_id`))
+	assert.NotContains(t, provider, `tenant_id       = var.tenant_id`)
 
 	main := files["main.tf"]
 	assert.Contains(t, main, "Microsoft.CognitiveServices/accounts@2026-07-15-preview")

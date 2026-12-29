@@ -378,7 +378,9 @@ func TestBuildBicepParam_SuccessAndError(t *testing.T) {
 func TestSnapshotOptionsBuilder(t *testing.T) {
 	t.Parallel()
 
+	env := []string{"AZD_TEST_SNAPSHOT_SECRET=synthetic"}
 	opts := NewSnapshotOptions().
+		WithEnv(env).
 		WithMode("validate").
 		WithTenantID("tid").
 		WithSubscriptionID("sid").
@@ -386,6 +388,9 @@ func TestSnapshotOptionsBuilder(t *testing.T) {
 		WithLocation("eastus2").
 		WithDeploymentName("dep")
 
+	env[0] = "changed"
+	require.Equal(t, []string{"AZD_TEST_SNAPSHOT_SECRET=synthetic"}, opts.Env)
+	require.Nil(t, opts.WithEnv(nil).Env)
 	require.Equal(t, "validate", opts.Mode)
 	require.Equal(t, "tid", opts.TenantID)
 	require.Equal(t, "sid", opts.SubscriptionID)
@@ -423,6 +428,7 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 
 	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
 	opts := NewSnapshotOptions().
+		WithEnv([]string{"AZD_TEST_SNAPSHOT_SECRET=synthetic"}).
 		WithMode("overwrite").
 		WithTenantID("tid").
 		WithSubscriptionID("sid").
@@ -433,7 +439,7 @@ func TestSnapshot_Success_AllOptionsAppendedAndFileRead(t *testing.T) {
 	data, err := cli.Snapshot(t.Context(), paramFile, opts)
 	require.NoError(t, err)
 	require.Equal(t, []byte(`{"snap":true}`), data)
-	require.Nil(t, capturedEnv)
+	require.Equal(t, []string{"AZD_TEST_SNAPSHOT_SECRET=synthetic"}, capturedEnv)
 	require.NotNil(t, capturedDebugLogging)
 	require.False(t, *capturedDebugLogging, "environment values must not reach debug logs")
 
@@ -538,6 +544,7 @@ func TestSnapshot_PreservesBaseline(t *testing.T) {
 
 	_, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions())
 	require.ErrorContains(t, err, "unused output path")
+	require.ErrorContains(t, err, snapshotFile)
 	data, err := cli.Snapshot(t.Context(), paramFile, NewSnapshotOptions().WithMode("validate"))
 	require.NoError(t, err)
 	require.Equal(t, "baseline", string(data))
@@ -666,4 +673,31 @@ func TestAzdBicepPath(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, p)
 	require.True(t, strings.HasSuffix(p, "bicep") || strings.HasSuffix(p, "bicep.exe"))
+}
+
+func TestSnapshot_ValidationDiffIsExplicitAndNeverInError(t *testing.T) {
+	writeFakeBicep(t)
+	paramFile := filepath.Join(t.TempDir(), "main.bicepparam")
+	require.NoError(t, os.WriteFile(paramFile, []byte("param"), 0o600))
+	mockContext := mocks.NewMockContext(t.Context())
+	mockContext.CommandRunner.When(func(args exec.RunArgs, command string) bool {
+		return len(args.Args) >= 1 && args.Args[0] == "snapshot"
+	}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+		require.NotNil(t, args.DebugLogging)
+		require.False(t, *args.DebugLogging)
+		return exec.NewRunResult(1, "sensitive diff", "sensitive diagnostics"), errors.New("secret")
+	})
+	cli := newCliWithTransporter(mockContext.Console, mockContext.CommandRunner, mockContext.HttpClient)
+	for _, tc := range []struct {
+		opts SnapshotOptions
+		diff string
+	}{
+		{NewSnapshotOptions().WithMode("validate"), ""},
+		{NewSnapshotOptions().WithMode("validate").WithValidationDiff(), "sensitive diff"},
+		{NewSnapshotOptions().WithValidationDiff(), ""},
+	} {
+		data, err := cli.Snapshot(t.Context(), paramFile, tc.opts)
+		require.EqualError(t, err, "failed running bicep snapshot (exit code 1)")
+		require.Equal(t, tc.diff, string(data))
+	}
 }

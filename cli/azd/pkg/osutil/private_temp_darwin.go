@@ -56,6 +56,7 @@ func requirePrivateDarwinTempDir(path string) error {
 		return err
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
+	//nolint:gosec // G115: Geteuid returns the kernel's unsigned 32-bit UID as int.
 	if !info.IsDir() || !ok || owner.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
 		return errors.New("macOS snapshot staging requires an owner-only directory")
 	}

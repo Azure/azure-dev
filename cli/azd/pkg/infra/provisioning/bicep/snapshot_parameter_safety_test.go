@@ -235,6 +235,7 @@ func TestSnapshotNestedScaffoldScopes(t *testing.T) {
 	raw := azure.RawArmTemplate(`{
 		"parameters":{"p":{"type":"secureString"},"AZDSNAPSHOTSECURE0":{"type":"string"}},
 		"resources":[{"type":"Microsoft.Resources/deployments","properties":{
+			"expressionEvaluationOptions":{"scope":"inner"},
 			"parameters":{"p":{"value":"[parameters('p')]"}},
 			"template":{
 				"parameters":{"p":{"type":"secureString"},"AZDSNAPSHOTSECURE1":{"type":"string"}},
@@ -266,10 +267,15 @@ func TestSnapshotNestedScaffoldScopes(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(staged, &root))
 	require.Len(t, root.Resources, 1)
-	outer := strings.Replace(string(raw), `"properties":{`,
-		`"properties":{"expressionEvaluationOptions":{"scope":"outer"},`, 1)
-	_, _, _, err = prepareSnapshotInputs(azure.RawArmTemplate(outer), nil)
-	require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+	for _, scope := range []string{"outer", ""} {
+		replacement := ""
+		if scope != "" {
+			replacement = `"expressionEvaluationOptions":{"scope":"outer"},`
+		}
+		unsafeScope := strings.Replace(string(raw), `"expressionEvaluationOptions":{"scope":"inner"},`, replacement, 1)
+		_, _, _, err = prepareSnapshotInputs(azure.RawArmTemplate(unsafeScope), nil)
+		require.ErrorIs(t, err, errUnsafeSnapshotParameters, scope)
+	}
 
 	child := root.Resources[0].Properties
 	require.JSONEq(t, `{"type":"secureString"}`, string(root.Parameters["azdSnapshotSecure1"]))
@@ -365,4 +371,63 @@ func TestSnapshotKeyVaultExports(t *testing.T) {
 	}
 	require.False(t, snapshotVaultExports(strings.Replace(export, "primaryAccessKeyName", "other", 1)))
 	require.False(t, snapshotVaultExports(export+"trailing"))
+}
+
+func TestSnapshotKeyVaultSecretNamesAndValues(t *testing.T) {
+	t.Parallel()
+	parent := map[string]snapshotParameterInfo{
+		"p":     {sensitive: true, schema: &snapshotParameterSchema{Type: "secureString"}},
+		"plain": {schema: &snapshotParameterSchema{Type: "string"}},
+	}
+	for _, name := range []string{"AZURE-OPENAI-KEY", "SqlPassword", "1key", strings.Repeat("a", 127)} {
+		raw := json.RawMessage(fmt.Sprintf(`[{"name":%q,"value":"[parameters('p')]"}]`, name))
+		require.True(t, snapshotVaultSecrets(raw, parent), name)
+	}
+	for _, name := range []string{"", "bad_name", strings.Repeat("a", 128), "[parameters('p')]"} {
+		raw := json.RawMessage(fmt.Sprintf(`[{"name":%q,"value":"[parameters('p')]"}]`, name))
+		require.False(t, snapshotVaultSecrets(raw, parent), name)
+	}
+	require.False(t, snapshotVaultSecrets(json.RawMessage(`[{"name":"key","value":"literal"}]`), parent))
+	require.False(t, snapshotVaultSecrets(json.RawMessage(`[{"name":"key","value":"[parameters('plain')]"}]`), parent))
+}
+
+func TestSnapshotKeyVaultIteration(t *testing.T) {
+	t.Parallel()
+	parent := map[string]snapshotParameterInfo{
+		"secrets": {sensitive: true, schema: &snapshotParameterSchema{Type: "array"}},
+	}
+	const value = "[coalesce(parameters('secrets'), createArray())[copyIndex()].value]"
+	const contentType = "[tryGet(coalesce(parameters('secrets'), createArray())[copyIndex()], 'contentType')]"
+	require.True(t, snapshotVaultIteration(value, parent))
+	require.True(t, snapshotVaultIteration(contentType, parent))
+	require.False(t, snapshotVaultIteration(strings.Replace(value, "copyIndex()", "0", 1), parent))
+	require.False(t, snapshotVaultIteration(value, nil))
+}
+
+func TestSnapshotKeyVaultOutputDependencies(t *testing.T) {
+	t.Parallel()
+	const identity = "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name'))]"
+	const vault = "[if(not(equals(parameters('secretsExportConfiguration'), null())), " +
+		"toObject(reference('secretsExport').outputs.secretsSet.value, " +
+		"lambda('secret', last(split(lambdaVariables('secret').secretResourceId, '/'))), " +
+		"lambda('secret', lambdaVariables('secret'))), createObject())]"
+	modules := snapshotOutputIndex{
+		"appidentity": {"resourceId": {Type: "string", Value: json.RawMessage(fmt.Sprintf("%q", identity))}},
+		"redisdeployment": {"exportedSecrets": {
+			Ref: "#/definitions/secretsOutputType", Value: json.RawMessage(fmt.Sprintf("%q", vault)),
+		}},
+	}
+	const identityRef = "[reference(resourceId('Microsoft.Resources/deployments', 'appIdentity'), " +
+		"'2025-04-01').outputs.resourceId.value]"
+	const redisRef = "[reference(resourceId('Microsoft.Resources/deployments', 'redisDeployment'), " +
+		"'2025-04-01').outputs.exportedSecrets.value['redis-url'].secretUri]"
+	require.True(t, snapshotScaffoldOutput(identityRef, "resourceId", "", modules))
+	require.True(t, snapshotScaffoldOutput(redisRef, "exportedSecrets", "redis-url", modules))
+	require.False(t, snapshotScaffoldOutput(redisRef, "exportedSecrets", "mongodb-url", modules))
+	modules["appidentity"]["resourceId"] = snapshotModuleOutput{Type: "string", Value: json.RawMessage(`"literal"`)}
+	require.False(t, snapshotScaffoldOutput(identityRef, "resourceId", "", modules))
+	modules["redisdeployment"]["exportedSecrets"] = snapshotModuleOutput{
+		Ref: "#/definitions/secretsOutputType", Value: json.RawMessage(`"literal"`),
+	}
+	require.False(t, snapshotScaffoldOutput(redisRef, "exportedSecrets", "redis-url", modules))
 }

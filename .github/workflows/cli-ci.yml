@@ -110,6 +110,32 @@ jobs:
         working-directory: cli/azd
         run: go test -tags mage -v .
 
+  bicep-snapshot-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      AZD_TEST_REQUIRE_BICEP: "1"
+      AZURE_DEV_COLLECT_TELEMETRY: "no"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: cli/azd/go.mod
+          cache-dependency-path: cli/azd/go.sum
+      - name: Install pinned Bicep
+        run: |
+          mkdir -p "$RUNNER_TEMP/bicep-bin"
+          curl --fail --silent --show-error --location \
+            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 \
+            -o "$RUNNER_TEMP/bicep-bin/bicep"
+          chmod 755 "$RUNNER_TEMP/bicep-bin/bicep"
+          echo "$RUNNER_TEMP/bicep-bin" >> "$GITHUB_PATH"
+      - name: Verify real Bicep snapshot evaluation
+        working-directory: cli/azd
+        run: go test ./pkg/infra/provisioning/bicep -run '^TestSnapshot' -count=1 -v
+
   command-snapshots:
     runs-on: ubuntu-latest
     permissions:

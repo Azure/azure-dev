@@ -66,18 +66,32 @@ func snapshotBicepCommand(t *testing.T, binary string, args ...string) *exec.Cmd
 
 func installedSnapshotBicep(t *testing.T) string {
 	t.Helper()
+	required := os.Getenv("AZD_TEST_REQUIRE_BICEP") == "1"
+	if required {
+		require.False(t, testing.Short(), "required Bicep tests cannot run in short mode")
+	}
 	if testing.Short() {
 		t.Skip("requires the Bicep CLI and non-short mode")
 	}
 	binary, err := exec.LookPath("bicep")
 	if err != nil {
+		if required {
+			t.Fatal(err)
+		}
 		t.Skip("Bicep CLI not found on PATH")
 	}
 	versionOutput, err := snapshotBicepCommand(t, binary, "--version").Output()
 	if err != nil {
+		if required {
+			t.Fatal(err)
+		}
 		t.Skipf("cannot determine the installed Bicep CLI version: %v", err)
 	}
 	version, err := tools.ExtractVersion(string(versionOutput))
+	if required {
+		require.NoError(t, err)
+		require.Equal(t, bicepTool.Version.String(), version.String())
+	}
 	if err != nil || version.LT(bicepTool.Version) {
 		t.Skipf("requires Bicep CLI %s or later", bicepTool.Version)
 	}
@@ -362,7 +376,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 }
 
 // Exercise the actual main -> resources -> Container Apps deployment graph.
-// Use the local module cache so the test does not require network access.
+// Use the local module cache for ordinary tests; the dedicated CI job restores missing modules.
 func TestSnapshotScaffoldNestedAVMWithBicep(t *testing.T) {
 	binary := installedSnapshotBicep(t)
 	project := t.TempDir()
@@ -383,11 +397,16 @@ func TestSnapshotScaffoldNestedAVMWithBicep(t *testing.T) {
 		}},
 	}
 	require.NoError(t, scaffold.ExecInfra(tmpl, spec, project))
-	cmd := snapshotBicepCommand(t, binary, "build", filepath.Join(project, "main.bicep"), "--no-restore", "--stdout")
+	source := filepath.Join(project, "main.bicep")
+	if os.Getenv("AZD_TEST_REQUIRE_BICEP") == "1" {
+		out, err := snapshotBicepCommand(t, binary, "restore", source).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	cmd := snapshotBicepCommand(t, binary, "build", source, "--no-restore", "--stdout")
 	var diagnostics strings.Builder
 	cmd.Stderr = &diagnostics
 	raw, err := cmd.Output()
-	if err != nil && strings.Contains(diagnostics.String(), "BCP190") {
+	if err != nil && strings.Contains(diagnostics.String(), "BCP190") && os.Getenv("AZD_TEST_REQUIRE_BICEP") != "1" {
 		t.Skip("the Bicep module cache is missing scaffold dependencies")
 	}
 	require.NoError(t, err, "%s", diagnostics.String())
@@ -422,4 +441,34 @@ func TestSnapshotScaffoldNestedAVMWithBicep(t *testing.T) {
 		require.NotContains(t, string(data), "synthetic-postgres-secret")
 		require.NotContains(t, string(data), "synthetic-mysql-secret")
 	}
+}
+
+func TestSnapshotWithBicepEnvironmentOverride(t *testing.T) {
+	binary := installedSnapshotBicep(t)
+	dir := t.TempDir()
+	paramFile := filepath.Join(dir, "main.bicepparam")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.bicep"), []byte(`
+param name string
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: name
+  location: 'eastus'
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+}
+`), 0o600))
+	require.NoError(t, os.WriteFile(paramFile, []byte(`
+using './main.bicep'
+param name = readEnvironmentVariable('AZD_TEST_SNAPSHOT_CALLER', 'fallbackstore')
+`), 0o600))
+	t.Setenv("AZD_BICEP_TOOL_PATH", binary)
+	t.Setenv("AZD_TEST_SNAPSHOT_CALLER", "shellstore")
+	cli := bicepTool.NewCli(nil, azdexec.NewCommandRunner(nil))
+	data, err := cli.Snapshot(t.Context(), paramFile,
+		bicepTool.NewSnapshotOptions().WithEnv([]string{"AZD_TEST_SNAPSHOT_CALLER=callerstore"}))
+	require.NoError(t, err)
+	var snapshot snapshotResult
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	require.Len(t, snapshot.PredictedResources, 1)
+	require.Equal(t, "callerstore", snapshot.PredictedResources[0].Name)
+	require.Equal(t, "shellstore", os.Getenv("AZD_TEST_SNAPSHOT_CALLER"))
 }

@@ -377,7 +377,9 @@ func prepareNestedSnapshotResource(
 	var nextChildInput func() string
 	// Outer evaluation would resolve the generated child name in the parent.
 	scope := deployment.ExpressionEvaluationOptions.Scope
-	if nextInput != nil && (scope == "" || strings.EqualFold(scope, "inner")) {
+	// ARM languageVersion 1.x defaults an omitted scope to outer. Be conservative
+	// and create child parameters only when inner evaluation is explicit.
+	if nextInput != nil && strings.EqualFold(scope, "inner") {
 		nextChildInput = func() string {
 			name := declareSnapshotInput(child, seen, generated)
 			binding := `{"value":"` + nextInput() + `"}`

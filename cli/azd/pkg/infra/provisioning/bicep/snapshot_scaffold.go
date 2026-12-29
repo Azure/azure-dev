@@ -49,6 +49,7 @@ func snapshotModuleOutputs(resources iter.Seq[json.RawMessage]) snapshotOutputIn
 }
 
 var snapshotSecretName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,253}$`)
+var snapshotVaultSecretName = regexp.MustCompile(`^[a-zA-Z0-9-]{1,127}$`)
 
 // Key Vault's copy loop reads only the secret array. Keep the loop and its
 // item count intact when the values already come from secure parameters.
@@ -58,7 +59,7 @@ func snapshotVaultSecrets(raw json.RawMessage, parent map[string]snapshotParamet
 		return false
 	}
 	for _, entry := range entries {
-		if len(entry) != 2 || !snapshotSecretName.MatchString(entry["name"]) ||
+		if len(entry) != 2 || !snapshotVaultSecretName.MatchString(entry["name"]) ||
 			!snapshotStringReference(entry["value"], parent, true) {
 			return false
 		}

@@ -402,7 +402,10 @@ func (l *provisionValidator) validate(
 	if err != nil {
 		log.Printf("provision validation: skipping checks, cannot stage snapshot: %v", err)
 		if console != nil {
-			console.Message(ctx, "Warning: Skipped local provision checks because the snapshot could not be staged safely.")
+			console.MessageUxItem(ctx, &ux.WarningMessage{
+				Description: "Skipped local provision checks because the snapshot could not be staged safely. " +
+					"Use --debug for more information.",
+			})
 		}
 		return nil, nil, nil
 	}

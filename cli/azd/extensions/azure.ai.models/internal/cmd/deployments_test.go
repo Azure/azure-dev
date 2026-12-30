@@ -1,0 +1,547 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	"azure.ai.models/internal/client"
+	"azure.ai.models/pkg/models"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v4"
+)
+
+const (
+	testTemplate        = "azureml://registries/example-registry/deploymenttemplates/example-template/labels/latest"
+	testAccountEndpoint = "https://example-account.services.ai.azure.com"
+	testModelID         = "azureml://locations/example/workspaces/example/models/my-model/versions/2"
+)
+
+// stubDeployments is an in-memory deploymentAPI.
+type stubDeployments struct {
+	existing    map[string]*armcognitiveservices.ManagedComputeDeployment
+	getErr      error
+	createState armcognitiveservices.ProvisioningState
+	createMsg   string
+	created     []armcognitiveservices.ManagedComputeDeployment
+	deleted     []string
+	deleteErr   error
+}
+
+func (s *stubDeployments) CreateDeployment(
+	_ context.Context, name string, d armcognitiveservices.ManagedComputeDeployment,
+) (*armcognitiveservices.ManagedComputeDeployment, error) {
+	s.created = append(s.created, d)
+	result := d
+	result.Name = new(name)
+	props := *d.Properties
+	state := s.createState
+	if state == "" {
+		state = armcognitiveservices.ProvisioningStateSucceeded
+	}
+	props.ProvisioningState = new(state)
+	if s.createMsg != "" {
+		props.ProvisioningDetails = &armcognitiveservices.ManagedComputeDeploymentProvisioningDetails{Message: new(s.createMsg)}
+	}
+	props.Routes = &armcognitiveservices.ManagedComputeDeploymentRoutes{
+		ChatCompletionsScoringPath: new("/managed-deployments/" + name + "/chat/completions"),
+	}
+	result.Properties = &props
+	return &result, nil
+}
+
+func (s *stubDeployments) GetDeployment(_ context.Context, name string) (*armcognitiveservices.ManagedComputeDeployment, error) {
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
+	if d, ok := s.existing[name]; ok {
+		return d, nil
+	}
+	return nil, fmt.Errorf("%w: '%s'", client.ErrDeploymentNotFound, name)
+}
+
+func (s *stubDeployments) ListDeployments(context.Context) ([]*armcognitiveservices.ManagedComputeDeployment, error) {
+	var out []*armcognitiveservices.ManagedComputeDeployment
+	for _, d := range s.existing {
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+func (s *stubDeployments) DeleteDeployment(_ context.Context, name string) error {
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	s.deleted = append(s.deleted, name)
+	return nil
+}
+
+// stubModels is an in-memory customModelLookup.
+type stubModels struct {
+	versions []models.CustomModel
+}
+
+func (s *stubModels) GetModel(_ context.Context, name, version string) (*models.CustomModel, error) {
+	for i := range s.versions {
+		if s.versions[i].Name == name && s.versions[i].Version == version {
+			return &s.versions[i], nil
+		}
+	}
+	return nil, fmt.Errorf("model '%s' version %s not found", name, version)
+}
+
+func (s *stubModels) ListModels(context.Context, ...client.ListModelsOption) (*models.ListModelsResponse, error) {
+	return &models.ListModelsResponse{Value: s.versions}, nil
+}
+
+func newStubModels() *stubModels {
+	return &stubModels{versions: []models.CustomModel{
+		{Name: "my-model", Version: "1", ID: "azureml://locations/example/workspaces/example/models/my-model/versions/1"},
+		{Name: "my-model", Version: "2", ID: testModelID},
+		{Name: "other-model", Version: "9", ID: "other"},
+	}}
+}
+
+func baseCreateFlags() *deploymentsCreateFlags {
+	return &deploymentsCreateFlags{
+		Model:          "my-model",
+		DeploymentName: "my-deployment",
+		Template:       testTemplate,
+		Accelerator:    "A100_80GB",
+		SKU:            defaultDeploymentSKU,
+		SKUCapacity:    1,
+		Output:         "table",
+	}
+}
+
+func TestValidateDeploymentTemplate(t *testing.T) {
+	tests := []struct {
+		name     string
+		template string
+		wantErr  bool
+	}{
+		{name: "registry template with label", template: testTemplate},
+		{name: "registry template with version", template: "azureml://registries/r/deploymenttemplates/t/versions/3"},
+		{name: "project template", template: "projects/p/deploymentTemplates/t/versions/1"},
+		{name: "empty", template: "", wantErr: true},
+		{name: "blank", template: "   ", wantErr: true},
+		{name: "bare name", template: "example-template", wantErr: true},
+		{name: "model URI is not a template", template: "azureml://registries/r/models/m/versions/1", wantErr: true},
+		{name: "missing label value", template: "azureml://registries/r/deploymenttemplates/t/labels/", wantErr: true},
+		{name: "extra segment", template: "azureml://registries/r/deploymenttemplates/t/labels/latest/x", wantErr: true},
+		{name: "project template with label", template: "projects/p/deploymentTemplates/t/labels/latest", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDeploymentTemplate(tt.template)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("validateDeploymentTemplate(%q) error = %v, wantErr %v", tt.template, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateDeploymentName(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{name: "simple", input: "my-deployment"},
+		{name: "with dots and underscores", input: "my_model.v2"},
+		{name: "empty", input: "", wantErr: true},
+		{name: "path separator", input: "a/b", wantErr: true},
+		{name: "space", input: "a b", wantErr: true},
+		{name: "query", input: "a?b", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDeploymentName(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("validateDeploymentName(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestDeploymentsCreateRejectsInvalidInputsLocally runs the real command with inputs that must fail
+// before any azd, credential, or service call is made.
+func TestDeploymentsCreateRejectsInvalidInputsLocally(t *testing.T) {
+	base := []string{"create", "--model", "my-model", "--deployment-name", "d", "--template", testTemplate}
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "missing template", args: []string{"create", "--model", "m", "--deployment-name", "d"}, wantErr: "template"},
+		{name: "bad template", args: []string{"create", "--model", "m", "--deployment-name", "d", "--template", "x"},
+			wantErr: "--template"},
+		{name: "zero capacity", args: append(base, "--sku-capacity", "0"), wantErr: "--sku-capacity"},
+		{name: "empty sku", args: append(base, "--sku", " "), wantErr: "--sku"},
+		{name: "empty accelerator", args: append(base, "--accelerator", ""), wantErr: "--accelerator cannot be empty"},
+		{name: "empty model version", args: append(base, "--model-version", ""), wantErr: "--model-version cannot be empty"},
+		{name: "empty project endpoint", args: append(base, "--project-endpoint", ""), wantErr: "--project-endpoint cannot be empty"},
+		{name: "bad output", args: append(base, "--output", "yaml"), wantErr: "unsupported output format"},
+		{name: "positional argument", args: append(base, "extra"), wantErr: "unknown command"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newDeploymentsCommand()
+			cmd.SetArgs(tt.args)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("Execute() error = %v, want it to mention %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestBuildManagedComputeDeployment(t *testing.T) {
+	flags := baseCreateFlags()
+	flags.SKUCapacity = 2
+
+	got := buildManagedComputeDeployment(testModelID, flags)
+	if *got.Properties.Model != testModelID || *got.Properties.DeploymentTemplate != testTemplate {
+		t.Errorf("model or template not mapped: %+v", got.Properties)
+	}
+	if *got.Properties.AcceleratorType != "A100_80GB" {
+		t.Errorf("accelerator = %v", got.Properties.AcceleratorType)
+	}
+	if *got.SKU.Name != defaultDeploymentSKU || *got.SKU.Capacity != 2 {
+		t.Errorf("sku = %s x %d", *got.SKU.Name, *got.SKU.Capacity)
+	}
+
+	flags.Accelerator = ""
+	if got := buildManagedComputeDeployment(testModelID, flags); got.Properties.AcceleratorType != nil {
+		t.Errorf("accelerator should be omitted when not supplied, got %q", *got.Properties.AcceleratorType)
+	}
+}
+
+func TestRunDeploymentsCreateUsesLatestModelVersion(t *testing.T) {
+	api := &stubDeployments{}
+	var out bytes.Buffer
+
+	err := runDeploymentsCreate(t.Context(), &out, io.Discard, api, newStubModels(), testAccountEndpoint, baseCreateFlags())
+	if err != nil {
+		t.Fatalf("runDeploymentsCreate() error = %v", err)
+	}
+	if len(api.created) != 1 {
+		t.Fatalf("created %d deployments, want 1", len(api.created))
+	}
+	if got := *api.created[0].Properties.Model; got != testModelID {
+		t.Errorf("deployed model %q, want the latest version %q", got, testModelID)
+	}
+	wantEndpoint := testAccountEndpoint + "/managed-deployments/my-deployment/chat/completions"
+	if !strings.Contains(out.String(), wantEndpoint) {
+		t.Errorf("output does not show the endpoint %q:\n%s", wantEndpoint, out.String())
+	}
+}
+
+func TestRunDeploymentsCreateExplicitVersionJSON(t *testing.T) {
+	api := &stubDeployments{}
+	flags := baseCreateFlags()
+	flags.ModelVersion = "1"
+	flags.Output = "json"
+	var out bytes.Buffer
+
+	if err := runDeploymentsCreate(t.Context(), &out, io.Discard, api, newStubModels(), testAccountEndpoint, flags); err != nil {
+		t.Fatalf("runDeploymentsCreate() error = %v", err)
+	}
+
+	var view models.Deployment
+	if err := json.Unmarshal(out.Bytes(), &view); err != nil {
+		t.Fatalf("output is not a single JSON document: %v\n%s", err, out.String())
+	}
+	if view.Name != "my-deployment" || !strings.HasSuffix(view.Model, "/versions/1") || view.ProvisioningState != "Succeeded" {
+		t.Errorf("unexpected JSON view: %+v", view)
+	}
+	if view.DeploymentTemplate != testTemplate || view.AcceleratorType != "A100_80GB" || view.Capacity != 1 {
+		t.Errorf("JSON view does not echo the request: %+v", view)
+	}
+}
+
+func TestRunDeploymentsCreateRefusesExistingDeployment(t *testing.T) {
+	api := &stubDeployments{existing: map[string]*armcognitiveservices.ManagedComputeDeployment{
+		"my-deployment": {Name: new("my-deployment")},
+	}}
+
+	err := runDeploymentsCreate(t.Context(), io.Discard, io.Discard, api, newStubModels(), testAccountEndpoint, baseCreateFlags())
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("runDeploymentsCreate() error = %v, want an already exists error", err)
+	}
+	if len(api.created) != 0 {
+		t.Error("an existing deployment must not be overwritten")
+	}
+}
+
+func TestRunDeploymentsCreateStopsOnLookupError(t *testing.T) {
+	api := &stubDeployments{getErr: errors.New("forbidden")}
+
+	err := runDeploymentsCreate(t.Context(), io.Discard, io.Discard, api, newStubModels(), testAccountEndpoint, baseCreateFlags())
+	if err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Fatalf("runDeploymentsCreate() error = %v, want the lookup error", err)
+	}
+	if len(api.created) != 0 {
+		t.Error("must not create when the existence check fails")
+	}
+}
+
+func TestRunDeploymentsCreateUnknownModel(t *testing.T) {
+	api := &stubDeployments{}
+	flags := baseCreateFlags()
+	flags.Model = "missing-model"
+
+	err := runDeploymentsCreate(t.Context(), io.Discard, io.Discard, api, newStubModels(), testAccountEndpoint, flags)
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("runDeploymentsCreate() error = %v, want model not found", err)
+	}
+	if len(api.created) != 0 {
+		t.Error("must not create a deployment for an unknown model")
+	}
+}
+
+func TestRunDeploymentsCreateModelWithoutID(t *testing.T) {
+	lookup := &stubModels{versions: []models.CustomModel{{Name: "my-model", Version: "1"}}}
+
+	err := runDeploymentsCreate(t.Context(), io.Discard, io.Discard, &stubDeployments{}, lookup, testAccountEndpoint, baseCreateFlags())
+	if err == nil || !strings.Contains(err.Error(), "no asset ID") {
+		t.Fatalf("runDeploymentsCreate() error = %v, want a missing ID error", err)
+	}
+}
+
+func TestRunDeploymentsCreateReportsFailedProvisioning(t *testing.T) {
+	api := &stubDeployments{createState: armcognitiveservices.ProvisioningStateFailed, createMsg: "no capacity for A100_80GB"}
+
+	err := runDeploymentsCreate(t.Context(), io.Discard, io.Discard, api, newStubModels(), testAccountEndpoint, baseCreateFlags())
+	if err == nil || !strings.Contains(err.Error(), "Failed") || !strings.Contains(err.Error(), "no capacity") {
+		t.Fatalf("runDeploymentsCreate() error = %v, want the failed state and message", err)
+	}
+}
+
+func TestToDeploymentView(t *testing.T) {
+	d := &armcognitiveservices.ManagedComputeDeployment{
+		Name: new("d1"),
+		ID:   new("/subscriptions/x/resourceGroups/y/providers/Microsoft.CognitiveServices/accounts/z/managedComputeDeployments/d1"),
+		SKU:  &armcognitiveservices.SKU{Name: new(defaultDeploymentSKU), Capacity: to.Ptr[int32](3)},
+		Properties: &armcognitiveservices.ManagedComputeDeploymentProperties{
+			Model:               new(testModelID),
+			DeploymentTemplate:  new(testTemplate),
+			AcceleratorType:     new("H100_80GB"),
+			ProvisioningState:   to.Ptr(armcognitiveservices.ProvisioningStateCreating),
+			ProvisioningDetails: &armcognitiveservices.ManagedComputeDeploymentProvisioningDetails{Message: new("allocating")},
+			Routes: &armcognitiveservices.ManagedComputeDeploymentRoutes{
+				ChatCompletionsScoringPath: new("managed-deployments/d1/chat/completions"),
+				MessagesAPIScoringPath:     new("/managed-deployments/d1/messages"),
+			},
+		},
+	}
+
+	got := toDeploymentView(d, testAccountEndpoint)
+	want := models.Deployment{
+		Name:                "d1",
+		Model:               testModelID,
+		DeploymentTemplate:  testTemplate,
+		AcceleratorType:     "H100_80GB",
+		SKU:                 defaultDeploymentSKU,
+		Capacity:            3,
+		ProvisioningState:   "Creating",
+		StatusMessage:       "allocating",
+		Endpoint:            testAccountEndpoint + "/managed-deployments/d1/chat/completions",
+		ChatCompletionsPath: "managed-deployments/d1/chat/completions",
+		MessagesPath:        "/managed-deployments/d1/messages",
+		ID:                  *d.ID,
+	}
+	if got != want {
+		t.Errorf("toDeploymentView() =\n%+v\nwant\n%+v", got, want)
+	}
+
+	// A deployment with no properties must not panic.
+	if v := toDeploymentView(&armcognitiveservices.ManagedComputeDeployment{Name: new("bare")}, testAccountEndpoint); v.Name != "bare" {
+		t.Errorf("bare deployment view = %+v", v)
+	}
+}
+
+func TestInferenceEndpoint(t *testing.T) {
+	tests := []struct {
+		name, account, path, want string
+	}{
+		{name: "relative route", account: testAccountEndpoint, path: "/managed-deployments/d/chat/completions",
+			want: testAccountEndpoint + "/managed-deployments/d/chat/completions"},
+		{name: "no route falls back to OpenAI-compatible endpoint", account: testAccountEndpoint,
+			want: testAccountEndpoint + "/openai/v1"},
+		{name: "no account endpoint", path: "/x", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := inferenceEndpoint(tt.account, tt.path); got != tt.want {
+				t.Errorf("inferenceEndpoint() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAccountEndpointFromProjectEndpoint(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+		wantErr           bool
+	}{
+		{name: "project endpoint", input: "https://example-account.services.ai.azure.com/api/projects/p", want: testAccountEndpoint},
+		{name: "http rejected", input: "http://example-account.services.ai.azure.com/api/projects/p", wantErr: true},
+		{name: "no host", input: "https:///api/projects/p", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := accountEndpointFromProjectEndpoint(tt.input)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("accountEndpointFromProjectEndpoint(%q) = %q, %v", tt.input, got, err)
+			}
+		})
+	}
+}
+
+func TestResourceGroupFromEnvironment(t *testing.T) {
+	env := map[string]string{"AZURE_RESOURCE_GROUP_NAME": "rg-example", "AZURE_ACCOUNT_NAME": "Example-Account"}
+
+	if got := resourceGroupFromEnvironment(env, "example-account"); got != "rg-example" {
+		t.Errorf("matching account: got %q", got)
+	}
+	if got := resourceGroupFromEnvironment(env, "another-account"); got != "" {
+		t.Errorf("a different account must not reuse the environment resource group, got %q", got)
+	}
+	if got := resourceGroupFromEnvironment(map[string]string{"AZURE_ACCOUNT_NAME": "example-account"}, "example-account"); got != "" {
+		t.Errorf("missing resource group: got %q", got)
+	}
+}
+
+func TestRunDeploymentsList(t *testing.T) {
+	api := &stubDeployments{existing: map[string]*armcognitiveservices.ManagedComputeDeployment{
+		"d1": {
+			Name: new("d1"),
+			SKU:  &armcognitiveservices.SKU{Name: new(defaultDeploymentSKU), Capacity: to.Ptr[int32](1)},
+			Properties: &armcognitiveservices.ManagedComputeDeploymentProperties{
+				Model:             new(testModelID),
+				AcceleratorType:   new("A100_80GB"),
+				ProvisioningState: to.Ptr(armcognitiveservices.ProvisioningStateSucceeded),
+			},
+		},
+	}}
+
+	var table bytes.Buffer
+	if err := runDeploymentsList(t.Context(), &table, api, testAccountEndpoint, &deploymentsListFlags{Output: "table"}); err != nil {
+		t.Fatalf("runDeploymentsList(table) error = %v", err)
+	}
+	for _, want := range []string{"Name", "d1", "A100_80GB", "Succeeded", "1 deployment(s) found"} {
+		if !strings.Contains(table.String(), want) {
+			t.Errorf("table output missing %q:\n%s", want, table.String())
+		}
+	}
+
+	var js bytes.Buffer
+	if err := runDeploymentsList(t.Context(), &js, api, testAccountEndpoint, &deploymentsListFlags{Output: "json"}); err != nil {
+		t.Fatalf("runDeploymentsList(json) error = %v", err)
+	}
+	var views []models.Deployment
+	if err := json.Unmarshal(js.Bytes(), &views); err != nil {
+		t.Fatalf("json output does not parse: %v\n%s", err, js.String())
+	}
+	if len(views) != 1 || views[0].Endpoint != testAccountEndpoint+"/openai/v1" {
+		t.Errorf("unexpected JSON list: %+v", views)
+	}
+}
+
+func TestRunDeploymentsShowNotFound(t *testing.T) {
+	err := runDeploymentsShow(t.Context(), io.Discard, &stubDeployments{}, testAccountEndpoint,
+		&deploymentsShowFlags{DeploymentName: "missing", Output: "table"})
+	if !errors.Is(err, client.ErrDeploymentNotFound) {
+		t.Errorf("runDeploymentsShow() error = %v, want ErrDeploymentNotFound", err)
+	}
+}
+
+func TestDeploymentsDeleteRequiresForceWithoutPrompts(t *testing.T) {
+	previous := rootFlags.NoPrompt
+	rootFlags.NoPrompt = true
+	t.Cleanup(func() { rootFlags.NoPrompt = previous })
+
+	cmd := newDeploymentsCommand()
+	cmd.SetArgs([]string{"delete", "--deployment-name", "my-deployment"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("Execute() error = %v, want a --force requirement", err)
+	}
+}
+
+func TestDeploymentsDeleteHonorsHostNoPrompt(t *testing.T) {
+	t.Setenv("AZD_NO_PROMPT", "true")
+
+	cmd := newDeploymentsCommand()
+	cmd.SetArgs([]string{"delete", "--deployment-name", "my-deployment"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("Execute() error = %v, want a --force requirement", err)
+	}
+}
+
+func TestDeploymentsDeleteCancelledByConfirmation(t *testing.T) {
+	previous := rootFlags.NoPrompt
+	rootFlags.NoPrompt = false
+	t.Cleanup(func() { rootFlags.NoPrompt = previous })
+	t.Setenv("AZD_NO_PROMPT", "false")
+
+	cmd := newDeploymentsCommand()
+	cmd.SetArgs([]string{"delete", "--deployment-name", "my-deployment"})
+	cmd.SetIn(strings.NewReader("something-else\n"))
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(io.Discard)
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Deletion cancelled") {
+		t.Errorf("expected cancellation, got:\n%s", out.String())
+	}
+}
+
+func TestConfirmDeploymentDelete(t *testing.T) {
+	ok, err := confirmDeploymentDelete(strings.NewReader("my-deployment\n"), io.Discard, "my-deployment")
+	if err != nil || !ok {
+		t.Errorf("matching name: ok=%v err=%v", ok, err)
+	}
+	ok, err = confirmDeploymentDelete(strings.NewReader(""), io.Discard, "my-deployment")
+	if err != nil || ok {
+		t.Errorf("empty input: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestRunDeploymentsDelete(t *testing.T) {
+	api := &stubDeployments{}
+	var out bytes.Buffer
+
+	if err := runDeploymentsDelete(t.Context(), &out, io.Discard, api, &deploymentsDeleteFlags{DeploymentName: "d1"}); err != nil {
+		t.Fatalf("runDeploymentsDelete() error = %v", err)
+	}
+	if len(api.deleted) != 1 || api.deleted[0] != "d1" || !strings.Contains(out.String(), "deleted") {
+		t.Errorf("deleted=%v output=%q", api.deleted, out.String())
+	}
+
+	api = &stubDeployments{deleteErr: fmt.Errorf("%w: 'd2'", client.ErrDeploymentNotFound)}
+	if err := runDeploymentsDelete(t.Context(), io.Discard, io.Discard, api, &deploymentsDeleteFlags{DeploymentName: "d2"}); !errors.Is(err, client.ErrDeploymentNotFound) {
+		t.Errorf("runDeploymentsDelete() error = %v, want ErrDeploymentNotFound", err)
+	}
+}

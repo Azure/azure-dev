@@ -48,6 +48,7 @@ func NewRootCommand() *cobra.Command {
 	rootCmd.AddCommand(newInitCommand())
 	rootCmd.AddCommand(newCustomCommand())
 	rootCmd.AddCommand(newValidateCommand())
+	rootCmd.AddCommand(newDeploymentsCommand())
 
 	// Top-level aliases for custom model commands (preferred over "custom" subgroup)
 	for _, cmd := range newTopLevelCustomCommands() {

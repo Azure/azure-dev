@@ -32,3 +32,11 @@ examples:
     - name: delete
       description: Delete a custom model.
       usage: azd ai models delete --name my-model
+    - name: deployments create
+      description: Deploy a custom model to Foundry managed compute.
+      usage: >-
+        azd ai models deployments create --model my-model --model-version 1 --deployment-name my-model-a100
+        --template "azureml://registries/<registry>/deploymenttemplates/<template>/labels/latest" --accelerator A100_80GB
+    - name: deployments delete
+      description: Delete a custom model deployment.
+      usage: azd ai models deployments delete --deployment-name my-model-a100

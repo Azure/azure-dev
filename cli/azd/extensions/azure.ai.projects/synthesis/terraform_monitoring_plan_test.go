@@ -335,6 +335,13 @@ func monitoringPlanCases(t *testing.T) string {
 			}
 			fmt.Fprintf(&result, " assert {\n condition = length(terraform_data.monitoring_safety) == %d\n"+
 				" error_message = \"The monitoring guard count changed.\"\n }\n", count)
+			// Only the modes that create a connection check the network rules of the account and the project.
+			policies := 0
+			if tt.mode == "create" || tt.mode == "reuse-connect" {
+				policies = 2
+			}
+			fmt.Fprintf(&result, " assert {\n condition = length(local.monitoring_network_policies) == %d\n"+
+				" error_message = \"The network policy sources changed.\"\n }\n", policies)
 		}
 		result.WriteString("}\n")
 	}

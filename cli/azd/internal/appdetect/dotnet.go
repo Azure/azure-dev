@@ -50,9 +50,10 @@ func (dd *dotNetDetector) DetectProject(ctx context.Context, path string, entrie
 
 	if hasProjectFile && hasStartupFile {
 		projectPath := filepath.Join(path, projFileName)
-		if isWasm, err := dd.isWasmProject(ctx, projectPath); err != nil {
-			log.Printf("error checking if %s is a browser-wasm project: %v", projectPath, err)
-		} else if isWasm { // Web assembly projects currently not supported as a hosted application project
+		if reason, err := dd.unsupportedReason(ctx, projectPath); err != nil {
+			log.Printf("error checking if %s can be hosted: %v", projectPath, err)
+		} else if reason != "" {
+			log.Printf("skipping %s: %s", projectPath, reason)
 			return nil, filepath.SkipDir
 		}
 
@@ -66,11 +67,20 @@ func (dd *dotNetDetector) DetectProject(ctx context.Context, path string, entrie
 	return nil, nil
 }
 
-func (ad *dotNetDetector) isWasmProject(ctx context.Context, projectPath string) (bool, error) {
-	value, err := ad.dotnetCli.GetMsBuildProperty(ctx, projectPath, "RuntimeIdentifier")
+// unsupportedReason returns why azd does not support the project as a hosted application, or an empty string if it does.
+func (dd *dotNetDetector) unsupportedReason(ctx context.Context, projectPath string) (string, error) {
+	properties, err := dd.dotnetCli.GetMsBuildProperties(
+		ctx, projectPath, "RuntimeIdentifier", "UseWPF", "UseWindowsForms")
 	if err != nil {
-		return false, err
+		return "", err
 	}
 
-	return strings.TrimSpace(value) == "browser-wasm", nil
+	switch {
+	case properties["RuntimeIdentifier"] == "browser-wasm":
+		return "it is a browser-wasm project", nil
+	case strings.EqualFold(properties["UseWPF"], "true"), strings.EqualFold(properties["UseWindowsForms"], "true"):
+		return "it needs the Windows desktop runtime", nil
+	}
+
+	return "", nil
 }

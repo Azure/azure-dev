@@ -497,18 +497,33 @@ func (cli *Cli) SetSecrets(ctx context.Context, secrets map[string]string, proje
 	return nil
 }
 
-// GetMsBuildProperty uses -getProperty to fetch a property after evaluation, without executing the build.
+// GetMsBuildProperties uses -getProperty to fetch two or more properties after evaluation, without executing the build.
+// A property that the project does not set has an empty value.
 //
 // This only works for versions dotnet >= 8, MSBuild >= 17.8.
 // On older tool versions, this will return an error.
-func (cli *Cli) GetMsBuildProperty(ctx context.Context, project string, propertyName string) (string, error) {
+func (cli *Cli) GetMsBuildProperties(
+	ctx context.Context, project string, propertyNames ...string) (map[string]string, error) {
+	// With a single property, msbuild prints the bare value instead of JSON.
+	if len(propertyNames) < 2 {
+		return nil, fmt.Errorf("at least two property names are required, got %d", len(propertyNames))
+	}
+
 	runArgs := newDotNetRunArgs("msbuild",
-		project, "--ignore:.sln", fmt.Sprintf("--getProperty:%s", propertyName))
+		project, "--ignore:.sln", fmt.Sprintf("--getProperty:%s", strings.Join(propertyNames, ",")))
 	res, err := cli.commandRunner.Run(ctx, runArgs)
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("running dotnet msbuild on project '%s': %w", project, err)
 	}
-	return res.Stdout, nil
+
+	var result struct {
+		Properties map[string]string `json:"Properties"`
+	}
+	if err := json.Unmarshal([]byte(res.Stdout), &result); err != nil {
+		return nil, fmt.Errorf("unmarshal dotnet msbuild output: %w", err)
+	}
+
+	return result.Properties, nil
 }
 
 // IsAspireHostProject returns true if the project at the given path has an MS Build Property named "IsAspireHost" which is

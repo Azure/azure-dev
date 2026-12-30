@@ -21,7 +21,7 @@ func TestDotNetDetector_DetectProject(t *testing.T) {
 		name       string
 		properties string
 		runErr     error
-		skip       bool
+		skip       string // the reason, empty if the project is detected
 	}{
 		{
 			name:       "web app",
@@ -34,17 +34,17 @@ func TestDotNetDetector_DetectProject(t *testing.T) {
 		{
 			name:       "browser-wasm",
 			properties: `{"RuntimeIdentifier":"browser-wasm","UseWPF":"","UseWindowsForms":""}`,
-			skip:       true,
+			skip:       "it is a browser-wasm project",
 		},
 		{
 			name:       "WPF",
 			properties: `{"RuntimeIdentifier":"","UseWPF":"true","UseWindowsForms":""}`,
-			skip:       true,
+			skip:       "it needs the Windows desktop runtime",
 		},
 		{
 			name:       "Windows Forms",
 			properties: `{"RuntimeIdentifier":"","UseWPF":"","UseWindowsForms":"True"}`,
-			skip:       true,
+			skip:       "it needs the Windows desktop runtime",
 		},
 		{
 			// for example, the .NET SDK is not installed
@@ -74,9 +74,9 @@ func TestDotNetDetector_DetectProject(t *testing.T) {
 			detector := &dotNetDetector{dotnetCli: dotnet.NewCli(mockCtx.CommandRunner)}
 			project, err := detector.DetectProject(*mockCtx.Context, dir, entries)
 
-			if tt.skip {
+			if tt.skip != "" {
 				require.ErrorIs(t, err, filepath.SkipDir)
-				require.ErrorContains(t, err, filepath.Join(dir, "app.csproj")+" cannot be hosted: it ")
+				require.ErrorContains(t, err, filepath.Join(dir, "app.csproj")+" cannot be hosted: "+tt.skip)
 				require.Nil(t, project)
 				return
 			}

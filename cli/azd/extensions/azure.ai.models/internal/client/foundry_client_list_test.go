@@ -94,3 +94,38 @@ func TestListModelsStopsOnRepeatedContinuation(t *testing.T) {
 		t.Fatal("ListModels() should stop on a repeated continuation link")
 	}
 }
+
+func TestListModelsContinuationErrorsDoNotDiscloseQuery(t *testing.T) {
+	const secret = "sig=super-secret-token"
+	cases := map[string]string{
+		"malformed link":    "https://%zz/models?" + secret,
+		"failed connection": "/api/projects/example-project/models?page=2&" + secret,
+	}
+	for name, link := range cases {
+		t.Run(name, func(t *testing.T) {
+			var server *httptest.Server
+			server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") == "2" {
+					// Drop the connection so the client returns a *url.Error carrying the request URL.
+					hj, ok := w.(http.Hijacker)
+					if !ok {
+						t.Fatal("server does not support hijacking")
+					}
+					conn, _, _ := hj.Hijack()
+					_ = conn.Close()
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"value": []any{}, "nextLink": link})
+			}))
+			defer server.Close()
+
+			_, err := newTestFoundryClient(t, server).ListModels(t.Context())
+			if err == nil {
+				t.Fatal("ListModels() error = nil, want an error")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error discloses the continuation query: %v", err)
+			}
+		})
+	}
+}

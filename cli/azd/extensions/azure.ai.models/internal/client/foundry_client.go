@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -140,7 +141,8 @@ func (c *FoundryClient) validateNextLink(nextLink string) (string, error) {
 	}
 	ref, err := url.Parse(nextLink)
 	if err != nil {
-		return "", fmt.Errorf("invalid continuation link in list response: %w", err)
+		// The parse error echoes the link, which can carry credentials in its query.
+		return "", errors.New("invalid continuation link in list response")
 	}
 	next := base.ResolveReference(ref)
 	if !strings.EqualFold(next.Scheme, "https") || !strings.EqualFold(next.Host, base.Host) || next.User != nil {
@@ -163,7 +165,7 @@ func (c *FoundryClient) listModelsPage(ctx context.Context, reqURL string) (*mod
 	//nolint:gosec // URL is the validated project endpoint or a continuation link on the same host
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -604,4 +606,24 @@ func (c *FoundryClient) handleError(resp *http.Response) error {
 		StatusCode: resp.StatusCode,
 		Code:       string(body),
 	}
+}
+
+// redactURLError replaces the URL in a *url.Error with its scheme, host and path, so query parameters,
+// fragments and user info (which can hold credentials) never reach error output.
+func redactURLError(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	redacted := *urlErr
+	redacted.URL = redactURL(urlErr.URL)
+	return &redacted
+}
+
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "<redacted>"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }

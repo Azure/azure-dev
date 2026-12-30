@@ -439,6 +439,8 @@ func TestAccountFromEnvironment(t *testing.T) {
 		{name: "different endpoint host", env: saved, sub: sub, host: "other.services.ai.azure.com"},
 		{name: "account name matches host label without saved endpoint",
 			env: with("AZURE_PROJECT_ENDPOINT", ""), sub: sub, host: "example-account.services.ai.azure.com", wantOK: true},
+		{name: "saved endpoint conflicts even though account name matches host label",
+			env: with("AZURE_ACCOUNT_NAME", "other"), sub: sub, host: "other.services.ai.azure.com"},
 		{name: "missing resource group", env: with("AZURE_RESOURCE_GROUP_NAME", ""), sub: sub, host: host},
 		{name: "missing account", env: with("AZURE_ACCOUNT_NAME", ""), sub: sub, host: host},
 	}

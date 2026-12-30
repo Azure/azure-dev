@@ -232,14 +232,17 @@ func accountFromEnvironment(envMap map[string]string, subscriptionID, host strin
 		return "", "", false
 	}
 
-	savedHost := ""
+	// A saved endpoint must match the host. The account-name fallback applies only when no endpoint
+	// was saved, because account names and custom subdomains can differ.
 	if endpoint := envMap["AZURE_PROJECT_ENDPOINT"]; endpoint != "" {
-		if u, err := url.Parse(endpoint); err == nil {
-			savedHost = u.Host
+		u, err := url.Parse(endpoint)
+		if err != nil || !strings.EqualFold(u.Host, host) {
+			return "", "", false
 		}
+		return account, group, true
 	}
 	hostLabel, _, _ := strings.Cut(host, ".")
-	if !strings.EqualFold(savedHost, host) && !strings.EqualFold(account, hostLabel) {
+	if !strings.EqualFold(account, hostLabel) {
 		return "", "", false
 	}
 	return account, group, true

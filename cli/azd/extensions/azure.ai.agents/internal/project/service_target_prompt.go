@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,6 +105,22 @@ func promptAgentSettingsFromEnv(env map[string]string) *PromptAgentSettings {
 // An unresolved reference is fatal rather than silently empty: dropping the
 // policy would publish an agent without the guardrails its manifest declares.
 func expandPromptAgentPolicies(managed *agent_yaml.PromptAgent, env map[string]string) error {
+	expanded, err := expandAgentPolicies(managed.Policies, env)
+	if err != nil {
+		return err
+	}
+	managed.Policies = expanded
+	return nil
+}
+
+// expandAgentPolicies returns a copy of policies with `${VAR}` references in
+// raiPolicyName resolved. Copying keeps the caller's loaded manifest unchanged
+// when only the generated deploy or preview request should carry expanded values.
+func expandAgentPolicies(
+	policies []agent_yaml.Policy,
+	env map[string]string,
+) ([]agent_yaml.Policy, error) {
+	expandedPolicies := slices.Clone(policies)
 	lookup := func(name string) string {
 		if value, ok := env[name]; ok {
 			return value
@@ -112,8 +129,8 @@ func expandPromptAgentPolicies(managed *agent_yaml.PromptAgent, env map[string]s
 		return value
 	}
 
-	for i := range managed.Policies {
-		policy := &managed.Policies[i]
+	for i := range expandedPolicies {
+		policy := &expandedPolicies[i]
 		if policy.Type != agent_yaml.PolicyTypeRai {
 			continue
 		}
@@ -123,7 +140,7 @@ func expandPromptAgentPolicies(managed *agent_yaml.PromptAgent, env map[string]s
 		}
 		expanded, err := ExpandEnv(raw, lookup)
 		if err != nil {
-			return exterrors.Validation(
+			return nil, exterrors.Validation(
 				exterrors.CodeInvalidAgentManifest,
 				fmt.Sprintf("failed to expand policies[%d].raiPolicyName: %s", i, err),
 				"check the ${VAR} references in the agent definition's policies block",
@@ -131,7 +148,7 @@ func expandPromptAgentPolicies(managed *agent_yaml.PromptAgent, env map[string]s
 		}
 		expanded = strings.TrimSpace(expanded)
 		if expanded == "" {
-			return exterrors.Dependency(
+			return nil, exterrors.Dependency(
 				exterrors.CodeRaiPolicyNotFound,
 				fmt.Sprintf("policies[%d].raiPolicyName is %q, but that value is not set in the azd environment",
 					i, raw),
@@ -142,7 +159,7 @@ func expandPromptAgentPolicies(managed *agent_yaml.PromptAgent, env map[string]s
 		}
 		policy.RaiPolicyName = expanded
 	}
-	return nil
+	return expandedPolicies, nil
 }
 
 // expandPromptAgentTools resolves ${VAR} references in pass-through tool
@@ -163,7 +180,12 @@ func expandPromptAgentTools(managed *agent_yaml.PromptAgent, env map[string]stri
 }
 
 func promptToolEnvironment(projectEnv, serviceEnv map[string]string) map[string]string {
-	merged := maps.Clone(projectEnv)
+	return mergeAgentEnvironment(projectEnv, serviceEnv)
+}
+
+func mergeAgentEnvironment(projectEnv, serviceEnv map[string]string) map[string]string {
+	merged := make(map[string]string, len(projectEnv)+len(serviceEnv))
+	maps.Copy(merged, projectEnv)
 	maps.Copy(merged, serviceEnv)
 	return merged
 }

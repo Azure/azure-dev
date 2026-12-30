@@ -858,7 +858,7 @@
       "description": "Define and run Foundry evaluations from your terminal. (Beta)",
       "versions": [
         {
-          "version": "1.0.0-beta.2.nightly.7227230",
+          "version": "1.0.0-beta.2.nightly.7230823",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -889,7 +889,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "895d30c98e63cb49b48f442d3c92811b06b5cda0a54c299592ec7b01d0ef84e8"
+                "value": "571fa1506049ae28b72548fe25bc43db1e9118b7d167bd9c7604256a3e77fb38"
               },
               "entryPoint": "azure-ai-evaluations-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-evaluations/nightly/azure-ai-evaluations-darwin-amd64.zip"
@@ -897,7 +897,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "f4d143435feaaed599cc68e9a951448195684d6c40b309d867020aa3c4414170"
+                "value": "87fe62d6f78b525aaf835e6ee8367c35406a52a6a5648bf05495247d694cfe89"
               },
               "entryPoint": "azure-ai-evaluations-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-evaluations/nightly/azure-ai-evaluations-darwin-arm64.zip"
@@ -905,7 +905,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "f5d405d5dfe7215f1d4009220def2d9208029440b28a5d86c89faeafb251ac70"
+                "value": "acb541df7db2c6573042170d386e183a5229547594590575e9dfd1ea27fc6945"
               },
               "entryPoint": "azure-ai-evaluations-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-evaluations/nightly/azure-ai-evaluations-linux-amd64.tar.gz"
@@ -913,7 +913,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "82f8d7d859a9026132ba936c1ad6af33b6a3a7c8fda7d45b25acad301aa58218"
+                "value": "b32855743e75e34c5039b3c80e4667fb7318c741a839f4d23f17ae329c901ccd"
               },
               "entryPoint": "azure-ai-evaluations-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-evaluations/nightly/azure-ai-evaluations-linux-arm64.tar.gz"
@@ -921,7 +921,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "2432bb88e45abee4733cc989d751dea5f1ab3730d52a1f0358ce82a3deb96f68"
+                "value": "c2fac9ffc245d4bb9faba4d21f7d97703882c7757e2790360f45abc79a1512b0"
               },
               "entryPoint": "azure-ai-evaluations-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-evaluations/nightly/azure-ai-evaluations-windows-amd64.zip"
@@ -929,7 +929,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "7ce366f8e28233aca7f0a8d60c6e596d83cfc2b2540650a5210cd9b1f0a34162"
+                "value": "822a7a9a7301043b2564f874c9a202790ea32d108bea39e5fd3d90fc6704042e"
               },
               "entryPoint": "azure-ai-evaluations-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-evaluations/nightly/azure-ai-evaluations-windows-arm64.zip"

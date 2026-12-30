@@ -880,37 +880,48 @@ func Test_Cli_SetSecrets(t *testing.T) {
 	})
 }
 
-func Test_Cli_GetMsBuildProperty(t *testing.T) {
+func Test_Cli_GetMsBuildProperties(t *testing.T) {
 	t.Parallel()
 
-	t.Run("success", func(t *testing.T) {
-		t.Parallel()
-		cli, runner := newCliWithMock(t)
-		var captured exec.RunArgs
-		runner.When(matchDotnetArg0("msbuild")).
-			RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-				captured = args
-				return exec.NewRunResult(0, "MyVal\n", ""), nil
-			})
+	tests := []struct {
+		name    string
+		names   []string
+		stdout  string
+		runErr  error
+		want    map[string]string
+		wantErr string
+	}{
+		{
+			name:   "success",
+			names:  []string{"UseWPF", "OutputType"},
+			stdout: `{"Properties":{"UseWPF":"","OutputType":"WinExe"}}`,
+			want:   map[string]string{"UseWPF": "", "OutputType": "WinExe"},
+		},
+		{name: "run error", names: []string{"A", "B"}, runErr: errors.New("boom"), wantErr: "boom"},
+		{name: "not JSON", names: []string{"A", "B"}, stdout: "oops", wantErr: "unmarshal dotnet msbuild output"},
+		{name: "one name", names: []string{"A"}, wantErr: "at least two property names"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cli, runner := newCliWithMock(t)
+			var captured exec.RunArgs
+			runner.When(matchDotnetArg0("msbuild")).
+				RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+					captured = args
+					return exec.NewRunResult(0, tt.stdout, ""), tt.runErr
+				})
 
-		val, err := cli.GetMsBuildProperty(t.Context(), "p.csproj", "AssemblyName")
-		require.NoError(t, err)
-		require.Equal(t, "MyVal\n", val)
-		require.Contains(t, captured.Args, "--ignore:.sln")
-		require.Contains(t, captured.Args, "--getProperty:AssemblyName")
-	})
-
-	t.Run("error", func(t *testing.T) {
-		t.Parallel()
-		cli, runner := newCliWithMock(t)
-		runner.When(matchDotnetArg0("msbuild")).
-			RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
-				return exec.RunResult{}, errors.New("boom")
-			})
-
-		_, err := cli.GetMsBuildProperty(t.Context(), "p.csproj", "X")
-		require.Error(t, err)
-	})
+			got, err := cli.GetMsBuildProperties(t.Context(), "p.csproj", tt.names...)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+			require.Contains(t, captured.Args, "--getProperty:UseWPF,OutputType")
+		})
+	}
 }
 
 func Test_Cli_IsAspireHostProject_ProjectBased(t *testing.T) {

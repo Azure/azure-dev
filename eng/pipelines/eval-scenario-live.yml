@@ -40,7 +40,11 @@ extends:
               name: $(LINUXPOOL)
               image: $(LINUXVMIMAGE)
               os: linux
+              # 1ES doesn't convert `image` to an ImageOverride demand for validation jobs
+              demands: ImageOverride -equals $(LINUXVMIMAGE)
             templateContext:
+              # Live tests reach the Azure resources they deploy, so they run as a 1ES validation job.
+              type: validationJob
               outputs:
                 - output: pipelineArtifact
                   path: $(Build.ArtifactStagingDirectory)/eval-scenario

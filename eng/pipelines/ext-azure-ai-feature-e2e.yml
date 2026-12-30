@@ -59,6 +59,8 @@ extends:
               name: $(LINUXPOOL)
               image: $(LINUXVMIMAGE)
               os: linux
+              # 1ES doesn't convert `image` to an ImageOverride demand for validation jobs
+              demands: ImageOverride -equals $(LINUXVMIMAGE)
             # Sized above the 150 min test step budget plus build/setup so an
             # ungraceful job timeout never preempts in-test teardown.
             timeoutInMinutes: 180
@@ -66,6 +68,8 @@ extends:
             # PublishPipelineArtifact@1 tasks; artifacts must be declared as
             # job-level outputs using `output: pipelineArtifact`.
             templateContext:
+              # Live tests reach the Azure resources they deploy, so they run as a 1ES validation job.
+              type: validationJob
               outputs:
                 - output: pipelineArtifact
                   path: $(Build.ArtifactStagingDirectory)

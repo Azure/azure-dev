@@ -13,6 +13,9 @@ parameters:
   - name: Variables
     type: object
     default: {}
+  - name: UseValidationJob
+    type: boolean
+    default: false
 
 jobs: 
   - job: BuildVscode_${{ parameters.NameSuffix }}
@@ -42,9 +45,11 @@ jobs:
         workingDirectory: ext/vscode
         displayName: Install dependencies
 
-      - pwsh: ./ci-test.ps1
+      - pwsh: |
+          npm run lint
+          npm run build
         workingDirectory: ext/vscode
-        displayName: Test
+        displayName: Lint and build
 
       # Sets the version in package.json if this is a Continuous Deployment
       # build.
@@ -108,3 +113,43 @@ jobs:
           path: ext/vscode/build
           condition: and(succeeded(), eq('true', variables['UploadArtifact']))
           artifact: vsix
+
+  # vscode-test downloads VS Code and the VS Code process reaches outbound endpoints, so tests run in a
+  # separate job that can be a 1ES validation job. The build job above stays DefaultDeny compliant.
+  - job: TestVscode_${{ parameters.NameSuffix }}
+    displayName: TestVscode ${{ parameters.NameSuffix }}
+
+    ${{ if parameters.UseValidationJob }}:
+      templateContext:
+        type: validationJob
+
+    pool:
+      name: ${{ parameters.Pool }}
+      ${{ parameters.ImageKey }}: ${{ parameters.OSVmImage }}
+      os: ${{ parameters.OS }}
+      # 1ES doesn't convert `image` to an ImageOverride demand for validation jobs
+      ${{ if parameters.UseValidationJob }}:
+        demands: ImageOverride -equals ${{ parameters.OSVmImage }}
+
+    variables:
+      NodeVersion: 22.x
+      ${{ insert }}: ${{ parameters.Variables }}
+
+    steps:
+      - checkout: self
+
+      - template: /eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml
+
+      - task: NodeTool@0
+        inputs:
+          versionSpec: $(NodeVersion)
+
+      - pwsh: |
+          npm i -g npm
+          npm ci
+        workingDirectory: ext/vscode
+        displayName: Install dependencies
+
+      - pwsh: ./ci-test.ps1
+        workingDirectory: ext/vscode
+        displayName: Test

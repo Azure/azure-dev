@@ -19,6 +19,10 @@ parameters:
 - name: GenerateBaselines
   type: boolean
   default: false
+# Keep the default-allow network isolation policy. Only for pipelines with unavoidable outreach that DefaultDeny would block.
+- name: UsePermissiveNetworkIsolation
+  type: boolean
+  default: false
 
 extends:
   ${{ if and(parameters.Use1ESOfficial, eq(variables['System.TeamProject'], 'internal')) }}:
@@ -32,7 +36,10 @@ extends:
           enabled: true
     settings:
       skipBuildTagsForGitHubPullRequests: true
-      networkIsolationPolicy: Permissive, CFSClean, CFSClean2, CFSClean3
+      ${{ if parameters.UsePermissiveNetworkIsolation }}:
+        networkIsolationPolicy: Permissive, CFSClean, CFSClean2, CFSClean3
+      ${{ else }}:
+        networkIsolationPolicy: DefaultDeny, CFSClean, CFSClean2, CFSClean3
     sdl:
       # Turn off the build warnings caused by disabling some sdl checks
       createAdoIssuesForJustificationsForDisablement: false

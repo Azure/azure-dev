@@ -85,6 +85,8 @@ stages:
             UploadArtifact: ${{ build.value.UploadArtifact}}
             Variables: ${{ build.value.Variables }}
             AzureRecordMode: ${{ parameters.AzureRecordMode }}
+            # Tests reach outbound endpoints, so on network-isolated (non-macOS) internal agents they run as 1ES validation jobs.
+            UseValidationJob: ${{ and(eq(variables['System.TeamProject'], 'internal'), ne(build.value.OS, 'macOS')) }}
 
       # This is separated today because Skip.LiveTest is a queue-time variable
       # and cannot be set in a matrix entry.       

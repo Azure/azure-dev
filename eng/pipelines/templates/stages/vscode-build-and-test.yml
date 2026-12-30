@@ -43,6 +43,8 @@ stages:
               OSVmImage: ${{ build.value.OSVmImage }}
               OS: ${{ build.value.OS }}
               Variables: ${{ build.value.Variables }} 
+              # Tests reach outbound endpoints, so on network-isolated (non-macOS) internal agents they run as 1ES validation jobs.
+              UseValidationJob: ${{ and(eq(variables['System.TeamProject'], 'internal'), ne(build.value.OS, 'macOS')) }}
       
       - job: GenerateReleaseArtifacts
         pool:

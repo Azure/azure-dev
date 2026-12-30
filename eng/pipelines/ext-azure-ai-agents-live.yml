@@ -81,6 +81,8 @@ extends:
               name: $(LINUXPOOL)
               image: $(LINUXVMIMAGE)
               os: linux
+              # 1ES doesn't convert `image` to an ImageOverride demand for validation jobs
+              demands: ImageOverride -equals $(LINUXVMIMAGE)
             # Two golden paths (code + container) run sequentially (~13-15 min
             # each in the typical case), plus build/provision overhead. The cap
             # is sized for the worst case so an ungraceful job timeout never
@@ -92,6 +94,8 @@ extends:
             # job-level outputs using `output: pipelineArtifact`. `condition`
             # is supported here, so `always()` still publishes logs on failure.
             templateContext:
+              # Live tests reach the Azure resources they deploy, so they run as a 1ES validation job.
+              type: validationJob
               outputs:
                 - output: pipelineArtifact
                   path: $(Build.ArtifactStagingDirectory)

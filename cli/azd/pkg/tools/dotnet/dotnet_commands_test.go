@@ -968,6 +968,12 @@ func Test_Cli_IsAspireHostProject_ProjectBased(t *testing.T) {
 			false,
 		},
 		{
+			"capability and package reference, property set to false",
+			`{"Properties":{"IsAspireHost":"false"},"Items":{"ProjectCapability":[{"Identity":"Aspire"}],` +
+				`"PackageReference":[{"Identity":"Aspire.Hosting.AppHost"}]}}`,
+			false,
+		},
+		{
 			"other Aspire packages",
 			`{"Properties":{"IsAspireHost":""},"Items":{"ProjectCapability":[],` +
 				`"PackageReference":[{"Identity":"Aspire.Hosting"},{"Identity":"Aspire.Hosting.Testing"}]}}`,
@@ -978,7 +984,14 @@ func Test_Cli_IsAspireHostProject_ProjectBased(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cli, runner := newCliWithMock(t)
-			runner.When(matchDotnetArg0("msbuild")).Respond(exec.NewRunResult(0, tt.stdout, ""))
+			runner.When(matchDotnetArg0("msbuild")).
+				RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+					// msbuild returns only what it is asked for
+					require.Subset(t, args.Args, []string{
+						"--getProperty:IsAspireHost", "--getItem:ProjectCapability", "--getItem:PackageReference",
+					})
+					return exec.NewRunResult(0, tt.stdout, ""), nil
+				})
 
 			got, err := cli.IsAspireHostProject(t.Context(), "p.csproj")
 			require.NoError(t, err)

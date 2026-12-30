@@ -163,6 +163,9 @@ func TestValidateDeploymentName(t *testing.T) {
 		{name: "path separator", input: "a/b", wantErr: true},
 		{name: "space", input: "a b", wantErr: true},
 		{name: "query", input: "a?b", wantErr: true},
+		{name: "single dot", input: ".", wantErr: true},
+		{name: "double dot", input: "..", wantErr: true},
+		{name: "leading dot", input: ".hidden", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -652,5 +655,34 @@ func TestReportErrorWritesDeploymentsErrorsToStderr(t *testing.T) {
 		if !strings.Contains(stderr.String(), "Error: boom") {
 			t.Errorf("%v: error not written to stderr: %q", path, stderr.String())
 		}
+	}
+}
+
+func TestAccountMatchesHostRejectsNonFoundryDomains(t *testing.T) {
+	bySubdomain := &armcognitiveservices.Account{
+		Name: new("contoso"),
+		Properties: &armcognitiveservices.AccountProperties{
+			Endpoint:            new("https://contoso.cognitiveservices.azure.com/"),
+			CustomSubDomainName: new("contoso"),
+		},
+	}
+	byName := &armcognitiveservices.Account{Name: new("contoso")}
+	for _, host := range []string{"contoso.attacker.example", "contoso.services.ai.azure.com.attacker.example"} {
+		if accountMatchesHost(bySubdomain, host) || accountMatchesHost(byName, host) {
+			t.Errorf("accountMatchesHost() accepted %q", host)
+		}
+	}
+	for _, host := range []string{"contoso.services.ai.azure.com", "contoso.openai.azure.com"} {
+		if !accountMatchesHost(bySubdomain, host) || !accountMatchesHost(byName, host) {
+			t.Errorf("accountMatchesHost() rejected %q", host)
+		}
+	}
+	env := map[string]string{
+		"AZURE_SUBSCRIPTION_ID":     "00000000-0000-0000-0000-000000000001",
+		"AZURE_RESOURCE_GROUP_NAME": "rg-example",
+		"AZURE_ACCOUNT_NAME":        "contoso",
+	}
+	if _, _, ok := accountFromEnvironment(env, env["AZURE_SUBSCRIPTION_ID"], "contoso.attacker.example"); ok {
+		t.Error("accountFromEnvironment() accepted a non-Foundry host by account name")
 	}
 }

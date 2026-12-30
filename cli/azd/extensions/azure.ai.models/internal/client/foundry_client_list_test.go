@@ -109,7 +109,8 @@ func TestListModelsContinuationErrorsDoNotDiscloseQuery(t *testing.T) {
 					// Drop the connection so the client returns a *url.Error carrying the request URL.
 					hj, ok := w.(http.Hijacker)
 					if !ok {
-						t.Fatal("server does not support hijacking")
+						t.Error("server does not support hijacking")
+						return
 					}
 					conn, _, _ := hj.Hijack()
 					_ = conn.Close()

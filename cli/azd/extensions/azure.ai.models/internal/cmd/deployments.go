@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -96,11 +98,16 @@ func validateDeploymentName(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("--deployment-name is required")
 	}
-	if strings.ContainsAny(name, "/\\?#% \t") {
-		return fmt.Errorf("--deployment-name '%s' must not contain spaces or the characters / \\ ? # %%", name)
+	if !deploymentNamePattern.MatchString(name) {
+		return fmt.Errorf(
+			"--deployment-name '%s' must start with a letter or digit and contain only letters, digits, '.', '_' or '-'",
+			name)
 	}
 	return nil
 }
+
+// deploymentNamePattern also rules out "." and "..", which path joining would normalize to the account itself.
+var deploymentNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // validateOutputFormat checks the --output flag value.
 func validateOutputFormat(output string) error {
@@ -241,8 +248,8 @@ func accountFromEnvironment(envMap map[string]string, subscriptionID, host strin
 		}
 		return account, group, true
 	}
-	hostLabel, _, _ := strings.Cut(host, ".")
-	if !strings.EqualFold(account, hostLabel) {
+	hostLabel, ok := foundryHostLabel(host)
+	if !ok || !strings.EqualFold(account, hostLabel) {
 		return "", "", false
 	}
 	return account, group, true
@@ -285,7 +292,7 @@ func accountMatchesHost(a *armcognitiveservices.Account, host string) bool {
 	if a == nil {
 		return false
 	}
-	hostLabel, _, _ := strings.Cut(host, ".")
+	hostLabel, ok := foundryHostLabel(host)
 
 	if p := a.Properties; p != nil {
 		hasMetadata := false
@@ -301,14 +308,30 @@ func accountMatchesHost(a *armcognitiveservices.Account, host string) bool {
 			}
 		}
 		if p.CustomSubDomainName != nil && *p.CustomSubDomainName != "" {
-			return strings.EqualFold(*p.CustomSubDomainName, hostLabel)
+			return ok && strings.EqualFold(*p.CustomSubDomainName, hostLabel)
 		}
 		if hasMetadata || len(p.Endpoints) > 0 {
 			return false
 		}
 	}
 
-	return a.Name != nil && strings.EqualFold(*a.Name, hostLabel)
+	return ok && a.Name != nil && strings.EqualFold(*a.Name, hostLabel)
+}
+
+// foundryDomains are the Azure domains under which an account's custom subdomain (or name) serves requests.
+var foundryDomains = []string{"services.ai.azure.com", "cognitiveservices.azure.com", "openai.azure.com"}
+
+// foundryHostLabel returns the first label of host when the rest of host is exactly a Foundry domain, so
+// a label match never accepts an unrelated host such as contoso.example.com.
+func foundryHostLabel(host string) (string, bool) {
+	label, rest, found := strings.Cut(strings.ToLower(host), ".")
+	if !found || label == "" {
+		return "", false
+	}
+	if slices.Contains(foundryDomains, rest) {
+		return label, true
+	}
+	return "", false
 }
 
 func endpointHostEquals(endpoint, host string) bool {

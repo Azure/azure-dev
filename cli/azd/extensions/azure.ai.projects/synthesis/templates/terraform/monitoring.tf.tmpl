@@ -171,10 +171,12 @@ locals {
     if try(lower(connection.category), "") == "appinsights"
   ]
   monitoring_existing_names = sort([for connection in local.monitoring_appinsights : connection.name])
-  monitoring_network_policies = local.monitoring_managed ? [
-    data.azapi_resource.monitoring_account[0].output,
-    data.azapi_resource.monitoring_project[0].output,
-  ] : []
+  # Filtered, not `managed ? [account, project] : []`: after an interrupted destroy the account
+  # output is known and the project output is not, and Terraform rejects that conditional.
+  monitoring_network_policies = [
+    for source in concat(data.azapi_resource.monitoring_account, data.azapi_resource.monitoring_project) :
+    source.output if local.monitoring_managed
+  ]
   monitoring_key_policy_sources = {
     component = local.monitoring_managed ? (
       data.azapi_resource.monitoring_component[0].exists ? data.azapi_resource.monitoring_component[0].output : null

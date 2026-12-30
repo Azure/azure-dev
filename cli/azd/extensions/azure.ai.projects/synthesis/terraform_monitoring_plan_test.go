@@ -81,8 +81,10 @@ terraform {
 variable "resource_token_salt" { default = "" }
 variable "environment_name" { default = "guard-test" }
 variable "tags" { default = {} }
+variable "project_exists" { default = true }
 locals {
-  normalized_project_id = "` + monitoringPlanProject + `"
+  # A project that is gone gets a new ID on apply. Like timestamp(), that ID is unknown in the plan.
+  normalized_project_id = var.project_exists ? "` + monitoringPlanProject + `" : timestamp()
   foundry_account_id = "` + monitoringPlanAccount + `"
   test_group_id = "` + monitoringPlanGroup + `"
 }
@@ -129,12 +131,17 @@ func monitoringPlanCases(t *testing.T) string {
 		accountRule map[string]any
 		owned       bool
 		missingRows bool
+		projectGone bool
 		failure     string
 	}
 	cases := []planCase{
 		{name: "fresh_create", mode: "create"},
 		{name: "missing_connection_reuse", mode: "reuse-connect"},
 		{name: "disabled_mode", mode: "none"},
+		// A retry of an interrupted destroy: the account is still there, the project is not.
+		{name: "project_gone_create", mode: "create", projectGone: true},
+		{name: "project_gone_reuse", mode: "reuse-connect", projectGone: true},
+		{name: "project_gone_connected", mode: "already-connected", projectGone: true},
 		{
 			name: "preserve_managed_identity", mode: "already-connected",
 			project:   []any{connection("external", component, "ManagedIdentity", false)},
@@ -256,7 +263,8 @@ func monitoringPlanCases(t *testing.T) string {
 	}
 	for _, tt := range cases {
 		fmt.Fprintf(&result, "run %q {\n command = plan\n variables {\n monitoring_mode = %q\n"+
-			" application_insights_resource_id = %q\n }\n", tt.name, tt.mode, component)
+			" application_insights_resource_id = %q\n project_exists = %t\n }\n",
+			tt.name, tt.mode, component, !tt.projectGone)
 		if tt.mode != "none" {
 			componentPolicy := policy(component, tt.component)
 			maps.Copy(componentPolicy, map[string]any{"app_id": "test-app-id", "workspace_id": workspace})
@@ -305,6 +313,15 @@ func monitoringPlanCases(t *testing.T) string {
 					"exists": tt.slot != nil, "output": tt.slot,
 				}
 			}
+			if tt.projectGone {
+				// Terraform cannot read these before the project has an ID. An override would hide that.
+				maps.DeleteFunc(values, func(target string, _ any) bool {
+					return strings.Contains(target, "monitoring_project") ||
+						strings.Contains(target, "monitoring_connection_slot") ||
+						strings.Contains(target, "monitoring_owned_workspace") ||
+						(tt.mode == "create" && strings.Contains(target, "monitoring_component"))
+				})
+			}
 			for _, target := range slices.Sorted(maps.Keys(values)) {
 				fmt.Fprintf(&result, " override_data {\n target = %s\n values = %s\n }\n", target, encode(values[target]))
 			}
@@ -318,6 +335,13 @@ func monitoringPlanCases(t *testing.T) string {
 			}
 			fmt.Fprintf(&result, " assert {\n condition = length(terraform_data.monitoring_safety) == %d\n"+
 				" error_message = \"The monitoring guard count changed.\"\n }\n", count)
+			// Only the modes that create a connection check the network rules of the account and the project.
+			policies := 0
+			if tt.mode == "create" || tt.mode == "reuse-connect" {
+				policies = 2
+			}
+			fmt.Fprintf(&result, " assert {\n condition = length(local.monitoring_network_policies) == %d\n"+
+				" error_message = \"The network policy sources changed.\"\n }\n", policies)
 		}
 		result.WriteString("}\n")
 	}

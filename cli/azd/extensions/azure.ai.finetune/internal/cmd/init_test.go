@@ -4,8 +4,12 @@
 package cmd
 
 import (
+	"context"
+	"os"
 	"testing"
 
+	"azure.ai.finetune/internal/utils"
+	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
 	"github.com/stretchr/testify/require"
 )
 
@@ -259,4 +263,296 @@ func TestInitAction_IsGitHubUrl(t *testing.T) {
 
 func TestAiFineTuningHost_Constant(t *testing.T) {
 	require.Equal(t, "azure.ai.finetune", AiFineTuningHost)
+}
+
+func TestParseProjectEndpoint(t *testing.T) {
+	t.Run("ValidEndpoints", func(t *testing.T) {
+		tests := []struct {
+			name            string
+			endpoint        string
+			expectedAccount string
+			expectedProject string
+		}{
+			{
+				name:            "StandardFoundryEndpoint",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/my-project",
+				expectedAccount: "my-account",
+				expectedProject: "my-project",
+			},
+			{
+				name:            "UppercaseHostAndPort443",
+				endpoint:        "https://MY-ACCOUNT.SERVICES.AI.AZURE.COM:443/api/projects/project_v2/",
+				expectedAccount: "my-account",
+				expectedProject: "project_v2",
+			},
+			{
+				name:            "EndpointWithSubpath",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/my-project/openai/v1",
+				expectedAccount: "my-account",
+				expectedProject: "my-project",
+			},
+			{
+				name:            "ProjectNameWithTrailingHyphen",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project-",
+				expectedAccount: "my-account",
+				expectedProject: "project-",
+			},
+			{
+				name:            "ProjectNameWithTrailingUnderscore",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project_",
+				expectedAccount: "my-account",
+				expectedProject: "project_",
+			},
+			{
+				name:            "ProjectNameWithTrailingDot",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project.",
+				expectedAccount: "my-account",
+				expectedProject: "project.",
+			},
+			{
+				name:            "ProjectNameWithConsecutiveDots",
+				endpoint:        "https://my-account.services.ai.azure.com/api/projects/project..v1",
+				expectedAccount: "my-account",
+				expectedProject: "project..v1",
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				account, project, err := parseProjectEndpoint(tt.endpoint)
+				require.NoError(t, err)
+				require.Equal(t, tt.expectedAccount, account)
+				require.Equal(t, tt.expectedProject, project)
+			})
+		}
+	})
+
+	t.Run("InvalidEndpoints", func(t *testing.T) {
+		for _, endpoint := range []string{
+			"",
+			"http://my-account.services.ai.azure.com/api/projects/my-project",
+			"https://private-attacker.example/api/projects/my-project",
+			"https://my-account.services.ai.azure.com.private-attacker.example/api/projects/my-project",
+			"https://private-user:private-pass@my-account.services.ai.azure.com/api/projects/my-project",
+			"https://my-account.services.ai.azure.com/api/projects/my-project?sig=private",
+			"https://my-account.services.ai.azure.com:8443/api/projects/my-project",
+			"https://my-account.services.ai.azure.com/api/projects/",
+			"https://my-account.services.ai.azure.com/api/projects/../other",
+			"https://my-account.services.ai.azure.com/other/path",
+		} {
+			t.Run(endpoint, func(t *testing.T) {
+				account, project, err := parseProjectEndpoint(endpoint)
+				require.Error(t, err)
+				require.Empty(t, account)
+				require.Empty(t, project)
+				require.NotContains(t, err.Error(), "private")
+			})
+		}
+	})
+}
+
+func TestEnsureAzureContext_ValidatesProjectEndpointBeforeProjectSetup(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+
+	azureCtx, projectCfg, env, err := ensureAzureContext(
+		t.Context(),
+		&initFlags{projectEndpoint: "https://private-attacker.example/api/projects/my-project"},
+		nil,
+	)
+
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "failed to parse project endpoint")
+	require.NotContains(t, err.Error(), "private")
+	require.Nil(t, azureCtx)
+	require.Nil(t, projectCfg)
+	require.Nil(t, env)
+
+	entries, readErr := os.ReadDir(tempDir)
+	require.NoError(t, readErr)
+	require.Empty(t, entries, "invalid --project-endpoint must fail before creating project files")
+}
+
+func TestValidateInitPreconditions_FromJobRejectsInvalidExistingEnvOverrides(t *testing.T) {
+	const validEndpoint = "https://my-account.services.ai.azure.com/api/projects/my-project"
+
+	t.Run("RejectsInvalidRouteBeforeModifyingEnvironment", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				return &azdext.Environment{Name: "dev"}
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				return map[string]string{
+					utils.EnvAzureAccountName:       "existing-account",
+					utils.EnvAzureOpenAIProjectName: "existing-project",
+					utils.EnvFinetuningRoute:        "https://private-attacker.example/v1",
+				}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), utils.EnvFinetuningRoute)
+		require.NotContains(t, err.Error(), "private")
+	})
+
+	t.Run("RejectsInvalidTokenScopeBeforeModifyingEnvironment", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				return &azdext.Environment{Name: "dev"}
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				return map[string]string{
+					utils.EnvFinetuningTokenScope: "https://management.azure.com/.default",
+				}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "management.azure.com")
+	})
+
+	t.Run("NewNamedEnvIgnoresInvalidOldDefaultOverrides", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, name string) *azdext.Environment {
+				if name == "" {
+					return &azdext.Environment{Name: "old-default"}
+				}
+				return nil
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				t.Fatal("creating a new named environment must not fail on old default overrides")
+				return nil, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				NoPrompt:        true,
+				env:             "new-env",
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.NoError(t, err)
+	})
+
+	t.Run("ExistingNamedEnvValidatesCurrentDefaultProviderEnv", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, name string) *azdext.Environment {
+				if name == "" {
+					return &azdext.Environment{Name: "current-env"}
+				}
+				return &azdext.Environment{Name: name}
+			},
+			getValues: func(_ context.Context, name string) (map[string]string, error) {
+				if name == "current-env" {
+					return map[string]string{
+						utils.EnvFinetuningRoute: "https://private-attacker.example/v1",
+					}, nil
+				}
+				return map[string]string{}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				env:             "existing-target-env",
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), utils.EnvFinetuningRoute)
+	})
+
+	t.Run("ExistingNamedEnvDoesNotRejectWhenProviderDefaultIsValid", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, name string) *azdext.Environment {
+				if name == "" {
+					return &azdext.Environment{Name: "current-env"}
+				}
+				return &azdext.Environment{Name: name}
+			},
+			getValues: func(_ context.Context, name string) (map[string]string, error) {
+				if name == "current-env" {
+					return map[string]string{
+						utils.EnvFinetuningRoute: validEndpoint,
+					}, nil
+				}
+				return map[string]string{
+					utils.EnvFinetuningRoute: "https://private-attacker.example/v1",
+				}, nil
+			},
+		}
+
+		err := validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				env:             "existing-target-env",
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		)
+		require.NoError(t, err)
+	})
+
+	t.Run("AllowsValidOverridesAndNonFromJobInit", func(t *testing.T) {
+		lookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				return &azdext.Environment{Name: "dev"}
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				return map[string]string{
+					utils.EnvFinetuningRoute:      validEndpoint,
+					utils.EnvFinetuningTokenScope: "https://ai.azure.com/.default",
+				}, nil
+			},
+		}
+
+		require.NoError(t, validateInitPreconditions(
+			t.Context(),
+			&initFlags{
+				projectEndpoint: validEndpoint,
+				jobId:           "ftjob-123",
+			},
+			lookup,
+		))
+
+		nonJobLookup := environmentLookup{
+			getEnv: func(_ context.Context, _ string) *azdext.Environment {
+				t.Fatal("non --from-job init should not inspect fine-tuning overrides")
+				return nil
+			},
+			getValues: func(_ context.Context, _ string) (map[string]string, error) {
+				t.Fatal("non --from-job init should not read existing env values")
+				return nil, nil
+			},
+		}
+		require.NoError(t, validateInitPreconditions(
+			t.Context(),
+			&initFlags{projectEndpoint: validEndpoint},
+			nonJobLookup,
+		))
+	})
 }

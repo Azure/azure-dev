@@ -4,6 +4,7 @@
 package scaffold
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -362,21 +363,31 @@ func TestExecInfra_LongDeploymentNames(t *testing.T) {
 	template, err := Load()
 	require.NoError(t, err)
 
-	files, err := ExecInfraFs(template, InfraSpec{
-		Services: []ServiceSpec{
-			{Name: strings.Repeat("a", 60), Port: 3100, Host: ContainerAppKind},
-		},
-	})
-	require.NoError(t, err)
-
-	content, err := fs.ReadFile(files, "resources.bicep")
-	require.NoError(t, err)
-
 	moduleName := regexp.MustCompile(`(?m)^module \S+ '[^']+' = \{\r?\n  name: '([^']+)'`)
-	modules := moduleName.FindAllStringSubmatch(string(content), -1)
-	require.NotEmpty(t, modules)
-	for _, module := range modules {
-		assert.LessOrEqual(t, len(module[1]), deploymentNameLimit, module[1])
+	for _, host := range []HostKind{ContainerAppKind, AppServiceKind} {
+		// over the limit with a suffix, and on its own
+		for _, length := range []int{60, deploymentNameLimit + 1} {
+			t.Run(fmt.Sprintf("%s %d", host, length), func(t *testing.T) {
+				files, err := ExecInfraFs(template, InfraSpec{
+					Services: []ServiceSpec{{
+						Name:    strings.Repeat("a", length),
+						Port:    3100,
+						Host:    host,
+						Runtime: &RuntimeInfo{Type: "python", Version: "3.13"},
+					}},
+				})
+				require.NoError(t, err)
+
+				content, err := fs.ReadFile(files, "resources.bicep")
+				require.NoError(t, err)
+
+				modules := moduleName.FindAllStringSubmatch(string(content), -1)
+				require.NotEmpty(t, modules)
+				for _, module := range modules {
+					assert.LessOrEqual(t, len(module[1]), deploymentNameLimit, module[1])
+				}
+			})
+		}
 	}
 }
 

@@ -512,7 +512,7 @@ module {{bicepName .Name}}FetchLatestImage './modules/fetch-container-image.bice
 }
 
 module {{bicepName .Name}} 'br/public:avm/res/app/container-app:0.8.0' = {
-  name: '{{bicepName .Name}}'
+  name: '{{deploymentName (bicepName .Name)}}'
   params: {
     name: '{{containerAppName .Name}}'
     {{- if ne .Port 0}}

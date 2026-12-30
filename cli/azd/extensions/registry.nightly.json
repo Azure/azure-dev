@@ -569,7 +569,7 @@
       "description": "Manage Microsoft Foundry Toolboxes from your terminal.",
       "versions": [
         {
-          "version": "1.1.2-nightly.7227303",
+          "version": "1.1.2-nightly.7230876",
           "requiredAzdVersion": ">=1.37.0",
           "capabilities": [
             "custom-commands",
@@ -589,7 +589,7 @@
             "darwin/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "31ec7d64e42905d5d16681545964fc74d62a5d881784211204d27d90ed0980c3"
+                "value": "b86d572f5199e4da91b02b0193d3e3608f3ce056417286a68ae9bd0f312e0224"
               },
               "entryPoint": "azure-ai-toolboxes-darwin-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-toolboxes/nightly/azure-ai-toolboxes-darwin-amd64.zip"
@@ -597,7 +597,7 @@
             "darwin/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "94a1941879180ec33db9386fdd019966cc5bf76f6e3767680f01ee664371ea26"
+                "value": "e146bcdb0f2f61d6c0e86f62813446190d29dc50a8bd3f1cf25117e0b10a7673"
               },
               "entryPoint": "azure-ai-toolboxes-darwin-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-toolboxes/nightly/azure-ai-toolboxes-darwin-arm64.zip"
@@ -605,7 +605,7 @@
             "linux/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "dc9e9dabc41cce13abdd20e5208dd4b16314034f0b75015ddeb1f6dc960c70e9"
+                "value": "ef1dd5c54b8916b70c63d076f7ec85e87d98d766834861c7b82ec24777eacfa3"
               },
               "entryPoint": "azure-ai-toolboxes-linux-amd64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-toolboxes/nightly/azure-ai-toolboxes-linux-amd64.tar.gz"
@@ -613,7 +613,7 @@
             "linux/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "781e65776cfd2978838ce2cb266c7b9089d109b6510b3042886f40309cb02cba"
+                "value": "7927db20c601ae848e6c1a9e636aaa71ad578cb3b4f2fb90b1a8284e7cf33d4d"
               },
               "entryPoint": "azure-ai-toolboxes-linux-arm64",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-toolboxes/nightly/azure-ai-toolboxes-linux-arm64.tar.gz"
@@ -621,7 +621,7 @@
             "windows/amd64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "b7fe410ae650f97e562a2379f352476fc9b9d334986677baa3578f488863723a"
+                "value": "7976b20619e5fc9f4dcd43c54c8849df6894a3fc272054cdb17130bb01ac593d"
               },
               "entryPoint": "azure-ai-toolboxes-windows-amd64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-toolboxes/nightly/azure-ai-toolboxes-windows-amd64.zip"
@@ -629,7 +629,7 @@
             "windows/arm64": {
               "checksum": {
                 "algorithm": "sha256",
-                "value": "bfaf23957c8e3f5f335b8c42714cbdb3c1dd2d56de713dfcb2b8b4579845f22a"
+                "value": "c8d15abfd87843e8a9c1646e7c8c5f1fe0b5f586f01bf08388505388c493a60e"
               },
               "entryPoint": "azure-ai-toolboxes-windows-arm64.exe",
               "url": "https://azuresdkartifacts.z5.web.core.windows.net/azd/extensions/azure-ai-toolboxes/nightly/azure-ai-toolboxes-windows-arm64.zip"

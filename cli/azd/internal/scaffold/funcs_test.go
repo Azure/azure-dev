@@ -4,6 +4,7 @@
 package scaffold
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,38 @@ func Test_containerAppName(t *testing.T) {
 			assert.Equal(t, tt.want, actual)
 		})
 	}
+}
+
+func Test_ServiceContainerAppName(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"short", "api", "api"},
+		{"at the limit", "contoso-order-processing-web-api", "contoso-order-processing-web-api"},
+		{"over the limit", "databasemigrations-migrationservice", "databasemigrations-migra-737c3"},
+		{"same start", "databasemigrations-migrationservice2", "databasemigrations-migra-781ad"},
+		{"cut after a dash", "contoso-order-processor-backend-api", "contoso-order-processor-8b00f"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			actual := ServiceContainerAppName(tt.in)
+			assert.Equal(t, tt.want, actual)
+			assert.LessOrEqual(t, len(actual), containerAppNameLimit)
+		})
+	}
+}
+
+func Test_DeploymentName(t *testing.T) {
+	atLimit := strings.Repeat("a", deploymentNameLimit)
+	assert.Equal(t, atLimit, DeploymentName(atLimit))
+
+	service := strings.Repeat("a", 60)
+	image := DeploymentName(service + "-fetch-image")
+	other := DeploymentName(service + "-fetch-other")
+	assert.Len(t, image, deploymentNameLimit)
+	assert.NotEqual(t, image, other)
 }
 
 func Test_BicepName(t *testing.T) {

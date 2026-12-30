@@ -4,8 +4,11 @@
 package scaffold
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -34,6 +37,41 @@ func TestExecInfra(t *testing.T) {
 				Services: []ServiceSpec{
 					{
 						Name: "api",
+						Port: 3100,
+						Host: "containerapp",
+					},
+				},
+			},
+		},
+		{
+			"API and Web with long names",
+			InfraSpec{
+				Services: []ServiceSpec{
+					{
+						Name: "contoso-order-processing-backend-api",
+						Port: 3100,
+						Host: "containerapp",
+						Backend: &Backend{
+							Frontends: []ServiceReference{{Name: "contoso-order-processing-frontend-web"}},
+						},
+					},
+					{
+						Name: "contoso-order-processing-frontend-web",
+						Port: 3100,
+						Host: "containerapp",
+						Frontend: &Frontend{
+							Backends: []ServiceReference{{Name: "contoso-order-processing-backend-api"}},
+						},
+					},
+				},
+			},
+		},
+		{
+			"API with a name near the label limit",
+			InfraSpec{
+				Services: []ServiceSpec{
+					{
+						Name: strings.Repeat("a", 60),
 						Port: 3100,
 						Host: "containerapp",
 					},
@@ -276,4 +314,97 @@ func TestExecInfra(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A Container App has the same shortened name where it is created and in the URLs that point to it.
+func TestExecInfra_LongContainerAppNames(t *testing.T) {
+	template, err := Load()
+	require.NoError(t, err)
+
+	const api = "contoso-order-processing-backend-api"
+	const web = "contoso-order-processing-frontend-web"
+	dir := t.TempDir()
+	err = ExecInfra(template, InfraSpec{
+		Services: []ServiceSpec{
+			{
+				Name:    api,
+				Port:    3100,
+				Host:    "containerapp",
+				Backend: &Backend{Frontends: []ServiceReference{{Name: web}}},
+			},
+			{
+				Name:     web,
+				Port:     3100,
+				Host:     "containerapp",
+				Frontend: &Frontend{Backends: []ServiceReference{{Name: api}}},
+			},
+		},
+	}, dir)
+	require.NoError(t, err)
+
+	content, err := os.ReadFile(filepath.Join(dir, "resources.bicep"))
+	require.NoError(t, err)
+	// the templates have CRLF line endings in a checkout with autocrlf
+	bicep := strings.ReplaceAll(string(content), "\r\n", "\n")
+
+	for _, name := range []string{api, web} {
+		appName := ServiceContainerAppName(name)
+		// the app, and the lookup of the image it runs
+		assert.Equal(t, 2, strings.Count(bicep, "    name: '"+appName+"'\n"))
+		assert.Contains(t, bicep, "'https://"+appName+".${containerAppsEnvironment.outputs.defaultDomain}'")
+		// azd finds the app of a service by this tag, so it keeps the full name
+		assert.Contains(t, bicep, "'azd-service-name': '"+name+"'")
+		assert.Equal(t, 1, strings.Count(bicep, "'"+name+"'"))
+		assert.NotContains(t, bicep, "https://"+name)
+	}
+}
+
+func TestExecInfra_LongDeploymentNames(t *testing.T) {
+	template, err := Load()
+	require.NoError(t, err)
+
+	moduleName := regexp.MustCompile(`(?m)^module \S+ '[^']+' = \{\r?\n  name: '([^']+)'`)
+	for _, host := range []HostKind{ContainerAppKind, AppServiceKind} {
+		// over the limit with a suffix, and on its own
+		for _, length := range []int{60, deploymentNameLimit + 1} {
+			t.Run(fmt.Sprintf("%s %d", host, length), func(t *testing.T) {
+				files, err := ExecInfraFs(template, InfraSpec{
+					Services: []ServiceSpec{{
+						Name:    strings.Repeat("a", length),
+						Port:    3100,
+						Host:    host,
+						Runtime: &RuntimeInfo{Type: "python", Version: "3.13"},
+					}},
+				})
+				require.NoError(t, err)
+
+				content, err := fs.ReadFile(files, "resources.bicep")
+				require.NoError(t, err)
+
+				modules := moduleName.FindAllStringSubmatch(string(content), -1)
+				require.NotEmpty(t, modules)
+				for _, module := range modules {
+					assert.LessOrEqual(t, len(module[1]), deploymentNameLimit, module[1])
+				}
+			})
+		}
+	}
+}
+
+func TestExecInfra_SameContainerAppName(t *testing.T) {
+	template, err := Load()
+	require.NoError(t, err)
+
+	const long = "databasemigrations-migrationservice"
+	short := ServiceContainerAppName(long)
+
+	_, err = ExecInfraFs(template, InfraSpec{
+		Services: []ServiceSpec{
+			{Name: long, Port: 3100, Host: ContainerAppKind},
+			{Name: short, Port: 3100, Host: ContainerAppKind},
+		},
+	})
+	require.ErrorContains(t, err, long)
+	require.ErrorContains(t, err, "'"+short+"'")
+	require.ErrorContains(t, err, "azure.yaml")
 }

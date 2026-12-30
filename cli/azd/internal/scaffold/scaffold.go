@@ -28,7 +28,8 @@ const templateRoot = "scaffold/templates"
 func Load() (*template.Template, error) {
 	funcMap := template.FuncMap{
 		"bicepName":        BicepName,
-		"containerAppName": ContainerAppName,
+		"containerAppName": ServiceContainerAppName,
+		"deploymentName":   DeploymentName,
 		"upper":            strings.ToUpper,
 		"lower":            strings.ToLower,
 		"alphaSnakeUpper":  AlphaSnakeUpper,
@@ -137,6 +138,10 @@ func ExecInfra(
 func ExecInfraFs(
 	t *template.Template,
 	spec InfraSpec) (*memfs.FS, error) {
+	if err := checkContainerAppNames(spec.Services); err != nil {
+		return nil, err
+	}
+
 	fs := memfs.New()
 
 	// Pre-execution expansion. Additional parameters are added, derived from the initial spec.
@@ -171,6 +176,26 @@ func ExecInfraFs(
 	}
 
 	return fs, nil
+}
+
+// checkContainerAppNames returns an error if two services would be deployed to the same Container App.
+func checkContainerAppNames(services []ServiceSpec) error {
+	serviceByApp := map[string]string{}
+	for _, svc := range services {
+		if svc.Host != ContainerAppKind {
+			continue
+		}
+
+		appName := ServiceContainerAppName(svc.Name)
+		if other, has := serviceByApp[appName]; has && other != svc.Name {
+			return fmt.Errorf(
+				"services '%s' and '%s' would both use the Container App name '%s': rename one of them in azure.yaml",
+				other, svc.Name, appName)
+		}
+		serviceByApp[appName] = svc.Name
+	}
+
+	return nil
 }
 
 func copyFsToMemFs(embedFs fs.FS, targetFs *memfs.FS, root string, target string, files []string) error {

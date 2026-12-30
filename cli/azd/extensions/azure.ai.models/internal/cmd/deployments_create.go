@@ -175,6 +175,11 @@ func runDeploymentsCreate(
 	}
 
 	// Refuse to overwrite an existing deployment: create-or-update would otherwise change it in place.
+	// This check is not atomic. The managedComputeDeployments PUT does not accept an If-None-Match
+	// precondition (unlike adapter deployments), so a deployment created by someone else between this
+	// GET and the PUT below can still be updated. The API documents model, template, and accelerator as
+	// immutable after creation, so a PUT that differs in those is expected to be rejected; one that
+	// matches them can still change the other deployment's SKU.
 	if _, err := api.GetDeployment(ctx, flags.DeploymentName); err == nil {
 		return fmt.Errorf("deployment '%s' already exists. Choose another --deployment-name, or remove it first with "+
 			"'azd ai models deployments delete --deployment-name %s'", flags.DeploymentName, flags.DeploymentName)

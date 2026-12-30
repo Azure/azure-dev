@@ -89,7 +89,10 @@ func WithSourceJobID(jobID string) ListModelsOption {
 	}
 }
 
-// ListModels lists all custom models in the project.
+// maxListModelsPages bounds how many continuation pages ListModels follows.
+const maxListModelsPages = 1000
+
+// ListModels lists all custom models in the project, following every continuation page.
 func (c *FoundryClient) ListModels(ctx context.Context, opts ...ListModelsOption) (*models.ListModelsResponse, error) {
 	options := &listModelsOptions{}
 	for _, opt := range opts {
@@ -101,6 +104,52 @@ func (c *FoundryClient) ListModels(ctx context.Context, opts ...ListModelsOption
 		reqURL += "&source.jobId=" + url.QueryEscape(options.sourceJobID)
 	}
 
+	all := &models.ListModelsResponse{}
+	seen := map[string]bool{}
+	for page := 0; reqURL != ""; page++ {
+		if page >= maxListModelsPages || seen[reqURL] {
+			return nil, fmt.Errorf("failed to list models: too many or repeated continuation pages")
+		}
+		seen[reqURL] = true
+
+		result, err := c.listModelsPage(ctx, reqURL)
+		if err != nil {
+			return nil, err
+		}
+		all.Value = append(all.Value, result.Value...)
+
+		reqURL = ""
+		if result.NextLink != "" {
+			next, err := c.validateNextLink(result.NextLink)
+			if err != nil {
+				return nil, err
+			}
+			reqURL = next
+		}
+	}
+
+	return all, nil
+}
+
+// validateNextLink accepts a continuation link only on the project's own HTTPS host, so the bearer
+// token is never sent elsewhere. Relative links are resolved against the project endpoint.
+func (c *FoundryClient) validateNextLink(nextLink string) (string, error) {
+	base, err := url.Parse(c.baseURL + c.subPath + "/")
+	if err != nil {
+		return "", fmt.Errorf("invalid project endpoint URL: %w", err)
+	}
+	ref, err := url.Parse(nextLink)
+	if err != nil {
+		return "", fmt.Errorf("invalid continuation link in list response: %w", err)
+	}
+	next := base.ResolveReference(ref)
+	if !strings.EqualFold(next.Scheme, "https") || !strings.EqualFold(next.Host, base.Host) || next.User != nil {
+		return "", fmt.Errorf("refusing to follow continuation link to a different host than the project endpoint")
+	}
+	return next.String(), nil
+}
+
+func (c *FoundryClient) listModelsPage(ctx context.Context, reqURL string) (*models.ListModelsResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
@@ -111,7 +160,7 @@ func (c *FoundryClient) ListModels(ctx context.Context, opts ...ListModelsOption
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	//nolint:gosec // URL is constructed from validated project endpoint
+	//nolint:gosec // URL is the validated project endpoint or a continuation link on the same host
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)

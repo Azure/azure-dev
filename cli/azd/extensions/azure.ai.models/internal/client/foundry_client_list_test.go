@@ -1,0 +1,96 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+package client
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
+
+	"azure.ai.models/pkg/models"
+)
+
+func newTestFoundryClient(t *testing.T, server *httptest.Server) *FoundryClient {
+	t.Helper()
+	c, err := NewFoundryClient(server.URL+"/api/projects/example-project", &azfake.TokenCredential{})
+	if err != nil {
+		t.Fatalf("NewFoundryClient() error = %v", err)
+	}
+	c.httpClient = server.Client()
+	return c
+}
+
+func TestListModelsFollowsAllPages(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			t.Errorf("request to %s has no Authorization header", r.URL)
+		}
+		var resp models.ListModelsResponse
+		switch r.URL.Query().Get("page") {
+		case "":
+			resp = models.ListModelsResponse{
+				Value:    []models.CustomModel{{Name: "my-model", Version: "1"}},
+				NextLink: server.URL + "/api/projects/example-project/models?api-version=x&page=2",
+			}
+		case "2":
+			// A relative continuation link is resolved against the project endpoint.
+			resp = models.ListModelsResponse{
+				Value:    []models.CustomModel{{Name: "other-model", Version: "1"}},
+				NextLink: "models?api-version=x&page=3",
+			}
+		case "3":
+			resp = models.ListModelsResponse{Value: []models.CustomModel{{Name: "my-model", Version: "7"}}}
+		default:
+			t.Errorf("unexpected page request %s", r.URL)
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer server.Close()
+
+	got, err := newTestFoundryClient(t, server).ListModels(t.Context())
+	if err != nil {
+		t.Fatalf("ListModels() error = %v", err)
+	}
+	if len(got.Value) != 3 || got.Value[2].Version != "7" {
+		t.Errorf("ListModels() = %+v, want models from all three pages", got.Value)
+	}
+	if got.NextLink != "" {
+		t.Errorf("NextLink = %q, want empty after following all pages", got.NextLink)
+	}
+}
+
+func TestListModelsRejectsForeignContinuationHost(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(models.ListModelsResponse{
+			Value:    []models.CustomModel{{Name: "m", Version: "1"}},
+			NextLink: "https://attacker.example.com/models?page=2",
+		})
+	}))
+	defer server.Close()
+
+	_, err := newTestFoundryClient(t, server).ListModels(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "different host") {
+		t.Fatalf("ListModels() error = %v, want a different host error", err)
+	}
+}
+
+func TestListModelsStopsOnRepeatedContinuation(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(models.ListModelsResponse{
+			NextLink: fmt.Sprintf("%s/api/projects/example-project/models?page=loop", server.URL),
+		})
+	}))
+	defer server.Close()
+
+	if _, err := newTestFoundryClient(t, server).ListModels(t.Context()); err == nil {
+		t.Fatal("ListModels() should stop on a repeated continuation link")
+	}
+}

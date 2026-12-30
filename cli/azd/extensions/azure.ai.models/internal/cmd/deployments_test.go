@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"testing"
 
@@ -379,7 +380,7 @@ func TestInferenceEndpoint(t *testing.T) {
 		{name: "relative route", account: testAccountEndpoint, path: "/managed-deployments/d/chat/completions",
 			want: testAccountEndpoint + "/managed-deployments/d/chat/completions"},
 		{name: "no route falls back to OpenAI-compatible endpoint", account: testAccountEndpoint,
-			want: testAccountEndpoint + "/openai/v1"},
+			want: testAccountEndpoint + "/openai/v1/chat/completions"},
 		{name: "no account endpoint", path: "/x", want: ""},
 	}
 	for _, tt := range tests {
@@ -410,17 +411,88 @@ func TestAccountEndpointFromProjectEndpoint(t *testing.T) {
 	}
 }
 
-func TestResourceGroupFromEnvironment(t *testing.T) {
-	env := map[string]string{"AZURE_RESOURCE_GROUP_NAME": "rg-example", "AZURE_ACCOUNT_NAME": "Example-Account"}
+func TestAccountFromEnvironment(t *testing.T) {
+	const sub = "00000000-0000-0000-0000-000000000001"
+	const host = "example-subdomain.services.ai.azure.com"
+	saved := map[string]string{
+		"AZURE_SUBSCRIPTION_ID":     sub,
+		"AZURE_RESOURCE_GROUP_NAME": "rg-example",
+		"AZURE_ACCOUNT_NAME":        "example-account",
+		"AZURE_PROJECT_ENDPOINT":    "https://example-subdomain.services.ai.azure.com/api/projects/p",
+	}
+	with := func(key, value string) map[string]string {
+		m := map[string]string{}
+		maps.Copy(m, saved)
+		m[key] = value
+		return m
+	}
 
-	if got := resourceGroupFromEnvironment(env, "example-account"); got != "rg-example" {
-		t.Errorf("matching account: got %q", got)
+	tests := []struct {
+		name      string
+		env       map[string]string
+		sub, host string
+		wantOK    bool
+	}{
+		{name: "same subscription and endpoint host", env: saved, sub: sub, host: host, wantOK: true},
+		{name: "subscription match is case-insensitive", env: saved, sub: strings.ToUpper(sub), host: host, wantOK: true},
+		{name: "different subscription", env: saved, sub: "00000000-0000-0000-0000-000000000002", host: host},
+		{name: "different endpoint host", env: saved, sub: sub, host: "other.services.ai.azure.com"},
+		{name: "account name matches host label without saved endpoint",
+			env: with("AZURE_PROJECT_ENDPOINT", ""), sub: sub, host: "example-account.services.ai.azure.com", wantOK: true},
+		{name: "missing resource group", env: with("AZURE_RESOURCE_GROUP_NAME", ""), sub: sub, host: host},
+		{name: "missing account", env: with("AZURE_ACCOUNT_NAME", ""), sub: sub, host: host},
 	}
-	if got := resourceGroupFromEnvironment(env, "another-account"); got != "" {
-		t.Errorf("a different account must not reuse the environment resource group, got %q", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			account, group, ok := accountFromEnvironment(tt.env, tt.sub, tt.host)
+			if ok != tt.wantOK {
+				t.Fatalf("accountFromEnvironment() ok = %v, want %v", ok, tt.wantOK)
+			}
+			if ok && (account != "example-account" || group != "rg-example") {
+				t.Errorf("accountFromEnvironment() = (%q, %q)", account, group)
+			}
+		})
 	}
-	if got := resourceGroupFromEnvironment(map[string]string{"AZURE_ACCOUNT_NAME": "example-account"}, "example-account"); got != "" {
-		t.Errorf("missing resource group: got %q", got)
+}
+
+func TestAccountMatchesHost(t *testing.T) {
+	const host = "example-subdomain.services.ai.azure.com"
+	tests := []struct {
+		name    string
+		account *armcognitiveservices.Account
+		want    bool
+	}{
+		{name: "custom subdomain differs from account name", want: true, account: &armcognitiveservices.Account{
+			Name:       new("example-account"),
+			Properties: &armcognitiveservices.AccountProperties{CustomSubDomainName: new("Example-Subdomain")},
+		}},
+		{name: "endpoints map contains the host", want: true, account: &armcognitiveservices.Account{
+			Name: new("example-account"),
+			Properties: &armcognitiveservices.AccountProperties{Endpoints: map[string]*string{
+				"AI Foundry API": new("https://example-subdomain.services.ai.azure.com/"),
+			}},
+		}},
+		{name: "account named like the host label but with another subdomain", account: &armcognitiveservices.Account{
+			Name:       new("example-subdomain"),
+			Properties: &armcognitiveservices.AccountProperties{CustomSubDomainName: new("something-else")},
+		}},
+		{name: "account name fallback without endpoint metadata", want: true,
+			account: &armcognitiveservices.Account{Name: new("example-subdomain")}},
+		{name: "unrelated account", account: &armcognitiveservices.Account{
+			Name: new("other"),
+			Properties: &armcognitiveservices.AccountProperties{
+				Endpoint:            new("https://other.cognitiveservices.azure.com/"),
+				CustomSubDomainName: new("other"),
+			},
+		}},
+		{name: "nil account"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := accountMatchesHost(tt.account, host); got != tt.want {
+				t.Errorf("accountMatchesHost() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -455,7 +527,7 @@ func TestRunDeploymentsList(t *testing.T) {
 	if err := json.Unmarshal(js.Bytes(), &views); err != nil {
 		t.Fatalf("json output does not parse: %v\n%s", err, js.String())
 	}
-	if len(views) != 1 || views[0].Endpoint != testAccountEndpoint+"/openai/v1" {
+	if len(views) != 1 || views[0].Endpoint != testAccountEndpoint+"/openai/v1/chat/completions" {
 		t.Errorf("unexpected JSON list: %+v", views)
 	}
 }
@@ -497,33 +569,39 @@ func TestDeploymentsDeleteHonorsHostNoPrompt(t *testing.T) {
 	}
 }
 
-func TestDeploymentsDeleteCancelledByConfirmation(t *testing.T) {
-	previous := rootFlags.NoPrompt
-	rootFlags.NoPrompt = false
-	t.Cleanup(func() { rootFlags.NoPrompt = previous })
-	t.Setenv("AZD_NO_PROMPT", "false")
-
-	cmd := newDeploymentsCommand()
-	cmd.SetArgs([]string{"delete", "--deployment-name", "my-deployment"})
-	cmd.SetIn(strings.NewReader("something-else\n"))
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("Execute() error = %v", err)
+func testScope() *deploymentScope {
+	return &deploymentScope{
+		SubscriptionID: "00000000-0000-0000-0000-000000000000",
+		ResourceGroup:  "rg-example",
+		AccountName:    "example-account",
 	}
-	if !strings.Contains(out.String(), "Deletion cancelled") {
-		t.Errorf("expected cancellation, got:\n%s", out.String())
+}
+
+func TestRunDeploymentsDeleteCancelledByConfirmation(t *testing.T) {
+	api := &stubDeployments{}
+	var out bytes.Buffer
+
+	err := runDeploymentsDelete(t.Context(), strings.NewReader("something-else\n"), &out, io.Discard, api, testScope(),
+		&deploymentsDeleteFlags{DeploymentName: "my-deployment"})
+	if err != nil {
+		t.Fatalf("runDeploymentsDelete() error = %v", err)
+	}
+	if len(api.deleted) != 0 || !strings.Contains(out.String(), "Deletion cancelled") {
+		t.Errorf("expected cancellation without deleting; deleted=%v output:\n%s", api.deleted, out.String())
+	}
+	for _, want := range []string{"example-account", "rg-example", "00000000-0000-0000-0000-000000000000"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("confirmation prompt does not show %q:\n%s", want, out.String())
+		}
 	}
 }
 
 func TestConfirmDeploymentDelete(t *testing.T) {
-	ok, err := confirmDeploymentDelete(strings.NewReader("my-deployment\n"), io.Discard, "my-deployment")
+	ok, err := confirmDeploymentDelete(strings.NewReader("my-deployment\n"), io.Discard, "my-deployment", testScope())
 	if err != nil || !ok {
 		t.Errorf("matching name: ok=%v err=%v", ok, err)
 	}
-	ok, err = confirmDeploymentDelete(strings.NewReader(""), io.Discard, "my-deployment")
+	ok, err = confirmDeploymentDelete(strings.NewReader(""), io.Discard, "my-deployment", nil)
 	if err != nil || ok {
 		t.Errorf("empty input: ok=%v err=%v", ok, err)
 	}
@@ -533,15 +611,44 @@ func TestRunDeploymentsDelete(t *testing.T) {
 	api := &stubDeployments{}
 	var out bytes.Buffer
 
-	if err := runDeploymentsDelete(t.Context(), &out, io.Discard, api, &deploymentsDeleteFlags{DeploymentName: "d1"}); err != nil {
+	err := runDeploymentsDelete(t.Context(), strings.NewReader("d1\n"), &out, io.Discard, api, testScope(),
+		&deploymentsDeleteFlags{DeploymentName: "d1"})
+	if err != nil {
 		t.Fatalf("runDeploymentsDelete() error = %v", err)
 	}
 	if len(api.deleted) != 1 || api.deleted[0] != "d1" || !strings.Contains(out.String(), "deleted") {
 		t.Errorf("deleted=%v output=%q", api.deleted, out.String())
 	}
 
+	// --force skips the prompt; input is not read.
 	api = &stubDeployments{deleteErr: fmt.Errorf("%w: 'd2'", client.ErrDeploymentNotFound)}
-	if err := runDeploymentsDelete(t.Context(), io.Discard, io.Discard, api, &deploymentsDeleteFlags{DeploymentName: "d2"}); !errors.Is(err, client.ErrDeploymentNotFound) {
+	err = runDeploymentsDelete(t.Context(), strings.NewReader(""), io.Discard, io.Discard, api, testScope(),
+		&deploymentsDeleteFlags{DeploymentName: "d2", Force: true})
+	if !errors.Is(err, client.ErrDeploymentNotFound) {
 		t.Errorf("runDeploymentsDelete() error = %v, want ErrDeploymentNotFound", err)
+	}
+}
+
+func TestReportErrorWritesDeploymentsErrorsToStderr(t *testing.T) {
+	root := NewRootCommand()
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+
+	for _, path := range [][]string{{"deployments", "create"}, {"deployments", "list"}, {"deployments", "show"}} {
+		command, _, err := root.Find(path)
+		if err != nil {
+			t.Fatalf("Find(%v) error = %v", path, err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+
+		ReportError(command, errors.New("boom"))
+		if stdout.Len() != 0 {
+			t.Errorf("%v: error written to stdout: %q", path, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "Error: boom") {
+			t.Errorf("%v: error not written to stderr: %q", path, stderr.String())
+		}
 	}
 }

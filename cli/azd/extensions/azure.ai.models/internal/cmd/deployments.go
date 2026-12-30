@@ -18,6 +18,7 @@ import (
 	"azure.ai.models/pkg/models"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/cognitiveservices/armcognitiveservices/v4"
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
@@ -37,6 +38,7 @@ type deploymentAPI interface {
 // deploymentScope identifies the Foundry account that owns managed compute deployments.
 type deploymentScope struct {
 	SubscriptionID  string
+	TenantID        string
 	ResourceGroup   string
 	AccountName     string
 	ProjectName     string
@@ -119,14 +121,7 @@ func newDeploymentAPI(
 		return nil, nil, nil, errors.New("no project endpoint was selected; supply --project-endpoint")
 	}
 
-	credential, err := azidentity.NewAzureDeveloperCLICredential(&azidentity.AzureDeveloperCLICredentialOptions{
-		AdditionallyAllowedTenants: []string{"*"},
-	})
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to create Azure credential: %w", err)
-	}
-
-	scope, err := resolveDeploymentScope(ctx, parentFlags, credential)
+	scope, credential, err := resolveDeploymentScope(ctx, parentFlags)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -139,31 +134,30 @@ func newDeploymentAPI(
 	return api, scope, credential, nil
 }
 
-// resolveDeploymentScope finds the subscription, resource group, and account for the project endpoint.
-// It uses azd environment values written by 'azd ai models init' when they match the endpoint's account,
-// and otherwise looks the account up in the subscription.
-func resolveDeploymentScope(
-	ctx context.Context, flags *customFlags, credential azcore.TokenCredential,
-) (*deploymentScope, error) {
-	accountName, projectName, err := parseProjectEndpoint(flags.projectEndpoint)
+// resolveDeploymentScope finds the subscription, tenant, resource group, and ARM account for the project
+// endpoint and returns a credential for the subscription's user access tenant. It reuses the azd
+// environment written by 'azd ai models init' only when both its subscription and account match;
+// otherwise it finds the account whose endpoint metadata matches the project endpoint host.
+func resolveDeploymentScope(ctx context.Context, flags *customFlags) (*deploymentScope, azcore.TokenCredential, error) {
+	_, projectName, err := parseProjectEndpoint(flags.projectEndpoint)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	accountEndpoint, err := accountEndpointFromProjectEndpoint(flags.projectEndpoint)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	host := strings.TrimPrefix(accountEndpoint, "https://")
 
 	envMap := map[string]string{}
-	if azdClient, err := azdext.NewAzdClient(); err == nil {
+	azdClient, azdErr := azdext.NewAzdClient()
+	if azdErr == nil {
+		defer azdClient.Close()
 		envMap = currentEnvironmentValues(ctx, azdClient)
-		azdClient.Close()
 	}
 
 	scope := &deploymentScope{
 		SubscriptionID:  flags.subscriptionId,
-		ResourceGroup:   resourceGroupFromEnvironment(envMap, accountName),
-		AccountName:     accountName,
 		ProjectName:     projectName,
 		AccountEndpoint: accountEndpoint,
 	}
@@ -171,19 +165,40 @@ func resolveDeploymentScope(
 		scope.SubscriptionID = envMap["AZURE_SUBSCRIPTION_ID"]
 	}
 	if scope.SubscriptionID == "" {
-		return nil, errors.New("--subscription is required to manage deployments when the azd environment does not set " +
+		return nil, nil, errors.New("--subscription is required to manage deployments when the azd environment does not set " +
 			"AZURE_SUBSCRIPTION_ID.\n\nRun 'azd ai models init' to save the Foundry project, or pass --subscription")
 	}
 
-	if scope.ResourceGroup == "" {
-		project, err := findProjectByEndpoint(ctx, scope.SubscriptionID, accountName, projectName, credential)
+	// Use the subscription's user access tenant so guest and multi-tenant users get a token for the right tenant.
+	if azdErr == nil {
+		tenantResp, err := azdClient.Account().LookupTenant(ctx, &azdext.LookupTenantRequest{
+			SubscriptionId: scope.SubscriptionID,
+		})
 		if err != nil {
-			return nil, err
+			return nil, nil, fmt.Errorf("failed to get tenant ID for subscription '%s': %w", scope.SubscriptionID, err)
 		}
-		scope.ResourceGroup = project.ResourceGroupName
+		scope.TenantID = tenantResp.TenantId
 	}
 
-	return scope, nil
+	credential, err := azidentity.NewAzureDeveloperCLICredential(&azidentity.AzureDeveloperCLICredentialOptions{
+		TenantID:                   scope.TenantID,
+		AdditionallyAllowedTenants: []string{"*"},
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create Azure credential: %w", err)
+	}
+
+	if account, group, ok := accountFromEnvironment(envMap, scope.SubscriptionID, host); ok {
+		scope.AccountName, scope.ResourceGroup = account, group
+		return scope, credential, nil
+	}
+
+	account, group, err := findAccountByEndpointHost(ctx, scope.SubscriptionID, host, credential)
+	if err != nil {
+		return nil, nil, err
+	}
+	scope.AccountName, scope.ResourceGroup = account, group
+	return scope, credential, nil
 }
 
 // currentEnvironmentValues returns the key/value pairs of the current azd environment, or an empty map.
@@ -208,13 +223,94 @@ func currentEnvironmentValues(ctx context.Context, azdClient *azdext.AzdClient) 
 	return envMap
 }
 
-// resourceGroupFromEnvironment returns AZURE_RESOURCE_GROUP_NAME only when the environment's
-// account matches the account being targeted, so a stale environment is never used for another account.
-func resourceGroupFromEnvironment(envMap map[string]string, accountName string) string {
-	if envMap["AZURE_RESOURCE_GROUP_NAME"] == "" || !strings.EqualFold(envMap["AZURE_ACCOUNT_NAME"], accountName) {
-		return ""
+// accountFromEnvironment returns the account name and resource group saved by 'azd ai models init'
+// only when the saved subscription is the one being used and the saved project endpoint (or account)
+// points at the same host, so stale values are never combined with another subscription or account.
+func accountFromEnvironment(envMap map[string]string, subscriptionID, host string) (account, group string, ok bool) {
+	account, group = envMap["AZURE_ACCOUNT_NAME"], envMap["AZURE_RESOURCE_GROUP_NAME"]
+	if account == "" || group == "" || !strings.EqualFold(envMap["AZURE_SUBSCRIPTION_ID"], subscriptionID) {
+		return "", "", false
 	}
-	return envMap["AZURE_RESOURCE_GROUP_NAME"]
+
+	savedHost := ""
+	if endpoint := envMap["AZURE_PROJECT_ENDPOINT"]; endpoint != "" {
+		if u, err := url.Parse(endpoint); err == nil {
+			savedHost = u.Host
+		}
+	}
+	hostLabel, _, _ := strings.Cut(host, ".")
+	if !strings.EqualFold(savedHost, host) && !strings.EqualFold(account, hostLabel) {
+		return "", "", false
+	}
+	return account, group, true
+}
+
+// findAccountByEndpointHost lists the Cognitive Services accounts in the subscription and returns the
+// name and resource group of the account whose custom subdomain or endpoints match host.
+func findAccountByEndpointHost(
+	ctx context.Context, subscriptionID, host string, credential azcore.TokenCredential,
+) (account, group string, err error) {
+	accountsClient, err := armcognitiveservices.NewAccountsClient(subscriptionID, credential, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to create Cognitive Services client: %w", err)
+	}
+
+	pager := accountsClient.NewListPager(nil)
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return "", "", fmt.Errorf("failed to list accounts: %w", err)
+		}
+		for _, a := range page.Value {
+			if !accountMatchesHost(a, host) || a.ID == nil {
+				continue
+			}
+			id, err := arm.ParseResourceID(*a.ID)
+			if err != nil {
+				return "", "", fmt.Errorf("failed to parse account resource ID: %w", err)
+			}
+			return id.Name, id.ResourceGroupName, nil
+		}
+	}
+
+	return "", "", fmt.Errorf("no Foundry account with endpoint host '%s' was found in subscription '%s'", host, subscriptionID)
+}
+
+// accountMatchesHost reports whether an account serves host, comparing it with the account's
+// endpoints and its custom subdomain. The account name is only a fallback when the account has neither.
+func accountMatchesHost(a *armcognitiveservices.Account, host string) bool {
+	if a == nil {
+		return false
+	}
+	hostLabel, _, _ := strings.Cut(host, ".")
+
+	if p := a.Properties; p != nil {
+		hasMetadata := false
+		if p.Endpoint != nil && *p.Endpoint != "" {
+			hasMetadata = true
+			if endpointHostEquals(*p.Endpoint, host) {
+				return true
+			}
+		}
+		for _, e := range p.Endpoints {
+			if e != nil && endpointHostEquals(*e, host) {
+				return true
+			}
+		}
+		if p.CustomSubDomainName != nil && *p.CustomSubDomainName != "" {
+			return strings.EqualFold(*p.CustomSubDomainName, hostLabel)
+		}
+		if hasMetadata || len(p.Endpoints) > 0 {
+			return false
+		}
+	}
+
+	return a.Name != nil && strings.EqualFold(*a.Name, hostLabel)
+}
+
+func endpointHostEquals(endpoint, host string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && strings.EqualFold(u.Host, host)
 }
 
 // accountEndpointFromProjectEndpoint returns the scheme and host of a project endpoint,
@@ -266,14 +362,14 @@ func toDeploymentView(d *armcognitiveservices.ManagedComputeDeployment, accountE
 }
 
 // inferenceEndpoint returns the full chat completions URL for a deployment. When the service does not
-// report a route, it falls back to the account's OpenAI-compatible endpoint, which is called with the
-// deployment name as the model.
+// report a route, it falls back to the account's OpenAI-compatible chat completions URL, which is called
+// with the deployment name as the model.
 func inferenceEndpoint(accountEndpoint, chatCompletionsPath string) string {
 	if accountEndpoint == "" {
 		return ""
 	}
 	if chatCompletionsPath == "" {
-		return accountEndpoint + "/openai/v1"
+		return accountEndpoint + "/openai/v1/chat/completions"
 	}
 	return accountEndpoint + "/" + strings.TrimPrefix(chatCompletionsPath, "/")
 }

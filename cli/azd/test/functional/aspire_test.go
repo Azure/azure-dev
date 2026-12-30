@@ -38,6 +38,38 @@ func Test_CLI_Aspire_DetectGen(t *testing.T) {
 	sn := snapshot.NewDefaultConfig().WithOptions(cupaloy.SnapshotFileExtension(""))
 	snRoot := filepath.Join("testdata", "snaps", "aspire-full")
 
+	t.Run("NotRestored", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := newTestContext(t)
+		defer cancel()
+
+		// The AppHost package sets IsAspireHost, but it is not there before a restore.
+		const projectFormat = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="%s" Version="13.0.0" />
+  </ItemGroup>
+</Project>
+`
+		dotnetCli := dotnet.NewCli(exec.NewCommandRunner(nil))
+		for packageID, want := range map[string]bool{
+			dotnet.AspireAppHostPackageID: true,
+			"Aspire.Hosting":              false,
+		} {
+			projectPath := filepath.Join(t.TempDir(), "App.csproj")
+			err := os.WriteFile(projectPath, fmt.Appendf(nil, projectFormat, packageID), 0600)
+			require.NoError(t, err)
+
+			isAppHost, err := dotnetCli.IsAspireHostProject(ctx, projectPath)
+			require.NoError(t, err)
+			require.Equal(t, want, isAppHost, packageID)
+			require.NoDirExists(t, filepath.Join(filepath.Dir(projectPath), "obj"), "the project is not restored")
+		}
+	})
+
 	t.Run("ManifestGen", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := newTestContext(t)

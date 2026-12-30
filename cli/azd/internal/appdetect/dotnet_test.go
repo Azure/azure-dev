@@ -66,6 +66,8 @@ func TestDotNetDetector_DetectProject(t *testing.T) {
 			mockCtx.CommandRunner.When(func(args exec.RunArgs, command string) bool {
 				return args.Cmd == "dotnet" && args.Args[0] == "msbuild"
 			}).RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+				// msbuild returns only the properties that it is asked for
+				require.Contains(t, args.Args, "--getProperty:RuntimeIdentifier,UseWPF,UseWindowsForms")
 				return exec.NewRunResult(0, `{"Properties":`+tt.properties+`}`, ""), tt.runErr
 			})
 
@@ -74,6 +76,7 @@ func TestDotNetDetector_DetectProject(t *testing.T) {
 
 			if tt.skip {
 				require.ErrorIs(t, err, filepath.SkipDir)
+				require.ErrorContains(t, err, filepath.Join(dir, "app.csproj")+" cannot be hosted: it ")
 				require.Nil(t, project)
 				return
 			}

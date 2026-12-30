@@ -54,7 +54,7 @@ func (dd *dotNetDetector) DetectProject(ctx context.Context, path string, entrie
 			log.Printf("error checking if %s can be hosted: %v", projectPath, err)
 		} else if reason != "" {
 			log.Printf("skipping %s: %s", projectPath, reason)
-			return nil, filepath.SkipDir
+			return nil, fmt.Errorf("%s cannot be hosted: %s: %w", projectPath, reason, filepath.SkipDir)
 		}
 
 		return &Project{

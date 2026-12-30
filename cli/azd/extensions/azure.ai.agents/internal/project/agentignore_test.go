@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -311,4 +312,239 @@ func TestDefaultAgentIgnoreContent(t *testing.T) {
 	require.Contains(t, content, "appPackage.zip")
 	require.Contains(t, content, ".appPackage.zip.azd-generated")
 	require.Contains(t, content, "TEAMS_APP_SETUP.md")
+}
+
+// writeInstalledDist lays out a pip-installed distribution in dir: its files, plus a
+// <name>.dist-info/RECORD that lists them.
+func writeInstalledDist(t *testing.T, dir, name string, files []string) {
+	t.Helper()
+	record := ""
+	for _, rel := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0700))
+		require.NoError(t, os.WriteFile(full, []byte("x"), 0600))
+		record += rel + ",sha256=abc,1\n"
+	}
+	distInfo := filepath.Join(dir, name+".dist-info")
+	require.NoError(t, os.MkdirAll(distInfo, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(distInfo, "RECORD"), []byte(record), 0600))
+}
+
+func zipEntryNames(t *testing.T, dir string) []string {
+	t.Helper()
+	zipPath, _, err := zipSourceDir(t.Context(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(zipPath) })
+
+	archive, err := zip.OpenReader(zipPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archive.Close() })
+
+	names := make([]string, len(archive.File))
+	for i, file := range archive.File {
+		names[i] = file.Name
+	}
+	return names
+}
+
+func TestAgentIgnore_InstalledPackagesKeepForeignEcosystemPaths(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "onnx-1.23.2", []string{
+		"onnx/__init__.py",
+		"onnx/bin/__init__.py",
+		"onnx/bin/checker.py",
+	})
+	writeInstalledDist(t, dir, "nodejs_wheel_binaries-24.19.0", []string{
+		"nodejs_wheel/bin/node",
+		"nodejs_wheel/lib/node_modules/npm/index.js",
+		"nodejs_wheel/lib/node_modules/npm/node_modules/a/index.js",
+	})
+	writeInstalledDist(t, dir, "vllm-0.34.0", []string{
+		"vllm/v1/kv_offload/tiering/obj/__init__.py",
+		"vllm/Dockerfile",
+	})
+
+	m, err := newAgentIgnoreMatcher(t.Context(), dir)
+	require.NoError(t, err)
+
+	for _, d := range []string{
+		"onnx/bin",
+		"nodejs_wheel/bin",
+		"nodejs_wheel/lib/node_modules",
+		"nodejs_wheel/lib/node_modules/npm/node_modules",
+		"vllm/v1/kv_offload/tiering/obj",
+	} {
+		require.False(t, m.ShouldExclude(d, true), "dir %s", d)
+	}
+	require.False(t, m.ShouldExclude("vllm/Dockerfile", false))
+
+	// Python's own rules and the sensitive rules still apply.
+	require.True(t, m.ShouldExclude("onnx/__pycache__", true))
+	require.True(t, m.ShouldExclude("onnx/__init__.pyc", false))
+}
+
+func TestAgentIgnore_ForeignEcosystemPathsOutsidePackagesStillExcluded(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "onnx-1.23.2", []string{"onnx/bin/__init__.py"})
+
+	m, err := newAgentIgnoreMatcher(t.Context(), dir)
+	require.NoError(t, err)
+
+	// Project files: unchanged behavior.
+	require.True(t, m.ShouldExclude("bin", true))
+	require.True(t, m.ShouldExclude("obj", true))
+	require.True(t, m.ShouldExclude("frontend/node_modules", true))
+	require.True(t, m.ShouldExclude("Dockerfile", false))
+	// A directory next to installed ones that RECORD doesn't list.
+	require.True(t, m.ShouldExclude("onnx/obj", true))
+	require.True(t, m.ShouldExclude("tools/bin", true))
+}
+
+func TestAgentIgnore_InstalledPackagesWithUserIgnore(t *testing.T) {
+	dir := t.TempDir()
+	// An .agentignore generated before this fix has the old lines.
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, ".agentignore"), []byte(generatedAgentIgnoreHeader+"\nbin/\nnode_modules/\nonnx/tests/\n"), 0600))
+	writeInstalledDist(t, dir, "onnx-1.23.2", []string{
+		"onnx/bin/__init__.py",
+		"onnx/tests/test_a.py",
+	})
+
+	m, err := newAgentIgnoreMatcher(t.Context(), dir)
+	require.NoError(t, err)
+	require.True(t, m.hasUserIgnore)
+
+	require.False(t, m.ShouldExclude("onnx/bin", true))
+	// A rule the user wrote on purpose to trim a package is not a foreign-ecosystem rule.
+	require.True(t, m.ShouldExclude("onnx/tests", true))
+}
+
+func TestAgentIgnore_SensitivePathsInsidePackagesStillExcluded(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "pkg-1.0", []string{"pkg/__init__.py", "pkg/.env"})
+
+	m, err := newAgentIgnoreMatcher(t.Context(), dir)
+	require.NoError(t, err)
+	require.True(t, m.ShouldExclude("pkg/.env", false))
+}
+
+func TestAgentIgnore_ConsoleScriptsInRootBinStillExcluded(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "pkg-1.0", []string{"pkg/__init__.py", "bin/pkg-cli"})
+
+	m, err := newAgentIgnoreMatcher(t.Context(), dir)
+	require.NoError(t, err)
+	require.True(t, m.ShouldExclude("bin", true))
+}
+
+func TestAgentIgnore_RecordPathsOutsideTargetIgnored(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "pkg-1.0", nil)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "pkg-1.0.dist-info", "RECORD"), []byte("../../etc/passwd,,\n/abs/path,,\n"), 0600))
+
+	require.Nil(t, loadInstalledPackages(dir))
+}
+
+func TestAgentIgnore_BadRecordKeepsEntriesReadBeforeDamage(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "pkg-1.0", nil)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "pkg-1.0.dist-info", "RECORD"),
+		[]byte("pkg/bin/good.py,,\n\"unterminated\npkg/obj/later.py,,\n"), 0600))
+
+	m, err := newAgentIgnoreMatcher(t.Context(), dir)
+	require.NoError(t, err)
+	require.False(t, m.ShouldExclude("pkg/bin/good.py", false))
+	require.True(t, m.ShouldExclude("pkg/obj", true))
+}
+
+func TestAgentIgnore_HeaderMustBeFirstLine(t *testing.T) {
+	dir := t.TempDir()
+	content := "# mine\n" + generatedAgentIgnoreHeader + "\nbin/\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".agentignore"), []byte(content), 0600))
+	writeInstalledDist(t, dir, "pkg-1.0", []string{"pkg/bin/tool.py"})
+
+	require.NotContains(t, zipEntryNames(t, dir), "pkg/bin/tool.py")
+}
+
+func TestZipSourceDirMarksLinuxBinaryExecutable(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "node"), []byte("\x7fELF"), 0600))
+
+	zipPath, _, err := zipSourceDir(t.Context(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(zipPath) })
+	archive, err := zip.OpenReader(zipPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archive.Close() })
+
+	require.Len(t, archive.File, 1)
+	require.Equal(t, os.FileMode(0755), archive.File[0].Mode().Perm())
+}
+
+func TestAgentIgnore_HandWrittenRulesStayAuthoritative(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".agentignore"), []byte("Dockerfile\n"), 0600))
+	writeInstalledDist(t, dir, "pkg-1.0", []string{"pkg/Dockerfile"})
+
+	require.NotContains(t, zipEntryNames(t, dir), "pkg/Dockerfile")
+}
+
+func TestZipSourceDirOverlappingRulesAndUnlistedSiblings(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, dir, "onnx-1.23.2", []string{"onnx/bin/__init__.py", "onnx/.env.user"})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "onnx", "bin", "local.txt"), []byte("x"), 0600))
+
+	names := zipEntryNames(t, dir)
+
+	require.Contains(t, names, "onnx/bin/__init__.py")
+	require.NotContains(t, names, "onnx/bin/local.txt")
+	require.NotContains(t, names, "onnx/.env.user")
+}
+
+func TestZipSourceDirPackagesVendoredInstalls(t *testing.T) {
+	dir := t.TempDir()
+	writeInstalledDist(t, filepath.Join(dir, "vendor"), "onnx-1.23.2", []string{"onnx/bin/__init__.py", "bin/cli"})
+
+	names := zipEntryNames(t, dir)
+
+	require.Contains(t, names, "vendor/onnx/bin/__init__.py")
+	require.NotContains(t, names, "vendor/bin/cli")
+}
+
+func TestZipSourceDirKeepsExecutableMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no executable permission bits")
+	}
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "tool")
+	require.NoError(t, os.WriteFile(tool, []byte("x"), 0600))
+	require.NoError(t, os.Chmod(tool, 0700))
+
+	zipPath, _, err := zipSourceDir(t.Context(), dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(zipPath) })
+	archive, err := zip.OpenReader(zipPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archive.Close() })
+
+	require.Len(t, archive.File, 1)
+	require.Equal(t, os.FileMode(0755), archive.File[0].Mode().Perm())
+}
+
+func TestZipSourceDirPackagesInstalledForeignEcosystemPaths(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.py"), []byte("print('hi')\n"), 0600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "bin"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bin", "tool"), []byte("x"), 0600))
+	writeInstalledDist(t, dir, "onnx-1.23.2", []string{"onnx/__init__.py", "onnx/bin/__init__.py"})
+
+	names := zipEntryNames(t, dir)
+
+	require.Contains(t, names, "main.py")
+	require.Contains(t, names, "onnx/__init__.py")
+	require.Contains(t, names, "onnx/bin/__init__.py")
+	require.Contains(t, names, "onnx-1.23.2.dist-info/RECORD")
+	require.NotContains(t, names, "bin/tool")
 }

@@ -4014,7 +4014,17 @@ func zipSourceDir(ctx context.Context, srcDir string) (string, string, error) {
 			return fmt.Errorf("failed to read %s: %w", relPath, err)
 		}
 
-		writer, err := zipWriter.Create(relPath)
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("failed to stat %s: %w", relPath, err)
+		}
+		header := &zip.FileHeader{Name: relPath, Method: zip.Deflate}
+		// Windows has no execute bits, so also recognize Linux binaries and scripts by content.
+		if info.Mode().Perm()&0o111 != 0 ||
+			bytes.HasPrefix(fileData, []byte("\x7fELF")) || bytes.HasPrefix(fileData, []byte("#!")) {
+			header.SetMode(0o755)
+		}
+		writer, err := zipWriter.CreateHeader(header)
 		if err != nil {
 			return fmt.Errorf("failed to create ZIP entry %s: %w", relPath, err)
 		}

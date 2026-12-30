@@ -939,6 +939,65 @@ func Test_Cli_IsAspireHostProject_ProjectBased(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "unmarshal")
 	})
+
+	outputs := []struct {
+		name   string
+		stdout string
+		want   bool
+	}{
+		{
+			"property",
+			`{"Properties":{"IsAspireHost":"true"},"Items":{"ProjectCapability":[],"PackageReference":[]}}`,
+			true,
+		},
+		{
+			"capability",
+			`{"Properties":{"IsAspireHost":""},"Items":{"ProjectCapability":[{"Identity":"Aspire"}]}}`,
+			true,
+		},
+		{
+			"package reference, not restored",
+			`{"Properties":{"IsAspireHost":""},"Items":{"ProjectCapability":[{"Identity":"CSharp"}],` +
+				`"PackageReference":[{"Identity":"aspire.hosting.apphost"}]}}`,
+			true,
+		},
+		{
+			"package reference, property set to false",
+			`{"Properties":{"IsAspireHost":"false"},"Items":{"ProjectCapability":[],` +
+				`"PackageReference":[{"Identity":"Aspire.Hosting.AppHost"}]}}`,
+			false,
+		},
+		{
+			"capability and package reference, property set to false",
+			`{"Properties":{"IsAspireHost":"false"},"Items":{"ProjectCapability":[{"Identity":"Aspire"}],` +
+				`"PackageReference":[{"Identity":"Aspire.Hosting.AppHost"}]}}`,
+			false,
+		},
+		{
+			"other Aspire packages",
+			`{"Properties":{"IsAspireHost":""},"Items":{"ProjectCapability":[],` +
+				`"PackageReference":[{"Identity":"Aspire.Hosting"},{"Identity":"Aspire.Hosting.Testing"}]}}`,
+			false,
+		},
+	}
+	for _, tt := range outputs {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cli, runner := newCliWithMock(t)
+			runner.When(matchDotnetArg0("msbuild")).
+				RespondFn(func(args exec.RunArgs) (exec.RunResult, error) {
+					// msbuild returns only what it is asked for
+					require.Subset(t, args.Args, []string{
+						"--getProperty:IsAspireHost", "--getItem:ProjectCapability", "--getItem:PackageReference",
+					})
+					return exec.NewRunResult(0, tt.stdout, ""), nil
+				})
+
+			got, err := cli.IsAspireHostProject(t.Context(), "p.csproj")
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func Test_Cli_GitIgnore(t *testing.T) {

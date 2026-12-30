@@ -512,7 +512,9 @@ func (cli *Cli) GetMsBuildProperty(ctx context.Context, project string, property
 }
 
 // IsAspireHostProject returns true if the project at the given path has an MS Build Property named "IsAspireHost" which is
-// set to true or has a ProjectCapability named "Aspire".
+// set to true or has a ProjectCapability named "Aspire". A project that sets IsAspireHost to false is not one.
+// With an AppHost package reference instead of the Aspire SDK, both come from the package and are missing until the
+// project is restored. So a reference to AspireAppHostPackageID counts too.
 // For single-file apphost (apphost.cs), it validates them without running msbuild.
 func (cli *Cli) IsAspireHostProject(ctx context.Context, projectPath string) (bool, error) {
 	// Check if this is a single-file apphost first (to avoid running msbuild on .cs files)
@@ -521,7 +523,8 @@ func (cli *Cli) IsAspireHostProject(ctx context.Context, projectPath string) (bo
 	}
 
 	runArgs := newDotNetRunArgs("msbuild",
-		projectPath, "--ignore:.sln", "--getProperty:IsAspireHost", "--getItem:ProjectCapability")
+		projectPath, "--ignore:.sln", "--getProperty:IsAspireHost", "--getItem:ProjectCapability",
+		"--getItem:PackageReference")
 	res, err := cli.commandRunner.Run(ctx, runArgs)
 	if err != nil {
 		return false, fmt.Errorf("running dotnet msbuild on project '%s': %w", projectPath, err)
@@ -535,11 +538,18 @@ func (cli *Cli) IsAspireHostProject(ctx context.Context, projectPath string) (bo
 			ProjectCapability []struct {
 				Identity string `json:"Identity"`
 			} `json:"ProjectCapability"`
+			PackageReference []struct {
+				Identity string `json:"Identity"`
+			} `json:"PackageReference"`
 		} `json:"Items"`
 	}
 
 	if err := json.Unmarshal([]byte(res.Stdout), &result); err != nil {
 		return false, fmt.Errorf("unmarshal dotnet msbuild output: %w", err)
+	}
+
+	if strings.EqualFold(result.Properties.IsAspireHost, "false") {
+		return false, nil
 	}
 
 	hasAspireCapability := false
@@ -551,7 +561,17 @@ func (cli *Cli) IsAspireHostProject(ctx context.Context, projectPath string) (bo
 		}
 	}
 
-	return result.Properties.IsAspireHost == "true" || hasAspireCapability, nil
+	if result.Properties.IsAspireHost == "true" || hasAspireCapability {
+		return true, nil
+	}
+
+	for _, reference := range result.Items.PackageReference {
+		if strings.EqualFold(reference.Identity, AspireAppHostPackageID) {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 // IsSingleFileAspireHost checks if the given file is a single-file Aspire AppHost.

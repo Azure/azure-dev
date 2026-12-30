@@ -4,6 +4,7 @@
 package scaffold
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -193,6 +194,24 @@ func containerAppName(name string, maxLen int) string {
 // as the first or last character.
 func ContainerAppName(name string) string {
 	return containerAppName(name, containerAppNameMaxLen)
+}
+
+// containerAppNameLimit is the longest name that Azure accepts for a Container App.
+const containerAppNameLimit = 32
+
+// ServiceContainerAppName returns the Container App name for a service in azure.yaml.
+//
+// A name that Azure accepts is returned as it is, so that an app that is already deployed keeps its name. A longer one
+// is shortened and gets a hash of the full name, since services often differ only at the end, as in
+// "contoso-order-processing-backend-api" and "contoso-order-processing-backend-worker".
+func ServiceContainerAppName(name string) string {
+	if len(name) <= containerAppNameLimit {
+		return name
+	}
+
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(name)))[:5]
+	prefix := strings.TrimRight(name[:containerAppNameMaxLen-len(hash)-1], "-")
+	return prefix + "-" + hash
 }
 
 // ContainerAppSecretName returns a suitable name a container app secret name.

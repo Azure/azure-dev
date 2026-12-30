@@ -28,7 +28,7 @@ const templateRoot = "scaffold/templates"
 func Load() (*template.Template, error) {
 	funcMap := template.FuncMap{
 		"bicepName":        BicepName,
-		"containerAppName": ContainerAppName,
+		"containerAppName": ServiceContainerAppName,
 		"upper":            strings.ToUpper,
 		"lower":            strings.ToLower,
 		"alphaSnakeUpper":  AlphaSnakeUpper,

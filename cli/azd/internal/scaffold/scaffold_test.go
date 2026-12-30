@@ -41,6 +41,29 @@ func TestExecInfra(t *testing.T) {
 			},
 		},
 		{
+			"API and Web with long names",
+			InfraSpec{
+				Services: []ServiceSpec{
+					{
+						Name: "contoso-order-processing-backend-api",
+						Port: 3100,
+						Host: "containerapp",
+						Backend: &Backend{
+							Frontends: []ServiceReference{{Name: "contoso-order-processing-frontend-web"}},
+						},
+					},
+					{
+						Name: "contoso-order-processing-frontend-web",
+						Port: 3100,
+						Host: "containerapp",
+						Frontend: &Frontend{
+							Backends: []ServiceReference{{Name: "contoso-order-processing-backend-api"}},
+						},
+					},
+				},
+			},
+		},
+		{
 			"Web only",
 			InfraSpec{
 				Services: []ServiceSpec{
@@ -275,5 +298,47 @@ func TestExecInfra(t *testing.T) {
 				assert.Failf(t, "found bicep lint error", "lint: %s", lintErr)
 			}
 		})
+	}
+}
+
+// A Container App has the same shortened name where it is created and in the URLs that point to it.
+func TestExecInfra_LongContainerAppNames(t *testing.T) {
+	template, err := Load()
+	require.NoError(t, err)
+
+	const api = "contoso-order-processing-backend-api"
+	const web = "contoso-order-processing-frontend-web"
+	dir := t.TempDir()
+	err = ExecInfra(template, InfraSpec{
+		Services: []ServiceSpec{
+			{
+				Name:    api,
+				Port:    3100,
+				Host:    "containerapp",
+				Backend: &Backend{Frontends: []ServiceReference{{Name: web}}},
+			},
+			{
+				Name:     web,
+				Port:     3100,
+				Host:     "containerapp",
+				Frontend: &Frontend{Backends: []ServiceReference{{Name: api}}},
+			},
+		},
+	}, dir)
+	require.NoError(t, err)
+
+	content, err := os.ReadFile(filepath.Join(dir, "resources.bicep"))
+	require.NoError(t, err)
+	bicep := string(content)
+
+	for _, name := range []string{api, web} {
+		appName := ServiceContainerAppName(name)
+		// the app, and the lookup of the image it runs
+		assert.Equal(t, 2, strings.Count(bicep, "    name: '"+appName+"'\n"))
+		assert.Contains(t, bicep, "'https://"+appName+".${containerAppsEnvironment.outputs.defaultDomain}'")
+		// azd finds the app of a service by this tag, so it keeps the full name
+		assert.Contains(t, bicep, "'azd-service-name': '"+name+"'")
+		assert.Equal(t, 1, strings.Count(bicep, "'"+name+"'"))
+		assert.NotContains(t, bicep, "https://"+name)
 	}
 }

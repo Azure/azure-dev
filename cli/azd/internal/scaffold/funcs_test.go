@@ -29,6 +29,27 @@ func Test_containerAppName(t *testing.T) {
 	}
 }
 
+func Test_ServiceContainerAppName(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"short", "api", "api"},
+		{"at the limit", "contoso-order-processing-web-api", "contoso-order-processing-web-api"},
+		{"over the limit", "databasemigrations-migrationservice", "databasemigrations-migra-737c3"},
+		{"same start", "databasemigrations-migrationservice2", "databasemigrations-migra-781ad"},
+		{"cut after a dash", "contoso-order-processor-backend-api", "contoso-order-processor-8b00f"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			actual := ServiceContainerAppName(tt.in)
+			assert.Equal(t, tt.want, actual)
+			assert.LessOrEqual(t, len(actual), containerAppNameLimit)
+		})
+	}
+}
+
 func Test_BicepName(t *testing.T) {
 	tests := []struct {
 		name string

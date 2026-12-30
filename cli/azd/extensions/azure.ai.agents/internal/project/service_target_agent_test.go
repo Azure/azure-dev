@@ -3817,6 +3817,59 @@ func TestResolveActivityBotName_FallsBackWhenIdentityLookupFails(t *testing.T) {
 	require.Equal(t, "", rg)
 }
 
+func TestEnsureActivityBotRetriesWithBoundBotSettings(t *testing.T) {
+	const boundID = "/subscriptions/sub/resourceGroups/bound-rg/providers/Microsoft.BotService/botServices/bound"
+	var retry struct {
+		SKU        struct{ Name string }
+		Properties struct{ DisplayName string }
+	}
+	opts := &arm.ClientOptions{}
+	opts.Transport = &http.Client{Transport: hostedResourceErrorTransport(func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusOK, "{}"
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/botServices/initial"):
+			body = `{"sku":{"name":"F0"},"properties":{"displayName":"Original"}}`
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/botServices/initial"):
+			status = http.StatusConflict
+			body = `{"error":{"code":"Conflict","message":"MsaAppId is already in use"}}`
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/botServices"):
+			body = `{"value":[{"id":"` + boundID + `","name":"bound","properties":{"msaAppId":"app-id"}}]}`
+		case r.Method == http.MethodGet && r.URL.Path == boundID:
+			body = `{"sku":{"name":"S1"},"properties":{"displayName":"Custom name"}}`
+		case r.Method == http.MethodPut && r.URL.Path == boundID:
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&retry))
+		case r.Method == http.MethodPut && r.URL.Path == boundID+"/channels/MsTeamsChannel":
+			// Enabling Teams completes the deployment.
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
+	})}
+	client, err := botservice.NewClient("sub", hostedResourceErrorCredential{}, opts)
+	require.NoError(t, err)
+	cfg := botservice.BotConfig{
+		ResourceGroup:     "initial-rg",
+		BotName:           "initial",
+		MsaAppID:          "app-id",
+		TenantID:          "tenant",
+		MessagingEndpoint: "https://example.com/messages",
+		DisplayName:       "Agent",
+	}
+
+	owned, err := ensureActivityBot(t.Context(), client, &cfg)
+	require.NoError(t, err)
+	require.False(t, owned)
+	require.Equal(t, "bound", cfg.BotName)
+	require.Equal(t, "bound-rg", cfg.ResourceGroup)
+	require.Equal(t, "S1", retry.SKU.Name)
+	require.Equal(t, "Custom name", retry.Properties.DisplayName)
+}
+
 func TestActivityBotOwnership(t *testing.T) {
 	t.Parallel()
 

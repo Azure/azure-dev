@@ -72,7 +72,8 @@ func TestEnsureBotCreatesSingleTenantBotAndTeamsChannel(t *testing.T) {
 	channels := &fakeChannels{}
 	c := &Client{bots: bots, channels: channels}
 
-	if err := c.EnsureBot(context.Background(), validConfig()); err != nil {
+	cfg := validConfig()
+	if err := c.EnsureBot(t.Context(), cfg, nil); err != nil {
 		t.Fatalf("EnsureBot returned error: %v", err)
 	}
 
@@ -82,6 +83,9 @@ func TestEnsureBotCreatesSingleTenantBotAndTeamsChannel(t *testing.T) {
 	got := bots.createCalls[0]
 	if got.Properties == nil {
 		t.Fatal("bot properties are nil")
+	}
+	if got.Properties.DisplayName == nil || *got.Properties.DisplayName != cfg.BotName {
+		t.Error("expected the bot name as the default display name")
 	}
 	if got.Properties.MsaAppType == nil || *got.Properties.MsaAppType != armbotservice.MsaAppTypeSingleTenant {
 		t.Errorf("MsaAppType = %v, want SingleTenant", got.Properties.MsaAppType)
@@ -104,13 +108,54 @@ func TestEnsureBotCreatesSingleTenantBotAndTeamsChannel(t *testing.T) {
 	}
 }
 
+func TestEnsureBotPreservesExistingSKUAndDisplayName(t *testing.T) {
+	t.Parallel()
+
+	bots := &fakeBots{}
+	c := &Client{bots: bots, channels: &fakeChannels{}}
+	cfg := validConfig()
+	cfg.DisplayName = "echo"
+	existing := &armbotservice.Bot{
+		SKU: &armbotservice.SKU{Name: new(armbotservice.SKUNameS1)},
+		Properties: &armbotservice.BotProperties{
+			DisplayName: new("Support bot"),
+			Endpoint:    new("https://old.example.com"),
+			MsaAppID:    new("previous-id"),
+		},
+	}
+
+	if err := c.EnsureBot(t.Context(), cfg, existing); err != nil {
+		t.Fatal(err)
+	}
+	if len(bots.createCalls) != 1 {
+		t.Fatalf("expected 1 bot update, got %d", len(bots.createCalls))
+	}
+	got := bots.createCalls[0]
+	if got.SKU == nil || got.SKU.Name == nil || *got.SKU.Name != armbotservice.SKUNameS1 {
+		t.Error("redeploy did not preserve the S1 SKU")
+	}
+	props := got.Properties
+	if props == nil {
+		t.Fatal("bot properties are nil")
+	}
+	if props.DisplayName == nil || *props.DisplayName != "Support bot" {
+		t.Error("redeploy did not preserve the custom display name")
+	}
+	if props.Endpoint == nil || *props.Endpoint != cfg.MessagingEndpoint {
+		t.Error("redeploy did not refresh the messaging endpoint")
+	}
+	if props.MsaAppID == nil || *props.MsaAppID != cfg.MsaAppID {
+		t.Error("redeploy did not refresh the app binding")
+	}
+}
+
 func TestEnsureBotIssuesUpsertOnEveryRun(t *testing.T) {
 	bots := &fakeBots{}
 	channels := &fakeChannels{}
 	c := &Client{bots: bots, channels: channels}
 
 	for i := range 3 {
-		if err := c.EnsureBot(context.Background(), validConfig()); err != nil {
+		if err := c.EnsureBot(t.Context(), validConfig(), nil); err != nil {
 			t.Fatalf("run %d: EnsureBot error: %v", i, err)
 		}
 	}
@@ -127,7 +172,7 @@ func TestEnsureBotValidatesConfig(t *testing.T) {
 	c := &Client{bots: &fakeBots{}, channels: &fakeChannels{}}
 	cfg := validConfig()
 	cfg.MsaAppID = ""
-	err := c.EnsureBot(context.Background(), cfg)
+	err := c.EnsureBot(t.Context(), cfg, nil)
 	if err == nil {
 		t.Fatal("expected validation error for missing MsaAppID")
 	}

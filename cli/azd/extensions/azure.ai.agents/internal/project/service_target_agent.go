@@ -1901,80 +1901,24 @@ func (p *AgentServiceTargetProvider) Deploy(
 		if err != nil {
 			return nil, err
 		}
-		botResourceGroup := activityBotResourceGroup
-		if strings.TrimSpace(botResourceGroup) == "" {
-			botResourceGroup = p.foundryProject.ResourceGroupName
+		if strings.TrimSpace(activityBotResourceGroup) == "" {
+			activityBotResourceGroup = p.foundryProject.ResourceGroupName
 		}
-		activityBotResourceGroup = botResourceGroup
-		existingBot, err := client.GetBot(ctx, botResourceGroup, activityBotName)
-		if err != nil {
-			return nil, exterrors.ServiceFromAzure(err, exterrors.OpGetActivityBot)
-		}
-		var existingTags map[string]*string
-		if existingBot != nil {
-			existingTags = existingBot.Tags
-		}
-		var botTags map[string]*string
-		activityBotOwned, botTags = activityBotOwnership(
-			existingBot != nil,
-			existingTags,
-		)
 		progress("Ensuring Azure Bot resource")
 		ensureCfg := botservice.BotConfig{
-			ResourceGroup:     botResourceGroup,
+			ResourceGroup:     activityBotResourceGroup,
 			BotName:           activityBotName,
 			MsaAppID:          identity.ClientID,
 			TenantID:          p.tenantId,
 			MessagingEndpoint: botservice.MessagingEndpoint(azdEnv["FOUNDRY_PROJECT_ENDPOINT"], result.agentName),
 			DisplayName:       result.agentName,
-			Tags:              botTags,
 		}
-		if err := client.EnsureBot(ctx, ensureCfg); err != nil {
-			// Recovery path: BotService enforces MsaAppID uniqueness. If a different
-			// bot name is already bound to this identity, switch to that bot and retry.
-			if isMsaAppIDAlreadyInUseError(err) {
-				boundBot, findErr := client.FindByMsaAppID(ctx, identity.ClientID)
-				if findErr != nil {
-					return nil, classifyActivityBotLookupError(findErr)
-				}
-				if boundBot != nil && strings.TrimSpace(boundBot.Name) != "" {
-					activityBotName = strings.TrimSpace(boundBot.Name)
-					if strings.TrimSpace(boundBot.ResourceGroup) != "" {
-						botResourceGroup = strings.TrimSpace(boundBot.ResourceGroup)
-						activityBotResourceGroup = botResourceGroup
-					}
-					_, _ = fmt.Fprintf(
-						os.Stderr,
-						"Azure Bot name %q conflicts for MsaAppID; reusing already-bound bot %q (resource group: %q).\n",
-						ensureCfg.BotName,
-						activityBotName,
-						botResourceGroup,
-					)
-					ensureCfg.BotName = activityBotName
-					ensureCfg.ResourceGroup = botResourceGroup
-					existingBot, getErr := client.GetBot(ctx, botResourceGroup, activityBotName)
-					if getErr != nil {
-						return nil, exterrors.ServiceFromAzure(getErr, exterrors.OpGetActivityBot)
-					}
-					var existingTags map[string]*string
-					if existingBot != nil {
-						existingTags = existingBot.Tags
-					}
-					activityBotOwned, ensureCfg.Tags = activityBotOwnership(
-						existingBot != nil,
-						existingTags,
-					)
-					if retryErr := client.EnsureBot(ctx, ensureCfg); retryErr == nil {
-						err = nil
-					} else {
-						return nil, classifyActivityBotError(retryErr, identity.ClientID)
-					}
-				}
-			}
-			if err != nil {
-				return nil, classifyActivityBotError(err, identity.ClientID)
-			}
+		activityBotOwned, err = ensureActivityBot(ctx, client, &ensureCfg)
+		if err != nil {
+			return nil, err
 		}
+		activityBotName = ensureCfg.BotName
+		activityBotResourceGroup = ensureCfg.ResourceGroup
 	}
 
 	monitoringWarning := ""
@@ -2001,6 +1945,51 @@ func (p *AgentServiceTargetProvider) Deploy(
 	}
 	appendDeployWarning(deployResult, privateMonitoringComponentID(azdEnv), monitoringWarning)
 	return deployResult, nil
+}
+
+// ensureActivityBot updates cfg to refer to the bot bound to this identity
+// and reports whether azd owns it.
+func ensureActivityBot(ctx context.Context, client *botservice.Client, cfg *botservice.BotConfig) (bool, error) {
+	for attempt := 0; ; attempt++ {
+		existing, err := client.GetBot(ctx, cfg.ResourceGroup, cfg.BotName)
+		if err != nil {
+			return false, exterrors.ServiceFromAzure(err, exterrors.OpGetActivityBot)
+		}
+		var tags map[string]*string
+		if existing != nil {
+			tags = existing.Tags
+		}
+		owned, botTags := activityBotOwnership(existing != nil, tags)
+		cfg.Tags = botTags
+		err = client.EnsureBot(ctx, *cfg, existing)
+		if err == nil {
+			return owned, nil
+		}
+		if attempt > 0 || !isMsaAppIDAlreadyInUseError(err) {
+			return false, classifyActivityBotError(err, cfg.MsaAppID)
+		}
+
+		// Retry once with the bot already bound to this identity. Fetch its own
+		// settings and ownership tags before sending the second PUT.
+		bound, findErr := client.FindByMsaAppID(ctx, cfg.MsaAppID)
+		if findErr != nil {
+			return false, classifyActivityBotLookupError(findErr)
+		}
+		if bound == nil || strings.TrimSpace(bound.Name) == "" {
+			return false, classifyActivityBotError(err, cfg.MsaAppID)
+		}
+		if rg := strings.TrimSpace(bound.ResourceGroup); rg != "" {
+			cfg.ResourceGroup = rg
+		}
+		_, _ = fmt.Fprintf(
+			os.Stderr,
+			"Azure Bot name %q conflicts for MsaAppID; reusing already-bound bot %q (resource group: %q).\n",
+			cfg.BotName,
+			strings.TrimSpace(bound.Name),
+			cfg.ResourceGroup,
+		)
+		cfg.BotName = strings.TrimSpace(bound.Name)
+	}
 }
 
 func activityBotOwnership(

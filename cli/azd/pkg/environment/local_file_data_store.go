@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azure/azure-dev/cli/azd/internal/envfile"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
 	"github.com/azure/azure-dev/cli/azd/pkg/config"
@@ -24,7 +25,6 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/state"
 	"github.com/gofrs/flock"
 	"github.com/google/uuid"
-	"github.com/joho/godotenv"
 )
 
 // LocalFileDataStore is a DataStore implementation that stores environment data in the local file system.
@@ -225,7 +225,7 @@ func (fs *LocalFileDataStore) reloadLocked(ctx context.Context, env *Environment
 
 	// Reload env values
 	var newDotenv map[string]string
-	if envMap, err := godotenv.Read(envPath); errors.Is(err, os.ErrNotExist) {
+	if envMap, err := envfile.Read(envPath); errors.Is(err, os.ErrNotExist) {
 		newDotenv = make(map[string]string)
 	} else if err != nil {
 		return fmt.Errorf("loading .env: %w", err)

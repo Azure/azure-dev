@@ -14,13 +14,13 @@ import (
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/azure/azure-dev/cli/azd/internal/envfile"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
 	"github.com/azure/azure-dev/cli/azd/pkg/azsdk/storage"
 	"github.com/azure/azure-dev/cli/azd/pkg/config"
 	"github.com/azure/azure-dev/cli/azd/pkg/contracts"
 	"github.com/google/uuid"
-	"github.com/joho/godotenv"
 )
 
 var (
@@ -187,7 +187,7 @@ func (sbd *StorageBlobDataStore) Reload(ctx context.Context, env *Environment) e
 
 	defer dotEnvBuffer.Close()
 
-	envMap, err := godotenv.Parse(dotEnvBuffer)
+	envMap, err := envfile.Parse(dotEnvBuffer)
 	if err != nil {
 		return fmt.Errorf("loading .env: %w", err)
 	}

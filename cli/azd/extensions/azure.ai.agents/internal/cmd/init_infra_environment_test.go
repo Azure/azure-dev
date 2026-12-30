@@ -123,6 +123,26 @@ func TestReadInfraEjectEnvironmentSelection(t *testing.T) {
 	}
 }
 
+func TestReadInfraEjectEnvironmentProcessSelectors(t *testing.T) {
+	t.Setenv(synthesis.ACRReuseEnvVar, "true")
+	t.Setenv("AZURE_AI_PROJECT_ID", "process-project")
+	t.Setenv("AZURE_CONTAINER_REGISTRY_RESOURCE_ID", "process-registry")
+	t.Setenv("AZD_FOUNDRY_ACR_MODE", "process-mode")
+	env := &infraEjectEnvironmentServer{
+		current: &azdext.Environment{Name: "dev"},
+		values: map[string]map[string]string{"dev": {
+			"AZURE_AI_PROJECT_ID": "",
+		}},
+		configByEnvironment: map[string]map[string][]byte{"dev": {}},
+	}
+
+	values, err := readInfraEjectEnvironment(t.Context(), newTestAzdClient(t, env, nil))
+	require.NoError(t, err)
+	require.Equal(t, "", values["AZURE_AI_PROJECT_ID"])
+	require.Equal(t, "process-registry", values["AZURE_CONTAINER_REGISTRY_RESOURCE_ID"])
+	require.Equal(t, "process-mode", values["AZD_FOUNDRY_ACR_MODE"])
+}
+
 func TestInitInfraEjectUsesSelectedEnvironment(t *testing.T) {
 	clearPreviewProcess(t)
 	root := t.TempDir()

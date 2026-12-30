@@ -155,10 +155,7 @@ func substituteParameter(
 	}
 	hasUnsetEnvVar := false
 	substituted, err := envsubst.Eval(string(encoded), func(key string) string {
-		value, found := envValues[key]
-		if !found {
-			value, found = os.LookupEnv(key)
-		}
+		value, found := LookupEnvironmentValue(envValues, key)
 		if !found {
 			hasUnsetEnvVar = true
 			return ""

@@ -1383,10 +1383,7 @@ func resolveVars(s string, env map[string]string) (string, error) {
 
 	var unresolved string
 	out, err := foundry.ExpandEnv(s, func(name string) string {
-		if v, ok := env[name]; ok {
-			return v
-		}
-		if v, ok := os.LookupEnv(name); ok {
+		if v, ok := LookupEnvironmentValue(env, name); ok {
 			return v
 		}
 		if _, ok := required[name]; ok && unresolved == "" {
@@ -1401,6 +1398,15 @@ func resolveVars(s string, env map[string]string) (string, error) {
 		return "", fmt.Errorf("unresolved environment variable ${%s}", unresolved)
 	}
 	return out, nil
+}
+
+// LookupEnvironmentValue returns an explicit environment value before falling
+// back to the process environment.
+func LookupEnvironmentValue(env map[string]string, name string) (string, bool) {
+	if value, ok := env[name]; ok {
+		return value, true
+	}
+	return os.LookupEnv(name)
 }
 
 // ResolveEnvironmentValue expands environment references.

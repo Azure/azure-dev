@@ -2297,12 +2297,12 @@ func readInfraEjectEnvironment(ctx context.Context, azdClient *azdext.AzdClient)
 	if err != nil {
 		if st, ok := status.FromError(err); os.Getenv("AZD_ENVIRONMENT") == "" && ok &&
 			st.Code() == codes.Unknown && st.Message() == "default environment not found" {
-			return nil, nil
+			return infraEjectProcessSelectors(nil), nil
 		}
 		return nil, fmt.Errorf("read active azd environment for infrastructure eject: %w", err)
 	}
 	if current == nil || current.Environment == nil || current.Environment.Name == "" {
-		return nil, nil
+		return infraEjectProcessSelectors(nil), nil
 	}
 	values, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{Name: current.Environment.Name})
 	if err != nil {
@@ -2313,6 +2313,7 @@ func readInfraEjectEnvironment(ctx context.Context, azdClient *azdext.AzdClient)
 		result[item.Key] = item.Value
 	}
 	result["AZURE_ENV_NAME"] = current.Environment.Name
+	result = infraEjectProcessSelectors(result)
 	binding, err := azdClient.Environment().GetConfig(ctx, &azdext.GetConfigRequest{
 		EnvName: current.Environment.Name, Path: synthesis.ACRBindingConfigKey,
 	})
@@ -2327,6 +2328,23 @@ func readInfraEjectEnvironment(ctx context.Context, azdClient *azdext.AzdClient)
 		return nil, err
 	}
 	return result, nil
+}
+
+func infraEjectProcessSelectors(values map[string]string) map[string]string {
+	result := maps.Clone(values)
+	for _, key := range []string{
+		"AZURE_AI_PROJECT_ID",
+		"AZURE_CONTAINER_REGISTRY_RESOURCE_ID",
+		"AZD_FOUNDRY_ACR_MODE",
+	} {
+		if value, found := synthesis.LookupEnvironmentValue(values, key); found {
+			if result == nil {
+				result = map[string]string{}
+			}
+			result[key] = value
+		}
+	}
+	return result
 }
 
 func validateExistingProjectEjectEnvironment(endpoint string, values map[string]string) error {

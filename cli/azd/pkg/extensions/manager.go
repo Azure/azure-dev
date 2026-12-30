@@ -792,7 +792,7 @@ func (m *Manager) InstallWithOptions(
 	extension *ExtensionMetadata,
 	opts InstallOptions,
 ) (*ExtensionVersion, error) {
-	return m.installInternal(ctx, extension, opts, false, false, map[string]struct{}{})
+	return m.installInternal(ctx, extension, opts, false, false, map[string]struct{}{}, new([]string))
 }
 
 // installInternal installs an extension and its dependencies.
@@ -801,6 +801,11 @@ func (m *Manager) InstallWithOptions(
 // asDependency records that the extension is being installed only because another extension
 // requires it; the flag is preserved across upgrades and consulted by PlanUninstall.
 // visited contains the ids currently in flight, which prevents dependency cycles.
+// installedByCall collects the ids this call has installed so far. When the install fails, everything it
+// added since this function started is uninstalled again, so a failed install leaves no new extensions
+// behind. Extensions that were already installed are never touched. It may be nil to keep the dependencies
+// that were installed before the failure, which is what an upgrade does: its recovery restores the
+// extension being upgraded and retains completed dependency changes.
 func (m *Manager) installInternal(
 	ctx context.Context,
 	extension *ExtensionMetadata,
@@ -808,6 +813,7 @@ func (m *Manager) installInternal(
 	skipDependencyValidation bool,
 	asDependency bool,
 	visited map[string]struct{},
+	installedByCall *[]string,
 ) (extVersion *ExtensionVersion, err error) {
 	if extension == nil {
 		return nil, fmt.Errorf("extension metadata cannot be nil")
@@ -831,6 +837,21 @@ func (m *Manager) installInternal(
 	)
 	defer func() {
 		span.EndWithStatus(err)
+	}()
+
+	installedStart := 0
+	if installedByCall != nil {
+		installedStart = len(*installedByCall)
+	}
+	targetDirCreated := ""
+	defer func() {
+		if err == nil {
+			return
+		}
+		// Use a fresh context so that cancelling the install (Ctrl+C) still cleans up after it.
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		err = m.rollbackInstall(rollbackCtx, err, installedByCall, installedStart, targetDirCreated)
 	}()
 
 	installed, err := m.GetInstalled(FilterOptions{Id: extension.Id})
@@ -888,7 +909,9 @@ func (m *Manager) installInternal(
 				VersionPreference:                  dependency.Version,
 				SkipMainRegistryDependencyFallback: opts.SkipMainRegistryDependencyFallback,
 			}
-			if _, err := m.installInternal(ctx, dependencyMetadata, dependencyOpts, false, true, visited); err != nil {
+			if _, err := m.installInternal(
+				ctx, dependencyMetadata, dependencyOpts, false, true, visited, installedByCall,
+			); err != nil {
 				if !errors.Is(err, ErrExtensionInstalled) {
 					return nil, fmt.Errorf("failed to install dependency: %w", err)
 				}
@@ -928,6 +951,10 @@ func (m *Manager) installInternal(
 		}
 
 		targetDir := filepath.Join(userConfigDir, "extensions", extension.Id)
+		if _, statErr := os.Stat(targetDir); errors.Is(statErr, os.ErrNotExist) {
+			// Remember that this install created the directory, so a failure below can remove it.
+			targetDirCreated = targetDir
+		}
 		if err := os.MkdirAll(targetDir, os.ModePerm); err != nil {
 			return nil, fmt.Errorf("failed to create target directory: %w", err)
 		}
@@ -1008,12 +1035,23 @@ func (m *Manager) installInternal(
 		InstalledAsDependency: asDependency,
 	}
 
+	// extensions is the manager's cached map, so a record that could not be written must not stay in it:
+	// the next save, for example the rollback of an earlier dependency, would write it to disk.
 	if err := m.userConfig.Set(installedConfigKey, extensions); err != nil {
+		delete(extensions, extension.Id)
 		return nil, fmt.Errorf("failed to set extensions section: %w", err)
 	}
 
 	if err := m.configManager.Save(m.userConfig); err != nil {
+		delete(extensions, extension.Id)
 		return nil, fmt.Errorf("failed to save user config: %w", err)
+	}
+
+	// The extension is now installed for good; from here on only the metadata fetch below can fail,
+	// and it is logged instead of returned.
+	targetDirCreated = ""
+	if installedByCall != nil {
+		*installedByCall = append(*installedByCall, extension.Id)
 	}
 
 	log.Printf(
@@ -1033,6 +1071,47 @@ func (m *Manager) installInternal(
 	}
 
 	return selectedVersion, nil
+}
+
+// rollbackInstall undoes a failed install: it uninstalls the extensions recorded in installedByCall since
+// start, newest first, and removes the target directory when this install created it. The returned error
+// is installErr plus a note about what was rolled back, and any problem hit while rolling back.
+func (m *Manager) rollbackInstall(
+	ctx context.Context,
+	installErr error,
+	installedByCall *[]string,
+	start int,
+	createdDir string,
+) error {
+	var rolledBack []string
+	if installedByCall != nil {
+		rolledBack = slices.Clone((*installedByCall)[start:])
+		*installedByCall = (*installedByCall)[:start]
+		slices.Reverse(rolledBack)
+	}
+
+	var rollbackErrs []error
+	var removed []string
+	for _, id := range rolledBack {
+		if err := m.Uninstall(ctx, id); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("failed to roll back %s: %w", id, err))
+			continue
+		}
+		removed = append(removed, id)
+	}
+	if createdDir != "" {
+		if err := osutil.RemoveAll(ctx, createdDir); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("failed to remove %s: %w", createdDir, err))
+		}
+	}
+
+	if len(removed) > 0 {
+		installErr = fmt.Errorf("%w (rolled back %s)", installErr, strings.Join(removed, ", "))
+	}
+	if len(rollbackErrs) == 0 {
+		return installErr
+	}
+	return errors.Join(append([]error{installErr}, rollbackErrs...)...)
 }
 
 // Uninstall uninstalls an extension by name.
@@ -1236,7 +1315,7 @@ func (m *Manager) upgradeInternal(
 		VersionPreference:                  opts.VersionPreference,
 		SkipDependencies:                   opts.SkipDependencies,
 		SkipMainRegistryDependencyFallback: opts.SkipMainRegistryDependencyFallback,
-	}, true, asDependency, map[string]struct{}{})
+	}, true, asDependency, map[string]struct{}{}, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to install extension: %w", err)
 	}

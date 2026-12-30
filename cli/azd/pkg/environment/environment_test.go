@@ -298,20 +298,6 @@ func TestInitialEnvStateEmpty(t *testing.T) {
 	require.Equal(t, expected, config)
 }
 
-func Test_fixupUnquotedDotenv(t *testing.T) {
-	test := map[string]string{
-		"TEST_SHOULD_NOT_QUOTE": "1",
-		"TEST_SHOULD_QUOTE":     "01",
-	}
-
-	dotenv, err := godotenv.Marshal(test)
-	require.NoError(t, err)
-	require.Equal(t, "TEST_SHOULD_NOT_QUOTE=1\nTEST_SHOULD_QUOTE=1", dotenv)
-
-	fixed := fixupUnquotedDotenv(test, dotenv)
-	require.Equal(t, "TEST_SHOULD_NOT_QUOTE=1\nTEST_SHOULD_QUOTE=\"01\"", fixed)
-}
-
 func createEnvManager(mockContext *mocks.MockContext, root string) (Manager, *azdcontext.AzdContext) {
 	azdCtx := azdcontext.NewAzdContextWithDirectory(root)
 	configManager := config.NewFileConfigManager(config.NewManager())

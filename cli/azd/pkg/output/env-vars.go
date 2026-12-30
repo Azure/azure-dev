@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/joho/godotenv"
+	"github.com/azure/azure-dev/cli/azd/internal/envfile"
 )
 
 type EnvVarsFormatter struct {
@@ -23,7 +23,7 @@ func (f *EnvVarsFormatter) Format(obj any, writer io.Writer, _ any) error {
 		return fmt.Errorf("EnvVarsFormatter can only format objects of type map[string]string")
 	}
 
-	content, err := godotenv.Marshal(values)
+	content, err := envfile.Marshal(values)
 	if err != nil {
 		return fmt.Errorf("could not format values: %w", err)
 	}

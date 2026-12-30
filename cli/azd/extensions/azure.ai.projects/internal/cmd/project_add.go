@@ -250,9 +250,10 @@ func (a *ProjectAddAction) Run(ctx context.Context) error {
 		return err
 	}
 	reconciler := &projectServiceReconciler{
-		client:            client,
-		projectRoot:       projectRoot,
-		environmentValues: oldValues,
+		client:             client,
+		projectRoot:        projectRoot,
+		environmentValues:  oldValues,
+		allowUnsetEndpoint: true,
 	}
 	service, projectConfig, err := reconciler.discoverProjectService(ctx)
 	if err != nil {
@@ -687,6 +688,18 @@ func resolveProjectTarget(
 		return resolvedProjectFromEndpoint(serviceEndpointValue)
 	}
 	if flags.noPrompt {
+		if unexpandedProjectServiceEndpoint(service) == projectEndpointReference {
+			newProject := "--new-project"
+			if service.ServiceRef != "" {
+				newProject = "inline the referenced project service and use --new-project"
+			}
+			return nil, exterrors.Dependency(
+				exterrors.CodeMissingProjectEndpoint,
+				"FOUNDRY_PROJECT_ENDPOINT is unset or empty and no project target was specified",
+				"run `azd ai project add` with --project-id or --project-endpoint to use an existing project, "+
+					"or "+newProject+" to create one",
+			)
+		}
 		return &resolvedProject{Mode: projectModeNew}, nil
 	}
 	return promptProjectTarget(ctx, client, values)
@@ -1616,7 +1629,7 @@ func validateExistingEndpointMode(
 		)
 	}
 	if service != nil && !sameEndpoint &&
-		hasManagedProjectFields(service.Raw) {
+		(hasManagedProjectFields(service.Raw) || hasManagedProjectFields(service.Resolved)) {
 		return exterrors.Dependency(
 			"project_reconciliation_requires_project_id",
 			"changing the project endpoint would move managed project configuration",

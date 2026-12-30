@@ -91,6 +91,14 @@ before deployment reconciliation. Reconciliation then starts from the current
 same project preserves the override and its validation rules. If replacement
 fails, the previous environment values are restored.
 
+When the service sets `endpoint: ${FOUNDRY_PROJECT_ENDPOINT}`, selecting an
+existing project keeps that reference in `azure.yaml` and updates the variable in
+the active azd environment. `--new-project` removes the reference from
+`azure.yaml`, which every environment shares, so a service loaded through a
+`$ref` must be inlined first. With `--no-prompt` and the variable unset or empty,
+the command returns guidance unless a target is given or `AZURE_AI_PROJECT_ID` is
+saved.
+
 Endpoint-only setup (`--project-endpoint`) validates the old override before this
 cleanup. Malformed values fail validation, and a non-empty deployment list blocks
 switching to a different project endpoint. Use `--project-id` to replace the

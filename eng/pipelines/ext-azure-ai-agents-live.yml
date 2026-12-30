@@ -96,23 +96,7 @@ extends:
             templateContext:
               # Live tests reach the Azure resources they deploy, so they run as a 1ES validation job.
               type: validationJob
-              outputs:
-                - output: pipelineArtifact
-                  path: $(Build.ArtifactStagingDirectory)
-                  # Include JobAttempt so re-running a failed job in the same
-                  # build publishes to a distinct artifact name (BuildId alone
-                  # collides across attempts).
-                  artifact: tier2-live-logs-$(Build.BuildId)-$(System.JobAttempt)
-                  condition: always()
-                  displayName: Publish test logs
-                - output: pipelineArtifact
-                  path: $(Pipeline.Workspace)/azure-ai-agents-template-cache
-                  artifact: azure-ai-agents-template-cache-$(System.JobAttempt)
-                  condition: and(
-                    always(),
-                    eq(variables['PublishTemplateCache'], 'true')
-                    )
-                  displayName: Publish last-known-good sample cache
+              # Validation jobs can't upload pipeline artifacts (1ES rejects the pipeline at compile time).
             steps:
               - checkout: self
 

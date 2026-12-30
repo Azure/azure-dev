@@ -45,12 +45,7 @@ extends:
             templateContext:
               # Live tests reach the Azure resources they deploy, so they run as a 1ES validation job.
               type: validationJob
-              outputs:
-                - output: pipelineArtifact
-                  path: $(Build.ArtifactStagingDirectory)/eval-scenario
-                  artifact: scenario-5-evaluation-results-$(System.JobAttempt)
-                  condition: and(always(), eq(variables['EvalScenarioArtifactReady'], 'true'))
-                  displayName: Publish sanitized evaluation results
+              # Validation jobs can't upload pipeline artifacts (1ES rejects the pipeline at compile time).
             steps:
               - checkout: self
                 persistCredentials: false

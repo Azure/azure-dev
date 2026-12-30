@@ -185,14 +185,10 @@ jobs:
     displayName: TestCLI ${{ parameters.NameSuffix }}
 
     ${{ if parameters.UseValidationJob }}:
+      # Validation jobs can't upload pipeline artifacts (1ES rejects the pipeline at compile time),
+      # so code coverage is not published from validation jobs.
       templateContext:
         type: validationJob
-        outputs:
-          - output: pipelineArtifact
-            path: cli/azd/cover-$(AZURE_DEV_CI_OS)
-            condition: and(succeeded(), ne(variables['Skip.LiveTest'], 'true'))
-            artifact: cover-$(AZURE_DEV_CI_OS)
-            displayName: Upload code coverage
     ${{ else }}:
       templateContext:
         outputs:

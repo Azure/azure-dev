@@ -43,6 +43,7 @@ func (c *AzdClient) BetaServiceTarget() v1beta.ServiceTargetServiceClient {
 // AzdClient is the client for the `azd` gRPC server.
 type AzdClient struct {
 	connection          *grpc.ClientConn
+	clientsMu           sync.Mutex // guards the lazily created service clients below
 	projectClient       ProjectServiceClient
 	environmentClient   EnvironmentServiceClient
 	userConfigClient    UserConfigServiceClient
@@ -51,7 +52,6 @@ type AzdClient struct {
 	eventsClient        EventServiceClient
 	betaEventsClient    v1beta.EventServiceClient
 	commandResultClient v1beta.CommandResultServiceClient
-	commandResultOnce   sync.Once
 	composeClient       v1beta.ComposeServiceClient
 	workflowClient      WorkflowServiceClient
 	extensionClient     ExtensionServiceClient
@@ -62,6 +62,20 @@ type AzdClient struct {
 	copilotClient       v1beta.CopilotServiceClient
 	provisioningClient  ProvisioningServiceClient
 	validationClient    ValidationServiceClient
+}
+
+// cachedClient returns the service client stored in cached, creating it on first use.
+// Extensions call the accessors from several goroutines, so both the read and the write are locked.
+func cachedClient[T comparable](c *AzdClient, cached *T, newClient func(grpc.ClientConnInterface) T) T {
+	c.clientsMu.Lock()
+	defer c.clientsMu.Unlock()
+
+	var unset T
+	if *cached == unset {
+		*cached = newClient(c.connection)
+	}
+
+	return *cached
 }
 
 // WithAddress sets the address of the `azd` gRPC server.
@@ -182,11 +196,7 @@ func (c *AzdClient) Close() {
 
 // Project returns the project service client.
 func (c *AzdClient) Project() ProjectServiceClient {
-	if c.projectClient == nil {
-		c.projectClient = NewProjectServiceClient(c.connection)
-	}
-
-	return c.projectClient
+	return cachedClient(c, &c.projectClient, NewProjectServiceClient)
 }
 
 // ProjectBeta returns the preview project client, including read-only AddService
@@ -197,92 +207,52 @@ func (c *AzdClient) ProjectBeta() v1beta.ProjectServiceClient {
 
 // Environment returns the environment service client.
 func (c *AzdClient) Environment() EnvironmentServiceClient {
-	if c.environmentClient == nil {
-		c.environmentClient = NewEnvironmentServiceClient(c.connection)
-	}
-
-	return c.environmentClient
+	return cachedClient(c, &c.environmentClient, NewEnvironmentServiceClient)
 }
 
 // UserConfig returns the user config service client.
 func (c *AzdClient) UserConfig() UserConfigServiceClient {
-	if c.userConfigClient == nil {
-		c.userConfigClient = NewUserConfigServiceClient(c.connection)
-	}
-
-	return c.userConfigClient
+	return cachedClient(c, &c.userConfigClient, NewUserConfigServiceClient)
 }
 
 // Prompt returns the prompt service client.
 func (c *AzdClient) Prompt() PromptServiceClient {
-	if c.promptClient == nil {
-		c.promptClient = NewPromptServiceClient(c.connection)
-	}
-
-	return c.promptClient
+	return cachedClient(c, &c.promptClient, NewPromptServiceClient)
 }
 
 // Deployment returns the deployment service client.
 func (c *AzdClient) Deployment() DeploymentServiceClient {
-	if c.deploymentClient == nil {
-		c.deploymentClient = NewDeploymentServiceClient(c.connection)
-	}
-
-	return c.deploymentClient
+	return cachedClient(c, &c.deploymentClient, NewDeploymentServiceClient)
 }
 
 // Events returns the event service client.
 func (c *AzdClient) Events() EventServiceClient {
-	if c.eventsClient == nil {
-		c.eventsClient = NewEventServiceClient(c.connection)
-	}
-
-	return c.eventsClient
+	return cachedClient(c, &c.eventsClient, NewEventServiceClient)
 }
 
 // EventsBeta returns the preview event service client.
 func (c *AzdClient) EventsBeta() v1beta.EventServiceClient {
-	if c.betaEventsClient == nil {
-		c.betaEventsClient = v1beta.NewEventServiceClient(c.connection)
-	}
-	return c.betaEventsClient
+	return cachedClient(c, &c.betaEventsClient, v1beta.NewEventServiceClient)
 }
 
 // CommandResult returns the preview command result service client.
 func (c *AzdClient) CommandResult() v1beta.CommandResultServiceClient {
-	c.commandResultOnce.Do(func() {
-		if c.commandResultClient == nil {
-			c.commandResultClient = v1beta.NewCommandResultServiceClient(c.connection)
-		}
-	})
-
-	return c.commandResultClient
+	return cachedClient(c, &c.commandResultClient, v1beta.NewCommandResultServiceClient)
 }
 
 // Compose returns the preview compose service client.
 func (c *AzdClient) Compose() v1beta.ComposeServiceClient {
-	if c.composeClient == nil {
-		c.composeClient = v1beta.NewComposeServiceClient(c.connection)
-	}
-
-	return c.composeClient
+	return cachedClient(c, &c.composeClient, v1beta.NewComposeServiceClient)
 }
 
 // Workflow returns the workflow service client.
 func (c *AzdClient) Workflow() WorkflowServiceClient {
-	if c.workflowClient == nil {
-		c.workflowClient = NewWorkflowServiceClient(c.connection)
-	}
-
-	return c.workflowClient
+	return cachedClient(c, &c.workflowClient, NewWorkflowServiceClient)
 }
 
 // ServiceTarget returns the service target service client.
 func (c *AzdClient) ServiceTarget() ServiceTargetServiceClient {
-	if c.serviceTargetClient == nil {
-		c.serviceTargetClient = NewServiceTargetServiceClient(c.connection)
-	}
-	return c.serviceTargetClient
+	return cachedClient(c, &c.serviceTargetClient, NewServiceTargetServiceClient)
 }
 
 // FrameworkService returns the framework service client.
@@ -293,28 +263,17 @@ func (c *AzdClient) FrameworkService() FrameworkServiceClient {
 
 // Container returns the container service client.
 func (c *AzdClient) Container() ContainerServiceClient {
-	if c.containerClient == nil {
-		c.containerClient = NewContainerServiceClient(c.connection)
-	}
-	return c.containerClient
+	return cachedClient(c, &c.containerClient, NewContainerServiceClient)
 }
 
 // Extension returns the extension service client.
 func (c *AzdClient) Extension() ExtensionServiceClient {
-	if c.extensionClient == nil {
-		c.extensionClient = NewExtensionServiceClient(c.connection)
-	}
-
-	return c.extensionClient
+	return cachedClient(c, &c.extensionClient, NewExtensionServiceClient)
 }
 
 // Account returns the account service client.
 func (c *AzdClient) Account() AccountServiceClient {
-	if c.accountClient == nil {
-		c.accountClient = NewAccountServiceClient(c.connection)
-	}
-
-	return c.accountClient
+	return cachedClient(c, &c.accountClient, NewAccountServiceClient)
 }
 
 // AccountBeta returns the beta account service client.
@@ -326,38 +285,22 @@ func (c *AzdClient) AccountBeta() v1beta.AccountServiceClient {
 
 // Ai returns the AI model service client.
 func (c *AzdClient) Ai() AiModelServiceClient {
-	if c.aiClient == nil {
-		c.aiClient = NewAiModelServiceClient(c.connection)
-	}
-
-	return c.aiClient
+	return cachedClient(c, &c.aiClient, NewAiModelServiceClient)
 }
 
 // Copilot returns the preview Copilot agent service client.
 func (c *AzdClient) Copilot() v1beta.CopilotServiceClient {
-	if c.copilotClient == nil {
-		c.copilotClient = v1beta.NewCopilotServiceClient(c.connection)
-	}
-
-	return c.copilotClient
+	return cachedClient(c, &c.copilotClient, v1beta.NewCopilotServiceClient)
 }
 
 // Provisioning returns the provisioning service client.
 func (c *AzdClient) Provisioning() ProvisioningServiceClient {
-	if c.provisioningClient == nil {
-		c.provisioningClient = NewProvisioningServiceClient(c.connection)
-	}
-
-	return c.provisioningClient
+	return cachedClient(c, &c.provisioningClient, NewProvisioningServiceClient)
 }
 
 // Validation returns the validation service client.
 func (c *AzdClient) Validation() ValidationServiceClient {
-	if c.validationClient == nil {
-		c.validationClient = NewValidationServiceClient(c.connection)
-	}
-
-	return c.validationClient
+	return cachedClient(c, &c.validationClient, NewValidationServiceClient)
 }
 
 // Telemetry returns the telemetry service client used to report extension

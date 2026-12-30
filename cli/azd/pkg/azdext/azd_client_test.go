@@ -213,3 +213,52 @@ func Test_AzdClient_ProjectBeta(t *testing.T) {
 	require.NotNil(t, second)
 	require.NotSame(t, first, second)
 }
+
+// Run with -race: extensions call these accessors from several goroutines, including on first use.
+func Test_AzdClient_CachedAccessorsAreSafeForConcurrentFirstUse(t *testing.T) {
+	t.Parallel()
+
+	accessors := map[string]func(*AzdClient) any{
+		"Account":       func(c *AzdClient) any { return c.Account() },
+		"Ai":            func(c *AzdClient) any { return c.Ai() },
+		"CommandResult": func(c *AzdClient) any { return c.CommandResult() },
+		"Compose":       func(c *AzdClient) any { return c.Compose() },
+		"Container":     func(c *AzdClient) any { return c.Container() },
+		"Copilot":       func(c *AzdClient) any { return c.Copilot() },
+		"Deployment":    func(c *AzdClient) any { return c.Deployment() },
+		"Environment":   func(c *AzdClient) any { return c.Environment() },
+		"Events":        func(c *AzdClient) any { return c.Events() },
+		"EventsBeta":    func(c *AzdClient) any { return c.EventsBeta() },
+		"Extension":     func(c *AzdClient) any { return c.Extension() },
+		"Project":       func(c *AzdClient) any { return c.Project() },
+		"Prompt":        func(c *AzdClient) any { return c.Prompt() },
+		"Provisioning":  func(c *AzdClient) any { return c.Provisioning() },
+		"ServiceTarget": func(c *AzdClient) any { return c.ServiceTarget() },
+		"UserConfig":    func(c *AzdClient) any { return c.UserConfig() },
+		"Validation":    func(c *AzdClient) any { return c.Validation() },
+		"Workflow":      func(c *AzdClient) any { return c.Workflow() },
+	}
+
+	for name, get := range accessors {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := &AzdClient{}
+			results := make([]any, 50)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := range results {
+				wg.Go(func() {
+					<-start
+					results[i] = get(client)
+				})
+			}
+			close(start)
+			wg.Wait()
+
+			for _, result := range results {
+				require.Same(t, results[0], result)
+			}
+		})
+	}
+}

@@ -467,7 +467,7 @@ module serviceBusNamespace 'br/public:avm/res/service-bus/namespace:0.11.2' = {
 {{- range .Services}}
 
 module {{bicepName .Name}}Identity 'br/public:avm/res/managed-identity/user-assigned-identity:0.2.1' = {
-  name: '{{bicepName .Name}}identity'
+  name: '{{deploymentName (printf "%sidentity" (bicepName .Name))}}'
   params: {
     name: '${abbrs.managedIdentityUserAssignedIdentities}{{bicepName .Name}}-${resourceToken}'
     location: location
@@ -490,7 +490,7 @@ resource {{bicepName .Name}}OpenAIIdentity 'Microsoft.Authorization/roleAssignme
 {{- range .RoleAssignments}}
 
 module {{bicepName $svc.Name}}_{{$existing.Name}}_{{.Name}} 'modules/role-assignment.bicep' = {
-  name: '{{bicepName $svc.Name}}_{{$existing.Name}}_{{.Name}}'
+  name: '{{deploymentName (printf "%s_%s_%s" (bicepName $svc.Name) $existing.Name .Name)}}'
   scope: resourceGroup({{$existing.Name}}IdSegments[2], {{$existing.Name}}IdSegments[4])
   params: {
     {{ if eq .Scope 0 -}}resourceId: {{$existing.Name}}Id{{- end}}
@@ -504,7 +504,7 @@ module {{bicepName $svc.Name}}_{{$existing.Name}}_{{.Name}} 'modules/role-assign
 
 {{- if isACA .Host}}
 module {{bicepName .Name}}FetchLatestImage './modules/fetch-container-image.bicep' = {
-  name: '{{bicepName .Name}}-fetch-image'
+  name: '{{deploymentName (printf "%s-fetch-image" (bicepName .Name))}}'
   params: {
     exists: {{bicepName .Name}}Exists
     name: '{{containerAppName .Name}}'
@@ -779,7 +779,7 @@ module {{bicepName .Name}} 'br/public:avm/res/app/container-app:0.8.0' = {
 {{- if isAppService .Host}}
 
 module {{bicepName .Name}} 'br/public:avm/res/web/site:0.15.1' = {
-  name: 'appServiceDeployment-{{bicepName .Name}}'
+  name: '{{deploymentName (printf "appServiceDeployment-%s" (bicepName .Name))}}'
   params: {
     name: '${abbrs.webSitesAppService}{{.Name}}-${resourceToken}'
     location: location

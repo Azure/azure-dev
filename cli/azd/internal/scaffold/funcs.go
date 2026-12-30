@@ -209,9 +209,26 @@ func ServiceContainerAppName(name string) string {
 		return name
 	}
 
+	return shortenWithHash(name, containerAppNameMaxLen)
+}
+
+// deploymentNameLimit is the longest name that Azure Resource Manager accepts for a deployment.
+const deploymentNameLimit = 64
+
+// DeploymentName returns the name for the deployment of a Bicep module. A name over the limit is shortened and gets a
+// hash of the full name.
+func DeploymentName(name string) string {
+	if len(name) <= deploymentNameLimit {
+		return name
+	}
+
+	return shortenWithHash(name, deploymentNameLimit)
+}
+
+// shortenWithHash cuts name so that it has at most maxLen characters together with a hash of the full name.
+func shortenWithHash(name string, maxLen int) string {
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(name)))[:5]
-	prefix := strings.TrimRight(name[:containerAppNameMaxLen-len(hash)-1], "-")
-	return prefix + "-" + hash
+	return strings.TrimRight(name[:maxLen-len(hash)-1], "-") + "-" + hash
 }
 
 // ContainerAppSecretName returns a suitable name a container app secret name.

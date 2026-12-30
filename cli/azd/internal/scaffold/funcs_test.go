@@ -4,6 +4,7 @@
 package scaffold
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,17 @@ func Test_ServiceContainerAppName(t *testing.T) {
 			assert.LessOrEqual(t, len(actual), containerAppNameLimit)
 		})
 	}
+}
+
+func Test_DeploymentName(t *testing.T) {
+	atLimit := strings.Repeat("a", deploymentNameLimit)
+	assert.Equal(t, atLimit, DeploymentName(atLimit))
+
+	service := strings.Repeat("a", 60)
+	image := DeploymentName(service + "-fetch-image")
+	other := DeploymentName(service + "-fetch-other")
+	assert.Len(t, image, deploymentNameLimit)
+	assert.NotEqual(t, image, other)
 }
 
 func Test_BicepName(t *testing.T) {

@@ -4,8 +4,10 @@
 package scaffold
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -59,6 +61,18 @@ func TestExecInfra(t *testing.T) {
 						Frontend: &Frontend{
 							Backends: []ServiceReference{{Name: "contoso-order-processing-backend-api"}},
 						},
+					},
+				},
+			},
+		},
+		{
+			"API with a name near the label limit",
+			InfraSpec{
+				Services: []ServiceSpec{
+					{
+						Name: strings.Repeat("a", 60),
+						Port: 3100,
+						Host: "containerapp",
 					},
 				},
 			},
@@ -329,7 +343,8 @@ func TestExecInfra_LongContainerAppNames(t *testing.T) {
 
 	content, err := os.ReadFile(filepath.Join(dir, "resources.bicep"))
 	require.NoError(t, err)
-	bicep := string(content)
+	// the templates have CRLF line endings in a checkout with autocrlf
+	bicep := strings.ReplaceAll(string(content), "\r\n", "\n")
 
 	for _, name := range []string{api, web} {
 		appName := ServiceContainerAppName(name)
@@ -341,4 +356,44 @@ func TestExecInfra_LongContainerAppNames(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(bicep, "'"+name+"'"))
 		assert.NotContains(t, bicep, "https://"+name)
 	}
+}
+
+func TestExecInfra_LongDeploymentNames(t *testing.T) {
+	template, err := Load()
+	require.NoError(t, err)
+
+	files, err := ExecInfraFs(template, InfraSpec{
+		Services: []ServiceSpec{
+			{Name: strings.Repeat("a", 60), Port: 3100, Host: ContainerAppKind},
+		},
+	})
+	require.NoError(t, err)
+
+	content, err := fs.ReadFile(files, "resources.bicep")
+	require.NoError(t, err)
+
+	moduleName := regexp.MustCompile(`(?m)^module \S+ '[^']+' = \{\r?\n  name: '([^']+)'`)
+	modules := moduleName.FindAllStringSubmatch(string(content), -1)
+	require.NotEmpty(t, modules)
+	for _, module := range modules {
+		assert.LessOrEqual(t, len(module[1]), deploymentNameLimit, module[1])
+	}
+}
+
+func TestExecInfra_SameContainerAppName(t *testing.T) {
+	template, err := Load()
+	require.NoError(t, err)
+
+	const long = "databasemigrations-migrationservice"
+	short := ServiceContainerAppName(long)
+
+	_, err = ExecInfraFs(template, InfraSpec{
+		Services: []ServiceSpec{
+			{Name: long, Port: 3100, Host: ContainerAppKind},
+			{Name: short, Port: 3100, Host: ContainerAppKind},
+		},
+	})
+	require.ErrorContains(t, err, long)
+	require.ErrorContains(t, err, "'"+short+"'")
+	require.ErrorContains(t, err, "azure.yaml")
 }

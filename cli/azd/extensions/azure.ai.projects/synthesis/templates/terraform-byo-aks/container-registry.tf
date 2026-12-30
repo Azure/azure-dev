@@ -46,7 +46,7 @@ resource "azapi_resource" "acr_connection" {
         clientId   = local.project_principal_id
         resourceId = azurerm_container_registry.this.id
       }
-      isSharedToAll = true
+      isSharedToAll = false
       metadata = {
         ResourceId = azurerm_container_registry.this.id
       }

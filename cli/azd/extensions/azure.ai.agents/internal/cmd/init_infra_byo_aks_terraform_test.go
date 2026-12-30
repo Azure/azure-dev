@@ -248,6 +248,8 @@ func TestEjectInfra_BYOAKSTerraformSourceBuildsShareModule(t *testing.T) {
 		assert.NotContains(t, string(outputs[remote]["container-registry.tf"]), "foundry_acr_pull")
 		assert.Contains(t, string(outputs[remote]["container-registry.tf"]),
 			"clientId   = local.project_principal_id")
+		assert.Contains(t, string(outputs[remote]["container-registry.tf"]),
+			"isSharedToAll = false")
 		assert.Contains(t, string(outputs[remote]["provider.tf"]), `alias           = "aks"`)
 		assert.Equal(t, 1, strings.Count(
 			string(outputs[remote]["provider.tf"]),

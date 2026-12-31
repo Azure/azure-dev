@@ -224,7 +224,7 @@ func (c *FoundryClient) StartPendingUpload(ctx context.Context, modelName, versi
 	//nolint:gosec // URL is constructed from validated project endpoint
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -267,7 +267,7 @@ func (c *FoundryClient) RegisterModel(ctx context.Context, modelName, version st
 	//nolint:gosec // URL is constructed from validated project endpoint
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -319,7 +319,7 @@ func (c *FoundryClient) RegisterModelAsync(ctx context.Context, modelName, versi
 	//nolint:gosec // URL is constructed from validated project endpoint
 	resp, err := noRedirectClient.Do(httpReq)
 	if err != nil {
-		return "", fmt.Errorf("request failed: %w", err)
+		return "", fmt.Errorf("request failed: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -371,7 +371,7 @@ func (c *FoundryClient) PollOperation(ctx context.Context, operationURL string, 
 		//nolint:gosec // URL is constructed from validated project endpoint
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("poll request failed: %w", err)
+			return nil, fmt.Errorf("poll request failed: %w", redactURLError(err))
 		}
 
 		body, err := io.ReadAll(resp.Body)
@@ -483,7 +483,7 @@ func (c *FoundryClient) DeleteModel(ctx context.Context, modelName, version stri
 	//nolint:gosec // URL is constructed from validated project endpoint
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("request failed: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -516,7 +516,7 @@ func (c *FoundryClient) GetModel(ctx context.Context, modelName, version string)
 	//nolint:gosec // URL is constructed from validated project endpoint
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -561,7 +561,7 @@ func (c *FoundryClient) UpdateModel(
 	//nolint:gosec // URL is constructed from validated project endpoint
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactURLError(err))
 	}
 	defer resp.Body.Close()
 

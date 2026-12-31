@@ -135,8 +135,9 @@ func validateDeploymentTemplate(template string) error {
 		}
 	}
 
-	return fmt.Errorf("--template '%s' must be azureml://registries/<registry>/deploymenttemplates/<template>/labels/<label> "+
-		"(or /versions/<version>), or projects/<project>/deploymentTemplates/<template>/versions/<version>", template)
+	// The value is not echoed: an invalid template can be a URL that carries credentials in its query.
+	return errors.New("--template must be azureml://registries/<registry>/deploymenttemplates/<template>/labels/<label> " +
+		"(or /versions/<version>), or projects/<project>/deploymentTemplates/<template>/versions/<version>")
 }
 
 // buildManagedComputeDeployment maps the command inputs to the ARM request body.

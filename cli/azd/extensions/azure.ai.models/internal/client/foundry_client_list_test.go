@@ -264,3 +264,20 @@ func TestSameHostHTTPSRedirect(t *testing.T) {
 		}
 	}
 }
+
+func TestGetModelMalformedRedirectDoesNotDiscloseQuery(t *testing.T) {
+	const secret = "sig=super-secret-token"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/%zz?"+secret)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer server.Close()
+
+	_, err := newTestFoundryClient(t, server).GetModel(t.Context(), "m", "1")
+	if err == nil {
+		t.Fatal("GetModel() error = nil, want an error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("error discloses the redirect query: %v", err)
+	}
+}

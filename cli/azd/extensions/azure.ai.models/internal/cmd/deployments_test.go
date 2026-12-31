@@ -760,3 +760,14 @@ func TestResolveDeploymentScopeDoesNotEchoMalformedEndpoint(t *testing.T) {
 		t.Errorf("error discloses the query: %v", err)
 	}
 }
+
+func TestInvalidTemplateErrorDoesNotEchoValue(t *testing.T) {
+	const secret = "sig=super-secret"
+	err := validateDeploymentTemplate("https://storage.example/template?" + secret)
+	if err == nil {
+		t.Fatal("validateDeploymentTemplate() error = nil, want an error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("error discloses the template value: %v", err)
+	}
+}

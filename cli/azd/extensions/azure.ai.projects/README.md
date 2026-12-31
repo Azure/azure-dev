@@ -4,7 +4,8 @@
 
 Manage Microsoft Foundry Project resources from your terminal.
 
-Requires azd 1.37.0 or later. Deployment preview uses the stable v1 API.
+Requires azd 1.42.0 or later for teardown warnings, including in JSON output.
+Deployment preview uses the stable v1 API.
 
 ## Extension telemetry API
 
@@ -310,6 +311,45 @@ model deployments, networking, or RBAC; those remain provisioning-owned.
 The built-in provisioning template does not assign a role to the developer. Before deploying a prompt, hosted, or voice agent, the agent extension checks project access and attempts to grant Foundry User when needed. If that grant is denied, it warns and deployment continues; an administrator may need to assign the role.
 
 User-authored on-disk Bicep templates can still declare their own role assignments. Supply any required `principalId` and `principalType` values in the template's parameter file; the provider does not generate them.
+
+### Agent identity cleanup on `azd down`
+
+With `infra.provider: microsoft.foundry`, `azd down` asks Foundry to delete
+eligible agents before tearing down the Foundry project. This also applies to
+ejected Bicep that uses the `microsoft.foundry` provider. Agent deletion starts
+after you confirm teardown or pass `--force`. `--purge` alone still requires
+confirmation. The agent cleanup targets only the Foundry project verified from
+the selected environment's deployment record. If you run `azd down` from a
+different checkout, azd uses the environment's saved project ID to recover the
+matching ARM deployment. The provider's usual Azure resource group deletion
+scope still applies.
+
+Before deleting agents, azd completes model deployment deletion and prepares any
+ordered AKS teardown. It then checks Azure management locks, delete permissions,
+and deny assignments. If a lock or permissions prevent teardown, or those checks
+cannot be completed, azd skips automatic agent cleanup and proceeds with the
+usual infrastructure teardown. These read-only checks do not guarantee that
+Azure will complete the deletion.
+
+Foundry deletes an agent and its versions, including active hosted agent sessions.
+Voice agents are processed before other agents; external telephony bindings
+are left in place. See [telephony binding cleanup](../azure.ai.agents/README.md#prompt-voice-telephony-bindings).
+Automatic agent cleanup skips Digital Workers and agents with shared identity
+blueprints or blueprint references that azd cannot identify as the agent's
+default. If you adopted an existing Foundry project, use
+`azd ai agent delete "<service-name>" --force` with the local service name in
+`azure.yaml`. For agents without an azd service, delete them in the
+[Foundry portal](https://ai.azure.com/).
+
+If Foundry can't be reached, the project can't be verified, or an agent can't
+be deleted, resource teardown can continue. Review the reported Microsoft Entra
+IDs, when available, and see [manual identity cleanup](https://learn.microsoft.com/en-us/entra/agent-id/howto-delete-agent-identity).
+An agent deletion request doesn't wait for identity cleanup. Microsoft Entra
+soft-deletes agent identities; `azd down --purge` does not purge them. Foundry may
+retain the identity blueprint and its service principal.
+
+For custom `bicep` or `terraform` providers, delete the agent manually before
+running `azd down` if you want Foundry to remove its instance identity.
 
 ### Existing AKS hosting
 

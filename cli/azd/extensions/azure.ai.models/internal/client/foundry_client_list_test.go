@@ -181,3 +181,45 @@ func TestRedactURLErrorKeepsCauseAndHidesQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestListModelsQueryOnlyNextLinkStaysOnModels(t *testing.T) {
+	var paths []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path+"?"+r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("skip") == "" {
+			_, _ = w.Write([]byte(`{"value":[{"name":"a"}],"nextLink":"?api-version=v&skip=1"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"value":[{"name":"b"}]}`))
+	}))
+	defer server.Close()
+
+	got, err := newTestFoundryClient(t, server).ListModels(t.Context())
+	if err != nil {
+		t.Fatalf("ListModels() error = %v", err)
+	}
+	if len(got.Value) != 2 {
+		t.Fatalf("ListModels() returned %d models, want 2", len(got.Value))
+	}
+	if len(paths) != 2 || !strings.HasSuffix(strings.SplitN(paths[1], "?", 2)[0], "/models") {
+		t.Errorf("second request went to %v, want the models resource", paths)
+	}
+}
+
+func TestListModelsEmptyIsNotNull(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"value":[]}`))
+	}))
+	defer server.Close()
+
+	got, err := newTestFoundryClient(t, server).ListModels(t.Context())
+	if err != nil {
+		t.Fatalf("ListModels() error = %v", err)
+	}
+	b, _ := json.Marshal(got)
+	if !strings.Contains(string(b), `"value":[]`) {
+		t.Errorf("empty list serialized as %s, want value []", b)
+	}
+}

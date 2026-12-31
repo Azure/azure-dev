@@ -108,7 +108,8 @@ func (c *FoundryClient) ListModels(ctx context.Context, opts ...ListModelsOption
 		reqURL += "&source.jobId=" + url.QueryEscape(options.sourceJobID)
 	}
 
-	all := &models.ListModelsResponse{}
+	// Start with an empty slice so an empty project serializes as [] rather than null.
+	all := &models.ListModelsResponse{Value: []models.CustomModel{}}
 	seen := map[string]bool{}
 	for page := 0; reqURL != ""; page++ {
 		if page >= maxListModelsPages || seen[reqURL] {
@@ -122,25 +123,29 @@ func (c *FoundryClient) ListModels(ctx context.Context, opts ...ListModelsOption
 		}
 		all.Value = append(all.Value, result.Value...)
 
-		reqURL = ""
+		next := ""
 		if result.NextLink != "" {
-			next, err := c.validateNextLink(result.NextLink)
-			if err != nil {
+			if next, err = c.validateNextLink(reqURL, result.NextLink); err != nil {
 				return nil, err
 			}
-			reqURL = next
 		}
+		reqURL = next
 	}
 
 	return all, nil
 }
 
 // validateNextLink accepts a continuation link only on the project's own HTTPS host, so the bearer
-// token is never sent elsewhere. Relative links are resolved against the project endpoint.
-func (c *FoundryClient) validateNextLink(nextLink string) (string, error) {
-	base, err := url.Parse(c.baseURL + c.subPath + "/")
+// token is never sent elsewhere. Relative links, including query-only ones such as "?skip=50", are
+// resolved against the page that returned them, which keeps them on the models resource.
+func (c *FoundryClient) validateNextLink(currentURL, nextLink string) (string, error) {
+	project, err := url.Parse(c.baseURL)
 	if err != nil {
 		return "", fmt.Errorf("invalid project endpoint URL: %w", err)
+	}
+	base, err := url.Parse(currentURL)
+	if err != nil {
+		return "", errors.New("invalid list request URL")
 	}
 	ref, err := url.Parse(nextLink)
 	if err != nil {
@@ -148,7 +153,7 @@ func (c *FoundryClient) validateNextLink(nextLink string) (string, error) {
 		return "", errors.New("invalid continuation link in list response")
 	}
 	next := base.ResolveReference(ref)
-	if !strings.EqualFold(next.Scheme, "https") || !strings.EqualFold(next.Host, base.Host) || next.User != nil {
+	if !strings.EqualFold(next.Scheme, "https") || !strings.EqualFold(next.Host, project.Host) || next.User != nil {
 		return "", fmt.Errorf("refusing to follow continuation link to a different host than the project endpoint")
 	}
 	return next.String(), nil

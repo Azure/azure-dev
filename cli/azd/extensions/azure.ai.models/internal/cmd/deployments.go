@@ -55,9 +55,10 @@ func newDeploymentsCommand() *cobra.Command {
 		Use:   "deployments",
 		Short: "Manage deployments of custom models on Foundry managed compute",
 		Long: "Create, list, show, and delete deployments of custom models on Foundry managed compute.\n\n" +
-			"Deployments belong to the Foundry account that hosts the project. The subscription and\n" +
-			"resource group are read from the azd environment created by 'azd ai models init', or\n" +
-			"looked up from --subscription and --project-endpoint.",
+			"Deployments belong to the Foundry account that hosts the project. The project endpoint and\n" +
+			"subscription come from --project-endpoint and --subscription, or from the selected azd\n" +
+			"environment created by 'azd ai models init'. The account and its resource group are always\n" +
+			"looked up in Azure from the project endpoint host.",
 	}
 
 	cmd.PersistentFlags().StringVarP(&flags.subscriptionId, "subscription", "s", "",
@@ -142,9 +143,8 @@ func newDeploymentAPI(
 }
 
 // resolveDeploymentScope finds the subscription, tenant, resource group, and ARM account for the project
-// endpoint and returns a credential for the subscription's user access tenant. It reuses the azd
-// environment written by 'azd ai models init' only when both its subscription and account match;
-// otherwise it finds the account whose endpoint metadata matches the project endpoint host.
+// endpoint and returns a credential for the subscription's user access tenant. The subscription may come
+// from the selected azd environment; the account and resource group are always resolved from ARM.
 func resolveDeploymentScope(ctx context.Context, flags *customFlags) (*deploymentScope, azcore.TokenCredential, error) {
 	_, projectName, err := parseProjectEndpoint(flags.projectEndpoint)
 	if err != nil {
@@ -239,7 +239,9 @@ func currentEnvironmentValues(ctx context.Context, azdClient *azdext.AzdClient) 
 }
 
 // findAccountByEndpointHost lists the Cognitive Services accounts in the subscription and returns the
-// name and resource group of the account whose custom subdomain or endpoints match host.
+// name and resource group of the account that serves host. Every page is searched: an account whose
+// endpoint metadata or custom subdomain matches wins over one matched only by name, and more than one
+// candidate of the best kind is an error rather than a guess.
 func findAccountByEndpointHost(
 	ctx context.Context, subscriptionID, host string, credential azcore.TokenCredential,
 ) (account, group string, err error) {
@@ -248,6 +250,7 @@ func findAccountByEndpointHost(
 		return "", "", fmt.Errorf("failed to create Cognitive Services client: %w", err)
 	}
 
+	var verified, nameOnly []*armcognitiveservices.Account
 	pager := accountsClient.NewListPager(nil)
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
@@ -255,25 +258,70 @@ func findAccountByEndpointHost(
 			return "", "", fmt.Errorf("failed to list accounts: %w", err)
 		}
 		for _, a := range page.Value {
-			if !accountMatchesHost(a, host) || a.ID == nil {
+			if a == nil || a.ID == nil {
 				continue
 			}
-			id, err := arm.ParseResourceID(*a.ID)
-			if err != nil {
-				return "", "", fmt.Errorf("failed to parse account resource ID: %w", err)
+			switch accountHostMatch(a, host) {
+			case hostMatchVerified:
+				verified = append(verified, a)
+			case hostMatchNameOnly:
+				nameOnly = append(nameOnly, a)
 			}
-			return id.Name, id.ResourceGroupName, nil
 		}
 	}
 
-	return "", "", fmt.Errorf("no Foundry account with endpoint host '%s' was found in subscription '%s'", host, subscriptionID)
+	chosen, err := pickAccount(verified, nameOnly, host, subscriptionID)
+	if err != nil {
+		return "", "", err
+	}
+	id, err := arm.ParseResourceID(*chosen.ID)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to parse account resource ID: %w", err)
+	}
+	return id.Name, id.ResourceGroupName, nil
 }
 
-// accountMatchesHost reports whether an account serves host, comparing it with the account's
-// endpoints and its custom subdomain. The account name is only a fallback when the account has neither.
+// pickAccount returns the single best candidate: a verified match if there is one, otherwise a name-only match.
+func pickAccount(
+	verified, nameOnly []*armcognitiveservices.Account, host, subscriptionID string,
+) (*armcognitiveservices.Account, error) {
+	candidates := verified
+	if len(candidates) == 0 {
+		candidates = nameOnly
+	}
+	switch len(candidates) {
+	case 0:
+		return nil, fmt.Errorf("no Foundry account with endpoint host '%s' was found in subscription '%s'", host, subscriptionID)
+	case 1:
+		return candidates[0], nil
+	default:
+		ids := make([]string, 0, len(candidates))
+		for _, a := range candidates {
+			ids = append(ids, *a.ID)
+		}
+		return nil, fmt.Errorf("more than one Foundry account in subscription '%s' matches endpoint host '%s': %s",
+			subscriptionID, host, strings.Join(ids, ", "))
+	}
+}
+
+type hostMatch int
+
+const (
+	hostMatchNone hostMatch = iota
+	hostMatchNameOnly
+	hostMatchVerified
+)
+
+// accountMatchesHost reports whether an account serves host.
 func accountMatchesHost(a *armcognitiveservices.Account, host string) bool {
+	return accountHostMatch(a, host) != hostMatchNone
+}
+
+// accountHostMatch compares host with the account's endpoints and custom subdomain (a verified match).
+// The account name is only a fallback when the account has none of that metadata.
+func accountHostMatch(a *armcognitiveservices.Account, host string) hostMatch {
 	if a == nil {
-		return false
+		return hostMatchNone
 	}
 	hostLabel, ok := foundryHostLabel(host)
 
@@ -282,23 +330,29 @@ func accountMatchesHost(a *armcognitiveservices.Account, host string) bool {
 		if p.Endpoint != nil && *p.Endpoint != "" {
 			hasMetadata = true
 			if endpointHostEquals(*p.Endpoint, host) {
-				return true
+				return hostMatchVerified
 			}
 		}
 		for _, e := range p.Endpoints {
 			if e != nil && endpointHostEquals(*e, host) {
-				return true
+				return hostMatchVerified
 			}
 		}
 		if p.CustomSubDomainName != nil && *p.CustomSubDomainName != "" {
-			return ok && strings.EqualFold(*p.CustomSubDomainName, hostLabel)
+			if ok && strings.EqualFold(*p.CustomSubDomainName, hostLabel) {
+				return hostMatchVerified
+			}
+			return hostMatchNone
 		}
 		if hasMetadata || len(p.Endpoints) > 0 {
-			return false
+			return hostMatchNone
 		}
 	}
 
-	return ok && a.Name != nil && strings.EqualFold(*a.Name, hostLabel)
+	if ok && a.Name != nil && strings.EqualFold(*a.Name, hostLabel) {
+		return hostMatchNameOnly
+	}
+	return hostMatchNone
 }
 
 // foundryDomains are the Azure domains under which an account's custom subdomain (or name) serves requests.

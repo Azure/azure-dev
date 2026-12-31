@@ -649,3 +649,32 @@ func TestSelectedEnvironmentNamePrefersAzdEnvironment(t *testing.T) {
 		t.Errorf("selectedEnvironmentName() = %q, want %q", got, "staging")
 	}
 }
+
+func TestPickAccountPrefersVerifiedAndRejectsAmbiguity(t *testing.T) {
+	named := &armcognitiveservices.Account{ID: new("/subscriptions/s/resourceGroups/rg-a/providers/Microsoft.CognitiveServices/accounts/contoso"),
+		Name: new("contoso")}
+	real := &armcognitiveservices.Account{ID: new("/subscriptions/s/resourceGroups/rg-b/providers/Microsoft.CognitiveServices/accounts/prod"),
+		Name: new("prod"), Properties: &armcognitiveservices.AccountProperties{CustomSubDomainName: new("contoso")}}
+	const host = "contoso.services.ai.azure.com"
+	if got := accountHostMatch(named, host); got != hostMatchNameOnly {
+		t.Fatalf("accountHostMatch(named) = %v, want name-only", got)
+	}
+	if got := accountHostMatch(real, host); got != hostMatchVerified {
+		t.Fatalf("accountHostMatch(real) = %v, want verified", got)
+	}
+
+	// A name-only account listed first must not win over a later verified one.
+	got, err := pickAccount([]*armcognitiveservices.Account{real}, []*armcognitiveservices.Account{named}, host, "s")
+	if err != nil || got != real {
+		t.Errorf("pickAccount() = %v, %v, want the verified account", got, err)
+	}
+	if _, err := pickAccount(nil, []*armcognitiveservices.Account{named, named}, host, "s"); err == nil {
+		t.Error("pickAccount() accepted two name-only candidates")
+	}
+	if _, err := pickAccount([]*armcognitiveservices.Account{real, real}, nil, host, "s"); err == nil {
+		t.Error("pickAccount() accepted two verified candidates")
+	}
+	if _, err := pickAccount(nil, nil, host, "s"); err == nil {
+		t.Error("pickAccount() returned an account with no candidates")
+	}
+}

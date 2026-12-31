@@ -239,9 +239,9 @@ func currentEnvironmentValues(ctx context.Context, azdClient *azdext.AzdClient) 
 }
 
 // findAccountByEndpointHost lists the Cognitive Services accounts in the subscription and returns the
-// name and resource group of the account that serves host. Every page is searched: an account whose
-// endpoint metadata or custom subdomain matches wins over one matched only by name, and more than one
-// candidate of the best kind is an error rather than a guess.
+// name and resource group of the account that serves host. Every page is searched, and only an account
+// whose endpoint metadata or custom subdomain matches host is accepted; one matched only by name in the
+// list is read in full and checked again. No match, or more than one, is an error rather than a guess.
 func findAccountByEndpointHost(
 	ctx context.Context, subscriptionID, host string, credential azcore.TokenCredential,
 ) (account, group string, err error) {
@@ -270,7 +270,28 @@ func findAccountByEndpointHost(
 		}
 	}
 
-	chosen, err := pickAccount(verified, nameOnly, host, subscriptionID)
+	// A list entry matched only by name is not proof that the account serves host. Read each such
+	// account in full and keep it only if its endpoint metadata or custom subdomain matches.
+	if len(verified) == 0 {
+		for _, a := range nameOnly {
+			id, err := arm.ParseResourceID(*a.ID)
+			if err != nil {
+				return "", "", fmt.Errorf("failed to parse account resource ID: %w", err)
+			}
+			full, err := accountsClient.Get(ctx, id.ResourceGroupName, id.Name, nil)
+			if err != nil {
+				return "", "", fmt.Errorf("failed to read account '%s': %w", id.Name, err)
+			}
+			if accountHostMatch(&full.Account, host) == hostMatchVerified {
+				if full.ID == nil {
+					full.ID = a.ID
+				}
+				verified = append(verified, &full.Account)
+			}
+		}
+	}
+
+	chosen, err := pickAccount(verified, host, subscriptionID)
 	if err != nil {
 		return "", "", err
 	}
@@ -281,23 +302,17 @@ func findAccountByEndpointHost(
 	return id.Name, id.ResourceGroupName, nil
 }
 
-// pickAccount returns the single best candidate: a verified match if there is one, otherwise a name-only match.
-func pickAccount(
-	verified, nameOnly []*armcognitiveservices.Account, host, subscriptionID string,
-) (*armcognitiveservices.Account, error) {
-	candidates := verified
-	if len(candidates) == 0 {
-		candidates = nameOnly
-	}
-	switch len(candidates) {
+// pickAccount returns the only verified candidate, and fails closed when there is none or more than one.
+func pickAccount(verified []*armcognitiveservices.Account, host, subscriptionID string) (*armcognitiveservices.Account, error) {
+	switch len(verified) {
 	case 0:
 		return nil, fmt.Errorf("no Foundry account with endpoint host '%s' was found in subscription '%s'.\n\n"+
 			"If the project is in another subscription, pass --subscription with that subscription ID", host, subscriptionID)
 	case 1:
-		return candidates[0], nil
+		return verified[0], nil
 	default:
-		ids := make([]string, 0, len(candidates))
-		for _, a := range candidates {
+		ids := make([]string, 0, len(verified))
+		for _, a := range verified {
 			ids = append(ids, *a.ID)
 		}
 		return nil, fmt.Errorf("more than one Foundry account in subscription '%s' matches endpoint host '%s': %s",

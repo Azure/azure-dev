@@ -608,16 +608,18 @@ func (c *FoundryClient) handleError(resp *http.Response) error {
 	}
 }
 
-// redactURLError replaces the URL in a *url.Error with its scheme, host and path, so query parameters,
-// fragments and user info (which can hold credentials) never reach error output.
+// redactURLError replaces a *url.Error with a message built only from its operation and the scheme,
+// host and path of its URL. The nested error is dropped because it can embed raw URLs too (for example
+// a malformed redirect Location), so query parameters and user info never reach error output.
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
 		return err
 	}
-	redacted := *urlErr
-	redacted.URL = redactURL(urlErr.URL)
-	return &redacted
+	if urlErr.Timeout() {
+		return fmt.Errorf("%s %s: request timed out", urlErr.Op, redactURL(urlErr.URL))
+	}
+	return fmt.Errorf("%s %s: request could not be completed", urlErr.Op, redactURL(urlErr.URL))
 }
 
 func redactURL(raw string) string {

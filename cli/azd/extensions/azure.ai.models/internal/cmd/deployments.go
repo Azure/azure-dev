@@ -239,6 +239,12 @@ func accountFromEnvironment(envMap map[string]string, subscriptionID, host strin
 		return "", "", false
 	}
 
+	// Only reuse saved values for a host under a Foundry domain, so a tampered saved endpoint can never
+	// direct a token elsewhere.
+	hostLabel, ok := foundryHostLabel(host)
+	if !ok {
+		return "", "", false
+	}
 	// A saved endpoint must match the host. The account-name fallback applies only when no endpoint
 	// was saved, because account names and custom subdomains can differ.
 	if endpoint := envMap["AZURE_PROJECT_ENDPOINT"]; endpoint != "" {
@@ -248,8 +254,7 @@ func accountFromEnvironment(envMap map[string]string, subscriptionID, host strin
 		}
 		return account, group, true
 	}
-	hostLabel, ok := foundryHostLabel(host)
-	if !ok || !strings.EqualFold(account, hostLabel) {
+	if !strings.EqualFold(account, hostLabel) {
 		return "", "", false
 	}
 	return account, group, true
@@ -348,6 +353,11 @@ func accountEndpointFromProjectEndpoint(projectEndpoint string) (string, error) 
 	}
 	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
 		return "", errors.New("invalid project endpoint URL: expected https://{account}.services.ai.azure.com/api/projects/{project}")
+	}
+	// Tokens are only ever sent to Foundry hosts, whether the endpoint came from a flag or the saved environment.
+	if _, ok := foundryHostLabel(u.Host); !ok {
+		return "", fmt.Errorf("project endpoint host '%s' is not a Foundry endpoint (expected {account}.%s)",
+			u.Host, strings.Join(foundryDomains, ", {account}."))
 	}
 	return "https://" + u.Host, nil
 }

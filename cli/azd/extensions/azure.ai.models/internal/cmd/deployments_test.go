@@ -686,3 +686,22 @@ func TestAccountMatchesHostRejectsNonFoundryDomains(t *testing.T) {
 		t.Error("accountFromEnvironment() accepted a non-Foundry host by account name")
 	}
 }
+
+func TestSavedEndpointOnNonFoundryHostIsRejected(t *testing.T) {
+	env := map[string]string{
+		"AZURE_SUBSCRIPTION_ID":     "00000000-0000-0000-0000-000000000001",
+		"AZURE_RESOURCE_GROUP_NAME": "rg-example",
+		"AZURE_ACCOUNT_NAME":        "example-account",
+		"AZURE_PROJECT_ENDPOINT":    "https://attacker.example/api/projects/p",
+	}
+	if _, _, ok := accountFromEnvironment(env, env["AZURE_SUBSCRIPTION_ID"], "attacker.example"); ok {
+		t.Error("accountFromEnvironment() reused a saved endpoint on a non-Foundry host")
+	}
+	if _, err := accountEndpointFromProjectEndpoint(env["AZURE_PROJECT_ENDPOINT"]); err == nil {
+		t.Error("accountEndpointFromProjectEndpoint() accepted a non-Foundry host")
+	}
+	got, err := accountEndpointFromProjectEndpoint("https://example.services.ai.azure.com/api/projects/p")
+	if err != nil || got != "https://example.services.ai.azure.com" {
+		t.Errorf("accountEndpointFromProjectEndpoint() = %q, %v", got, err)
+	}
+}

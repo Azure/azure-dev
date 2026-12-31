@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -129,7 +130,8 @@ func (c *FoundryClient) ListModels(ctx context.Context, opts ...ListModelsOption
 		}
 		seen[reqURL] = true
 
-		result, err := c.listModelsPage(ctx, reqURL)
+		// Only the first page's URL is built here; continuation links come from the service.
+		result, err := c.listModelsPage(ctx, reqURL, page > 0)
 		if err != nil {
 			return nil, err
 		}
@@ -171,7 +173,12 @@ func (c *FoundryClient) validateNextLink(currentURL, nextLink string) (string, e
 	return next.String(), nil
 }
 
-func (c *FoundryClient) listModelsPage(ctx context.Context, reqURL string) (*models.ListModelsResponse, error) {
+// listModelsPage fetches one page. For a continuation link, or a request that was redirected, the URL
+// came from the service and may carry a signature in its query, so the response body of a failure
+// (which could echo that URL in any encoding) is not shown; only the status and error code are.
+func (c *FoundryClient) listModelsPage(
+	ctx context.Context, reqURL string, continuation bool,
+) (*models.ListModelsResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", redactURLError(err))
@@ -190,7 +197,12 @@ func (c *FoundryClient) listModelsPage(ctx context.Context, reqURL string) (*mod
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, redactQueryInAPIError(c.handleError(resp), req.URL)
+		apiErr := c.handleError(resp)
+		redirected := resp.Request != nil && resp.Request.URL.String() != req.URL.String()
+		if continuation || redirected {
+			return nil, withoutResponseDetails(apiErr)
+		}
+		return nil, apiErr
 	}
 
 	var result models.ListModelsResponse
@@ -677,28 +689,22 @@ func describeCause(cause error, timeout bool) string {
 	}
 }
 
-// redactQueryInAPIError removes the request's query string from an API error's text, in case the
-// service or a proxy echoes the requested URL (a continuation link can carry a signature in its query).
-func redactQueryInAPIError(err error, reqURL *url.URL) error {
+// withoutResponseDetails keeps an API error's status and a code that looks like an identifier, and drops
+// the message and any other response text.
+func withoutResponseDetails(err error) error {
 	var apiErr *APIError
-	if reqURL == nil || reqURL.RawQuery == "" || !errors.As(err, &apiErr) {
+	if !errors.As(err, &apiErr) {
 		return err
 	}
-	variants := []string{reqURL.RawQuery}
-	if decoded, decErr := url.QueryUnescape(reqURL.RawQuery); decErr == nil && decoded != reqURL.RawQuery {
-		variants = append(variants, decoded)
+	code := apiErr.Code
+	if !errorCodePattern.MatchString(code) {
+		code = "RequestFailed"
 	}
-	scrub := func(text string) string {
-		for _, v := range variants {
-			text = strings.ReplaceAll(text, v, "<redacted>")
-		}
-		return text
-	}
-	redacted := *apiErr
-	redacted.Code = scrub(apiErr.Code)
-	redacted.Message = scrub(apiErr.Message)
-	return &redacted
+	return &APIError{StatusCode: apiErr.StatusCode, Code: code,
+		Message: "response details are hidden because the request URL came from the service"}
 }
+
+var errorCodePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{0,63}$`)
 
 func redactURL(raw string) string {
 	u, err := url.Parse(raw)

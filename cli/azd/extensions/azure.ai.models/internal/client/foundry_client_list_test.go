@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -287,6 +288,7 @@ func TestListModelsErrorBodyDoesNotEchoContinuationQuery(t *testing.T) {
 	for _, body := range []string{
 		`{"error":{"code":"Forbidden","message":"denied for %s"}}`,
 		`proxy error for %s`,
+		`<html><a href="%s">retry</a></html>`,
 	} {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("sig") == "" {
@@ -295,8 +297,9 @@ func TestListModelsErrorBodyDoesNotEchoContinuationQuery(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusForbidden)
-			// Echo the requested URL, as a service or proxy error page might.
-			_, _ = w.Write([]byte(fmt.Sprintf(body, r.URL.String()))) //nolint:gosec // test server echoes the URL on purpose
+			// Echo the requested URL, raw and HTML-escaped, as a service or proxy error page might.
+			echoed := r.URL.String() + " " + html.EscapeString(r.URL.String())
+			_, _ = w.Write([]byte(fmt.Sprintf(body, echoed))) //nolint:gosec // test server echoes the URL on purpose
 		}))
 
 		_, err := newTestFoundryClient(t, server).ListModels(t.Context())
@@ -307,5 +310,42 @@ func TestListModelsErrorBodyDoesNotEchoContinuationQuery(t *testing.T) {
 		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "super-secret-token") {
 			t.Errorf("error discloses the continuation query: %v", err)
 		}
+	}
+}
+
+func TestListModelsRedirectedErrorDoesNotEchoQuery(t *testing.T) {
+	const secret = "sig=redirect-secret" //nolint:gosec // test value, not a credential
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("sig") == "" {
+			http.Redirect(w, r, "/redirected?"+secret, http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":"Forbidden","message":"denied for ` + secret + `"}}`))
+	}))
+	defer server.Close()
+
+	_, err := newTestFoundryClient(t, server).ListModels(t.Context())
+	if err == nil {
+		t.Fatal("ListModels() error = nil, want an error")
+	}
+	if strings.Contains(err.Error(), "redirect-secret") {
+		t.Errorf("error discloses the redirected query: %v", err)
+	}
+	if !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "Forbidden") {
+		t.Errorf("error %q should keep the status and code", err)
+	}
+}
+
+func TestListModelsFirstPageKeepsServiceMessage(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":"AuthorizationFailed","message":"missing role"}}`))
+	}))
+	defer server.Close()
+
+	_, err := newTestFoundryClient(t, server).ListModels(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "missing role") {
+		t.Errorf("ListModels() error = %v, want the service message on the first page", err)
 	}
 }

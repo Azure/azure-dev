@@ -248,6 +248,17 @@ func resolveCustomModel(
 			latest, latestVersion = m, v
 		}
 	}
+	// Versions such as "1" and "01" are distinct but equal as numbers; never let list order break the tie.
+	ties := []string{}
+	for _, m := range candidates {
+		if v, err := strconv.Atoi(m.Version); err == nil && v == latestVersion {
+			ties = append(ties, m.Version)
+		}
+	}
+	if len(ties) > 1 {
+		return nil, fmt.Errorf("model '%s' has more than one version equal to %d (%s), so the latest "+
+			"cannot be determined; pass %s", name, latestVersion, strings.Join(ties, ", "), versionFlag)
+	}
 
 	// Fetch full details for the latest version
 	return api.GetModel(ctx, name, latest.Version)

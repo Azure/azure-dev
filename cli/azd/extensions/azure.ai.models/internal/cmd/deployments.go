@@ -146,11 +146,13 @@ func newDeploymentAPI(
 // endpoint and returns a credential for the subscription's user access tenant. The subscription may come
 // from the selected azd environment; the account and resource group are always resolved from ARM.
 func resolveDeploymentScope(ctx context.Context, flags *customFlags) (*deploymentScope, azcore.TokenCredential, error) {
-	_, projectName, err := parseProjectEndpoint(flags.projectEndpoint)
+	// Validate with the redacting parser first, so a malformed endpoint never reaches an error that
+	// repeats the raw URL (and any query string it carries).
+	accountEndpoint, err := accountEndpointFromProjectEndpoint(flags.projectEndpoint)
 	if err != nil {
 		return nil, nil, err
 	}
-	accountEndpoint, err := accountEndpointFromProjectEndpoint(flags.projectEndpoint)
+	_, projectName, err := parseProjectEndpoint(flags.projectEndpoint)
 	if err != nil {
 		return nil, nil, err
 	}

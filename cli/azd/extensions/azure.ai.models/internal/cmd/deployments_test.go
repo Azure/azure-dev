@@ -715,6 +715,9 @@ func TestResolveCustomModelLatestVersion(t *testing.T) {
 		{name: "string versions need an explicit choice", list: []models.CustomModel{m("2.0"), m("1.0")}, wantErr: true},
 		{name: "mixed versions need an explicit choice", list: []models.CustomModel{m("1"), m("beta")}, wantErr: true},
 		{name: "missing model", list: []models.CustomModel{{Name: "other", Version: "1"}}, wantErr: true},
+		{name: "numeric tie in list order 1, 01", list: []models.CustomModel{m("1"), m("01")}, wantErr: true},
+		{name: "numeric tie in list order 01, 1", list: []models.CustomModel{m("01"), m("1")}, wantErr: true},
+		{name: "tie below the highest is fine", list: []models.CustomModel{m("1"), m("01"), m("2")}, want: "2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -723,7 +726,7 @@ func TestResolveCustomModelLatestVersion(t *testing.T) {
 				if err == nil {
 					t.Fatalf("resolveCustomModel() = %v, want an error", got.Version)
 				}
-				if strings.Contains(err.Error(), "versions") && !strings.Contains(err.Error(), "pass --version") {
+				if strings.Contains(err.Error(), "version") && !strings.Contains(err.Error(), "pass --version") {
 					t.Errorf("error %q does not name the caller's --version flag", err)
 				}
 				return
@@ -740,6 +743,18 @@ func TestProjectEndpointParseErrorDoesNotEchoURL(t *testing.T) {
 	_, err := accountEndpointFromProjectEndpoint("https://example.services.ai.azure.com/%zz?" + secret)
 	if err == nil {
 		t.Fatal("accountEndpointFromProjectEndpoint() error = nil, want an error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("error discloses the query: %v", err)
+	}
+}
+
+func TestResolveDeploymentScopeDoesNotEchoMalformedEndpoint(t *testing.T) {
+	const secret = "sig=super-secret"
+	flags := &customFlags{projectEndpoint: "https://example.services.ai.azure.com/api/projects/p/%zz?" + secret}
+	_, _, err := resolveDeploymentScope(t.Context(), flags)
+	if err == nil {
+		t.Fatal("resolveDeploymentScope() error = nil, want an error")
 	}
 	if strings.Contains(err.Error(), secret) {
 		t.Errorf("error discloses the query: %v", err)

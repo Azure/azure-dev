@@ -245,7 +245,15 @@ func currentEnvironmentValues(ctx context.Context, azdClient *azdext.AzdClient) 
 func findAccountByEndpointHost(
 	ctx context.Context, subscriptionID, host string, credential azcore.TokenCredential,
 ) (account, group string, err error) {
-	accountsClient, err := armcognitiveservices.NewAccountsClient(subscriptionID, credential, nil)
+	return findAccountByEndpointHostWithOptions(ctx, subscriptionID, host, credential, nil)
+}
+
+// findAccountByEndpointHostWithOptions is findAccountByEndpointHost with ARM client options, so tests
+// can serve account lists and reads from a fake transport.
+func findAccountByEndpointHostWithOptions(
+	ctx context.Context, subscriptionID, host string, credential azcore.TokenCredential, options *arm.ClientOptions,
+) (account, group string, err error) {
+	accountsClient, err := armcognitiveservices.NewAccountsClient(subscriptionID, credential, options)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to create Cognitive Services client: %w", err)
 	}

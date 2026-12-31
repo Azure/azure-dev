@@ -1817,6 +1817,97 @@
               "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-microsoft-azd-extensions_0.14.0/microsoft-azd-extensions-windows-arm64.zip"
             }
           }
+        },
+        {
+          "version": "0.15.0",
+          "requiredAzdVersion": ">=1.34.1",
+          "capabilities": [
+            "custom-commands",
+            "metadata"
+          ],
+          "usage": "azd x <command> [options]",
+          "examples": [
+            {
+              "name": "init",
+              "description": "Initialize a new azd extension project.",
+              "usage": "azd x init"
+            },
+            {
+              "name": "build",
+              "description": "Build the azd extension project.",
+              "usage": "azd x build"
+            },
+            {
+              "name": "pack",
+              "description": "Package the azd extension project into a distributable format and add to local registry.",
+              "usage": "azd x pack"
+            },
+            {
+              "name": "publish",
+              "description": "Publish the azd extension project to an extension source.",
+              "usage": "azd x publish"
+            },
+            {
+              "name": "release",
+              "description": "Create a new release of the azd extension project to a GitHub repository.",
+              "usage": "azd x release"
+            },
+            {
+              "name": "watch",
+              "description": "Watch for changes in the extension project and automatically rebuild and reload the extension.",
+              "usage": "azd x watch"
+            }
+          ],
+          "artifacts": {
+            "darwin/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "5e52e8197d53af0782b1b5869fba03dfe1e2ebf3e7df76999ec7d0cc9ef78b0c"
+              },
+              "entryPoint": "microsoft-azd-extensions-darwin-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-microsoft-azd-extensions_0.15.0/microsoft-azd-extensions-darwin-amd64.zip"
+            },
+            "darwin/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "02a89d8ff432dc52cdd780008fd49fe63df4b9382c2eb88c117252b6b6fcd4ab"
+              },
+              "entryPoint": "microsoft-azd-extensions-darwin-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-microsoft-azd-extensions_0.15.0/microsoft-azd-extensions-darwin-arm64.zip"
+            },
+            "linux/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "c9952a4899ecf56d8f15e277623608c09eaadf753b30484dc12a0303e8463aaa"
+              },
+              "entryPoint": "microsoft-azd-extensions-linux-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-microsoft-azd-extensions_0.15.0/microsoft-azd-extensions-linux-amd64.tar.gz"
+            },
+            "linux/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "246b7cecc8f68eff680dd26bec2f72edb1fda296de1ea17aafee55e0b963071d"
+              },
+              "entryPoint": "microsoft-azd-extensions-linux-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-microsoft-azd-extensions_0.15.0/microsoft-azd-extensions-linux-arm64.tar.gz"
+            },
+            "windows/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "61450b4f505df769e92ac8c645e27d69f99752f3180c255fbb4bb24b4d573316"
+              },
+              "entryPoint": "microsoft-azd-extensions-windows-amd64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-microsoft-azd-extensions_0.15.0/microsoft-azd-extensions-windows-amd64.zip"
+            },
+            "windows/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "d96935eb6cad6445ec813f1d29b5c8ac5c630f81dbd467b20a5760777e47b3dd"
+              },
+              "entryPoint": "microsoft-azd-extensions-windows-arm64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-microsoft-azd-extensions_0.15.0/microsoft-azd-extensions-windows-arm64.zip"
+            }
+          }
         }
       ]
     },
@@ -8033,6 +8124,105 @@
               "version": "~1.1.1"
             }
           ]
+        },
+        {
+          "version": "1.5.0",
+          "requiredAzdVersion": ">=1.37.0",
+          "capabilities": [
+            "custom-commands",
+            "lifecycle-events",
+            "mcp-server",
+            "service-target-provider",
+            "metadata"
+          ],
+          "providers": [
+            {
+              "name": "azure.ai.agent",
+              "type": "service-target",
+              "description": "Deploys agents to the Foundry Agent Service"
+            }
+          ],
+          "usage": "azd ai agent <command> [options]",
+          "examples": [
+            {
+              "name": "init",
+              "description": "Initialize a new prompt, hosted, or voice agent project.",
+              "usage": "azd ai agent init"
+            },
+            {
+              "name": "init-prompt-voice",
+              "description": "Initialize a new prompt voice agent.",
+              "usage": "azd ai agent init --kind prompt-voice --agent-name my-voice-agent"
+            }
+          ],
+          "artifacts": {
+            "darwin/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "d9c6cd5097b3235b61670dd2c880eb567f9db1305935f1993f797d61eb718f41"
+              },
+              "entryPoint": "azure-ai-agents-darwin-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-agents_1.5.0/azure-ai-agents-darwin-amd64.zip"
+            },
+            "darwin/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "148bb152070a145037f650562c67df9a82b369a1de4842c17bf256a35ced95eb"
+              },
+              "entryPoint": "azure-ai-agents-darwin-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-agents_1.5.0/azure-ai-agents-darwin-arm64.zip"
+            },
+            "linux/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "adbc5d2b332977952bdeb455eafa6d4d14e3da59c2ff768d0c45c4972141fefd"
+              },
+              "entryPoint": "azure-ai-agents-linux-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-agents_1.5.0/azure-ai-agents-linux-amd64.tar.gz"
+            },
+            "linux/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "b4c2722b789e5a2e051b90f4336e63928bdf5918f36db09a05f5b1fcd6b8e2a5"
+              },
+              "entryPoint": "azure-ai-agents-linux-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-agents_1.5.0/azure-ai-agents-linux-arm64.tar.gz"
+            },
+            "windows/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "1cfcb438b33776883d87f0c31b2575b1182941a16d4c814908bd84ae7d2d0243"
+              },
+              "entryPoint": "azure-ai-agents-windows-amd64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-agents_1.5.0/azure-ai-agents-windows-amd64.zip"
+            },
+            "windows/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "8704bd79443ef49b1dd19b97640ad349c358203dbd056b7785df0102dba04f2f"
+              },
+              "entryPoint": "azure-ai-agents-windows-arm64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-agents_1.5.0/azure-ai-agents-windows-arm64.zip"
+            }
+          },
+          "dependencies": [
+            {
+              "id": "azure.ai.inspector",
+              "version": "~1.0.0"
+            },
+            {
+              "id": "azure.ai.projects",
+              "version": "~1.1.2"
+            },
+            {
+              "id": "azure.ai.connections",
+              "version": "~1.0.2"
+            },
+            {
+              "id": "azure.ai.toolboxes",
+              "version": "~1.1.1"
+            }
+          ]
         }
       ]
     },
@@ -9309,6 +9499,101 @@
               },
               "entryPoint": "azure-ai-models-windows-arm64.exe",
               "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.7-preview/azure-ai-models-windows-arm64.zip"
+            }
+          }
+        },
+        {
+          "version": "0.0.8-preview",
+          "capabilities": [
+            "custom-commands",
+            "metadata"
+          ],
+          "usage": "azd ai models <command> [options]",
+          "examples": [
+            {
+              "name": "init",
+              "description": "Initialize a new AI models project.",
+              "usage": "azd ai models init"
+            },
+            {
+              "name": "create",
+              "description": "Upload and register a custom model.",
+              "usage": "azd ai models create --source ./model.safetensors --name my-model --base-model FW-DeepSeek-V3.1"
+            },
+            {
+              "name": "validate",
+              "description": "Check a local FullWeight model package for managed compute before uploading weights.",
+              "usage": "azd ai models validate --target managed-compute --weight-type FullWeight --base-model \"azureml://registries/azureml/models/example/versions/4\" --source \"./model\""
+            },
+            {
+              "name": "list",
+              "description": "List all custom models.",
+              "usage": "azd ai models list"
+            },
+            {
+              "name": "show",
+              "description": "Show details of a custom model.",
+              "usage": "azd ai models show --name my-model"
+            },
+            {
+              "name": "update",
+              "description": "Update description or tags of a custom model.",
+              "usage": "azd ai models update --name my-model --description \"New description\" --set-tag env=prod"
+            },
+            {
+              "name": "delete",
+              "description": "Delete a custom model.",
+              "usage": "azd ai models delete --name my-model"
+            }
+          ],
+          "artifacts": {
+            "darwin/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "51580d1ca9d607bfc889733c1424079d80e22d337645c4ef847347d9ccaf36a5"
+              },
+              "entryPoint": "azure-ai-models-darwin-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-darwin-amd64.zip"
+            },
+            "darwin/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "7fe0c664ed1d0dfc7bd18d1788218f8a60091257069cdb8959430e982194061a"
+              },
+              "entryPoint": "azure-ai-models-darwin-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-darwin-arm64.zip"
+            },
+            "linux/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "86459f0c533f76ddcb48411ce89317464737a4c00aa1cb07b1e232d5b1599bf9"
+              },
+              "entryPoint": "azure-ai-models-linux-amd64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-linux-amd64.tar.gz"
+            },
+            "linux/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "866b14b9c283a918b3f67a0ddd043063eaed10e88e0fccebf4a10d52b517ce28"
+              },
+              "entryPoint": "azure-ai-models-linux-arm64",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-linux-arm64.tar.gz"
+            },
+            "windows/amd64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "cd7a2c75a029ba102b0d9be33f85cc5c0095c38329f5c1bf9cbb001ab029b1f2"
+              },
+              "entryPoint": "azure-ai-models-windows-amd64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-windows-amd64.zip"
+            },
+            "windows/arm64": {
+              "checksum": {
+                "algorithm": "sha256",
+                "value": "66cbbe807de0329fb439a7a23611302f90c1ba284cb498c22fdf974ff071138e"
+              },
+              "entryPoint": "azure-ai-models-windows-arm64.exe",
+              "url": "https://github.com/Azure/azure-dev/releases/download/azd-ext-azure-ai-models_0.0.8-preview/azure-ai-models-windows-arm64.zip"
             }
           }
         }
@@ -10614,6 +10899,42 @@
             {
               "id": "azure.ai.agents",
               "version": "~1.4.0"
+            },
+            {
+              "id": "azure.ai.connections",
+              "version": "~1.0.2"
+            },
+            {
+              "id": "azure.ai.inspector",
+              "version": "~1.0.0"
+            },
+            {
+              "id": "azure.ai.projects",
+              "version": "~1.1.2"
+            },
+            {
+              "id": "azure.ai.routines",
+              "version": "~1.0.0"
+            },
+            {
+              "id": "azure.ai.skills",
+              "version": "~1.0.1"
+            },
+            {
+              "id": "azure.ai.toolboxes",
+              "version": "~1.1.1"
+            }
+          ]
+        },
+        {
+          "version": "1.5.0",
+          "requiredAzdVersion": ">=1.37.0",
+          "usage": "",
+          "examples": null,
+          "dependencies": [
+            {
+              "id": "azure.ai.agents",
+              "version": "~1.5.0"
             },
             {
               "id": "azure.ai.connections",

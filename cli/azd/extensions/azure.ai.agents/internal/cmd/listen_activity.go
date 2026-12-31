@@ -423,11 +423,8 @@ func teardownActivityBots(
 		if svc.Host != AiAgentHost {
 			continue
 		}
-		ca, isHosted, _, err := project.LoadHostedAgentDefinition(svc, proj.Path)
-		if err != nil || !isHosted {
-			continue
-		}
-		if project.IsActivityProtocol(ca) {
+		activity, err := project.IsHostedActivityAgentForRuntime(svc, proj.Path)
+		if err == nil && activity {
 			activityAgents = append(activityAgents, svc.Name)
 		}
 	}

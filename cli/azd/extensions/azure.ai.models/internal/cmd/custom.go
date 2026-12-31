@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -54,6 +56,10 @@ func newCustomCommand() *cobra.Command {
 //  2. AZURE_PROJECT_ENDPOINT from azd environment
 //  3. Lightweight interactive prompt (subscription → RG → Foundry project)
 func resolveProjectEndpoint(ctx context.Context, flags *customFlags) error {
+	return resolveProjectEndpointWithOptions(ctx, flags, true, os.Stdout)
+}
+
+func resolveProjectEndpointWithOptions(ctx context.Context, flags *customFlags, allowPrompt bool, progress io.Writer) error {
 	// If user explicitly provided the endpoint flag, use it directly
 	if flags.projectEndpoint != "" {
 		return nil
@@ -62,8 +68,11 @@ func resolveProjectEndpoint(ctx context.Context, flags *customFlags) error {
 	// Try to read from azd environment
 	azdClient, err := azdext.NewAzdClient()
 	if err != nil {
+		if !allowPrompt {
+			return errors.New("--project-endpoint is required when the Foundry project cannot be resolved without prompting")
+		}
 		// Can't connect to azd — fall through to prompt
-		return promptForProject(ctx, flags, nil)
+		return promptForProject(ctx, flags, nil, progress)
 	}
 	defer azdClient.Close()
 
@@ -77,7 +86,10 @@ func resolveProjectEndpoint(ctx context.Context, flags *customFlags) error {
 	}
 
 	// Environment not configured — run lightweight prompt
-	return promptForProject(ctx, flags, azdClient)
+	if !allowPrompt {
+		return errors.New("--project-endpoint is required when the Foundry project cannot be resolved without prompting")
+	}
+	return promptForProject(ctx, flags, azdClient, progress)
 }
 
 // loadFromEnvironment tries to read AZURE_PROJECT_ENDPOINT from the current azd environment.
@@ -115,7 +127,7 @@ func loadFromEnvironment(ctx context.Context, azdClient *azdext.AzdClient) (endp
 // promptForProject runs a lightweight interactive flow to select a Foundry project.
 // It prompts for subscription → resource group → Foundry project without creating
 // an azd project or environment.
-func promptForProject(ctx context.Context, flags *customFlags, azdClient *azdext.AzdClient) error {
+func promptForProject(ctx context.Context, flags *customFlags, azdClient *azdext.AzdClient, progress io.Writer) error {
 	if azdClient == nil {
 		var err error
 		azdClient, err = azdext.NewAzdClient()
@@ -134,8 +146,8 @@ func promptForProject(ctx context.Context, flags *customFlags, azdClient *azdext
 		}
 	}
 
-	fmt.Println("No project endpoint configured. Let's select your Azure AI Foundry project.")
-	fmt.Println()
+	fmt.Fprintln(progress, "No project endpoint configured. Let's select your Azure AI Foundry project.")
+	fmt.Fprintln(progress)
 
 	// Prompt for subscription
 	subscriptionId := flags.subscriptionId
@@ -219,9 +231,9 @@ func promptForProject(ctx context.Context, flags *customFlags, azdClient *azdext
 	flags.projectEndpoint = buildProjectEndpoint(fp.AiAccountName, fp.AiProjectName)
 	flags.subscriptionId = subscriptionId
 
-	fmt.Printf("\nUsing project endpoint: %s\n\n", flags.projectEndpoint)
-	fmt.Println("Tip: Run 'azd ai models init' to save this configuration for future use.")
-	fmt.Println()
+	fmt.Fprintf(progress, "\nUsing project endpoint: %s\n\n", flags.projectEndpoint)
+	fmt.Fprintln(progress, "Tip: Run 'azd ai models init' to save this configuration for future use.")
+	fmt.Fprintln(progress)
 
 	return nil
 }

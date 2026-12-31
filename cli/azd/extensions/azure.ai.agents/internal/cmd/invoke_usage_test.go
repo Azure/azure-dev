@@ -6,6 +6,8 @@ package cmd
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"azureaiagent/internal/pkg/agents/agent_api"
@@ -105,6 +107,43 @@ func TestInvokeUsageReportsSelectedRemoteModeBeforeAuthentication(t *testing.T) 
 			require.Len(t, client.requests, 1)
 			require.Equal(t, "agent.invoke.selected", client.requests[0].EventName)
 			require.Equal(t, tt.want, client.requests[0].Attributes)
+		})
+	}
+}
+
+func TestLegacyModeHostedInvokeReportsSelectedTelemetry(t *testing.T) {
+	t.Setenv("AGENT_DEFINITION_PATH", "")
+	for _, referenced := range []bool{false, true} {
+		t.Run(map[bool]string{false: "inline", true: "root reference"}[referenced], func(t *testing.T) {
+			root := t.TempDir()
+			values := map[string]any{"kind": "hosted", "name": "worker",
+				"egressPolicy": map[string]any{"mode": "enforced"}}
+			if referenced {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "definition.yaml"),
+					[]byte("kind: hosted\nname: worker\negressPolicy: {mode: enforced}\n"), 0o600))
+				values = map[string]any{"$ref": "./definition.yaml"}
+			}
+			projectServer := &helpersProjectServer{project: &azdext.ProjectConfig{
+				Path: root, Services: map[string]*azdext.ServiceConfig{
+					"worker": {Name: "worker", Host: AiAgentHost, AdditionalProperties: mustStruct(t, values)},
+				},
+			}}
+			client := newHelpersTestAzdClient(t, projectServer, &helpersPromptServer{})
+			info, err := resolveAgentServiceFromProject(gatedContext(t.Context()), client, "worker", true, withHostedKind())
+			require.NoError(t, err)
+			require.True(t, info.IsHosted)
+			recorder := &telemetryRecordingClient{}
+			action := &InvokeAction{
+				flags:                 &invokeFlags{protocol: "invocations", message: "private prompt"},
+				resolvedRemoteContext: &remoteContext{name: "worker", serviceName: info.ServiceName, hosted: info.IsHosted},
+				credential:            invokeUsageFailingCredential{}, invokeReporter: telemetry.NewReporter(recorder),
+			}
+			require.ErrorContains(t, action.Run(t.Context()), "failed to get auth token")
+			require.Len(t, recorder.requests, 1)
+			require.Equal(t, "agent.invoke.selected", recorder.requests[0].EventName)
+			require.Equal(t, map[string]string{
+				"agent.invoke.protocol": "invocations", "agent.invoke.long_running": "false", "agent.invoke.no_wait": "false",
+			}, recorder.requests[0].Attributes)
 		})
 	}
 }

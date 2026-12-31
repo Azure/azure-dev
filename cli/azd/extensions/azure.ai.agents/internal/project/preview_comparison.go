@@ -66,8 +66,22 @@ func comparePreviewRequest(
 		return nil, previewConfigurationError()
 	}
 	before := map[string]any{}
+	legacyRemoteMode := false
 	if existing != nil {
 		latest := existing.Versions.Latest
+		// Inspect raw read-back before the typed projection omits removed fields.
+		data, marshalErr := json.Marshal(latest.Definition)
+		var raw struct {
+			Kind   string                     `json:"kind"`
+			Egress map[string]json.RawMessage `json:"egress_policy"`
+		}
+		if marshalErr == nil && json.Unmarshal(data, &raw) == nil && raw.Kind == "hosted" {
+			for key := range raw.Egress {
+				if strings.EqualFold(key, "mode") {
+					legacyRemoteMode = true
+				}
+			}
+		}
 		remote := &agent_api.CreateAgentRequest{
 			Name:        existing.Name,
 			Description: latest.Description, Metadata: latest.Metadata, Definition: latest.Definition,
@@ -188,6 +202,14 @@ func comparePreviewRequest(
 			result.Unknown = append(result.Unknown, previewStructuralText(path))
 		}
 	}
+	hasUnresolvedInputs := len(result.Unknown) > 0
+	if legacyRemoteMode {
+		result.Unknown = append(result.Unknown, "definition.egress_policy.mode")
+		result.Notes = append(result.Notes,
+			"The latest remote version contains removed egress_policy.mode. "+
+				"Configure enforcement in its RAI policy and deploy a new latest version without inline mode. "+
+				"Preview cannot migrate policy intent automatically.")
+	}
 	slices.Sort(result.Unknown)
 	result.Unknown = slices.Compact(result.Unknown)
 	switch {
@@ -198,7 +220,7 @@ func comparePreviewRequest(
 	case len(result.Unknown) > 0:
 		result.Status = "unknown"
 	}
-	if len(result.Unknown) > 0 {
+	if hasUnresolvedInputs {
 		result.Notes = append(result.Notes,
 			"Resolve missing configuration inputs or select an image deployment strategy to compare these fields.")
 	}

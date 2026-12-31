@@ -973,16 +973,11 @@ func brownfieldInlineAgentReference(
 		return nil
 	}
 
-	definition, isHosted, found, _, err := projectpkg.AgentDefinitionFromService(svc)
+	agentName, err := projectpkg.InlineHostedAgentNameForRuntime(svc, projectConfig.GetPath())
 	if err != nil {
 		log.Printf("resolve agent service %q: failed to read inline agent definition: %v", svc.Name, err)
 		return nil
 	}
-	if !found || !isHosted {
-		return nil
-	}
-
-	agentName := strings.TrimSpace(definition.Name)
 	if agentName == "" {
 		return nil
 	}
@@ -1190,9 +1185,8 @@ func resolveAgentServiceFromProject(
 	info := &AgentServiceInfo{ServiceName: svc.Name}
 	if resolutionOptions.includeHostedKind && os.Getenv("AGENT_DEFINITION_PATH") == "" {
 		// Telemetry classification must never change whether invocation proceeds.
-		// Use the deploy path's definition loader so an invalid or non-hosted
-		// project service cannot be counted as a hosted invoke.
-		if _, hosted, _, err := projectpkg.LoadHostedAgentDefinition(svc, projectConfig.Path); err == nil {
+		// Classify runtime metadata without deployment-only policy validation.
+		if hosted, err := projectpkg.IsHostedAgentForRuntime(svc, projectConfig.Path); err == nil {
 			info.IsHosted = hosted
 		}
 	}

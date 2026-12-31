@@ -2,6 +2,17 @@
 
 <!-- cspell:ignore Deeksharma JerryYangKai kseager vebudumu yiliuTo Yimin -->
 
+## 1.5.0 (2026-12-24)
+
+### Breaking Changes
+
+- [[#11217]](https://github.com/Azure/azure-dev/pull/11217) Remove support for inline `egressPolicy.mode` in hosted agent definitions; configure enforcement in the RAI policy referenced by `policies[].raiPolicyName` instead.
+- [[#11217]](https://github.com/Azure/azure-dev/pull/11217) Fix `azd ai agent optimize deploy` to reject a latest remote agent version that still contains `egressPolicy.mode`; deploy a new version without that field before retrying.
+
+### Bugs Fixed
+
+- [[#11233]](https://github.com/Azure/azure-dev/pull/11233) Fix `azd ai agent doctor` to reject invalid Foundry project endpoints before connecting, report redirects without following them, and omit URL credentials, query strings, and fragments from diagnostics.
+
 ## 1.4.0 (2026-12-17)
 
 ### Features Added

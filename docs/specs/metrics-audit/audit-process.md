@@ -272,7 +272,7 @@ expected attributes.
 
 ```bash
 azd pipeline config --trace-log-file telemetry-dump.json
-# Then inspect telemetry-dump.json for pipeline.provider, pipeline.auth.type fields
+# Then inspect telemetry-dump.json for pipeline.provider, pipeline.step, and the pipeline.auth fields
 ```
 
 ```bash

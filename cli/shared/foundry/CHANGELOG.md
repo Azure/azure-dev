@@ -1,5 +1,11 @@
 # Release History
 
+## 0.4.0 (2026-12-23)
+
+### Features Added
+
+- Add the `agents` package for Foundry project data-plane agent listing, Digital Worker metadata reads, voice-first deletion ordering, and forced deletion. It preserves service error status and codes without logging response bodies and does not call Microsoft Graph. [[#11199]](https://github.com/Azure/azure-dev/pull/11199)
+
 ## 0.3.0 (2026-12-17)
 
 ### Features Added

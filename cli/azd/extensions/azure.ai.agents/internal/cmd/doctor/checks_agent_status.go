@@ -56,8 +56,8 @@ const (
 // `GetAgentVersion` call. statusCode is the HTTP code (0 when the
 // request never reached Foundry — DNS, TLS, context timeout, etc.).
 // status is the lifecycle string from the response body when the
-// call returned a 200; empty in any other case. err is the raw
-// transport / SDK error.
+// call returned a 200; empty in any other case. err is retained
+// for classification, not displayed.
 //
 // We intentionally don't surface the full AgentVersionObject —
 // the doctor only needs the lifecycle + HTTP status to classify.
@@ -100,6 +100,7 @@ type agentStatusEntry struct {
 const (
 	agentClassActive       = "active"
 	agentClassDeploying    = "deploying"
+	agentClassRedirected   = "redirected" // unexpected HTTP 3xx
 	agentClassFailed       = "failed"
 	agentClassMissing      = "missing"      // 404 / agent not found
 	agentClassNotDeployed  = "not-deployed" // AGENT_<KEY>_NAME absent
@@ -121,10 +122,11 @@ var agentClassRank = map[string]int{
 	agentClassActive:       0,
 	agentClassTransientErr: 1,
 	agentClassDeploying:    2,
-	agentClassNotDeployed:  3,
-	agentClassUnknown:      4,
-	agentClassMissing:      5,
-	agentClassFailed:       6,
+	agentClassRedirected:   3,
+	agentClassNotDeployed:  4,
+	agentClassUnknown:      5,
+	agentClassMissing:      6,
+	agentClassFailed:       7,
 }
 
 // newCheckAgentStatus produces Check `remote.agent-status`. For
@@ -148,6 +150,7 @@ var agentClassRank = map[string]int{
 //   - Unrecognized status → Fail with the raw status string so
 //     the user can search for it; suggests inspecting the agent in
 //     the Foundry portal.
+//   - Unexpected HTTP 3xx → Warn; redirects are not followed.
 //   - Probe error (network, 401, 403, 5xx, …) → service-scoped
 //     skip; aggregate classifier keeps it from failing the run if
 //     other services are healthy.
@@ -157,7 +160,7 @@ var agentClassRank = map[string]int{
 //   - All Active → Pass.
 //   - Worst class is `failed` / `missing` / `unknown` / `not-deployed`
 //     → Fail.
-//   - Worst class is `deploying` → Warn.
+//   - Worst class is `redirected` or `deploying` → Warn.
 //   - Worst class is `transient` and at least one Active → Pass
 //     (with a Message note that some services were skipped).
 //   - All `transient` → Skip.
@@ -334,7 +337,6 @@ func probeOneService(
 	defer cancel()
 	res := probe(probeCtx, endpoint, name, ver)
 	entry.HTTPStatus = res.statusCode
-	entry.Status = res.status
 
 	switch {
 	case errors.Is(res.err, context.Canceled):
@@ -353,14 +355,23 @@ func probeOneService(
 			"agent %q (version %s) was not found on the Foundry project.",
 			name, ver)
 		return entry
-	case res.err != nil:
+	case isFoundryProbeRedirect(res.statusCode):
+		entry.Classification = agentClassRedirected
+		entry.Detail = fmt.Sprintf("unexpected HTTP %d response; redirects are not followed.", res.statusCode)
+		return entry
+	case res.statusCode != 0 && res.statusCode != http.StatusOK:
 		entry.Classification = agentClassTransientErr
-		entry.Detail = fmt.Sprintf(
-			"probe failed: %s",
-			firstLine(res.err.Error()))
+		entry.Detail = fmt.Sprintf("probe failed with HTTP %d.", res.statusCode)
+		return entry
+	case res.err != nil:
+		// SDK and transport errors can include the request URL, response body,
+		// or an untrusted Location value. Never render their raw text.
+		entry.Classification = agentClassTransientErr
+		entry.Detail = "probe failed without a usable HTTP response."
 		return entry
 	}
 
+	entry.Status = res.status
 	// Status branch. Match case-insensitively because Foundry has
 	// shipped both Pascal-cased and lower-cased lifecycle values
 	// historically; the production invoke flow normalizes with
@@ -567,6 +578,33 @@ func classifyAgentStatusAggregate(entries []agentStatusEntry) Result {
 				"`azd ai agent monitor --follow`; the agent is not yet " +
 				"available for invocation."),
 			Details: details,
+		}
+	case agentClassRedirected:
+		// Concise output renders only the first line. Include all distinct
+		// redirect statuses there, even when per-service details are truncated.
+		statusSet := make(map[int]struct{})
+		for _, e := range entries {
+			if e.Classification == agentClassRedirected {
+				statusSet[e.HTTPStatus] = struct{}{}
+			}
+		}
+		codes := make([]int, 0, len(statusSet))
+		for code := range statusSet {
+			codes = append(codes, code)
+		}
+		sort.Ints(codes)
+		statuses := make([]string, 0, len(codes))
+		for _, code := range codes {
+			statuses = append(statuses, fmt.Sprintf("HTTP %d", code))
+		}
+		return Result{
+			Status: StatusWarn,
+			Message: fmt.Sprintf(
+				"%d of %d agent probes received unexpected redirect responses (%s); redirects are not followed.\n  %s",
+				byClass[agentClassRedirected], total, strings.Join(statuses, ", "),
+				strings.Join(truncateLines(detailsForClass(agentClassRedirected), 3), "\n  ")),
+			Suggestion: appendOthersHint("Verify that `FOUNDRY_PROJECT_ENDPOINT` points directly to the Foundry project."),
+			Details:    details,
 		}
 	case agentClassNotDeployed:
 		return Result{
@@ -807,21 +845,34 @@ func doctorServiceKey(serviceName string) string {
 func makeRealProbeAgentStatus(
 	apiVersion string,
 ) func(context.Context, string, string, string) agentStatusProbeResult {
+	return makeProbeAgentStatus(apiVersion, func() (azcore.TokenCredential, error) {
+		return azidentity.NewAzureDeveloperCLICredential(&azidentity.AzureDeveloperCLICredentialOptions{})
+	}, &http.Client{})
+}
+
+func makeProbeAgentStatus(
+	apiVersion string,
+	newCredential func() (azcore.TokenCredential, error),
+	httpClient *http.Client,
+) func(context.Context, string, string, string) agentStatusProbeResult {
+	client := foundryProbeHTTPClient(httpClient)
 	return func(
 		ctx context.Context,
 		endpoint, agentName, agentVersion string,
 	) agentStatusProbeResult {
-		cred, err := azidentity.NewAzureDeveloperCLICredential(
-			&azidentity.AzureDeveloperCLICredentialOptions{},
-		)
+		if err := validateFoundryEndpoint(endpoint); err != nil {
+			return agentStatusProbeResult{err: err}
+		}
+
+		cred, err := newCredential()
 		if err != nil {
 			return agentStatusProbeResult{
 				err: fmt.Errorf("create credential: %w", err),
 			}
 		}
 
-		client := agent_api.NewAgentClient(endpoint, cred)
-		v, err := client.GetAgentVersion(
+		agentClient := agent_api.NewAgentClientWithHTTPClient(endpoint, cred, client)
+		v, err := agentClient.GetAgentVersion(
 			ctx, agentName, agentVersion, apiVersion, false)
 		if err != nil {
 			if respErr, ok := errors.AsType[*azcore.ResponseError](err); ok {

@@ -6,6 +6,7 @@ package project
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,13 +17,15 @@ import (
 	"azureaiagent/internal/pkg/agents/agent_yaml"
 
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/azure/azure-dev/cli/azd/pkg/foundry"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestTokenProtectionDefinitionRoundTrip(t *testing.T) {
 	agent := sampleContainerAgent()
-	agent.EgressPolicy = &agent_yaml.HostedEgressPolicy{Mode: "audit", CredentialRules: []agent_api.CredentialRule{
+	agent.EgressPolicy = &agent_yaml.HostedEgressPolicy{CredentialRules: []agent_api.CredentialRule{
 		{Name: "storage", Type: "entra", Identity: "agent", Mode: "real", Resource: "https://storage.azure.com"},
 	}}
 	props, err := AgentDefinitionToServiceProperties(agent, nil)
@@ -40,7 +43,6 @@ protocols:
   - protocol: responses
     version: 2.0.0
 egressPolicy:
-  mode: audit
   credentialRules:
     - name: storage
       type: entra
@@ -53,6 +55,127 @@ egressPolicy:
 	require.NoError(t, err)
 	require.True(t, hosted)
 	require.Equal(t, agent.EgressPolicy, actual.EgressPolicy)
+}
+
+func TestTokenProtectionRemovedModeMigration(t *testing.T) {
+	for _, mode := range []any{"audit", "enforced", "", nil, false} {
+		for _, source := range []string{"inline", "root", "overridden-root"} {
+			t.Run(fmt.Sprintf("%s/%v", source, mode), func(t *testing.T) {
+				root := t.TempDir()
+				values := map[string]any{"kind": "hosted", "name": "test-agent",
+					"egressPolicy": map[string]any{"mode": mode, "credentialRules": []any{}}}
+				if source != "inline" {
+					data, err := json.Marshal(values)
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), data, 0o600))
+					values = map[string]any{"$ref": "./agent.yaml"}
+					if source == "overridden-root" {
+						values["egressPolicy"] = map[string]any{"credentialRules": []any{}}
+					}
+				}
+				svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, values)}
+				_, err := ValidateAgentServiceDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+				_, _, _, err = LoadHostedAgentDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+			})
+		}
+		for name, schema := range tokenProtectionSchemas(t) {
+			require.Error(t, schema.Validate(map[string]any{"kind": "hosted", "name": "test-agent",
+				"egressPolicy": map[string]any{"mode": mode}}), name)
+		}
+	}
+}
+
+func TestTokenProtectionRemovedModeReferenceLimit(t *testing.T) {
+	for _, count := range []int{32, 33} {
+		root := t.TempDir()
+		for i := 1; i <= count; i++ {
+			contents := "egressPolicy:\n  mode: audit\n"
+			if i < count {
+				contents = fmt.Sprintf("$ref: ./settings%d.yaml\n", i+1)
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("settings%d.yaml", i)),
+				[]byte(contents), 0o600))
+		}
+		values := map[string]any{"kind": "hosted", "name": "test-agent", "$ref": "./settings1.yaml",
+			"egressPolicy": map[string]any{"credentialRules": []any{}}}
+		err := validateEgressReferenceChain(values, root, "test-agent")
+		if count == 32 {
+			require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+		} else {
+			require.NoError(t, err, "preflight must not follow the unsupported 33rd reference")
+		}
+	}
+}
+
+func TestTokenProtectionRemovedModeMixedYAMLKeys(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"),
+		[]byte("kind: hosted\nname: test-agent\negressPolicy: {mode: audit, 1: legacy}\n"), 0o600))
+	svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+		map[string]any{"$ref": "./agent.yaml", "egressPolicy": map[string]any{"credentialRules": []any{}}})}
+	_, err := ValidateAgentServiceDefinition(svc, root)
+	require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+}
+
+func TestTokenProtectionRemovedModeMixedRootKeys(t *testing.T) {
+	for _, mode := range []string{"audit", "enforced", "''", "null"} {
+		for _, chained := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/chain=%t", mode, chained), func(t *testing.T) {
+				root := t.TempDir()
+				contents := "1: legacy\nkind: hosted\nname: test-agent\negressPolicy:\n  mode: " + mode + "\n"
+				require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), []byte(contents), 0o600))
+				ref := "./agent.yaml"
+				if chained {
+					require.NoError(t, os.WriteFile(filepath.Join(root, "settings.yaml"),
+						[]byte("1: legacy\n$ref: ./agent.yaml\n"), 0o600))
+					ref = "./settings.yaml"
+				}
+				values := map[string]any{"$ref": ref, "egressPolicy": map[string]any{"credentialRules": []any{}}}
+				// Prove the published resolver accepts this root document and the
+				// overlay would otherwise erase the authored enforcement setting.
+				resolved, err := foundry.ResolveFileRefs(values, root)
+				require.NoError(t, err)
+				require.NotContains(t, resolved["egressPolicy"], "mode")
+				svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t, values)}
+				_, err = ValidateAgentServiceDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+				local, ok := errors.AsType[*azdext.LocalError](err)
+				require.True(t, ok)
+				require.Contains(t, local.Message, `agent service "test-agent"`)
+				require.Contains(t, local.Message, fmt.Sprintf("%q", filepath.Join(root, "agent.yaml")))
+				_, _, _, err = LoadHostedAgentDefinition(svc, root)
+				require.ErrorContains(t, err, agent_api.InlineEgressModeUnsupportedMessage)
+				actual, err := os.ReadFile(filepath.Join(root, "agent.yaml"))
+				require.NoError(t, err)
+				require.Equal(t, contents, string(actual))
+			})
+		}
+	}
+}
+
+func TestTokenProtectionMixedRootWithoutModeStillLoads(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"),
+		[]byte("1: legacy\nkind: hosted\nname: test-agent\negressPolicy:\n  credentialRules: []\n"), 0o600))
+	svc := &azdext.ServiceConfig{Name: "test-agent", Host: "azure.ai.agent", AdditionalProperties: mustStruct(t,
+		map[string]any{"$ref": "./agent.yaml", "egressPolicy": map[string]any{"credentialRules": []any{}}})}
+	agent, hosted, _, err := LoadHostedAgentDefinition(svc, root)
+	require.NoError(t, err)
+	require.True(t, hosted)
+	require.Equal(t, "test-agent", agent.Name)
+	require.NotNil(t, agent.EgressPolicy)
+	require.Empty(t, agent.EgressPolicy.CredentialRules)
+}
+
+func TestTokenProtectionSchemaRejectsModeReferenceOverlay(t *testing.T) {
+	for _, mode := range []any{"audit", "enforced", "", nil} {
+		for name, schema := range tokenProtectionSchemas(t) {
+			require.Error(t, schema.Validate(map[string]any{"$ref": "./agent.yaml",
+				"egressPolicy": map[string]any{"mode": mode}}), name)
+		}
+	}
 }
 
 func TestTokenProtectionReferencedFragment(t *testing.T) {
@@ -170,6 +293,40 @@ func TestTokenProtectionRejectsNestedReferencesBeforeExpansion(t *testing.T) {
 				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
 				_, _, _, err = LoadHostedAgentDefinition(svc, root)
 				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+			})
+		}
+	}
+}
+
+func TestInitializeRejectsNestedEgressReferencesRegardlessOfFileExistence(t *testing.T) {
+	t.Setenv("AGENT_DEFINITION_PATH", "")
+	for _, exists := range []bool{false, true} {
+		for _, rule := range []bool{false, true} {
+			t.Run(fmt.Sprintf("exists=%t/rule=%t", exists, rule), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "fragment.yaml")
+				if exists {
+					require.NoError(t, os.WriteFile(path, []byte("credentialRules: []\n"), 0o600))
+				}
+				policy := map[string]any{"$ref": path}
+				if rule {
+					policy = map[string]any{"credentialRules": []any{map[string]any{"$ref": path}}}
+				}
+				service := &azdext.ServiceConfig{Name: "test-agent", Host: foundryAgentHost,
+					AdditionalProperties: mustStruct(t, map[string]any{"kind": "hosted", "egressPolicy": policy})}
+				before := proto.CloneOf(service)
+				// No client: initialization must reject the shape without resolving
+				// files, reading environment state, or authenticating.
+				provider := &AgentServiceTargetProvider{}
+				err := provider.Initialize(t.Context(), service)
+				require.ErrorContains(t, err, "file references inside egressPolicy are not supported")
+				local, ok := errors.AsType[*azdext.LocalError](err)
+				require.True(t, ok)
+				require.Equal(t, exterrors.CodeInvalidAgentManifest, local.Code)
+				require.Contains(t, local.Message, `agent service "test-agent"`)
+				require.Contains(t, local.Suggestion, "service-root")
+				require.True(t, proto.Equal(before, service))
+				require.Empty(t, provider.projectPath)
+				require.Nil(t, provider.credential)
 			})
 		}
 	}

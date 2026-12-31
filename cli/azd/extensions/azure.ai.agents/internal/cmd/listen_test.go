@@ -1831,6 +1831,37 @@ func TestPredownIgnoresPromptDeploymentReadiness(t *testing.T) {
 	}
 }
 
+func TestLegacyEgressModeAllowsRuntimeAndTeardown(t *testing.T) {
+	for _, source := range []string{"inline", "root-ref"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			values := map[string]any{"kind": "hosted", "name": "existing-agent",
+				"egressPolicy": map[string]any{"mode": "audit"}}
+			if source == "root-ref" {
+				data, err := json.Marshal(values)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(filepath.Join(root, "agent.yaml"), data, 0o600))
+				values = map[string]any{"$ref": "./agent.yaml"}
+			}
+			svc := &azdext.ServiceConfig{Name: "agent", Host: AiAgentHost, RelativePath: ".",
+				AdditionalProperties: mustStruct(t, values)}
+			proj := &azdext.ProjectConfig{Path: root, Services: map[string]*azdext.ServiceConfig{"agent": svc}}
+			before := proto.Clone(proj)
+			_, prompt, err := promptDefinitionForService(svc, root, root)
+			require.NoError(t, err)
+			require.False(t, prompt, "existing Hosted invocation must fall through to its runtime endpoint")
+			require.ErrorContains(t, validateRuntimeAgentServices(proj, true), "egressPolicy.mode")
+			require.NoError(t, validateRuntimeAgentServices(proj, false))
+			envServer := &testEnvironmentServiceServer{current: &azdext.Environment{Name: "dev"},
+				values: map[string]map[string]string{"dev": {}}}
+			client := newTestAzdClient(t, envServer, &testWorkflowServiceServer{})
+			require.NoError(t, predownHandler(t.Context(), client, &azdext.ProjectEventArgs{Project: proj}))
+			require.Positive(t, envServer.getCurrentCalls)
+			require.True(t, proto.Equal(before, proj), "classification must not remove policy intent from configuration")
+		})
+	}
+}
+
 func TestPredownPreservesValidPromptAndActivityDefinitions(t *testing.T) {
 	t.Setenv("AGENT_DEFINITION_PATH", "")
 

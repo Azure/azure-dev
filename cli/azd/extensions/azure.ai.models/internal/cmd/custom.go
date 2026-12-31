@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -77,6 +78,11 @@ func resolveProjectEndpointWithOptions(ctx context.Context, flags *customFlags, 
 	defer azdClient.Close()
 
 	endpoint, subId := loadFromEnvironment(ctx, azdClient)
+	// A saved endpoint belongs to the saved subscription. When --subscription selects another one,
+	// the saved project is not in it, so ask for (or require) a project instead of reusing it.
+	if savedEndpointConflicts(flags.subscriptionId, subId) {
+		endpoint = ""
+	}
 	if endpoint != "" {
 		flags.projectEndpoint = endpoint
 		if flags.subscriptionId == "" && subId != "" {
@@ -92,16 +98,21 @@ func resolveProjectEndpointWithOptions(ctx context.Context, flags *customFlags, 
 	return promptForProject(ctx, flags, azdClient, progress)
 }
 
+// savedEndpointConflicts reports whether an explicit --subscription differs from the subscription the
+// saved project endpoint was written for.
+func savedEndpointConflicts(explicitSubscription, savedSubscription string) bool {
+	return explicitSubscription != "" && savedSubscription != "" &&
+		!strings.EqualFold(explicitSubscription, savedSubscription)
+}
+
 // loadFromEnvironment tries to read AZURE_PROJECT_ENDPOINT from the current azd environment.
 func loadFromEnvironment(ctx context.Context, azdClient *azdext.AzdClient) (endpoint, subscriptionId string) {
-	envResp, err := azdClient.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
-	if err != nil || envResp.Environment == nil {
+	name := selectedEnvironmentName(ctx, azdClient)
+	if name == "" {
 		return "", ""
 	}
 
-	valuesResp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
-		Name: envResp.Environment.Name,
-	})
+	valuesResp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{Name: name})
 	if err != nil {
 		return "", ""
 	}

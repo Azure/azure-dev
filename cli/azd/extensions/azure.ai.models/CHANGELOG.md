@@ -1,5 +1,11 @@
 # Release History
 
+## 0.0.9-preview (Unreleased)
+
+### Features
+
+- Add `azd ai models deployments create`, `list`, `show`, and `delete` to deploy custom models to Foundry managed compute and manage those deployments. `create` takes the model name and version, a deployment template (`--template`), and optional `--accelerator`, `--sku`, and `--sku-capacity`, waits for provisioning, and prints the inference endpoint.
+
 ## 0.0.8-preview (2026-12-22)
 
 ### Features

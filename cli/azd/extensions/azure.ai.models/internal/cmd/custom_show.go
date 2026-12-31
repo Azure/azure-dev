@@ -85,46 +85,7 @@ func runCustomShow(ctx context.Context, parentFlags *customFlags, flags *customS
 		return err
 	}
 
-	model, err := func() (*models.CustomModel, error) {
-		// If version specified, fetch directly
-		if flags.Version != "" {
-			return foundryClient.GetModel(ctx, flags.Name, flags.Version)
-		}
-
-		// Otherwise, find the latest version via list
-		listResp, err := foundryClient.ListModels(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list models: %w", err)
-		}
-
-		var latest *models.CustomModel
-		latestVersion := 0
-		for i := range listResp.Value {
-			m := &listResp.Value[i]
-			if !strings.EqualFold(m.Name, flags.Name) {
-				continue
-			}
-			v, err := strconv.Atoi(m.Version)
-			if err != nil {
-				// Non-numeric version; treat as candidate if we have no latest yet
-				if latest == nil {
-					latest = m
-				}
-				continue
-			}
-			if latest == nil || v > latestVersion {
-				latest = m
-				latestVersion = v
-			}
-		}
-
-		if latest == nil {
-			return nil, fmt.Errorf("model '%s' not found", flags.Name)
-		}
-
-		// Fetch full details for the latest version
-		return foundryClient.GetModel(ctx, flags.Name, latest.Version)
-	}()
+	model, err := resolveCustomModel(ctx, foundryClient, flags.Name, flags.Version, "--version")
 	_ = spinner.Stop(ctx)
 	fmt.Print("\n\n")
 
@@ -234,4 +195,71 @@ func runCustomShow(ctx context.Context, parentFlags *customFlags, flags *customS
 	}
 
 	return nil
+}
+
+// customModelLookup is the subset of the Foundry client needed to resolve a model version.
+type customModelLookup interface {
+	GetModel(ctx context.Context, modelName, version string) (*models.CustomModel, error)
+	ListModels(ctx context.Context, opts ...client.ListModelsOption) (*models.ListModelsResponse, error)
+}
+
+// resolveCustomModel fetches a model version, or the latest numeric version when version is empty.
+// versionFlag names the caller's version flag (for example --version or --model-version) for error hints.
+func resolveCustomModel(
+	ctx context.Context, api customModelLookup, name, version, versionFlag string,
+) (*models.CustomModel, error) {
+	if version != "" {
+		return api.GetModel(ctx, name, version)
+	}
+
+	listResp, err := api.ListModels(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list models: %w", err)
+	}
+
+	var candidates []*models.CustomModel
+	for i := range listResp.Value {
+		if strings.EqualFold(listResp.Value[i].Name, name) {
+			candidates = append(candidates, &listResp.Value[i])
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("model '%s' not found", name)
+	}
+
+	// The latest version is only well defined when every version is an integer. Versions are free-form
+	// strings, so otherwise ask for one explicitly instead of guessing from list order.
+	latest := candidates[0]
+	latestVersion := -1
+	for _, m := range candidates {
+		v, err := strconv.Atoi(m.Version)
+		if err != nil || v < 0 {
+			if len(candidates) == 1 {
+				break
+			}
+			versions := make([]string, 0, len(candidates))
+			for _, c := range candidates {
+				versions = append(versions, c.Version)
+			}
+			return nil, fmt.Errorf("model '%s' has versions that are not all integers (%s), so the latest "+
+				"cannot be determined; pass %s", name, strings.Join(versions, ", "), versionFlag)
+		}
+		if v > latestVersion {
+			latest, latestVersion = m, v
+		}
+	}
+	// Versions such as "1" and "01" are distinct but equal as numbers; never let list order break the tie.
+	ties := []string{}
+	for _, m := range candidates {
+		if v, err := strconv.Atoi(m.Version); err == nil && v == latestVersion {
+			ties = append(ties, m.Version)
+		}
+	}
+	if len(ties) > 1 {
+		return nil, fmt.Errorf("model '%s' has more than one version equal to %d (%s), so the latest "+
+			"cannot be determined; pass %s", name, latestVersion, strings.Join(ties, ", "), versionFlag)
+	}
+
+	// Fetch full details for the latest version
+	return api.GetModel(ctx, name, latest.Version)
 }

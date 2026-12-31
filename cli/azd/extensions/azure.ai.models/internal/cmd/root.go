@@ -4,7 +4,10 @@
 package cmd
 
 import (
+	"fmt"
+
 	"github.com/azure/azure-dev/cli/azd/pkg/azdext"
+	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
 
@@ -48,6 +51,7 @@ func NewRootCommand() *cobra.Command {
 	rootCmd.AddCommand(newInitCommand())
 	rootCmd.AddCommand(newCustomCommand())
 	rootCmd.AddCommand(newValidateCommand())
+	rootCmd.AddCommand(newDeploymentsCommand())
 
 	// Top-level aliases for custom model commands (preferred over "custom" subgroup)
 	for _, cmd := range newTopLevelCustomCommands() {
@@ -93,4 +97,33 @@ func newTopLevelCustomCommands() []*cobra.Command {
 	}
 
 	return cmds
+}
+
+// ReportError prints a command error. The validate and deployments commands write errors to the
+// command's error stream so that --output json keeps stdout machine readable; other commands keep
+// their existing behavior.
+func ReportError(command *cobra.Command, err error) {
+	if command == nil {
+		color.Red("Error: %v", err)
+		return
+	}
+
+	switch {
+	case command.Name() == "validate":
+		fmt.Fprintf(command.ErrOrStderr(), "Error: %v\n", err)
+	case isDeploymentsCommand(command):
+		_, _ = color.New(color.FgRed).Fprintf(command.ErrOrStderr(), "Error: %v\n", err)
+	default:
+		color.Red("Error: %v", err)
+	}
+}
+
+// isDeploymentsCommand reports whether command is the deployments group or one of its subcommands.
+func isDeploymentsCommand(command *cobra.Command) bool {
+	for c := command; c != nil; c = c.Parent() {
+		if c.Name() == "deployments" {
+			return true
+		}
+	}
+	return false
 }

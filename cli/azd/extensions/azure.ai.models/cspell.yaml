@@ -5,6 +5,7 @@ overrides:
       - Qwen
 words:
   - azcopy
+  - deploymenttemplates
   - Kimi
   - myaccount
   - mycommand

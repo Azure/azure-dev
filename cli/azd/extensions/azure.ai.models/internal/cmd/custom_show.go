@@ -214,29 +214,36 @@ func resolveCustomModel(ctx context.Context, api customModelLookup, name, versio
 		return nil, fmt.Errorf("failed to list models: %w", err)
 	}
 
-	var latest *models.CustomModel
-	latestVersion := 0
+	var candidates []*models.CustomModel
 	for i := range listResp.Value {
-		m := &listResp.Value[i]
-		if !strings.EqualFold(m.Name, name) {
-			continue
-		}
-		v, err := strconv.Atoi(m.Version)
-		if err != nil {
-			// Non-numeric version; treat as candidate if we have no latest yet
-			if latest == nil {
-				latest = m
-			}
-			continue
-		}
-		if latest == nil || v > latestVersion {
-			latest = m
-			latestVersion = v
+		if strings.EqualFold(listResp.Value[i].Name, name) {
+			candidates = append(candidates, &listResp.Value[i])
 		}
 	}
-
-	if latest == nil {
+	if len(candidates) == 0 {
 		return nil, fmt.Errorf("model '%s' not found", name)
+	}
+
+	// The latest version is only well defined when every version is an integer. Versions are free-form
+	// strings, so otherwise ask for one explicitly instead of guessing from list order.
+	latest := candidates[0]
+	latestVersion := -1
+	for _, m := range candidates {
+		v, err := strconv.Atoi(m.Version)
+		if err != nil || v < 0 {
+			if len(candidates) == 1 {
+				break
+			}
+			versions := make([]string, 0, len(candidates))
+			for _, c := range candidates {
+				versions = append(versions, c.Version)
+			}
+			return nil, fmt.Errorf("model '%s' has versions that are not all integers (%s), so the latest "+
+				"cannot be determined; pass --model-version", name, strings.Join(versions, ", "))
+		}
+		if v > latestVersion {
+			latest, latestVersion = m, v
+		}
 	}
 
 	// Fetch full details for the latest version

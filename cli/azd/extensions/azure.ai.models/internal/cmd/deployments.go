@@ -279,23 +279,22 @@ func findAccountByEndpointHostWithOptions(
 	}
 
 	// A list entry matched only by name is not proof that the account serves host. Read each such
-	// account in full and keep it only if its endpoint metadata or custom subdomain matches.
-	if len(verified) == 0 {
-		for _, a := range nameOnly {
-			id, err := arm.ParseResourceID(*a.ID)
-			if err != nil {
-				return "", "", fmt.Errorf("failed to parse account resource ID: %w", err)
+	// account in full and keep it only if its endpoint metadata or custom subdomain matches. This runs
+	// even when a verified match exists, so a second real match makes the lookup fail as ambiguous.
+	for _, a := range nameOnly {
+		id, err := arm.ParseResourceID(*a.ID)
+		if err != nil {
+			return "", "", fmt.Errorf("failed to parse account resource ID: %w", err)
+		}
+		full, err := accountsClient.Get(ctx, id.ResourceGroupName, id.Name, nil)
+		if err != nil {
+			return "", "", fmt.Errorf("failed to read account '%s': %w", id.Name, err)
+		}
+		if accountHostMatch(&full.Account, host) == hostMatchVerified {
+			if full.ID == nil {
+				full.ID = a.ID
 			}
-			full, err := accountsClient.Get(ctx, id.ResourceGroupName, id.Name, nil)
-			if err != nil {
-				return "", "", fmt.Errorf("failed to read account '%s': %w", id.Name, err)
-			}
-			if accountHostMatch(&full.Account, host) == hostMatchVerified {
-				if full.ID == nil {
-					full.ID = a.ID
-				}
-				verified = append(verified, &full.Account)
-			}
+			verified = append(verified, &full.Account)
 		}
 	}
 

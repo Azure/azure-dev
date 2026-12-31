@@ -87,11 +87,25 @@ func TestFindAccountByEndpointHost(t *testing.T) {
 	}{
 		{
 			name: "verified match on a later page wins over an earlier name-only match",
-			transport: &accountsTransport{pages: [][]string{
-				{accountJSON("rg-a", "contoso", "")},
-				{accountJSON("rg-b", "prod", verifiedProps)},
-			}},
+			transport: &accountsTransport{
+				pages: [][]string{
+					{accountJSON("rg-a", "contoso", "")},
+					{accountJSON("rg-b", "prod", verifiedProps)},
+				},
+				gets: map[string]string{"contoso": accountJSON("rg-a", "contoso", otherProps)},
+			},
 			wantGroup: "rg-b", wantName: "prod",
+		},
+		{
+			name: "name-only candidate confirmed alongside a verified match is ambiguous",
+			transport: &accountsTransport{
+				pages: [][]string{
+					{accountJSON("rg-a", "contoso", "")},
+					{accountJSON("rg-b", "prod", verifiedProps)},
+				},
+				gets: map[string]string{"contoso": accountJSON("rg-a", "contoso", verifiedProps)},
+			},
+			wantErr: "more than one Foundry account",
 		},
 		{
 			name: "name-only candidate confirmed by a full read",

@@ -691,3 +691,43 @@ func TestSavedEndpointConflicts(t *testing.T) {
 		}
 	}
 }
+
+type fakeModelLookup struct{ list []models.CustomModel }
+
+func (f fakeModelLookup) ListModels(context.Context, ...client.ListModelsOption) (*models.ListModelsResponse, error) {
+	return &models.ListModelsResponse{Value: f.list}, nil
+}
+
+func (f fakeModelLookup) GetModel(_ context.Context, name, version string) (*models.CustomModel, error) {
+	return &models.CustomModel{Name: name, Version: version}, nil
+}
+
+func TestResolveCustomModelLatestVersion(t *testing.T) {
+	m := func(v string) models.CustomModel { return models.CustomModel{Name: "m", Version: v} }
+	tests := []struct {
+		name    string
+		list    []models.CustomModel
+		want    string
+		wantErr bool
+	}{
+		{name: "integers pick the highest", list: []models.CustomModel{m("2"), m("10"), m("1")}, want: "10"},
+		{name: "single string version", list: []models.CustomModel{m("1.0")}, want: "1.0"},
+		{name: "string versions need an explicit choice", list: []models.CustomModel{m("2.0"), m("1.0")}, wantErr: true},
+		{name: "mixed versions need an explicit choice", list: []models.CustomModel{m("1"), m("beta")}, wantErr: true},
+		{name: "missing model", list: []models.CustomModel{{Name: "other", Version: "1"}}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveCustomModel(t.Context(), fakeModelLookup{list: tt.list}, "m", "")
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("resolveCustomModel() = %v, want an error", got.Version)
+				}
+				return
+			}
+			if err != nil || got.Version != tt.want {
+				t.Fatalf("resolveCustomModel() = %v, %v, want version %q", got, err, tt.want)
+			}
+		})
+	}
+}

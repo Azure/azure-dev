@@ -2053,6 +2053,8 @@ func Test_PackageLevelErrorsMapped(t *testing.T) {
 		"ErrDeploymentNotFound":                "caught in provisioning/deployment callers before reaching telemetry",
 		"ErrProvisionValidationCanceled": "translated to internal.ErrAbortedByUser by wrapProvisionError " +
 			"before reaching telemetry",
+		"ErrProvisionValidationFailed": "translated to internal.ErrValidationFailed by wrapProvisionError " +
+			"before reaching telemetry",
 		"ErrDeploymentsNotFound":         "caught in infra callers before reaching telemetry",
 		"ErrDeploymentResourcesNotFound": "caught in infra callers before reaching telemetry",
 		"ErrContainerNotFound":           "caught in storage blob callers before reaching telemetry",

@@ -199,8 +199,9 @@ func TestManagerDeployRunsProvisionValidation_Error(t *testing.T) {
 
 	err := mgr.RunProvisionValidation(*mockContext.Context, false)
 
-	// Error severity → validation aborts without prompting.
-	require.ErrorIs(t, err, provisioning.ErrProvisionValidationCanceled)
+	// Error severity → validation fails without prompting.
+	require.ErrorIs(t, err, provisioning.ErrProvisionValidationFailed)
+	require.NotErrorIs(t, err, provisioning.ErrProvisionValidationCanceled)
 }
 
 func TestManagerPreviewRunsProvisionValidation_Error(t *testing.T) {
@@ -218,10 +219,11 @@ func TestManagerPreviewRunsProvisionValidation_Error(t *testing.T) {
 
 	mgr := newProvisionValidationManager(t, mockContext, env, dispatcher)
 
-	// preview=true only affects prompt wording; an error still aborts.
+	// preview=true only affects prompt wording; an error still blocks provisioning.
 	err := mgr.RunProvisionValidation(*mockContext.Context, true)
 
-	require.ErrorIs(t, err, provisioning.ErrProvisionValidationCanceled)
+	require.ErrorIs(t, err, provisioning.ErrProvisionValidationFailed)
+	require.NotErrorIs(t, err, provisioning.ErrProvisionValidationCanceled)
 }
 
 func TestManagerDeployProvisionValidation_NoResultsProceeds(t *testing.T) {

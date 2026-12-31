@@ -38,12 +38,16 @@ const (
 	provisionValidationOutcomeError            = "error"
 )
 
-// ErrProvisionValidationCanceled signals that the provider-agnostic provision
-// validation was canceled (an error-severity finding, or the user declining to
-// continue past warnings). The provision/up command layer passes it through
-// wrapProvisionError, which emits the "Provisioning was canceled." message and
-// translates it into the standard [internal.ErrAbortedByUser] outcome.
+// ErrProvisionValidationCanceled signals that the user declined to continue
+// past provision-validation warnings. The provision/up command layer translates
+// it into the standard successful-cancellation outcome.
 var ErrProvisionValidationCanceled = errors.New("provisioning canceled during validation")
+
+// ErrProvisionValidationFailed signals that provision validation found one or
+// more error-severity findings. It must remain distinct from
+// ErrProvisionValidationCanceled so the command layer can return a non-zero
+// exit status for a blocking validation failure.
+var ErrProvisionValidationFailed = errors.New("provision validation failed")
 
 // RunProvisionValidation dispatches the provider-agnostic "provision"
 // validation checks registered by extensions. It is invoked once per
@@ -57,9 +61,10 @@ var ErrProvisionValidationCanceled = errors.New("provisioning canceled during va
 //
 // Findings render through the uniform provision validation report. The return value is a
 // single error the command layer passes to wrapProvisionError:
-//   - [ErrProvisionValidationCanceled]: an error-severity finding, or the user
-//     declining to continue past warnings. wrapProvisionError translates this
-//     into the standard [internal.ErrAbortedByUser] outcome (exit code 0).
+//   - [ErrProvisionValidationFailed]: an error-severity finding. The command
+//     layer surfaces it as a validation failure with a non-zero exit status.
+//   - [ErrProvisionValidationCanceled]: the user declining to continue past
+//     warnings. The command layer translates it into a successful cancellation.
 //   - any other error: the confirmation prompt itself failed to run.
 //   - nil: validation passed, was skipped, or its warnings were accepted.
 //
@@ -184,9 +189,9 @@ func (m *Manager) RunProvisionValidation(ctx context.Context, preview bool) (err
 		// Errors were already displayed by the report above. Validation
 		// successfully detected problems and provisioning is intentionally
 		// canceled — this is not an internal failure (exit code 0).
-		m.console.Message(ctx, "Provision validation detected errors, provisioning canceled.")
+		m.console.Message(ctx, "Provision validation detected blocking errors; provisioning stopped.")
 		span.SetAttributes(fields.ProvisionValidationOutcomeKey.String(provisionValidationOutcomeCanceledByErrors))
-		return ErrProvisionValidationCanceled
+		return ErrProvisionValidationFailed
 	}
 
 	if report.HasWarnings() {

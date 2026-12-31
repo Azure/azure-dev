@@ -253,6 +253,23 @@ func TestWrapProvisionError_NoPromptValidationFailure(t *testing.T) {
 	}
 }
 
+func TestWrapProvisionError_ProvisionValidationFailure(t *testing.T) {
+	t.Parallel()
+
+	console := mockinput.NewMockConsole()
+	err := wrapProvisionError(
+		t.Context(),
+		provisioning.ErrProvisionValidationFailed,
+		provisionErrorDeps{console: console},
+	)
+
+	require.ErrorIs(t, err, internal.ErrValidationFailed)
+	require.NotErrorIs(t, err, internal.ErrAbortedByUser)
+	require.Contains(t, err.Error(), "Provisioning was blocked by validation errors.")
+	require.Contains(t, err.Error(), "Resolve the reported validation errors")
+	require.NotContains(t, strings.Join(console.Output(), "\n"), "SUCCESS:")
+}
+
 func TestWrapProvisionError_CancellationOnly(t *testing.T) {
 	t.Parallel()
 	for _, cancellation := range []error{

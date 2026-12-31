@@ -669,7 +669,17 @@ type provisionErrorDeps struct {
 // provisionManager (the same one used for the primary layer) so that the
 // JSON state dump on failure has something to render.
 func wrapProvisionError(ctx context.Context, err error, deps provisionErrorDeps) error {
-	// Validation-canceled → ErrAbortedByUser with success message.
+	// Blocking provision-validation findings must remain failures so automation
+	// receives a non-zero exit status instead of a successful cancellation.
+	if errors.Is(err, provisioning.ErrProvisionValidationFailed) {
+		return &internal.ErrorWithSuggestion{
+			Err:        internal.ErrValidationFailed,
+			Message:    "Provisioning was blocked by validation errors.",
+			Suggestion: "Resolve the reported validation errors and run 'azd provision' again.",
+		}
+	}
+
+	// User-declined validation → ErrAbortedByUser with success message.
 	if isProvisionValidationCancellation(err) {
 		deps.console.MessageUxItem(ctx, &ux.ActionResult{
 			SuccessMessage: "Provisioning was canceled.",

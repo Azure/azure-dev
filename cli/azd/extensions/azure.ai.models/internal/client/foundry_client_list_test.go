@@ -281,3 +281,31 @@ func TestGetModelMalformedRedirectDoesNotDiscloseQuery(t *testing.T) {
 		t.Errorf("error discloses the redirect query: %v", err)
 	}
 }
+
+func TestListModelsErrorBodyDoesNotEchoContinuationQuery(t *testing.T) {
+	const secret = "sig=super-secret-token"
+	for _, body := range []string{
+		`{"error":{"code":"Forbidden","message":"denied for %s"}}`,
+		`proxy error for %s`,
+	} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("sig") == "" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"value":[],"nextLink":"?api-version=v&` + secret + `"}`))
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+			// Echo the requested URL, as a service or proxy error page might.
+			_, _ = w.Write([]byte(fmt.Sprintf(body, r.URL.String()))) //nolint:gosec // test server echoes the URL on purpose
+		}))
+
+		_, err := newTestFoundryClient(t, server).ListModels(t.Context())
+		server.Close()
+		if err == nil {
+			t.Fatal("ListModels() error = nil, want an error")
+		}
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "super-secret-token") {
+			t.Errorf("error discloses the continuation query: %v", err)
+		}
+	}
+}

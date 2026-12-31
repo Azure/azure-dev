@@ -174,7 +174,7 @@ func (c *FoundryClient) validateNextLink(currentURL, nextLink string) (string, e
 func (c *FoundryClient) listModelsPage(ctx context.Context, reqURL string) (*models.ListModelsResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", redactURLError(err))
 	}
 
 	if err := c.addAuth(ctx, req); err != nil {
@@ -190,7 +190,7 @@ func (c *FoundryClient) listModelsPage(ctx context.Context, reqURL string) (*mod
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, c.handleError(resp)
+		return nil, redactQueryInAPIError(c.handleError(resp), req.URL)
 	}
 
 	var result models.ListModelsResponse
@@ -675,6 +675,29 @@ func describeCause(cause error, timeout bool) string {
 	default:
 		return "request could not be completed"
 	}
+}
+
+// redactQueryInAPIError removes the request's query string from an API error's text, in case the
+// service or a proxy echoes the requested URL (a continuation link can carry a signature in its query).
+func redactQueryInAPIError(err error, reqURL *url.URL) error {
+	var apiErr *APIError
+	if reqURL == nil || reqURL.RawQuery == "" || !errors.As(err, &apiErr) {
+		return err
+	}
+	variants := []string{reqURL.RawQuery}
+	if decoded, decErr := url.QueryUnescape(reqURL.RawQuery); decErr == nil && decoded != reqURL.RawQuery {
+		variants = append(variants, decoded)
+	}
+	scrub := func(text string) string {
+		for _, v := range variants {
+			text = strings.ReplaceAll(text, v, "<redacted>")
+		}
+		return text
+	}
+	redacted := *apiErr
+	redacted.Code = scrub(apiErr.Code)
+	redacted.Message = scrub(apiErr.Message)
+	return &redacted
 }
 
 func redactURL(raw string) string {

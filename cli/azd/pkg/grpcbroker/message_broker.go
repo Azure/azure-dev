@@ -1309,7 +1309,8 @@ func contextError(ctx context.Context) error {
 // createProgressFunc creates a progress callback function for a given request ID
 func (mb *MessageBroker[TMessage]) createProgressFunc(ctx context.Context, requestId string) ProgressFunc {
 	return func(message string) {
-		mb.logger.Printf("[%s] Sending progress for RequestId=%s: %s", mb.name, requestId, message)
+		// Progress is user-facing and can contain resource names or identifiers.
+		mb.logger.Printf("[%s] Sending progress for RequestId=%s", mb.name, requestId)
 
 		// Create progress envelope using the envelope's factory method
 		progressEnvelope := mb.envelope.CreateProgressMessage(requestId, message)

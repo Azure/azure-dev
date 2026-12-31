@@ -421,6 +421,11 @@ A provisioning provider implements the full lifecycle (`Initialize`, `State`, `D
 - `azd env refresh` calls `State` to pull the latest deployment outputs into the local `.env`. Because `env refresh` is read-only and does not run infrastructure, `State` must read persisted deployment state on its own (for example, by querying the deployment in Azure) rather than depending on an on-disk template being compiled first.
 - When no deployment exists yet, `State` should return an **empty** state result rather than an error, so `env refresh` can report that there is nothing to refresh yet and exit successfully instead of failing.
 
+For a non-blocking warning during `Deploy`, `Preview`, or `Destroy`, send a
+progress message prefixed with `Warning: `. The host prints it as a warning
+instead of replacing the current spinner text. Other progress messages describe
+the operation in progress.
+
 > [!NOTE]
 > Commands such as `azd env refresh` do not run the full extension lifecycle. When a project's `infra.provider` names an extension-provided provider, `azd` starts only that extension on demand to resolve the provider, then stops it once the operation completes.
 

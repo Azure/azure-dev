@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
-// cspell:ignore helpformat
+// cspell:ignore BYOAKS helpformat
 package cmd
 
 import (
@@ -85,6 +85,13 @@ func configureExtensionHost(host *azdext.ExtensionHost) {
 				return provisioning.NewResourceGroupLocationCheck(
 					azdClient,
 				)
+			},
+		}).
+		WithValidationCheck(azdext.ValidationCheckRegistration{
+			CheckType: azdext.ValidationCheckTypeProvision,
+			RuleID:    provisioning.BYOAKSTerraformRuleID,
+			Factory: func() azdext.ValidationCheckProvider {
+				return provisioning.NewBYOAKSTerraformCheck(azdClient)
 			},
 		}).
 		WithProjectEventHandler(

@@ -382,6 +382,7 @@ type recordingProjectEnvironmentServer struct {
 	currentErr        error
 	namedErr          error
 	config            map[string][]byte
+	getValuesCalls    int
 }
 
 func (s *recordingProjectEnvironmentServer) GetConfig(
@@ -415,6 +416,7 @@ func (s *recordingProjectEnvironmentServer) GetValues(
 ) (*azdext.KeyValueListResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.getValuesCalls++
 	if request.GetName() != s.envName {
 		return nil, fmt.Errorf("unexpected environment %q", request.GetName())
 	}

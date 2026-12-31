@@ -76,6 +76,46 @@ func ValidateAgentHostingInputs(node yaml.Node, service string) error {
 	return err
 }
 
+// AgentHostingForService returns the validated existing-AKS selection for one
+// project service without synthesizing unrelated project inputs.
+func AgentHostingForService(
+	rawAzureYAML []byte,
+	serviceName string,
+	projectRoot string,
+) (*AgentHostingInput, error) {
+	var root projectFile
+	if err := yaml.Unmarshal(rawAzureYAML, &root); err != nil {
+		return nil, fmt.Errorf("parse azure.yaml: %w", err)
+	}
+	node, ok := root.Services[serviceName]
+	if !ok {
+		return nil, ErrServiceNotFound
+	}
+	node, matches, err := serviceForHost(node, projectRoot, serviceName, "azure.ai.project")
+	if err != nil {
+		return nil, err
+	}
+	if !matches {
+		return nil, nil
+	}
+	var fields map[string]yaml.Node
+	if err := node.Decode(&fields); err != nil {
+		return nil, fmt.Errorf("decode service %q: %w", serviceName, err)
+	}
+	hosting, exists := fields["agentHosting"]
+	if !exists || hosting.Tag == "!!null" {
+		return nil, nil
+	}
+	if err := ValidateAgentHostingInputs(node, serviceName); err != nil {
+		return nil, err
+	}
+	var input AgentHostingInput
+	if err := hosting.Decode(&input); err != nil {
+		return nil, fmt.Errorf("decode services.%s.agentHosting: %w", serviceName, err)
+	}
+	return synthesizeAgentHosting(&input, serviceName, nil, false)
+}
+
 func synthesizeAgentHosting(
 	input *AgentHostingInput, service string, env map[string]string, resolve bool,
 ) (*AgentHostingInput, error) {

@@ -146,8 +146,12 @@ value.
 
 ## Limitations
 
-- Terraform eject does not support a service with a private `network:` block or `agentHosting:`;
-  use standard Bicep and `microsoft.foundry` for existing AKS hosting.
+- Terraform eject supports the public-network, single-layer BYO AKS preview when
+  `AZD_ALPHA_ENABLE_AGENTS_BYO_AKS=true`. It does not support a private
+  `network:` block with or without AKS hosting; use Bicep and
+  `microsoft.foundry` for private networking. After export, edit the generated
+  Terraform directly or re-export it; later infrastructure-related
+  `azure.yaml` edits do not rewrite the on-disk HCL or tfvars.
 - During migration from a legacy Foundry service, `network.mode`, `network.byo`,
   and `network.managed` are retired. Move the configuration to the current
   project `network.peSubnet` schema before running eject.

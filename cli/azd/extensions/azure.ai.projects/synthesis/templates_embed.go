@@ -3,7 +3,7 @@
 
 package synthesis
 
-// cspell:ignore generatebicep
+// cspell:ignore BYOAKS generatebicep
 
 import (
 	"bytes"
@@ -47,6 +47,12 @@ var templatesFS embed.FS
 //go:embed templates/terraform/*.tf.tmpl
 var terraformTemplatesFS embed.FS
 
+// terraformBYOAKSTemplatesFS holds the Terraform resource graph used only for
+// Greenfield Foundry projects that select an existing AKS cluster.
+//
+//go:embed templates/terraform-byo-aks/*.tf
+var terraformBYOAKSTemplatesFS embed.FS
+
 //go:embed templates/terraform-existing-project/*.tf
 //go:embed templates/terraform-existing-project/outputs.tf.tmpl
 var existingProjectTerraformTemplatesFS embed.FS
@@ -78,6 +84,9 @@ func RenderBicepTemplate(name string, byoAks bool) ([]byte, error) {
 // static .tf files to ./infra/, renders outputs.tf from outputs.tf.tmpl, and
 // generates main.tfvars.json alongside them.
 func TerraformTemplatesFS() embed.FS { return terraformTemplatesFS }
+
+// TerraformBYOAKSTemplatesFS exposes the existing-AKS Terraform module.
+func TerraformBYOAKSTemplatesFS() embed.FS { return terraformBYOAKSTemplatesFS }
 
 // ExistingProjectTerraformTemplatesFS exposes the Terraform module for an existing project.
 func ExistingProjectTerraformTemplatesFS() embed.FS { return existingProjectTerraformTemplatesFS }

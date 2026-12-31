@@ -718,10 +718,13 @@ func TestResolveCustomModelLatestVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := resolveCustomModel(t.Context(), fakeModelLookup{list: tt.list}, "m", "")
+			got, err := resolveCustomModel(t.Context(), fakeModelLookup{list: tt.list}, "m", "", "--version")
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("resolveCustomModel() = %v, want an error", got.Version)
+				}
+				if strings.Contains(err.Error(), "versions") && !strings.Contains(err.Error(), "pass --version") {
+					t.Errorf("error %q does not name the caller's --version flag", err)
 				}
 				return
 			}

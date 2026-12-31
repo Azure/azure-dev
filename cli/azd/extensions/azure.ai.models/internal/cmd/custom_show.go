@@ -85,7 +85,7 @@ func runCustomShow(ctx context.Context, parentFlags *customFlags, flags *customS
 		return err
 	}
 
-	model, err := resolveCustomModel(ctx, foundryClient, flags.Name, flags.Version)
+	model, err := resolveCustomModel(ctx, foundryClient, flags.Name, flags.Version, "--version")
 	_ = spinner.Stop(ctx)
 	fmt.Print("\n\n")
 
@@ -204,7 +204,10 @@ type customModelLookup interface {
 }
 
 // resolveCustomModel fetches a model version, or the latest numeric version when version is empty.
-func resolveCustomModel(ctx context.Context, api customModelLookup, name, version string) (*models.CustomModel, error) {
+// versionFlag names the caller's version flag (for example --version or --model-version) for error hints.
+func resolveCustomModel(
+	ctx context.Context, api customModelLookup, name, version, versionFlag string,
+) (*models.CustomModel, error) {
 	if version != "" {
 		return api.GetModel(ctx, name, version)
 	}
@@ -239,7 +242,7 @@ func resolveCustomModel(ctx context.Context, api customModelLookup, name, versio
 				versions = append(versions, c.Version)
 			}
 			return nil, fmt.Errorf("model '%s' has versions that are not all integers (%s), so the latest "+
-				"cannot be determined; pass --model-version", name, strings.Join(versions, ", "))
+				"cannot be determined; pass %s", name, strings.Join(versions, ", "), versionFlag)
 		}
 		if v > latestVersion {
 			latest, latestVersion = m, v

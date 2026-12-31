@@ -166,7 +166,7 @@ func runDeploymentsCreate(
 	accountEndpoint string,
 	flags *deploymentsCreateFlags,
 ) error {
-	model, err := resolveCustomModel(ctx, modelLookup, flags.Model, flags.ModelVersion)
+	model, err := resolveCustomModel(ctx, modelLookup, flags.Model, flags.ModelVersion, "--model-version")
 	if err != nil {
 		return err
 	}

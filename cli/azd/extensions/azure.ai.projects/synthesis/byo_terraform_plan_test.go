@@ -84,6 +84,7 @@ func TestBYOAKSTerraformTemplateContract(t *testing.T) {
 	assert.NotContains(t, registry, "foundry_acr_pull")
 	assert.Contains(t, registry, `clientId   = local.project_principal_id`)
 	assert.Contains(t, registry, `isSharedToAll = false`)
+	assert.Contains(t, registry, `azuread_authentication_as_arm_policy_enabled = false`)
 }
 
 func TestIsFoundryTerraformMarker(t *testing.T) {

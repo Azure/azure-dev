@@ -20,8 +20,9 @@ resource "azurerm_container_registry" "this" {
     type = "SystemAssigned"
   }
 
-  public_network_access_enabled = true
-  zone_redundancy_enabled       = false
+  public_network_access_enabled                = true
+  zone_redundancy_enabled                      = false
+  azuread_authentication_as_arm_policy_enabled = false
 }
 
 resource "azurerm_role_assignment" "kubelet_acr_pull" {

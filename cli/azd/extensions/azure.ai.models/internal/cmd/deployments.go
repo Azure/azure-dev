@@ -195,11 +195,8 @@ func resolveDeploymentScope(ctx context.Context, flags *customFlags) (*deploymen
 		return nil, nil, fmt.Errorf("failed to create Azure credential: %w", err)
 	}
 
-	if account, group, ok := accountFromEnvironment(envMap, scope.SubscriptionID, host); ok {
-		scope.AccountName, scope.ResourceGroup = account, group
-		return scope, credential, nil
-	}
-
+	// Always resolve the account from ARM endpoint metadata, so saved values that no longer match the
+	// requested host can never select another account.
 	account, group, err := findAccountByEndpointHost(ctx, scope.SubscriptionID, host, credential)
 	if err != nil {
 		return nil, nil, err
@@ -208,18 +205,29 @@ func resolveDeploymentScope(ctx context.Context, flags *customFlags) (*deploymen
 	return scope, credential, nil
 }
 
+// selectedEnvironmentName returns the environment chosen with -e, which azd forwards as AZD_ENVIRONMENT,
+// and falls back to the project's default environment only when none was chosen.
+func selectedEnvironmentName(ctx context.Context, azdClient *azdext.AzdClient) string {
+	if name := strings.TrimSpace(os.Getenv("AZD_ENVIRONMENT")); name != "" {
+		return name
+	}
+	envResp, err := azdClient.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
+	if err != nil || envResp.Environment == nil {
+		return ""
+	}
+	return envResp.Environment.Name
+}
+
 // currentEnvironmentValues returns the key/value pairs of the current azd environment, or an empty map.
 func currentEnvironmentValues(ctx context.Context, azdClient *azdext.AzdClient) map[string]string {
 	envMap := map[string]string{}
 
-	envResp, err := azdClient.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
-	if err != nil || envResp.Environment == nil {
+	name := selectedEnvironmentName(ctx, azdClient)
+	if name == "" {
 		return envMap
 	}
 
-	valuesResp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
-		Name: envResp.Environment.Name,
-	})
+	valuesResp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{Name: name})
 	if err != nil {
 		return envMap
 	}
@@ -228,36 +236,6 @@ func currentEnvironmentValues(ctx context.Context, azdClient *azdext.AzdClient) 
 		envMap[kv.Key] = kv.Value
 	}
 	return envMap
-}
-
-// accountFromEnvironment returns the account name and resource group saved by 'azd ai models init'
-// only when the saved subscription is the one being used and the saved project endpoint (or account)
-// points at the same host, so stale values are never combined with another subscription or account.
-func accountFromEnvironment(envMap map[string]string, subscriptionID, host string) (account, group string, ok bool) {
-	account, group = envMap["AZURE_ACCOUNT_NAME"], envMap["AZURE_RESOURCE_GROUP_NAME"]
-	if account == "" || group == "" || !strings.EqualFold(envMap["AZURE_SUBSCRIPTION_ID"], subscriptionID) {
-		return "", "", false
-	}
-
-	// Only reuse saved values for a host under a Foundry domain, so a tampered saved endpoint can never
-	// direct a token elsewhere.
-	hostLabel, ok := foundryHostLabel(host)
-	if !ok {
-		return "", "", false
-	}
-	// A saved endpoint must match the host. The account-name fallback applies only when no endpoint
-	// was saved, because account names and custom subdomains can differ.
-	if endpoint := envMap["AZURE_PROJECT_ENDPOINT"]; endpoint != "" {
-		u, err := url.Parse(endpoint)
-		if err != nil || !strings.EqualFold(u.Host, host) {
-			return "", "", false
-		}
-		return account, group, true
-	}
-	if !strings.EqualFold(account, hostLabel) {
-		return "", "", false
-	}
-	return account, group, true
 }
 
 // findAccountByEndpointHost lists the Cognitive Services accounts in the subscription and returns the

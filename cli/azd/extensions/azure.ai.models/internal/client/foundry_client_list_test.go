@@ -4,10 +4,14 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -145,5 +149,35 @@ func TestListModelsMalformedRedirectDoesNotDiscloseQuery(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), secret) {
 		t.Errorf("error discloses the redirect query: %v", err)
+	}
+}
+
+func TestRedactURLErrorKeepsCauseAndHidesQuery(t *testing.T) {
+	const secret = "sig=super-secret-token"
+	raw := "https://example.services.ai.azure.com/api/projects/p/models?" + secret
+	cases := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{name: "canceled", cause: context.Canceled, want: "request canceled"},
+		{name: "dns", cause: &net.DNSError{Err: "no such host " + secret, Name: "example.invalid"},
+			want: "DNS lookup failed for example.invalid"},
+		{name: "connection", cause: &net.OpError{Op: "dial", Err: errors.New("refused " + secret)},
+			want: "network error during dial"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			err := redactURLError(&url.Error{Op: "Get", URL: raw, Err: tt.cause})
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error discloses the query: %v", err)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %q, want it to contain %q", err, tt.want)
+			}
+			if !errors.Is(err, tt.cause) {
+				t.Errorf("errors.Is(err, cause) = false for %v", err)
+			}
+		})
 	}
 }

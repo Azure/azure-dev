@@ -94,14 +94,12 @@ func resolveProjectEndpointWithOptions(ctx context.Context, flags *customFlags, 
 
 // loadFromEnvironment tries to read AZURE_PROJECT_ENDPOINT from the current azd environment.
 func loadFromEnvironment(ctx context.Context, azdClient *azdext.AzdClient) (endpoint, subscriptionId string) {
-	envResp, err := azdClient.Environment().GetCurrent(ctx, &azdext.EmptyRequest{})
-	if err != nil || envResp.Environment == nil {
+	name := selectedEnvironmentName(ctx, azdClient)
+	if name == "" {
 		return "", ""
 	}
 
-	valuesResp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{
-		Name: envResp.Environment.Name,
-	})
+	valuesResp, err := azdClient.Environment().GetValues(ctx, &azdext.GetEnvironmentRequest{Name: name})
 	if err != nil {
 		return "", ""
 	}

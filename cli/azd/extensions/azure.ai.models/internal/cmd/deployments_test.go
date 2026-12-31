@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"strings"
 	"testing"
 
@@ -414,52 +413,6 @@ func TestAccountEndpointFromProjectEndpoint(t *testing.T) {
 	}
 }
 
-func TestAccountFromEnvironment(t *testing.T) {
-	const sub = "00000000-0000-0000-0000-000000000001"
-	const host = "example-subdomain.services.ai.azure.com"
-	saved := map[string]string{
-		"AZURE_SUBSCRIPTION_ID":     sub,
-		"AZURE_RESOURCE_GROUP_NAME": "rg-example",
-		"AZURE_ACCOUNT_NAME":        "example-account",
-		"AZURE_PROJECT_ENDPOINT":    "https://example-subdomain.services.ai.azure.com/api/projects/p",
-	}
-	with := func(key, value string) map[string]string {
-		m := map[string]string{}
-		maps.Copy(m, saved)
-		m[key] = value
-		return m
-	}
-
-	tests := []struct {
-		name      string
-		env       map[string]string
-		sub, host string
-		wantOK    bool
-	}{
-		{name: "same subscription and endpoint host", env: saved, sub: sub, host: host, wantOK: true},
-		{name: "subscription match is case-insensitive", env: saved, sub: strings.ToUpper(sub), host: host, wantOK: true},
-		{name: "different subscription", env: saved, sub: "00000000-0000-0000-0000-000000000002", host: host},
-		{name: "different endpoint host", env: saved, sub: sub, host: "other.services.ai.azure.com"},
-		{name: "account name matches host label without saved endpoint",
-			env: with("AZURE_PROJECT_ENDPOINT", ""), sub: sub, host: "example-account.services.ai.azure.com", wantOK: true},
-		{name: "saved endpoint conflicts even though account name matches host label",
-			env: with("AZURE_ACCOUNT_NAME", "other"), sub: sub, host: "other.services.ai.azure.com"},
-		{name: "missing resource group", env: with("AZURE_RESOURCE_GROUP_NAME", ""), sub: sub, host: host},
-		{name: "missing account", env: with("AZURE_ACCOUNT_NAME", ""), sub: sub, host: host},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			account, group, ok := accountFromEnvironment(tt.env, tt.sub, tt.host)
-			if ok != tt.wantOK {
-				t.Fatalf("accountFromEnvironment() ok = %v, want %v", ok, tt.wantOK)
-			}
-			if ok && (account != "example-account" || group != "rg-example") {
-				t.Errorf("accountFromEnvironment() = (%q, %q)", account, group)
-			}
-		})
-	}
-}
-
 func TestAccountMatchesHost(t *testing.T) {
 	const host = "example-subdomain.services.ai.azure.com"
 	tests := []struct {
@@ -677,31 +630,22 @@ func TestAccountMatchesHostRejectsNonFoundryDomains(t *testing.T) {
 			t.Errorf("accountMatchesHost() rejected %q", host)
 		}
 	}
-	env := map[string]string{
-		"AZURE_SUBSCRIPTION_ID":     "00000000-0000-0000-0000-000000000001",
-		"AZURE_RESOURCE_GROUP_NAME": "rg-example",
-		"AZURE_ACCOUNT_NAME":        "contoso",
-	}
-	if _, _, ok := accountFromEnvironment(env, env["AZURE_SUBSCRIPTION_ID"], "contoso.attacker.example"); ok {
-		t.Error("accountFromEnvironment() accepted a non-Foundry host by account name")
-	}
 }
 
-func TestSavedEndpointOnNonFoundryHostIsRejected(t *testing.T) {
-	env := map[string]string{
-		"AZURE_SUBSCRIPTION_ID":     "00000000-0000-0000-0000-000000000001",
-		"AZURE_RESOURCE_GROUP_NAME": "rg-example",
-		"AZURE_ACCOUNT_NAME":        "example-account",
-		"AZURE_PROJECT_ENDPOINT":    "https://attacker.example/api/projects/p",
-	}
-	if _, _, ok := accountFromEnvironment(env, env["AZURE_SUBSCRIPTION_ID"], "attacker.example"); ok {
-		t.Error("accountFromEnvironment() reused a saved endpoint on a non-Foundry host")
-	}
-	if _, err := accountEndpointFromProjectEndpoint(env["AZURE_PROJECT_ENDPOINT"]); err == nil {
+func TestProjectEndpointOnNonFoundryHostIsRejected(t *testing.T) {
+	if _, err := accountEndpointFromProjectEndpoint("https://attacker.example/api/projects/p"); err == nil {
 		t.Error("accountEndpointFromProjectEndpoint() accepted a non-Foundry host")
 	}
 	got, err := accountEndpointFromProjectEndpoint("https://example.services.ai.azure.com/api/projects/p")
 	if err != nil || got != "https://example.services.ai.azure.com" {
 		t.Errorf("accountEndpointFromProjectEndpoint() = %q, %v", got, err)
+	}
+}
+
+func TestSelectedEnvironmentNamePrefersAzdEnvironment(t *testing.T) {
+	t.Setenv("AZD_ENVIRONMENT", "staging")
+	// With AZD_ENVIRONMENT set, the default environment is never consulted, so no client is needed.
+	if got := selectedEnvironmentName(t.Context(), nil); got != "staging" {
+		t.Errorf("selectedEnvironmentName() = %q, want %q", got, "staging")
 	}
 }

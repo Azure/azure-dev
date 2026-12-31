@@ -6,10 +6,13 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -608,18 +611,53 @@ func (c *FoundryClient) handleError(resp *http.Response) error {
 	}
 }
 
-// redactURLError replaces a *url.Error with a message built only from its operation and the scheme,
-// host and path of its URL. The nested error is dropped because it can embed raw URLs too (for example
-// a malformed redirect Location), so query parameters and user info never reach error output.
+// redactURLError wraps a *url.Error so its message shows only the operation, the scheme, host and path
+// of the URL, and a sanitized cause. Query parameters, user info and nested error text (which can embed
+// raw URLs, for example a malformed redirect Location) never reach error output, while errors.Is and
+// errors.As still see the original cause (for example context.Canceled).
 func redactURLError(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
 		return err
 	}
-	if urlErr.Timeout() {
-		return fmt.Errorf("%s %s: request timed out", urlErr.Op, redactURL(urlErr.URL))
+	return &redactedURLError{op: urlErr.Op, url: redactURL(urlErr.URL), cause: urlErr.Err, timeout: urlErr.Timeout()}
+}
+
+type redactedURLError struct {
+	op, url string
+	cause   error
+	timeout bool
+}
+
+func (e *redactedURLError) Error() string {
+	return fmt.Sprintf("%s %s: %s", e.op, e.url, describeCause(e.cause, e.timeout))
+}
+
+func (e *redactedURLError) Unwrap() error { return e.cause }
+
+func (e *redactedURLError) Timeout() bool { return e.timeout }
+
+// describeCause names the kind of failure without repeating the cause's own text.
+func describeCause(cause error, timeout bool) string {
+	var dnsErr *net.DNSError
+	var certErr *tls.CertificateVerificationError
+	var hostErr x509.HostnameError
+	var authErr x509.UnknownAuthorityError
+	var opErr *net.OpError
+	switch {
+	case errors.Is(cause, context.Canceled):
+		return "request canceled"
+	case errors.Is(cause, context.DeadlineExceeded) || timeout:
+		return "request timed out"
+	case errors.As(cause, &dnsErr):
+		return fmt.Sprintf("DNS lookup failed for %s", dnsErr.Name)
+	case errors.As(cause, &certErr), errors.As(cause, &hostErr), errors.As(cause, &authErr):
+		return "TLS certificate verification failed"
+	case errors.As(cause, &opErr):
+		return fmt.Sprintf("network error during %s", opErr.Op)
+	default:
+		return "request could not be completed"
 	}
-	return fmt.Errorf("%s %s: request could not be completed", urlErr.Op, redactURL(urlErr.URL))
 }
 
 func redactURL(raw string) string {

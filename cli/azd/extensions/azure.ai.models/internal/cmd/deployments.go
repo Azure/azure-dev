@@ -291,7 +291,8 @@ func pickAccount(
 	}
 	switch len(candidates) {
 	case 0:
-		return nil, fmt.Errorf("no Foundry account with endpoint host '%s' was found in subscription '%s'", host, subscriptionID)
+		return nil, fmt.Errorf("no Foundry account with endpoint host '%s' was found in subscription '%s'.\n\n"+
+			"If the project is in another subscription, pass --subscription with that subscription ID", host, subscriptionID)
 	case 1:
 		return candidates[0], nil
 	default:

@@ -678,3 +678,20 @@ func TestPickAccountPrefersVerifiedAndRejectsAmbiguity(t *testing.T) {
 		t.Error("pickAccount() returned an account with no candidates")
 	}
 }
+
+func TestSavedEndpointConflicts(t *testing.T) {
+	tests := []struct {
+		explicit, saved string
+		want            bool
+	}{
+		{"", "sub-a", false},
+		{"sub-a", "", false},
+		{"sub-a", "SUB-A", false},
+		{"sub-b", "sub-a", true},
+	}
+	for _, tt := range tests {
+		if got := savedEndpointConflicts(tt.explicit, tt.saved); got != tt.want {
+			t.Errorf("savedEndpointConflicts(%q, %q) = %v, want %v", tt.explicit, tt.saved, got, tt.want)
+		}
+	}
+}

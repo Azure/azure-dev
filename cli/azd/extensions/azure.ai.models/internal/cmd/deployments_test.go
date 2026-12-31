@@ -734,3 +734,14 @@ func TestResolveCustomModelLatestVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectEndpointParseErrorDoesNotEchoURL(t *testing.T) {
+	const secret = "sig=super-secret"
+	_, err := accountEndpointFromProjectEndpoint("https://example.services.ai.azure.com/%zz?" + secret)
+	if err == nil {
+		t.Fatal("accountEndpointFromProjectEndpoint() error = nil, want an error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("error discloses the query: %v", err)
+	}
+}

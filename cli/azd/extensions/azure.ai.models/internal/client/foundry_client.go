@@ -141,7 +141,7 @@ func (c *FoundryClient) ListModels(ctx context.Context, opts ...ListModelsOption
 func (c *FoundryClient) validateNextLink(currentURL, nextLink string) (string, error) {
 	project, err := url.Parse(c.baseURL)
 	if err != nil {
-		return "", fmt.Errorf("invalid project endpoint URL: %w", err)
+		return "", errors.New("invalid project endpoint URL")
 	}
 	base, err := url.Parse(currentURL)
 	if err != nil {

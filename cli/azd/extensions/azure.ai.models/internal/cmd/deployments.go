@@ -404,7 +404,8 @@ func endpointHostEquals(endpoint, host string) bool {
 func accountEndpointFromProjectEndpoint(projectEndpoint string) (string, error) {
 	u, err := url.Parse(projectEndpoint)
 	if err != nil {
-		return "", fmt.Errorf("invalid project endpoint URL: %w", err)
+		// The parse error repeats the whole URL, which may carry a query string, so it is not wrapped.
+		return "", errors.New("invalid project endpoint URL: expected https://{account}.services.ai.azure.com/api/projects/{project}")
 	}
 	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
 		return "", errors.New("invalid project endpoint URL: expected https://{account}.services.ai.azure.com/api/projects/{project}")

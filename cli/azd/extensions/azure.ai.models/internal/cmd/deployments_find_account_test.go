@@ -68,10 +68,9 @@ func accountJSON(rg, name, props string) string {
 
 func runFind(t *testing.T, f *accountsTransport) (string, string, error) {
 	t.Helper()
-	opts := &arm.ClientOptions{ClientOptions: policy.ClientOptions{
+	opts := &arm.ClientOptions{
 		Transport: f,
-		Retry:     policy.RetryOptions{MaxRetries: -1},
-	}}
+		Retry:     policy.RetryOptions{MaxRetries: -1}}
 	return findAccountByEndpointHostWithOptions(t.Context(), findTestSub, findTestHost, &fake.TokenCredential{}, opts)
 }
 

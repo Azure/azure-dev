@@ -199,13 +199,6 @@ tools:
 policies:
   - type: rai_policy
     raiPolicyName: ${RAI_POLICY_ID}
-    invocationsModeration:
-      responseMode: streaming
-      inputPaths:
-        - $.input
-      streamSelectors:
-        - eventType: response.output_text.delta
-          textField: $.delta
 `
 	require.NoError(t, os.WriteFile(filepath.Join(root, "prompt.yaml"), []byte(definition), 0o600))
 
@@ -237,16 +230,6 @@ policies:
 			map[string]any{
 				"type":          "rai_policy",
 				"raiPolicyName": "${RAI_POLICY_ID}",
-				"invocationsModeration": map[string]any{
-					"responseMode": "streaming",
-					"inputPaths":   []any{"$.input"},
-					"streamSelectors": []any{
-						map[string]any{
-							"eventType": "response.output_text.delta",
-							"textField": "$.delta",
-						},
-					},
-				},
 			},
 		},
 	})
@@ -260,12 +243,6 @@ policies:
 	require.True(t, refFound)
 	require.Equal(t, inlineAgent, refAgent)
 	require.Equal(t, "${RAI_POLICY_ID}", refAgent.Policies[0].RaiPolicyName)
-	require.Equal(t, "streaming", refAgent.Policies[0].InvocationsModeration.ResponseMode)
-	require.Equal(
-		t,
-		"response.output_text.delta",
-		refAgent.Policies[0].InvocationsModeration.StreamSelectors[0].EventType,
-	)
 	request, err := agent_yaml.CreatePromptAgentAPIRequest(refAgent, nil)
 	require.NoError(t, err)
 	apiDefinition, ok := request.Definition.(agent_api.ManagedAgentDefinition)
@@ -275,11 +252,7 @@ policies:
 	require.True(t, ok)
 	require.NotContains(t, apiTool, "defaultConfig")
 	require.Equal(t, map[string]any{"enabled": false}, apiTool["default_config"])
-	require.Equal(
-		t,
-		"response.output_text.delta",
-		apiDefinition.RaiConfig.InvocationsModeration.StreamSelectors[0].EventType,
-	)
+	require.Equal(t, "${RAI_POLICY_ID}", apiDefinition.RaiConfig.RaiPolicyName)
 }
 
 // TestPromptAgentFromResolvedServiceIgnoresOtherKinds confirms a hosted or voice

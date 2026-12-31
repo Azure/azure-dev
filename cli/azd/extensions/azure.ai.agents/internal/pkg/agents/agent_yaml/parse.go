@@ -104,7 +104,7 @@ func ValidateAgentDefinition(templateBytes []byte) error {
 						switch policy.Type {
 						case PolicyTypeRai:
 							raiPolicyCount++
-							if policy.RaiPolicyName == "" {
+							if strings.TrimSpace(policy.RaiPolicyName) == "" {
 								errors = append(errors, fmt.Sprintf(
 									"policies[%d] of type '%s' requires a policy name "+
 										"('raiPolicyName' in the direct/root-$ref definition)",

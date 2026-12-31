@@ -5,6 +5,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -238,6 +239,14 @@ func (g *promptGraph) agentNode() promptNode {
 			// exist", which reads like a missing policy rather than a malformed
 			// value. Catch the shape here so the message points at the right fix.
 			if err := g.managed.ValidatePolicies(); err != nil {
+				if errors.Is(err, agent_yaml.ErrPromptInvocationsModeration) {
+					return exterrors.Validation(
+						exterrors.CodeInvalidAgentManifest,
+						err.Error(),
+						"remove the invocationsModeration block, or use a hosted agent "+
+							"whose protocols include invocations",
+					)
+				}
 				return exterrors.Validation(
 					exterrors.CodeInvalidAgentManifest,
 					err.Error(),

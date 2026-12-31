@@ -4,6 +4,7 @@
 package agent_yaml
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -45,6 +46,10 @@ func ValidateRaiPolicyName(name string) error {
 	)
 }
 
+// ErrPromptInvocationsModeration reports an invocationsModeration block on a
+// prompt agent, which needs different advice from a bad policy name.
+var ErrPromptInvocationsModeration = errors.New("invocationsModeration is only supported for 'hosted' agents")
+
 // ValidatePolicies rejects policy entries the service will refuse.
 func (p PromptAgent) ValidatePolicies() error {
 	raiPolicyCount := 0
@@ -54,6 +59,11 @@ func (p PromptAgent) ValidatePolicies() error {
 			raiPolicyCount++
 			if strings.TrimSpace(policy.RaiPolicyName) == "" {
 				return fmt.Errorf("policies[%d] requires a Responsible AI policy name", i)
+			}
+			// Prompt agents have no invocations protocol, so the block would never run.
+			if policy.InvocationsModeration != nil {
+				return fmt.Errorf(
+					"policies[%d] %w, got kind '%s'", i, ErrPromptInvocationsModeration, AgentKindPrompt)
 			}
 		case "":
 			return fmt.Errorf("policies[%d] requires a type", i)

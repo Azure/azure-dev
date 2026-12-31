@@ -26,7 +26,8 @@ func newTestFoundryClient(t *testing.T, server *httptest.Server) *FoundryClient 
 	if err != nil {
 		t.Fatalf("NewFoundryClient() error = %v", err)
 	}
-	c.httpClient = server.Client()
+	// Keep the client's redirect policy; only borrow the test server's TLS transport.
+	c.httpClient.Transport = server.Client().Transport
 	return c
 }
 
@@ -221,5 +222,45 @@ func TestListModelsEmptyIsNotNull(t *testing.T) {
 	b, _ := json.Marshal(got)
 	if !strings.Contains(string(b), `"value":[]`) {
 		t.Errorf("empty list serialized as %s, want value []", b)
+	}
+}
+
+func TestListModelsDoesNotFollowRedirectToHTTP(t *testing.T) {
+	plainHits := 0
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainHits++
+		if r.Header.Get("Authorization") != "" {
+			t.Error("bearer token sent over plain HTTP")
+		}
+		_, _ = w.Write([]byte(`{"value":[]}`))
+	}))
+	defer plain.Close()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/models", http.StatusFound)
+	}))
+	defer server.Close()
+
+	if _, err := newTestFoundryClient(t, server).ListModels(t.Context()); err == nil {
+		t.Fatal("ListModels() error = nil, want the redirect to be refused")
+	}
+	if plainHits != 0 {
+		t.Errorf("plain HTTP server received %d requests, want 0", plainHits)
+	}
+}
+
+func TestSameHostHTTPSRedirect(t *testing.T) {
+	origin, _ := http.NewRequest(http.MethodGet, "https://example.services.ai.azure.com/a", nil)
+	for _, tt := range []struct {
+		target string
+		ok     bool
+	}{
+		{"https://example.services.ai.azure.com/b", true},
+		{"http://example.services.ai.azure.com/b", false},
+		{"https://attacker.example/b", false},
+	} {
+		next, _ := http.NewRequest(http.MethodGet, tt.target, nil)
+		if err := sameHostHTTPSRedirect(next, []*http.Request{origin}); (err == nil) != tt.ok {
+			t.Errorf("sameHostHTTPSRedirect(%s) error = %v, want ok %v", tt.target, err, tt.ok)
+		}
 	}
 }

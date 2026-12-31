@@ -74,8 +74,20 @@ func NewFoundryClient(projectEndpoint string, credential azcore.TokenCredential)
 		subPath:    subPath,
 		apiVersion: DefaultAPIVersion,
 		credential: credential,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		httpClient: &http.Client{Timeout: 30 * time.Second, CheckRedirect: sameHostHTTPSRedirect},
 	}, nil
+}
+
+// sameHostHTTPSRedirect stops a redirect that leaves HTTPS or the original host, because the client
+// forwards the bearer token on redirects and must never send it in plaintext or to another host.
+func sameHostHTTPSRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !strings.EqualFold(req.URL.Scheme, "https") || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+		return errors.New("refusing to follow a redirect off the project's HTTPS host")
+	}
+	return nil
 }
 
 // listModelsOptions holds optional parameters for ListModels.

@@ -22,6 +22,12 @@ The check command reports mismatches without changing files. The sync command
 updates unapproved mismatches to the versions in the core `go.mod` and runs
 `go mod tidy` in each changed extension.
 
+## Refresh the Go extension scaffold
+
+Before releasing `microsoft.azd.extensions`, run `go tool mage updateGoScaffold` from `cli/azd`. The regular sync skips the `azd x init` template because it is not a standalone Go module.
+
+The target renders a temporary project, pins the latest stable published azd SDK, and aligns shared direct dependencies with core. It runs `go mod tidy` and builds the project before copying back `go.mod.tmpl` and `go.sum`. Review major version migrations separately because they can require new import paths.
+
 ## Temporary overrides
 
 If an extension cannot align with core, add an entry to

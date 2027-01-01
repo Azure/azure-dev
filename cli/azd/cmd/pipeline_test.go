@@ -25,11 +25,10 @@ import (
 
 func Test_NewPipelineConfigAction_Constructor(t *testing.T) {
 	t.Parallel()
-	flags := &pipelineConfigFlags{}
 	console := mockinput.NewMockConsole()
-	a := newPipelineConfigAction(nil, console, flags, nil, nil, nil, nil, nil, nil, nil)
+	a := newPipelineConfigAction(nil, console, nil, nil, nil, nil, nil, nil, nil)
 	pa := a.(*pipelineConfigAction)
-	require.Same(t, flags, pa.flags)
+	require.Same(t, console, pa.console)
 }
 
 func Test_NewPipelineConfigCmd(t *testing.T) {
@@ -141,7 +140,6 @@ func Test_PipelineConfigAction_ActivatesProvidersAndForwardsExtensions(t *testin
 		},
 	}
 	action := &pipelineConfigAction{
-		flags:              &pipelineConfigFlags{},
 		manager:            manager,
 		extensionActivator: activator,
 		env:                environment.NewWithValues("test-env", nil),

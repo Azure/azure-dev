@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	"azure.ai.models/internal/cmd"
@@ -21,8 +22,15 @@ func main() {
 	ctx := context.Background()
 	rootCmd := cmd.NewRootCommand()
 
-	if err := rootCmd.ExecuteContext(ctx); err != nil {
-		color.Red("Error: %v", err)
+	if command, err := rootCmd.ExecuteContextC(ctx); err != nil {
+		if code, ok := cmd.ValidationExitCode(err); ok {
+			os.Exit(code)
+		}
+		if command != nil && command.Name() == "validate" {
+			fmt.Fprintf(command.ErrOrStderr(), "Error: %v\n", err)
+		} else {
+			color.Red("Error: %v", err)
+		}
 		os.Exit(1)
 	}
 }

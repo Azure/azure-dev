@@ -1,6 +1,23 @@
 # Release History
 
-## 0.2.1
+## 0.4.0 (2026-12-23)
+
+### Features Added
+
+- Add the `agents` package for Foundry project data-plane agent listing, Digital Worker metadata reads, voice-first deletion ordering, and forced deletion. It preserves service error status and codes without logging response bodies and does not call Microsoft Graph. [[#11199]](https://github.com/Azure/azure-dev/pull/11199)
+
+## 0.3.0 (2026-12-17)
+
+### Features Added
+
+- Add the `filerefs` package for handle-confined (`os.Root`) project file reading and recursive `$ref` YAML/JSON include resolution (`Open`, `Root`, `Document`, `Resolve`, `WithPathKeys`) with shallow sibling overlays, per-file path rebasing, canonical cycle detection, bounded reads and YAML complexity, and credential/path-redacted `*ferrors.Error` diagnostics. [[#11131]](https://github.com/Azure/azure-dev/pull/11131)
+
+### Other Changes
+
+- Upgrade the module Go version directive to `go 1.27.5` to align with `cli/azd` and first-party extensions. [[#11181]](https://github.com/Azure/azure-dev/pull/11181)
+- Promote `go.yaml.in/yaml/v3` and `golang.org/x/sys` to direct module dependencies for `filerefs`. [[#11131]](https://github.com/Azure/azure-dev/pull/11131)
+
+## 0.2.1 (2026-12-07)
 
 ### Features Added
 

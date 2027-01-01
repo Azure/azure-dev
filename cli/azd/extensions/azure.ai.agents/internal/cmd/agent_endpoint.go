@@ -81,7 +81,7 @@ func parseAgentEndpoint(rawURL string) (*parsedAgentEndpoint, error) {
 		)
 	}
 
-	host := strings.ToLower(u.Hostname())
+	host := u.Hostname()
 	if host == "" {
 		return nil, exterrors.Validation(
 			exterrors.CodeInvalidParameter,
@@ -92,7 +92,7 @@ func parseAgentEndpoint(rawURL string) (*parsedAgentEndpoint, error) {
 	if !isFoundryHost(host) {
 		return nil, exterrors.Validation(
 			exterrors.CodeInvalidParameter,
-			fmt.Sprintf("--agent-endpoint host %q is not a Foundry host (*%s)", u.Hostname(), agentEndpointHostHint),
+			fmt.Sprintf("--agent-endpoint host %q is not a Foundry host (*%s)", host, agentEndpointHostHint),
 			agentEndpointHint,
 		)
 	}
@@ -163,7 +163,7 @@ func parseAgentEndpoint(rawURL string) (*parsedAgentEndpoint, error) {
 		apiVersion = values[0]
 	}
 
-	projectEndpoint := fmt.Sprintf("https://%s/api/projects/%s", host, projectSegment)
+	projectEndpoint := fmt.Sprintf("https://%s/api/projects/%s", strings.ToLower(host), projectSegment)
 
 	return &parsedAgentEndpoint{
 		ProjectEndpoint: projectEndpoint,

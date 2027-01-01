@@ -40,6 +40,11 @@ func promptDefinitionForService(
 	svc *azdext.ServiceConfig,
 	projectPath, serviceDir string,
 ) (agent_yaml.PromptAgent, bool, error) {
+	if hosted, err := project.IsHostedAgentForRuntime(svc, projectPath); err != nil {
+		return agent_yaml.PromptAgent{}, false, err
+	} else if hosted {
+		return agent_yaml.PromptAgent{}, false, nil
+	}
 	def, found, err := project.PromptAgentFromResolvedService(svc, projectPath)
 	if err != nil {
 		return agent_yaml.PromptAgent{}, false, err

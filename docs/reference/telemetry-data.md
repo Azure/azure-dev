@@ -395,8 +395,12 @@ Set **only when an external command-line tool invocation fails**, during error c
 
 | Field Key | Type | Description |
 |-----------|------|-------------|
-| `pipeline.provider` | string | `github`, `azdo` — the resolved CI provider (after auto-detection) |
-| `pipeline.auth` | string | `federated`, `client-credentials` (only emitted when `--auth-type` is set) |
+| `pipeline.provider` | string | `GitHub` or `Azure DevOps`; omitted if the command fails before a provider is selected |
+| `pipeline.provider.source` | string | How the provider was selected: `flag`, `azure_yaml`, `env`, `detected`, or `prompt`; omitted until selected |
+| `pipeline.auth` | string | The selected option: `federated`, `client-credentials`, or `skip`; omitted until selected. Older versions emitted this only when `--auth-type` was passed, using the flag value, so wider coverage and `skip` don't indicate a change in usage |
+| `pipeline.auth.identity` | string | Selected identity kind: `msi`, `app-registration`, or `none` for skip |
+| `pipeline.auth.source` | string | What decided the effective option: `flag`, `prompt`, `env`, or `default` |
+| `pipeline.step` | string | Last stage reached; combine with the command result to find where failures occur. `provider_resolution`: choosing the provider. `infra`: preparing infrastructure, including loading it, starting provisioning-provider extensions, and reading provider parameters. `pre_check`: required tools and provider sign-in. `auth`: choosing the authentication option. `definition`: the pipeline definition file. `git_remote`: the git remote. `credentials`: creating or reusing the identity and connecting the pipeline to Azure. `variables`: merging project variables and secrets and resolving Key Vault access. `ci_pipeline`: provider pipeline setup, including uploading project variables and secrets and creating the pipeline. `push`: commit and push |
 </details>
 
 <details>
@@ -987,7 +991,7 @@ How to find telemetry for a given feature area. Start here if you know the featu
 | **Provisioning (IaC)** | `cmd.provision`, `cmd.up`, `cmd.down`, `arm.deploy.*`, `arm.validate.*` | `infra.provider` (`bicep`/`terraform`/`arm`/`pulumi`/custom; slice of each distinct provider for multi-layer projects) | Provision success, ARM errors, duration |
 | **Authentication** | `cmd.auth.login` | `auth.method` | Auth method usage, failure rates |
 | **Environment-Key Removal** | `cmd.env.unset` | `env.unset.outcome`, `env.unset.removed_count`, `env.unset.missing_count`, `cmd.flags` | Removal adoption, no-change and declined operations, completed key removals, and missing-key counts |
-| **CI/CD Pipelines** | `cmd.pipeline.config` | `pipeline.provider` | Pipeline setup adoption |
+| **CI/CD Pipelines** | `cmd.pipeline.config` | `pipeline.provider`, `pipeline.provider.source`, `pipeline.auth`, `pipeline.auth.identity`, `pipeline.auth.source`, `pipeline.step` | Pipeline setup adoption and reliability |
 | **Extensions** | `ext.run`, `cmd.*`, `ext.install`, `ext.update`, `ext.uninstall`, `ext.usage` | `extension.id`, `extension.version`, `extension.installed`, `extension.grpc.legacy_call_count`, `extension.event` (lifecycle hooks and service-target operations), `error.chain.types`, `error.extension.cause_types`, `error.mapper.source.type`, `error.mapper.destination.type`, `error.tool.name`, dynamic `ext.*` fields | Extension adoption, command, lifecycle-hook, and service-target errors, usage events, and remaining legacy gRPC bridge use |
 | **Agent Init step timings** | `ext.usage` with `extension.event=agent.init.step` | `extension.id=azure.ai.agents`, `ext.agent.init.step.id`, `ext.agent.init.step.sequence`, `ext.agent.init.step.duration_ms` | Per-step elapsed-time percentiles including loading and interaction; no separate wait categories, step outcomes, or summaries |
 | **Project authoring / provider phase timings** | `ext.usage` with `extension.event=agent.phase.completed` or `agent.phase.step` | `extension.id=azure.ai.agents` or `azure.ai.projects`, `ext.agent.phase.*`; scopes `command`/`provider`, phases `project_authoring`, `model_deployment_authoring`, `provision`, `package`, `publish`, `deploy`; twelve string properties, `SystemMetadata` / `PerformanceAndHealth`, not measurements | Actual operation/step times and outcomes, not whole core command or journey coverage |

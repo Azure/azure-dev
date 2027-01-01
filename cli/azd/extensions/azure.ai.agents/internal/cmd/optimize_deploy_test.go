@@ -27,6 +27,18 @@ func TestOptimizeDeployCommand_HasRequiredFlags(t *testing.T) {
 	require.NotNil(t, agentFlag, "--agent flag should be registered")
 }
 
+func TestOptimizeDeployRemoteInlineModeMigration(t *testing.T) {
+	for _, value := range []any{"audit", "enforced", "", nil} {
+		definition := map[string]any{"kind": "hosted", "egress_policy": map[string]any{"mode": value}}
+		err := validateOptimizationEgressMode("remote-agent", "7", definition)
+		require.ErrorContains(t, err, `remote agent "remote-agent" version "7"`)
+		require.ErrorContains(t, err, "editing local azure.yaml alone")
+		require.ErrorContains(t, err, "RAI policy")
+		require.Contains(t, definition["egress_policy"], "mode")
+	}
+	require.NoError(t, validateOptimizationEgressMode("agent", "1", map[string]any{"kind": "hosted"}))
+}
+
 func TestOptimizeDeployCommand_CandidateIsRequired(t *testing.T) {
 	cmd := newOptimizeDeployCommand(&azdext.ExtensionContext{})
 

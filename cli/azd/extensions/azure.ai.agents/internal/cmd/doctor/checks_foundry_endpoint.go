@@ -5,17 +5,21 @@ package doctor
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
+	"azureaiagent/internal/pkg/foundryendpoint"
 	"azureaiagent/internal/pkg/useragent"
 )
 
@@ -33,22 +37,23 @@ const foundryProbeTimeout = 10 * time.Second
 // to the file that owns the disambiguation.
 const rbacLink = "https://learn.microsoft.com/azure/ai-foundry/concepts/rbac-azure-ai-foundry"
 
-// foundryProbeResult is the structured outcome of one Foundry
-// reachability probe. The production probe (`realProbeFoundryEndpoint`)
-// makes one HTTP GET and reports either the HTTP status code or the
-// transport error. statusCode is 0 when the request never reached the
-// server (DNS failure, TLS error, network unreachable, context
-// timeout); a non-zero statusCode means we got an HTTP response and
-// err captures only fatal protocol issues unrelated to the status.
-//
-// requestedURL is the URL we actually GET'd, redacted of any query
-// strings beyond the api-version and `limit` parameters. It is
-// rendered in the Pass / Fail message so the user can verify the
-// probe hit the expected endpoint, while still keeping the surface
-// narrow.
+type foundryProbeStage uint8
+
+const (
+	foundryProbePrepareRequest foundryProbeStage = iota + 1
+	foundryProbeAcquireCredential
+	foundryProbeSendRequest
+)
+
+// foundryProbeResult holds either an HTTP status or the stage and error that
+// prevented the probe from obtaining a usable response. Errors can include
+// credentials or untrusted URLs; their text must never be rendered.
+// requestedURL is the configured probe URL, not a redirect target. Diagnostics
+// redact it before rendering.
 type foundryProbeResult struct {
 	statusCode   int
 	requestedURL string
+	failedStage  foundryProbeStage
 	err          error
 }
 
@@ -65,10 +70,11 @@ type foundryProbeResult struct {
 //     see check `remote.rbac` (C16) for role assignments
 //   - 404 — Fail: "endpoint wrong or project gone"; fix: `azd
 //     provision` or `azd env set FOUNDRY_PROJECT_ENDPOINT`
+//   - 3xx — Fail: report the status and explain that redirects are not followed
 //   - 5xx — Fail: "Foundry returned <status>"; fix: retry doctor;
 //     report to Foundry status if persistent
-//   - other status / transport error — Fail: render the error;
-//     fix: verify VPN / firewall / typo in the endpoint
+//   - no usable response — Fail: diagnose the stage that failed, such as
+//     credential acquisition or transport, without showing raw errors
 //
 // Skip-cascade (per design dependency matrix lines 112-117):
 //
@@ -124,28 +130,16 @@ func newCheckFoundryEndpoint(deps Dependencies) Check {
 						"agent API version for the probe.",
 				}
 			}
-			// Validate the endpoint shape BEFORE acquiring a token.
-			// A non-HTTPS endpoint would leak the bearer token over
-			// plaintext; a relative / malformed URL would either send
-			// the token to the wrong host or fail at request build
-			// time with a confusing transport error. Catch both cases
-			// here with a precise, actionable Fail (no probe, no
-			// token acquisition).
+			// Refuse untrusted origins before invoking the authenticated probe.
 			if err := validateFoundryEndpoint(endpoint); err != nil {
 				return Result{
 					Status: StatusFail,
 					Message: fmt.Sprintf(
 						"FOUNDRY_PROJECT_ENDPOINT is invalid: %s.",
 						err),
-					Suggestion: fmt.Sprintf(
-						"Set a valid absolute HTTPS endpoint with "+
-							"`azd env set FOUNDRY_PROJECT_ENDPOINT "+
-							"<https://...>` (currently %q).",
-						endpoint),
-					Details: map[string]any{
-						"endpoint":        endpoint,
-						"validationError": err.Error(),
-					},
+					Suggestion: "Set a valid HTTPS Foundry project endpoint with " +
+						"`azd env set FOUNDRY_PROJECT_ENDPOINT <https://...>`.",
+					Details: map[string]any{"validationError": err.Error()},
 				}
 			}
 
@@ -157,9 +151,8 @@ func newCheckFoundryEndpoint(deps Dependencies) Check {
 			defer cancel()
 			res := probe(probeCtx, endpoint)
 
-			// Cancellation / timeout are diagnostic-side issues, not
-			// Foundry problems — classify them separately so the user
-			// gets the right next step.
+			// Handle cancellation first, then distinguish a credential
+			// timeout from a timeout waiting for the endpoint.
 			if errors.Is(ctx.Err(), context.Canceled) ||
 				errors.Is(res.err, context.Canceled) {
 				return Result{
@@ -169,6 +162,15 @@ func newCheckFoundryEndpoint(deps Dependencies) Check {
 			}
 			if errors.Is(probeCtx.Err(), context.DeadlineExceeded) ||
 				errors.Is(res.err, context.DeadlineExceeded) {
+				if res.failedStage == foundryProbeAcquireCredential {
+					return Result{
+						Status:  StatusFail,
+						Message: "Token acquisition timed out before the Foundry request was sent.",
+						Suggestion: "Retry `azd ai agent doctor`; if token acquisition still times out, " +
+							"check network access to Azure sign-in and see check `remote.auth`.",
+						Details: foundryDetails(endpoint, res),
+					}
+				}
 				return Result{
 					Status: StatusFail,
 					Message: fmt.Sprintf(
@@ -194,17 +196,8 @@ func newCheckFoundryEndpoint(deps Dependencies) Check {
 func classifyFoundryResult(endpoint string, res foundryProbeResult) Result {
 	details := foundryDetails(endpoint, res)
 
-	if res.err != nil && res.statusCode == 0 {
-		return Result{
-			Status: StatusFail,
-			Message: fmt.Sprintf("could not reach %s: %s",
-				endpointHost(endpoint), firstLine(res.err.Error())),
-			Suggestion: fmt.Sprintf(
-				"Verify network / VPN / firewall reachability and the URL "+
-					"in `FOUNDRY_PROJECT_ENDPOINT` (currently %q).",
-				endpoint),
-			Details: details,
-		}
+	if res.statusCode == 0 {
+		return classifyFoundryProbeFailure(endpoint, res, details)
 	}
 
 	switch {
@@ -244,6 +237,14 @@ func classifyFoundryResult(endpoint string, res foundryProbeResult) Result {
 				"<https://...>` to point at an existing one.",
 			Details: details,
 		}
+	case isFoundryProbeRedirect(res.statusCode):
+		return Result{
+			Status:  StatusFail,
+			Message: fmt.Sprintf("Foundry returned HTTP %d; the probe does not follow redirects.", res.statusCode),
+			Suggestion: "Verify `FOUNDRY_PROJECT_ENDPOINT` points directly to the Foundry project " +
+				"and check whether a proxy is redirecting requests.",
+			Details: details,
+		}
 	case res.statusCode >= 500 && res.statusCode <= 599:
 		return Result{
 			Status: StatusFail,
@@ -259,11 +260,46 @@ func classifyFoundryResult(endpoint string, res foundryProbeResult) Result {
 			Status: StatusFail,
 			Message: fmt.Sprintf(
 				"Foundry returned unexpected HTTP %d.", res.statusCode),
-			Suggestion: "Inspect the response in `--verbose` mode and verify " +
-				"`FOUNDRY_PROJECT_ENDPOINT` is correct.",
-			Details: details,
+			Suggestion: "Verify `FOUNDRY_PROJECT_ENDPOINT` points directly to your Foundry project.",
+			Details:    details,
 		}
 	}
+}
+
+func classifyFoundryProbeFailure(endpoint string, res foundryProbeResult, details map[string]any) Result {
+	result := Result{Status: StatusFail, Details: details}
+	switch res.failedStage {
+	case foundryProbePrepareRequest:
+		result.Message = "Could not prepare the Foundry reachability request."
+		result.Suggestion = "Verify the URL in `FOUNDRY_PROJECT_ENDPOINT`."
+	case foundryProbeAcquireCredential:
+		result.Message = "Could not acquire a Foundry token; no request was sent to the endpoint."
+		result.Suggestion = "Run `azd auth login` to refresh credentials; if the issue persists, see check `remote.auth`."
+		result.Links = []string{authLoginLink}
+	default:
+		result.Message, result.Suggestion = foundryTransportDiagnosis(endpointHost(endpoint), res.err)
+	}
+	return result
+}
+
+// foundryTransportDiagnosis uses error types, not error text, which can
+// contain credentials or untrusted URLs.
+func foundryTransportDiagnosis(host string, err error) (message, suggestion string) {
+	const networkFix = "Verify network / VPN / firewall reachability and the URL in `FOUNDRY_PROJECT_ENDPOINT`."
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return fmt.Sprintf("DNS lookup failed while reaching %s.", host), networkFix
+	}
+	_, certErr := errors.AsType[*tls.CertificateVerificationError](err)
+	_, recordErr := errors.AsType[tls.RecordHeaderError](err)
+	if certErr || recordErr {
+		return fmt.Sprintf("Could not establish a TLS connection to %s.", host),
+			"Check your TLS proxy or certificate configuration and verify `FOUNDRY_PROJECT_ENDPOINT`."
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return fmt.Sprintf("Network error while reaching %s.", host), networkFix
+	}
+	return fmt.Sprintf("No usable HTTP response from %s.", host),
+		"Verify `FOUNDRY_PROJECT_ENDPOINT` and check for proxy or network issues."
 }
 
 // makeRealProbeFoundryEndpoint returns the production probe closure
@@ -284,23 +320,36 @@ func classifyFoundryResult(endpoint string, res foundryProbeResult) Result {
 // The response body is drained but not parsed: we only need the
 // status code. Draining lets the underlying HTTP/2 stream be
 // returned to the connection pool. The body bytes are never
-// surfaced to the user — only the status code and (for transport
-// errors) the error message via `firstLine`.
+// surfaced to the user.
 func makeRealProbeFoundryEndpoint(apiVersion string) func(context.Context, string) foundryProbeResult {
+	return makeFoundryEndpointProbe(apiVersion, func() (azcore.TokenCredential, error) {
+		return azidentity.NewAzureDeveloperCLICredential(nil)
+	}, &http.Client{})
+}
+
+func makeFoundryEndpointProbe(
+	apiVersion string,
+	newCredential func() (azcore.TokenCredential, error),
+	httpClient *http.Client,
+) func(context.Context, string) foundryProbeResult {
+	client := foundryProbeHTTPClient(httpClient)
 	return func(ctx context.Context, endpoint string) foundryProbeResult {
 		probeURL, err := buildFoundryProbeURL(endpoint, apiVersion)
 		if err != nil {
 			return foundryProbeResult{
-				err:          fmt.Errorf("build probe URL: %w", err),
-				requestedURL: endpoint,
+				failedStage: foundryProbePrepareRequest,
+				err:         fmt.Errorf("build probe URL: %w", err),
 			}
 		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
+		if err != nil {
+			return foundryProbeResult{failedStage: foundryProbePrepareRequest, err: err, requestedURL: probeURL}
+		}
 
-		cred, err := azidentity.NewAzureDeveloperCLICredential(
-			&azidentity.AzureDeveloperCLICredentialOptions{},
-		)
+		cred, err := newCredential()
 		if err != nil {
 			return foundryProbeResult{
+				failedStage:  foundryProbeAcquireCredential,
 				err:          fmt.Errorf("create credential: %w", err),
 				requestedURL: probeURL,
 			}
@@ -309,20 +358,16 @@ func makeRealProbeFoundryEndpoint(apiVersion string) func(context.Context, strin
 			Scopes: []string{authScope},
 		})
 		if err != nil {
-			return foundryProbeResult{err: err, requestedURL: probeURL}
+			return foundryProbeResult{failedStage: foundryProbeAcquireCredential, err: err, requestedURL: probeURL}
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
-		if err != nil {
-			return foundryProbeResult{err: err, requestedURL: probeURL}
-		}
 		req.Header.Set("Authorization", "Bearer "+tok.Token)
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", useragent.Doctor())
 
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
-			return foundryProbeResult{err: err, requestedURL: probeURL}
+			return foundryProbeResult{failedStage: foundryProbeSendRequest, err: err, requestedURL: probeURL}
 		}
 		defer func() {
 			_, _ = io.Copy(io.Discard, resp.Body)
@@ -335,36 +380,26 @@ func makeRealProbeFoundryEndpoint(apiVersion string) func(context.Context, strin
 	}
 }
 
-// validateFoundryEndpoint enforces the minimum-safe contract that
-// callers (notably `newCheckFoundryEndpoint`) need before sending a
-// bearer token: the endpoint must be a well-formed absolute HTTPS URL
-// with a non-empty host. This blocks two classes of bug:
-//
-//  1. Token over plaintext — a stray `http://...` in the env var
-//     would otherwise send the Foundry data-plane token over an
-//     unencrypted channel.
-//  2. Token to the wrong host — a relative URL (`/api/projects/x`)
-//     or an opaque string would attach the Authorization header to
-//     whatever default base the HTTP client resolves, which is not
-//     necessarily Foundry.
-//
-// Returns nil if the endpoint is safe to probe.
+// validateFoundryEndpoint checks that the endpoint has a trusted HTTPS Foundry origin.
 func validateFoundryEndpoint(endpoint string) error {
+	_, err := parseFoundryProbeEndpoint(endpoint)
+	return err
+}
+
+func parseFoundryProbeEndpoint(endpoint string) (*url.URL, error) {
 	trimmed := strings.TrimSpace(endpoint)
 	if trimmed == "" {
-		return errors.New("endpoint is empty")
+		return nil, errors.New("endpoint is empty")
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return fmt.Errorf("not a valid URL: %w", err)
+		// url.Parse errors can include the entire input, including credentials.
+		return nil, errors.New("not a valid URL")
 	}
-	if u.Scheme != "https" {
-		return fmt.Errorf("scheme must be https (got %q)", u.Scheme)
+	if err := foundryendpoint.ValidateOrigin(u); err != nil {
+		return nil, err
 	}
-	if u.Host == "" {
-		return errors.New("URL has no host")
-	}
-	return nil
+	return u, nil
 }
 
 // buildFoundryProbeURL joins the user-supplied endpoint with the
@@ -382,22 +417,16 @@ func validateFoundryEndpoint(endpoint string) error {
 //   - Any user-supplied `#fragment` is dropped: fragments are never
 //     sent over the wire and would prevent `/agents` from landing on
 //     the URL Path.
-//   - The endpoint must be an absolute HTTPS URL with a host. The
-//     `newCheckFoundryEndpoint` check already validates this via
-//     `validateFoundryEndpoint`; the duplicate check here keeps the
-//     builder self-contained so callers in future remote checks
-//     cannot accidentally bypass the safety contract.
+//   - The endpoint must have a trusted HTTPS Foundry origin, even when
+//     the caller bypasses the check entry point.
 //
 // We use `limit=1` (not `$top=1`) to match the production runtime
 // client in `internal/pkg/agents/agent_api/operations.go`, so a Pass
 // here proves the same query shape the runtime invoke flow uses.
 func buildFoundryProbeURL(endpoint, apiVersion string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(endpoint))
+	u, err := parseFoundryProbeEndpoint(endpoint)
 	if err != nil {
 		return "", err
-	}
-	if u.Scheme != "https" || u.Host == "" {
-		return "", fmt.Errorf("endpoint must be an absolute https URL")
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/agents"
 	u.Fragment = ""
@@ -409,16 +438,11 @@ func buildFoundryProbeURL(endpoint, apiVersion string) (string, error) {
 	return u.String(), nil
 }
 
-// endpointHost returns the host portion of an endpoint URL for use
-// in user-visible messages where rendering the full URL (with query
-// string) would be noisy. Returns the input verbatim if parsing
-// yields an empty host (relative URL, opaque string, or — rarely —
-// a genuinely malformed scheme). We'd rather surface a slightly
-// ugly message than swallow information when the user is debugging.
+// endpointHost returns the validated host or a generic label for invalid input.
 func endpointHost(endpoint string) string {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" {
-		return endpoint
+	u, err := parseFoundryProbeEndpoint(endpoint)
+	if err != nil {
+		return "the Foundry endpoint"
 	}
 	return u.Host
 }
@@ -441,17 +465,16 @@ func readProjectEndpoint(prior []Result) string {
 	return ""
 }
 
-// foundryDetails builds the standard Details map for any Result the
-// foundry-endpoint check emits. Centralizing this means a single
-// place owns what is and isn't safe to surface in non-interactive
-// mode (today: nothing here is secret; we never include the access
-// token or the response body).
+// foundryDetails includes only validated, redacted URLs and the response status.
 func foundryDetails(endpoint string, res foundryProbeResult) map[string]any {
-	d := map[string]any{
-		"endpoint": endpoint,
-	}
-	if res.requestedURL != "" {
-		d["requestedURL"] = res.requestedURL
+	d := map[string]any{}
+	for key, value := range map[string]string{"endpoint": endpoint, "requestedURL": res.requestedURL} {
+		if u, err := parseFoundryProbeEndpoint(value); err == nil {
+			u.User = nil
+			u.RawQuery, u.Fragment, u.RawFragment = "", "", ""
+			u.ForceQuery = false
+			d[key] = u.String()
+		}
 	}
 	if res.statusCode != 0 {
 		d["statusCode"] = res.statusCode

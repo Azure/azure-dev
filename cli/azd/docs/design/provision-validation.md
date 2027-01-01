@@ -1,10 +1,12 @@
 # Provision Validation
 
-Local provision validation is a client-side check that runs automatically before every `azd provision` deployment. It analyzes the compiled ARM template and a Bicep deployment snapshot to detect common issues — such as missing permissions.
+Before a Bicep deployment, azd runs local checks on the compiled ARM template and Bicep snapshot to catch issues such
+as missing permissions. These checks run by default and are separate from the provider-agnostic checks described below.
 
 ## When It Runs
 
-The validation pipeline executes inside `BicepProvider.Deploy()`, after the Bicep module has been compiled and parameters resolved, but **before** the template is sent to Azure for server-side validation or deployment.
+In `BicepProvider.Deploy()`, azd runs these checks after compiling Bicep and resolving parameters, before sending the
+template to Azure for server-side validation or deployment.
 
 ```
 azd provision

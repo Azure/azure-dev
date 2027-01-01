@@ -18,6 +18,7 @@ import (
 	"github.com/azure/azure-dev/cli/azd/cmd/actions"
 	"github.com/azure/azure-dev/cli/azd/cmd/middleware"
 	"github.com/azure/azure-dev/cli/azd/internal"
+	"github.com/azure/azure-dev/cli/azd/internal/envfile"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing"
 	"github.com/azure/azure-dev/cli/azd/internal/tracing/fields"
 	"github.com/azure/azure-dev/cli/azd/pkg/account"
@@ -37,7 +38,6 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/output/ux"
 	"github.com/azure/azure-dev/cli/azd/pkg/project"
 	"github.com/azure/azure-dev/cli/azd/pkg/prompt"
-	"github.com/joho/godotenv"
 	"github.com/sethvargo/go-retry"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -249,7 +249,7 @@ func (e *envSetAction) Run(ctx context.Context) (*actions.ActionResult, error) {
 		}
 		defer file.Close()
 
-		keyValues, err = godotenv.Parse(file)
+		keyValues, err = envfile.Parse(file)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse file %s: %w", filename, err)
 		}

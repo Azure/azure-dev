@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/azure/azure-dev/cli/azd/internal/envfile"
 	"github.com/azure/azure-dev/cli/azd/internal/names"
 	"github.com/azure/azure-dev/cli/azd/pkg/alpha"
 	"github.com/azure/azure-dev/cli/azd/pkg/environment"
@@ -33,7 +34,6 @@ import (
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/dotnet"
 	"github.com/azure/azure-dev/cli/azd/pkg/tools/git"
 	gitignore "github.com/denormal/go-gitignore"
-	"github.com/joho/godotenv"
 	"github.com/otiai10/copy"
 )
 
@@ -891,7 +891,7 @@ func (i *Initializer) writeGitignore(ctx context.Context, azdCtx *azdcontext.Azd
 const allowNonEmptyEnvVar = "AZD_ALLOW_NON_EMPTY_FOLDER"
 
 func InitEnvFileValues() (map[string]string, error) {
-	values, err := godotenv.Read()
+	values, err := envfile.Read(".env")
 	if err != nil {
 		// ignore the error if the file does not exist
 		if !os.IsNotExist(err) {

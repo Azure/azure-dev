@@ -478,6 +478,8 @@ func TestDotenvSpecialCharacters_RoundTrip(t *testing.T) {
 		"WITH_QUOTES":    `he said "hello" and 'goodbye'`,
 		"WITH_BACKSLASH": `C:\Users\test\path`,
 		"WITH_MIXED":     "a=b\nc=\"d\"\ne\\f",
+		"ENDS_QUOTE":     `say "hi"`,
+		"ENDS_BACKSLASH": `C:\Users\test\`,
 	}
 
 	for k, v := range cases {

@@ -431,3 +431,59 @@ func TestSnapshotKeyVaultOutputDependencies(t *testing.T) {
 	}
 	require.False(t, snapshotScaffoldOutput(redisRef, "exportedSecrets", "redis-url", modules))
 }
+
+// Outer evaluation resolves descendants against the enclosing template, not the
+// child template's secure declaration with the same name.
+func TestSnapshotNestedSecureBindingScope(t *testing.T) {
+	t.Parallel()
+	const template = `{
+		"parameters":{"p":{"type":"string"},"rootSecure":{"type":"secureString"}},
+		"resources":[{"type":"Microsoft.Resources/deployments","properties":{
+			%s
+			"parameters":{"p":{"value":"[parameters('rootSecure')]"}},
+			"template":{"parameters":{"p":{"type":"secureString"}},"resources":[
+				{"type":"Microsoft.Resources/deployments","properties":{
+					"parameters":{"token":{"value":"[parameters('p')]"}},
+					"template":{"parameters":{"token":{"type":"secureString"}}}
+				}}
+			]}
+		}}]
+	}`
+	for _, tc := range []struct {
+		name, scope string
+		safe        bool
+	}{
+		{"inner", `"expressionEvaluationOptions":{"scope":"inner"},`, true},
+		{"outer", `"expressionEvaluationOptions":{"scope":"outer"},`, false},
+		{"omitted", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := azure.RawArmTemplate(fmt.Sprintf(template, tc.scope))
+			staged, _, _, err := prepareSnapshotInputs(raw, azure.ArmParameters{
+				"p": {Value: "synthetic-ordinary-parent"}, "rootSecure": {Value: "synthetic-secure-parent"},
+			})
+			if tc.safe {
+				require.NoError(t, err)
+				require.NotNil(t, staged)
+			} else {
+				require.ErrorIs(t, err, errUnsafeSnapshotParameters)
+				require.Nil(t, staged)
+			}
+		})
+	}
+}
+
+func TestSnapshotNonSensitiveNestedBindingWithUnknownScope(t *testing.T) {
+	t.Parallel()
+	raw := azure.RawArmTemplate(`{
+		"resources":[{"type":"Microsoft.Resources/deployments","properties":{
+			"template":{"resources":[{"type":"Microsoft.Resources/deployments","properties":{
+				"parameters":{"name":{"value":"synthetic"}},
+				"template":{"parameters":{"name":{"type":"string"}}}
+			}}]}
+		}}]
+	}`)
+	staged, _, _, err := prepareSnapshotInputs(raw, nil)
+	require.NoError(t, err)
+	require.Equal(t, raw, staged)
+}

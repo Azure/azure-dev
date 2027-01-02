@@ -390,8 +390,18 @@ func prepareNestedSnapshotResource(
 			return snapshotInputReference(name)
 		}
 	}
+	// With outer or unknown scope, even existing child parameters and variables
+	// may resolve to declarations in an enclosing template instead. Do not use
+	// them to classify confidential descendant bindings as safe. Non-sensitive
+	// descendants can still pass the validation-only walk.
+	childScope := child
+	childVariables := deployment.Template.Variables
+	if !strings.EqualFold(scope, "inner") {
+		childScope = nil
+		childVariables = nil
+	}
 	childResources, err := prepareNestedSnapshotResources(
-		deployment.Template.Resources, child, deployment.Template.Variables, nextChildInput,
+		deployment.Template.Resources, childScope, childVariables, nextChildInput,
 	)
 	if err != nil {
 		return nil, err

@@ -126,9 +126,16 @@ jobs:
           cache-dependency-path: cli/azd/go.sum
       - name: Install pinned Bicep
         run: |
+          # Keep the integration test CLI aligned with azd's pinned version.
+          version=$(sed -nE 's/^var Version semver.Version = semver.MustParse\("([0-9]+\.[0-9]+\.[0-9]+)"\)$/\1/p' \
+            cli/azd/pkg/tools/bicep/bicep.go)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not read the pinned Bicep version"
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/bicep-bin"
           curl --fail --silent --show-error --location \
-            https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64 \
+            "https://github.com/Azure/bicep/releases/download/v${version}/bicep-linux-x64" \
             -o "$RUNNER_TEMP/bicep-bin/bicep"
           chmod 755 "$RUNNER_TEMP/bicep-bin/bicep"
           echo "$RUNNER_TEMP/bicep-bin" >> "$GITHUB_PATH"

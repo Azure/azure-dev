@@ -115,7 +115,6 @@ func TestValidateProvisionArmPreflightGate(t *testing.T) {
 			_, canceled, err := p.validateProvision(
 				t.Context(),
 				target,
-				"",
 				azure.RawArmTemplate("{}"),
 				azure.ArmParameters{},
 				nil,

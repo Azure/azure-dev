@@ -19,7 +19,7 @@ azd supports two IaC providers:
 - **Bicep** (default) — Compiled to ARM templates via the Bicep CLI
 - **Terraform** — Planned and applied via the Terraform CLI
 
-For Bicep, azd can generate a fully resolved deployment snapshot using `bicep snapshot`, which evaluates expressions, applies conditions, expands copy loops, and flattens nested deployments.
+For Bicep, azd can use `bicep snapshot` to predict the resources created by a deployment. The snapshot evaluates expressions using the available inputs, applies conditions, expands copy loops, and flattens nested deployments. Expressions that depend on omitted secure inputs can remain unresolved.
 
 ### 2. Provision Validation
 
@@ -30,6 +30,8 @@ Client-side (local) validation that runs after compilation but before deployment
 - **Reserved resource names** — Warns when predicted resource names collide with Azure reserved or restricted names
 
 The validation framework is pluggable — new checks can be added via `AddCheck()`.
+
+For Bicep, local validation uses the compiled template and resolved deployment parameters in a private temporary directory. Secure root inputs remain unresolved. For a recognized top-level Container Apps secret list, the snapshot preserves the list structure but does not resolve confidential fields. If a binding depends on a variable or another input azd cannot classify safely, azd skips local snapshot validation. This does not change the inputs to deployment. It does not modify snapshot baselines in the project. Snapshot failures report an exit code and any available Bicep diagnostic codes without logging parameter values or compiler output.
 
 **UX behavior:**
 
